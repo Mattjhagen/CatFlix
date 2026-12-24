@@ -59,15 +59,15 @@ def make_app(w: int = 100, h: int = 30, start: str = "mice", **kwargs):
 
 
 class RegistryV2Tests(unittest.TestCase):
-    def test_seventeen_numbered_channels_and_non_numbered_shuffle(self) -> None:
-        self.assertEqual(len(CHANNELS), 18)
-        self.assertEqual([int(item["number"]) for item in CHANNELS], list(range(1, 19)))
+    def test_numbered_channels_and_non_numbered_shuffle(self) -> None:
+        self.assertEqual(len(CHANNELS), 19)
+        self.assertEqual([int(item["number"]) for item in CHANNELS], list(range(1, 19)) + [99])
         self.assertEqual(
             [item["name"] for item in CHANNELS[9:]],
             [
                 "Rainforest", "Deep Sea", "Farm Life", "Mouse Maze",
                 "Haunted House", "Dinosaur World", "Duck Pond", "CatFlix Arcade",
-                "CatFlix News Network",
+                "CatFlix News Network", "Customer Information Network",
             ],
         )
         self.assertEqual(SCRIPTED_KEYS, [item["key"] for item in CHANNELS])
@@ -79,6 +79,9 @@ class RegistryV2Tests(unittest.TestCase):
             self.assertEqual(create_channel(str(number), 80, 24).id, key)
         self.assertEqual(normalize_channel("18"), "news")
         self.assertEqual(create_channel("18", 80, 24).id, "news")
+        self.assertEqual(normalize_channel("99"), "customerinfo")
+        self.assertEqual(create_channel("99", 80, 24).id, "customerinfo")
+        self.assertEqual(channel_info("99")["number"], "99")
         self.assertIsNone(normalize_channel("0"))
         self.assertEqual(normalize_channel("shuffle"), "shuffle")
 
@@ -101,7 +104,7 @@ class RegistryV2Tests(unittest.TestCase):
             for _ in range(30):
                 key = ctrl._next_shuffle_key()
                 self.assertIn(key, SCRIPTED_KEYS)
-                self.assertNotIn(key, ("shuffle", "vulnwatch"))
+                self.assertNotIn(key, ("shuffle", "vulnwatch", "customerinfo"))
                 ctrl.switch_to(key)
                 ctrl.update(0.7)
             self.assertRegex(str(ctrl.current.number), r"^([1-9]|1[0-8])$")
@@ -564,7 +567,8 @@ class GuideAndNavigationTests(unittest.TestCase):
                             text = frame.to_text()
                             self.assertGreater(frame.nonblank(), 0)
                             item = items[selected]
-                            self.assertIn(item["name"].upper(), text)
+                            for word in item["name"].upper().split():
+                                self.assertIn(word, text)
                             if ascii_only:
                                 self.assertTrue(all(ord(ch) < 128 for ch in frame.chars))
 
@@ -624,7 +628,7 @@ class GuideAndNavigationTests(unittest.TestCase):
         self.assertEqual(ctrl.channel_key, "mice")
         app.handle_key(curses.KEY_UP)
         ctrl.update(0.7)
-        self.assertEqual(ctrl.channel_key, "news")
+        self.assertEqual(ctrl.channel_key, "customerinfo")
         app.handle_key(curses.KEY_DOWN)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "mice")

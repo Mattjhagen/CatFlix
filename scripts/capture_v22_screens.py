@@ -82,6 +82,18 @@ def main(argv: list[str] | None = None) -> int:
         )
         captured.append(
             capture(
+                "customer-info", ["--no-logo", "--mode", "eco", "--seed", "7", "--channel", "99"],
+                80, 30, out_dir, wait=3.0, pause_news=False,
+            )
+        )
+        captured.append(
+            capture(
+                "guide-ch99", ["--no-logo", "--mode", "eco", "--seed", "7", "--channel", "99"],
+                80, 30, out_dir, open_guide=True, keys=("9", "9"), wait=0.7, pause_news=False,
+            )
+        )
+        captured.append(
+            capture(
                 "banner", ["--no-logo", "--mode", "eco", "--seed", "14", "--channel", "1"],
                 80, 30, out_dir, keys=("Down",), wait=0.25, pause_news=False,
             )

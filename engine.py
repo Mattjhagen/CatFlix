@@ -1137,12 +1137,14 @@ class ShowController:
         laser_color: str = "blue",
         news_service: Any = None,
         news_in_shuffle: bool = True,
+        ci_in_shuffle: bool = False,
     ) -> None:
         self.w = max(1, int(width))
         self.h = max(1, int(height))
         self.viewport = Viewport(self.w, self.h)
         self.news_service = news_service
         self.news_in_shuffle = bool(news_in_shuffle)
+        self.ci_in_shuffle = bool(ci_in_shuffle)
         self.ascii_only = bool(ascii_only)
         self.rng = rng or random.Random()
         self.jokes = bool(jokes)
@@ -1184,7 +1186,7 @@ class ShowController:
         return channel
 
     def _start(self, mode: str, start_channel: Optional[str]) -> None:
-        from channels import SCRIPTED_KEYS, normalize_channel
+        from channels import SCRIPTED_KEYS, SHUFFLE_KEYS, normalize_channel
 
         if start_channel is not None:
             start_channel = normalize_channel(start_channel) or start_channel
@@ -1193,7 +1195,7 @@ class ShowController:
             key = start_channel
         if mode == "shuffle":
             if key is None:
-                key = self.rng.choice(SCRIPTED_KEYS)
+                key = self.rng.choice(SHUFFLE_KEYS)
             self.mode = "shuffle"
             self.current = self._create(key)
             self._history = [key]
@@ -1239,12 +1241,14 @@ class ShowController:
     # -- channel selection ---------------------------------------------------
 
     def _next_shuffle_key(self) -> str:
-        from channels import SCRIPTED_KEYS
+        from channels import SHUFFLE_KEYS
 
         current_key = self.channel_key
         blocked = set(self._history[-2:])
         blocked.add(current_key)
-        keys = list(SCRIPTED_KEYS)
+        keys = list(SHUFFLE_KEYS)
+        if self.ci_in_shuffle and "customerinfo" not in keys:
+            keys.append("customerinfo")
         if not self.news_in_shuffle and "news" in keys:
             keys.remove("news")
         candidates = [k for k in keys if k not in blocked]

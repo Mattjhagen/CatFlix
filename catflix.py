@@ -49,12 +49,14 @@ from spotlight import (
     SpotlightInput,
     spotlight_diagnostics_lines,
 )
+from channels.customer_info import draw_info_preview
 from channels import (
     ALL_KEYS,
     CHANNELS,
     MENU_ITEMS,
     SCRIPTED_KEYS,
     SHUFFLE_INFO,
+    SHUFFLE_KEYS,
     VULNWATCH_INFO,
     channel_info,
     guide_items,
@@ -106,7 +108,7 @@ DEFAULT_CAT_MODE_MINUTES = 15.0
 SPEED_MIN = 0.25
 SPEED_MAX = 4.0
 SPEED_STEP = 0.25
-DIGIT_TIMEOUT = 0.75  # seconds to wait for the second digit of CH 10-17
+DIGIT_TIMEOUT = 0.75  # seconds to wait for the second digit of CH 10-18 and 99
 
 # Performance profiles.  Explicit --fps always takes precedence over a profile.
 PERFORMANCE_MODES: Dict[str, int] = {"eco": 12, "balanced": 20, "smooth": 30}
@@ -195,7 +197,7 @@ def performance_label(profile: str, fps: int) -> str:
     if profile in PERFORMANCE_MODES:
         return f"{profile.upper()} {fps}FPS"
     return f"CUSTOM {fps}FPS"
-# Numbered channels (1-17) are followed by the non-numbered shuffle mode.
+# Numbered channels (CH 01-18, CH 99) are followed by the non-numbered shuffle mode.
 MENU_KEYS = [c["key"] for c in MENU_ITEMS]
 SHUFFLE_INDEX = MENU_KEYS.index("shuffle")
 MODE_LABELS: Dict[str, str] = {
@@ -217,6 +219,7 @@ MODE_LABELS: Dict[str, str] = {
     "duckpond": "POND MODE ENABLED",
     "arcade": "ARCADE MODE ENABLED",
     "news": "NEWS MODE ENABLED",
+    "customerinfo": "INFO MODE ENABLED",
     "shuffle": "SHUFFLE MODE ENABLED",
 }
 LIVE_LABELS: Dict[str, str] = {"fireplace": "Christmas Special"}
@@ -628,6 +631,8 @@ def _draw_preview(
         if not line:
             line = text_line
         frame.text(px, py + 4, line, WHITE)
+    elif key == "customerinfo":
+        draw_info_preview(frame, px, py, 27, 5, t, ascii_only=frame.ascii_only)
     elif key == "vulnwatch":
         # Safe informational preview only.  It never opens SSH, starts
         # monitoring, or runs a second VulnWatch session.
@@ -684,7 +689,7 @@ def _draw_tv_menu(frame: Frame, selected: int, t: float) -> None:
     if iw < 30 or ih < 10:
         _draw_compact_menu(frame, selected, t)
         return
-    split = max(20, int(iw * 0.56))
+    split = max(20, int(iw * 0.54))
     lw = split - 2
     rx = ix + split + 2
     rw = iw - split - 2
@@ -738,7 +743,7 @@ def _draw_tv_menu(frame: Frame, selected: int, t: float) -> None:
     if start + list_rows < total:
         frame.put(rx + rw - 1, list_top + list_rows - 1, "▼", YELLOW)
 
-    hint = "↑↓ BROWSE  1-17 CH  S SHUF  ENTER WATCH  Q QUIT"
+    hint = "↑↓ BROWSE  1-18/99 CH  S SHUF  ENTER WATCH  Q QUIT"
     _inner_text(frame, ix, iw, iy + ih - 1, hint, SKY)
 
     # Right control panel: knobs, VU meter, and power light.
@@ -791,7 +796,7 @@ def _draw_compact_menu(frame: Frame, selected: int, t: float) -> None:
         if h >= 10:
             desc = MENU_ITEMS[selected]["tagline"]
             frame.text(2, h - 3, desc, SKY, max_width=w - 4)
-            _inner_text(frame, 1, w - 2, h - 2, "1-17 START  S SHUF  ↑↓ BROWSE  ENTER  Q QUIT", CYAN)
+            _inner_text(frame, 1, w - 2, h - 2, "1-18/99 START  S SHUF  ↑↓ BROWSE  ENTER  Q QUIT", CYAN)
         return
 
     # Very small terminal: keep the menu usable with just the essentials.
@@ -876,15 +881,22 @@ def channel_select_screen(
                 return MENU_KEYS[selected]
             elif ord("0") <= key <= ord("9"):
                 digit = chr(key)
-                if pending == "1" and digit in "01234567":
+                if digit == "0":
+                    pending = None
+                elif pending == "1" and digit in "01234567":
                     pending = None
                     chosen = choose("1" + digit)
                     if chosen is not None:
                         return chosen
-                elif digit == "1":
-                    pending = "1"
+                elif pending == "9" and digit == "9":
+                    pending = None
+                    chosen = choose("99")
+                    if chosen is not None:
+                        return chosen
+                elif digit in ("1", "9"):
+                    pending = digit
                     deadline = time.monotonic() + DIGIT_TIMEOUT
-                elif digit != "0":
+                else:
                     pending = None
                     chosen = choose(digit)
                     if chosen is not None:
@@ -1109,7 +1121,7 @@ def _guide_grid_layout(w: int) -> Dict[str, Any]:
     }
 
 
-def _guide_metrics(w: int, h: int, total: int = 18) -> Dict[str, Any]:
+def _guide_metrics(w: int, h: int, total: int = 19) -> Dict[str, Any]:
     """Shared guide geometry so rendering and smooth scrolling agree."""
     if w < 30 or h < 8:
         list_top = 1
@@ -1237,6 +1249,8 @@ def _draw_guide_preview(
         _draw_vulnwatch_preview_inner(inner, t, vulnwatch_status)
     elif key == "news":
         _draw_news_preview_inner(inner, t, news_snapshot)
+    elif key == "customerinfo":
+        draw_info_preview(inner, 0, 0, inner_w, inner_h, t, ascii_only=ascii_only)
     else:
         px = max(0, (inner_w - 27) // 2)
         py = max(0, (inner_h - 5) // 2)
@@ -1368,6 +1382,14 @@ def _guide_selected_lines(
         lines.append((status_line, status_style))
         for line in textwrap.wrap(program.description, width=width)[:3]:
             lines.append((line, NAVY))
+        return lines
+
+    if key == "customerinfo":
+        lines.append((title_line, title_style))
+        lines.append((status_line, status_style))
+        lines.append(("OFFLINE INSTRUCTIONAL LOOP - 5 MIN", NAVY_GOLD))
+        for line in textwrap.wrap(program.description, width=width)[:2]:
+            lines.append((line, NAVY_CYAN))
         return lines
 
     if key == "news":
@@ -1719,14 +1741,14 @@ def draw_guide(
         frame.text(w - len(page) - 1, footer_y, page, NAVY_GOLD, max_width=len(page))
     avail = w - (len(page) + 3 if has_page else 2)
     hints = (
-        "CH ▲▼  TIME ◄►  ENTER WATCH  ESC BACK  1-18 JUMP  S SHUF  H HUD  Q QUIT",
-        "CH ▲▼  TIME ◄►  ENTER WATCH  ESC BACK  S SHUF  Q QUIT",
+        "CH ▲▼ TIME ◄► ENTER WATCH ESC BACK DIGITS JUMP S SHUF H HUD Q QUIT",
+        "CH ▲▼ TIME ◄► ENTER WATCH ESC BACK S SHUF Q QUIT",
         "ENTER WATCH  ESC BACK  Q QUIT",
         "ENTER ESC",
         "",
     ) if not ascii_only else (
-        "CH ^v  TIME <>  ENTER WATCH  ESC BACK  1-18 JUMP  S SHUF  H HUD  Q QUIT",
-        "CH ^v  TIME <>  ENTER WATCH  ESC BACK  S SHUF  Q QUIT",
+        "CH ^v TIME <> ENTER WATCH ESC BACK DIGITS JUMP S SHUF H HUD Q QUIT",
+        "CH ^v TIME <> ENTER WATCH ESC BACK S SHUF Q QUIT",
         "ENTER WATCH  ESC BACK  Q QUIT",
         "ENTER ESC",
         "",
@@ -2082,6 +2104,7 @@ class CatFlixApp:
         spotlight_double_click_ms: int = DEFAULT_DOUBLE_CLICK_MS,
         news_service: Optional[NewsService] = None,
         news_in_shuffle: bool = True,
+        ci_in_shuffle: bool = False,
         news_offline: bool = False,
         battery_monitor: Any = None,
         battery_enabled: Optional[bool] = None,
@@ -2108,6 +2131,7 @@ class CatFlixApp:
         self._owns_news = news_service is None
         self.news = news_service or NewsService(network_enabled=not bool(news_offline))
         self.news_in_shuffle = bool(news_in_shuffle)
+        self.ci_in_shuffle = bool(ci_in_shuffle)
         self.controller = ShowController(
             renderer.w,
             renderer.h,
@@ -2120,6 +2144,7 @@ class CatFlixApp:
             laser_color=laser_color,
             news_service=self.news,
             news_in_shuffle=self.news_in_shuffle,
+            ci_in_shuffle=self.ci_in_shuffle,
         )
         self.vulnwatch = bool(vulnwatch)
         self.vulnwatch_status = str(vulnwatch_status or "")
@@ -2394,6 +2419,10 @@ class CatFlixApp:
             self._digit_buffer = None
             self._resolve_number(number)
             return
+        if self._digit_buffer == "9" and digit == "9":
+            self._digit_buffer = None
+            self._resolve_number("99")
+            return
         if digit == "0":
             # CH 00 is reserved for VulnWatch.  It never selects shuffle.
             self._digit_buffer = None
@@ -2408,15 +2437,25 @@ class CatFlixApp:
                 self._return_to_vulnwatch()
             return
         if digit == "1":
-            if self._digit_buffer is not None:
+            if self._digit_buffer is not None and self._digit_buffer != "9":
                 self._resolve_number(self._digit_buffer)
             self._digit_buffer = "1"
             self._digit_deadline = time.monotonic() + DIGIT_TIMEOUT
             return
-        if self._digit_buffer is not None:
+        if digit == "9":
+            # Tune CH 09 immediately, but keep a short window for CH 99
+            # (press 9 twice).  Existing direct 2-9 tuning stays instant.
+            if self._digit_buffer == "1":
+                self._resolve_number("1")
+            self._digit_buffer = "9"
+            self._digit_deadline = time.monotonic() + DIGIT_TIMEOUT
+            self._resolve_number("9")
+            return
+        if self._digit_buffer is not None and self._digit_buffer != "9":
             previous = self._digit_buffer
             self._digit_buffer = None
             self._resolve_number(previous)
+        self._digit_buffer = None
         self._resolve_number(digit)
 
     def resolve_pending_digit(self, force: bool = False) -> Optional[str]:
@@ -2427,6 +2466,10 @@ class CatFlixApp:
             return None
         number = self._digit_buffer
         self._digit_buffer = None
+        if number == "9":
+            # CH 09 was applied on the first key press; this timeout only
+            # closes the CH 99 two-digit window.
+            return number
         self._resolve_number(number)
         return number
 
@@ -2974,10 +3017,10 @@ def _spotlight_enabled_for_args(args: argparse.Namespace) -> bool:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="CatFlix",
-        description="CatFlix: terminal entertainment for cats. Bright moving objects, eighteen numbered scenes plus shuffle, and a news channel.",
-        epilog="Examples: CatFlix | CatFlix --channel mice | CatFlix --channel 10 | CatFlix --channel news | CatFlix --channel rainforest | CatFlix --cat-mode --duration 30 | CatFlix --cat-mode --duration 0",
+        description="CatFlix: terminal entertainment for cats. Eighteen entertainment and news channels, CH 99 Customer Information Network, and shuffle.",
+        epilog="Examples: CatFlix | CatFlix --channel mice | CatFlix --channel 10 | CatFlix --channel news | CatFlix --channel 99 | CatFlix --channel rainforest | CatFlix --cat-mode --duration 30 | CatFlix --cat-mode --duration 0",
     )
-    parser.add_argument("-c", "--channel", metavar="NAME", help="Start channel: mice, fish, birds, bugs, space, fireplace, laser, winter, city, rainforest, deepsea, farm, maze, haunted, dinosaur, duckpond, arcade, news, or shuffle (or 1-18). S selects shuffle; CH 00 is reserved for VulnWatch.")
+    parser.add_argument("-c", "--channel", metavar="NAME", help="Start channel: mice, fish, birds, bugs, space, fireplace, laser, winter, city, rainforest, deepsea, farm, maze, haunted, dinosaur, duckpond, arcade, news, customerinfo, or shuffle (or 1-18, 99). S selects shuffle; CH 00 is reserved for VulnWatch.")
     parser.add_argument("--cat-mode", action="store_true", help="Unattended mode: no menus or text, automatic scene rotation, 15 minutes by default.")
     parser.add_argument("--duration", type=_duration_type, default=None, metavar="MINUTES", help="Session length in minutes. 0 means continuous (cat mode default: 15).")
     parser.add_argument("--fps", type=_fps_type, default=None, metavar="N", help="Target frames per second, 1-60. Explicit --fps takes precedence over --mode/--eco.")
@@ -2994,6 +3037,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--resume-last", action="store_true", help="Start on the last watched entertainment channel from the state file (menu if none).")
     parser.add_argument("--hud-diagnostics", action="store_true", help="Show measured FPS and estimated CPU use in the HUD telemetry.")
     parser.add_argument("--news-in-shuffle", action=argparse.BooleanOptionalAction, default=True, help="Include CH 18 CatFlix News Network in automatic shuffle (default: on). Use --no-news-in-shuffle to keep shuffle to CH 01-CH 17. CH 00 is never included.")
+    parser.add_argument("--ci-in-shuffle", action=argparse.BooleanOptionalAction, default=False, help="Include CH 99 Customer Information Network in automatic shuffle (default: off; entertainment shuffle uses CH 01-CH 18). CH 00 is never included.")
     parser.add_argument("--news-offline", action="store_true", help="Use only the local news cache; never fetch RSS/Atom feeds from the network (also CATFLIX_NEWS_OFFLINE=1).")
     parser.add_argument("--no-spotlight", action="store_true", help="Disable Logitech Spotlight input (USB 046d:c53e or Bluetooth 046d:b503).")
     parser.add_argument("--spotlight-double-click-ms", type=_spotlight_double_click_type, default=None, metavar="MS", help=f"Spotlight Top double-click window in milliseconds ({SPOTLIGHT_DOUBLE_CLICK_MIN_MS}-{SPOTLIGHT_DOUBLE_CLICK_MAX_MS}; default {DEFAULT_DOUBLE_CLICK_MS}, env CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS).")
@@ -3027,6 +3071,11 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         args.news_in_shuffle = False
     elif raw_shuffle in ("1", "true", "yes", "on"):
         args.news_in_shuffle = True
+    raw_ci_shuffle = (os.environ.get("CATFLIX_CI_IN_SHUFFLE") or "").strip().lower()
+    if raw_ci_shuffle in ("0", "false", "no", "off"):
+        args.ci_in_shuffle = False
+    elif raw_ci_shuffle in ("1", "true", "yes", "on"):
+        args.ci_in_shuffle = True
     raw_offline = (os.environ.get("CATFLIX_NEWS_OFFLINE") or "").strip().lower()
     if raw_offline in ("1", "true", "yes", "on"):
         args.news_offline = True
@@ -3041,6 +3090,7 @@ def list_channels_text() -> str:
     lines.append(f"   S  {SHUFFLE_INFO['name']:<20} {'shuffle':<10} {SHUFFLE_INFO['tagline']}")
     lines.append("")
     lines.append("  CH 00 is reserved for the remote VulnWatch dashboard (not part of shuffle or standalone).")
+    lines.append("  CH 99 is Customer Information Network; it is excluded from automatic shuffle by default (enable with --ci-in-shuffle).")
     lines.append("  Shuffle is a mode, not a numbered channel: automatic shuffle rotates CH 01-CH 18 (CH 18 optional with --no-news-in-shuffle).")
     return "\n".join(lines)
 
@@ -3153,6 +3203,7 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
             spotlight_double_click_ms=int(getattr(args, "spotlight_double_click_ms", DEFAULT_DOUBLE_CLICK_MS)),
             news_service=news_service,
             news_in_shuffle=bool(getattr(args, "news_in_shuffle", True)),
+            ci_in_shuffle=bool(getattr(args, "ci_in_shuffle", False)),
         )
         app.run()
         setattr(args, "return_to_vulnwatch", False)
@@ -3191,6 +3242,7 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
         spotlight_double_click_ms=int(getattr(args, "spotlight_double_click_ms", DEFAULT_DOUBLE_CLICK_MS)),
         news_service=news_service,
         news_in_shuffle=bool(getattr(args, "news_in_shuffle", True)),
+        ci_in_shuffle=bool(getattr(args, "ci_in_shuffle", False)),
     )
     app.run()
     setattr(args, "return_to_vulnwatch", bool(app.return_to_vulnwatch))

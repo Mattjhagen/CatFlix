@@ -1,9 +1,11 @@
 """Channel registry for CatFlix.
 
-Seventeen numbered channels (CH 01-CH 17).  Shuffle is a mode, not a numbered
-channel, and CH 00 is reserved for the remote VulnWatch dashboard.  The
-registry is data-driven so a guide can scroll through ninety-nine or more
-channels in the future without changing the navigation code.
+Numbered channels are CH 01-CH 18 (entertainment and news) plus CH 99
+Customer Information Network.  Shuffle is a mode, not a numbered channel, and
+CH 00 is reserved for the remote VulnWatch dashboard.  CH 99 is excluded from
+entertainment shuffle by default.  The registry is data-driven so a guide can
+scroll through ninety-nine or more channels in the future without changing
+the navigation code.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ CHANNELS: List[Dict[str, str]] = [
     {"key": "duckpond", "number": "16", "name": "Duck Pond", "station": "DUCK", "tagline": "Ducks, ducklings, frogs, lily pads, dragonflies, fish, and water ripples."},
     {"key": "arcade", "number": "17", "name": "CatFlix Arcade", "station": "ARCD", "tagline": "Original retro arcade action: moving sprites, collectibles, and colorful effects."},
     {"key": "news", "number": "18", "name": "CatFlix News Network", "station": "NEWS", "tagline": "Real headlines from verified public feeds, read by fictional cat anchors Walter Catkite and Katie Purric."},
+    {"key": "customerinfo", "number": "99", "name": "Customer Information Network", "station": "INFO", "tagline": "Mr. Whiskers explains the Spotlight remote, classic guide, modes, battery, QuickLaunch and more in a five-minute offline loop."},
 ]
 
 # Shuffle is a non-numbered mode.  It never occupies a channel number and is
@@ -59,6 +62,9 @@ VULNWATCH_INFO: Dict[str, str] = {
 MENU_ITEMS: List[Dict[str, str]] = CHANNELS + [SHUFFLE_INFO]
 
 SCRIPTED_KEYS: List[str] = [item["key"] for item in CHANNELS]
+# Entertainment/news channels rotated by automatic shuffle and Cat Mode.
+# CH 99 Customer Information is excluded by default (opt in with --ci-in-shuffle).
+SHUFFLE_KEYS: List[str] = [item["key"] for item in CHANNELS if item["number"] != "99"]
 ALL_KEYS: List[str] = SCRIPTED_KEYS + ["shuffle"]
 
 _MODULES: Dict[str, str] = {
@@ -80,6 +86,7 @@ _MODULES: Dict[str, str] = {
     "duckpond": "channels.duckpond",
     "arcade": "channels.arcade",
     "news": "channels.news",
+    "customerinfo": "channels.customer_info",
 }
 
 _ALIASES: Dict[str, str] = {
@@ -112,6 +119,12 @@ _ALIASES: Dict[str, str] = {
     "catflix-arcade": "arcade", "game": "arcade",
     "18": "news", "news": "news", "catflix news": "news", "catflix_news": "news",
     "catflix-news": "news", "catflix news network": "news", "news network": "news", "cfnn": "news",
+    "99": "customerinfo", "ch99": "customerinfo", "channel99": "customerinfo",
+    "customerinfo": "customerinfo", "customer info": "customerinfo", "customer_info": "customerinfo",
+    "customer-info": "customerinfo", "customer information": "customerinfo",
+    "customer information network": "customerinfo", "customer_information_network": "customerinfo",
+    "customer-information-network": "customerinfo", "ci": "customerinfo", "cin": "customerinfo",
+    "info": "customerinfo",
     # Shuffle is selected by name or by the S key, never by a channel number.
     "shuffle": "shuffle", "random": "shuffle", "mix": "shuffle",
 }

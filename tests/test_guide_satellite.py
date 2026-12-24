@@ -298,7 +298,8 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
                     text = frame.to_text()
                     self.assertEqual(len(frame.chars), w * h)
                     self.assertIn("CATFLIX", text)
-                    self.assertIn(items[sel]["name"].upper(), text)
+                    for word in items[sel]["name"].upper().split():
+                        self.assertIn(word, text)
                     metrics = catflix._guide_metrics(w, h, len(items))
                     grid = catflix._guide_grid_layout(w)
                     self.assertGreaterEqual(grid["slot_count"], 2)

@@ -43,6 +43,7 @@ STATION_IDS: Dict[str, str] = {
     "duckpond": "DUCK",
     "arcade": "ARCD",
     "news": "NEWS",
+    "customerinfo": "INFO",
     "shuffle": "SHUF",
     "vulnwatch": "VULN",
 }
@@ -67,6 +68,18 @@ _PLACEHOLDER_TITLES: Dict[str, Sequence[str]] = {
     "duckpond": ("Duck Pond", "Duckling Swim", "Pond Ripples", "Lily Pads"),
     "arcade": ("CatFlix Arcade", "High Score", "Pixel Pounce", "Bonus Round"),
     "news": ("CatFlix News", "News Brief", "The Daily Purr", "Headline Hour"),
+    "customerinfo": (
+        "Customer Information",
+        "Welcome to CatFlix",
+        "Spotlight Remote Controls",
+        "Classic Guide Tour",
+        "Changing Channels",
+        "Modes and Battery",
+        "QuickLaunch Guide",
+        "Troubleshooting",
+        "Channel Previews",
+        "Upcoming Features",
+    ),
     "shuffle": ("CatFlix Shuffle", "Random Scene", "Surprise Show", "Next Up"),
     "vulnwatch": ("VulnWatch Gateway", "Safe Preview", "Gateway Info", "Remote Desk"),
 }
