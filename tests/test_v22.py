@@ -169,13 +169,16 @@ class GuideLayoutV22Tests(unittest.TestCase):
                             if w >= 60:
                                 self.assertIn("ECO 12FPS", text)
                                 self.assertIn("PLAYING", text)
-                            # High-contrast yellow selection bar spans a full row.
+                            # The selected channel cell and selected program cell
+                            # use the high-contrast golden selection style.
+                            grid = catflix._guide_grid_layout(w)
+                            selected_cell_w = int(grid["columns"][0]["width"])
                             best_bar = 0
                             for row_y in range(h):
                                 base = row_y * w
                                 sel_cells = sum(1 for s in frame.styles[base:base + w] if s == SELECT_BAR)
                                 best_bar = max(best_bar, sel_cells)
-                            self.assertGreaterEqual(best_bar, w - 2, (w, h))
+                            self.assertGreaterEqual(best_bar, selected_cell_w, (w, h))
                             if ascii_only:
                                 self.assertTrue(all(ord(ch) < 128 for ch in frame.chars))
                             if w >= 50:

@@ -134,9 +134,19 @@
       "channel_key": "fireplace",
       "seed": 14,
       "duration": 9.0,
-      "title": "CatFlix v2.2 Retro TV Guide",
+      "title": "CatFlix Classic Satellite Guide",
       "open_guide": true,
-      "note": "Starts the real app and presses Right to open the full-screen retro guide."
+      "key_events": [
+        {"at": 2.0, "key": "Down"},
+        {"at": 2.7, "key": "Down"},
+        {"at": 3.4, "key": "Down"},
+        {"at": 4.2, "key": "Right"},
+        {"at": 5.0, "key": "Right"},
+        {"at": 5.8, "key": "Down"},
+        {"at": 6.6, "key": "Down"},
+        {"at": 7.4, "key": "Left"}
+      ],
+      "note": "Starts the real app, opens the classic satellite guide with Right, then scrolls channels and half-hour columns."
     }
   ],
   "trailer": {

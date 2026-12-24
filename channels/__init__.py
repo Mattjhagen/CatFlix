@@ -13,24 +13,24 @@ import random
 from typing import Any, Dict, List, Optional
 
 CHANNELS: List[Dict[str, str]] = [
-    {"key": "mice", "number": "1", "name": "Mouse Hunt", "tagline": "Scurrying mice, cheese, twitching whiskers, and very good hiding spots."},
-    {"key": "aquarium", "number": "2", "name": "Fish Tank", "tagline": "A sandy floor, rocks, coral, swaying seaweed, fish schools, crabs, and bubbles."},
-    {"key": "birds", "number": "3", "name": "Bird Watch", "tagline": "A woodland watch with trees, branches, clouds, nests, flying birds, and falling feathers."},
-    {"key": "bugs", "number": "4", "name": "Bug Invasion", "tagline": "A miniature garden of flowers, grass, spiderwebs, butterflies, ants, and fireflies."},
-    {"key": "space", "number": "5", "name": "Space Cats", "tagline": "Planets, Saturn-like rings, starfields, comets, spaceships, UFOs, and astronaut cats."},
-    {"key": "fireplace", "number": "6", "name": "Christmas Fireplace", "tagline": "A fully furnished living room: brick fireplace, flames, embers, stockings, tree, presents, snow, a sleeping cat, and occasional mice."},
-    {"key": "laser", "number": "7", "name": "Laser Chase", "tagline": "Bonus channel: one bright dot. Smooth moves. Total cat focus."},
-    {"key": "winter", "number": "8", "name": "Winter Wonderland", "tagline": "Bonus channel: snow, trees, birds, running mice, and a Santa hat."},
-    {"key": "city", "number": "9", "name": "Cat City", "tagline": "Bonus channel: cats on patrol, chasing, napping, stretching, and plotting."},
-    {"key": "rainforest", "number": "10", "name": "Rainforest", "tagline": "Layered jungle scenery, parrots, butterflies, frogs, rain, and animated waterfalls."},
-    {"key": "deepsea", "number": "11", "name": "Deep Sea", "tagline": "Bioluminescent jellyfish, squid, anglerfish, bubbles, and underwater currents."},
-    {"key": "farm", "number": "12", "name": "Farm Life", "tagline": "Barn, chickens, rabbits, butterflies, swaying crops, and moving tractors."},
-    {"key": "maze", "number": "13", "name": "Mouse Maze", "tagline": "Procedurally generated solvable mazes, autonomous mice, and cheese collection."},
-    {"key": "haunted", "number": "14", "name": "Haunted House", "tagline": "Haunted mansion, bats, friendly ghosts, spiders, drifting fog, and moonlight."},
-    {"key": "dinosaur", "number": "15", "name": "Dinosaur World", "tagline": "Prehistoric vegetation, walking dinosaurs, flying reptiles, and animated volcanoes."},
-    {"key": "duckpond", "number": "16", "name": "Duck Pond", "tagline": "Ducks, ducklings, frogs, lily pads, dragonflies, fish, and water ripples."},
-    {"key": "arcade", "number": "17", "name": "CatFlix Arcade", "tagline": "Original retro arcade action: moving sprites, collectibles, and colorful effects."},
-    {"key": "news", "number": "18", "name": "CatFlix News Network", "tagline": "Real headlines from verified public feeds, read by fictional cat anchors Walter Catkite and Katie Purric."},
+    {"key": "mice", "number": "1", "name": "Mouse Hunt", "station": "MICE", "tagline": "Scurrying mice, cheese, twitching whiskers, and very good hiding spots."},
+    {"key": "aquarium", "number": "2", "name": "Fish Tank", "station": "FISH", "tagline": "A sandy floor, rocks, coral, swaying seaweed, fish schools, crabs, and bubbles."},
+    {"key": "birds", "number": "3", "name": "Bird Watch", "station": "BIRD", "tagline": "A woodland watch with trees, branches, clouds, nests, flying birds, and falling feathers."},
+    {"key": "bugs", "number": "4", "name": "Bug Invasion", "station": "BUGS", "tagline": "A miniature garden of flowers, grass, spiderwebs, butterflies, ants, and fireflies."},
+    {"key": "space", "number": "5", "name": "Space Cats", "station": "SPACE", "tagline": "Planets, Saturn-like rings, starfields, comets, spaceships, UFOs, and astronaut cats."},
+    {"key": "fireplace", "number": "6", "name": "Christmas Fireplace", "station": "FIRE", "tagline": "A fully furnished living room: brick fireplace, flames, embers, stockings, tree, presents, snow, a sleeping cat, and occasional mice."},
+    {"key": "laser", "number": "7", "name": "Laser Chase", "station": "LASR", "tagline": "Bonus channel: one bright dot. Smooth moves. Total cat focus."},
+    {"key": "winter", "number": "8", "name": "Winter Wonderland", "station": "WINT", "tagline": "Bonus channel: snow, trees, birds, running mice, and a Santa hat."},
+    {"key": "city", "number": "9", "name": "Cat City", "station": "CITY", "tagline": "Bonus channel: cats on patrol, chasing, napping, stretching, and plotting."},
+    {"key": "rainforest", "number": "10", "name": "Rainforest", "station": "RAIN", "tagline": "Layered jungle scenery, parrots, butterflies, frogs, rain, and animated waterfalls."},
+    {"key": "deepsea", "number": "11", "name": "Deep Sea", "station": "DEEP", "tagline": "Bioluminescent jellyfish, squid, anglerfish, bubbles, and underwater currents."},
+    {"key": "farm", "number": "12", "name": "Farm Life", "station": "FARM", "tagline": "Barn, chickens, rabbits, butterflies, swaying crops, and moving tractors."},
+    {"key": "maze", "number": "13", "name": "Mouse Maze", "station": "MAZE", "tagline": "Procedurally generated solvable mazes, autonomous mice, and cheese collection."},
+    {"key": "haunted", "number": "14", "name": "Haunted House", "station": "HAUN", "tagline": "Haunted mansion, bats, friendly ghosts, spiders, drifting fog, and moonlight."},
+    {"key": "dinosaur", "number": "15", "name": "Dinosaur World", "station": "DINO", "tagline": "Prehistoric vegetation, walking dinosaurs, flying reptiles, and animated volcanoes."},
+    {"key": "duckpond", "number": "16", "name": "Duck Pond", "station": "DUCK", "tagline": "Ducks, ducklings, frogs, lily pads, dragonflies, fish, and water ripples."},
+    {"key": "arcade", "number": "17", "name": "CatFlix Arcade", "station": "ARCD", "tagline": "Original retro arcade action: moving sprites, collectibles, and colorful effects."},
+    {"key": "news", "number": "18", "name": "CatFlix News Network", "station": "NEWS", "tagline": "Real headlines from verified public feeds, read by fictional cat anchors Walter Catkite and Katie Purric."},
 ]
 
 # Shuffle is a non-numbered mode.  It never occupies a channel number and is
@@ -38,6 +38,7 @@ CHANNELS: List[Dict[str, str]] = [
 SHUFFLE_INFO: Dict[str, str] = {
     "key": "shuffle",
     "number": "",
+    "station": "SHUF",
     "name": "CatFlix Shuffle",
     "tagline": "A new random scene every 30 to 90 seconds. Never the same show twice.",
 }
@@ -48,6 +49,7 @@ SHUFFLE_INFO: Dict[str, str] = {
 VULNWATCH_INFO: Dict[str, str] = {
     "key": "vulnwatch",
     "number": "0",
+    "station": "VULN",
     "name": "VulnWatch",
     "tagline": "Reserved for the remote VulnWatch dashboard. Shown only in integration mode.",
 }

@@ -25,7 +25,8 @@ DEFAULT_OUT = ROOT / "assets" / "v22"
 
 def capture(
     name: str, argv: list[str], cols: int, rows: int, out_dir: Path, *,
-    open_guide: bool = False, wait: float = 0.0,
+    open_guide: bool = False, wait: float = 0.0, keys: tuple[str, ...] = (),
+    pause_news: bool = True, key_delay: float = 0.4,
 ) -> Path:
     renderer = rg.TerminalRenderer(cols, rows, font_size=15, pad=10)
     session = rg.start_app_session(name, rg.app_argv(*argv), cols, rows)
@@ -34,9 +35,12 @@ def capture(
         if open_guide:
             rg._tmux("send-keys", "-t", session, "Right")
             time.sleep(0.5)
-        elif "--channel" in argv:
+        elif pause_news and "--channel" in argv:
             # Let the first real news fetch complete if network is available.
             time.sleep(1.6)
+        for key in keys:
+            rg._tmux("send-keys", "-t", session, key)
+            time.sleep(key_delay)
         if wait:
             time.sleep(wait)
         screen = rg.capture_screen(session, cols, rows)
@@ -74,6 +78,12 @@ def main(argv: list[str] | None = None) -> int:
             capture(
                 "guide-news", ["--no-logo", "--mode", "eco", "--seed", "5", "--channel", "18"],
                 80, 30, out_dir, open_guide=True, wait=2.2,
+            )
+        )
+        captured.append(
+            capture(
+                "banner", ["--no-logo", "--mode", "eco", "--seed", "14", "--channel", "1"],
+                80, 30, out_dir, keys=("Down",), wait=0.25, pause_news=False,
             )
         )
     finally:

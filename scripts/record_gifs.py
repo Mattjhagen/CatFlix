@@ -473,14 +473,28 @@ def capture_frames(
     rows: int,
     renderer: TerminalRenderer,
     progress: Optional[Callable[[int, int], None]] = None,
+    events: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> List[Image.Image]:
     """Capture real rendered frames from the running tmux session."""
     total = max(1, int(round(seconds * fps)))
     frames: List[Image.Image] = []
     interval = 1.0 / float(fps)
     start = time.monotonic()
+    pending = sorted(
+        (
+            (float(event.get("at", 0.0)), str(event.get("key", "")))
+            for event in (events or [])
+            if isinstance(event, dict) and event.get("key")
+        ),
+        key=lambda item: item[0],
+    )
     for i in range(total):
-        _wait_until(start + i * interval)
+        target = start + i * interval
+        _wait_until(target)
+        elapsed = time.monotonic() - start
+        while pending and elapsed >= pending[0][0]:
+            _at, key = pending.pop(0)
+            _tmux("send-keys", "-t", session, key)
         screen = capture_screen(session, cols, rows)
         rgb = renderer.render(screen)
         frames.append(renderer.quantize(rgb))
@@ -524,7 +538,10 @@ def record_channel(
             for _ in range(int(spec.get("guide_down", 0))):
                 _tmux("send-keys", "-t", session, "Down")
                 time.sleep(0.10)
-        return capture_frames(session, duration, fps, cols, rows, renderer)
+        return capture_frames(
+            session, duration, fps, cols, rows, renderer,
+            events=spec.get("key_events") if isinstance(spec.get("key_events"), list) else None,
+        )
     finally:
         stop_app_session(session)
 

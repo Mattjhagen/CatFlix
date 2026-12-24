@@ -27,12 +27,16 @@ seed, duration, FPS, terminal size and trailer segments.  Fish Tank uses seed
 139 so the crab enters during the 12-second window; Christmas Fireplace uses
 seed 14 so a mouse crosses the floor around 4.5 seconds.
 
-The v2.2 entries are `catflix-news` (CH 18, 10 s live news) and `retro-guide`
-(CH 6, 9 s; `open_guide` sends Right to open the real full-screen guide).
+The v2.2 entries are `catflix-news` (CH 18, 10 s live news) and
+`retro-guide` (CH 6, 9 s; `open_guide` sends Right to open the real
+full-screen classic satellite guide, then timed `key_events` send real
+Down/Right/Left keys to scroll channels and half-hour columns).
 Recording specs can also set `news_offline` to add `--news-offline`.  Since v2.2
 the recorder parses ANSI background colours, carries them across wrapped
 `capture-pane` lines and fills trailing cells, so the dark-blue guide/news
-backgrounds reach every edge of the rendered GIF.
+backgrounds reach every edge of the rendered GIF.  `key_events` entries are
+`{"at": seconds, "key": "Right"}` objects; tmux named keys are sent as real
+terminal input during capture.
 
 ## Dependencies
 
@@ -72,8 +76,9 @@ and `--seed`) to compare it with the real channel.
 ## Static screenshots
 
 `scripts/capture_v22_screens.py --out assets/v22` captures real live PNGs of the
-v2.2 guide and CH 18 at 80×30 and 120×40 (plus the guide with CH 18 selected)
-using the same private tmux/ANSI renderer.  Run
+classic satellite guide and CH 18 at 80×30 and 120×40 (plus the guide with
+CH 18 selected and the classic channel banner after a live Down key) using the
+same private tmux/ANSI renderer.  Run
 `scripts/generate-previews.sh --only catflix-news,retro-guide` to rebuild the
 README GIFs.  CH 18 captures use the live public feeds; pass `--news-offline`
 in `catflix.py` manually or set `news_offline` in a recording spec for a
