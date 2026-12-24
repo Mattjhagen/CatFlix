@@ -14,6 +14,7 @@ Version: **CatFlix 2.2.0**
 - QuickLaunch implementation commit: **`204fda6 Add CatFlix QuickLaunch for Spotlight Top triple-click`** (6 files changed, 1952 insertions, 6 deletions).
 - Spotlight battery implementation commit: **`e641ac1 Add Roku-style Spotlight battery notifications via BlueZ D-Bus`** (4 files changed, 1854 insertions, 9 deletions).
 - Classic satellite guide implementation commit: **`6b5cafd Add classic satellite guide with extensible half-hour schedule`** (17 files changed, 1346 insertions).
+- CH 99 Customer Information Network implementation commit: **`b7c3818 Add CH 99 Customer Information Network`** (23 files changed, 1920 insertions, 73 deletions).
 - This handoff update is added in the follow-up commit on the same feature branch; after that commit the working tree is clean.
 - **Not merged into `main`, not pushed, not released/published.** Merge and release wait for Matty's physical monitor acceptance.
 - No destructive Git operations were performed; existing v2.1 work was preserved.
@@ -24,7 +25,60 @@ Version: **CatFlix 2.2.0**
 SHA256: aba780419aec5594970ac5fb8fa320e5e7d80a26dafc3cd84d7b915bf1711db7
 ```
 
-The existing `CATFLIX-HANDOFF-LATEST.md` (v2.1) is preserved as historical handoff material. This file is the current v2.2 + Bluetooth Spotlight + QuickLaunch + Spotlight battery notifications + classic satellite guide handoff.
+The existing `CATFLIX-HANDOFF-LATEST.md` (v2.1) is preserved as historical handoff material. This file is the current v2.2 + Bluetooth Spotlight + QuickLaunch + Spotlight battery notifications + classic satellite guide + CH 99 Customer Information Network handoff.
+
+## Latest update: CH 99 Customer Information Network
+
+Implementation commit: **`b7c3818 Add CH 99 Customer Information Network`** (23 files changed, 1920 insertions, 73 deletions).
+
+### Design, programming and behavior
+
+- **Reserved CH 99:** `channels/__init__.py` adds `{"key":"customerinfo", "number":"99", "name":"Customer Information Network", "station":"INFO"}` after CH 18, aliases (`99`, `ch99`, `channel99`, `customerinfo`, `customer info`, `ci`, `cin`, `info`, etc.), module mapping, and `SHUFFLE_KEYS` (CH 01–18 only). `schedule.py` maps station ID `INFO` and gives CH 99 honest placeholder titles. `catflix.py` handles aliases, menu entries, guide row/info/preview, banner/HUD, digit input, and CLI flags.
+- **Original early-2000s satellite look:** deep navy/royal-blue backgrounds, golden headings, white text, retro gold-framed title cards (`SEGMENT NN/10` / `OFFLINE INSTRUCTIONAL TELEVISION`), TV-style end-of-chapter wipes, classic lower-third captions with `MR. WHISKERS` host badge, gold `BUTTON: TOP/NEXT/BACK` indicator, scrolling `ANNOUNCEMENTS` ticker, loop progress bar with next-chapter label, and CatFlix branding. Drawing uses only the navy/gold/cyan/dim/red guide palette and leaves HUD rows 0 and last clear for the app overlay.
+- **Mr. Whiskers:** animated ASCII feline customer-service host with blinking eyes `( o.o )`/`( -.- )`, talking mouth, tie, pulsing buttons and waving paw. The Spotlight is an animated ASCII three-button remote; during the Spotlight chapter the active button is shown as a gold `SELECT_BAR` block while its function is explained (`Top`, `Next`, `Back`, `Top`, `Top`, then no button). All three button labels stay visible in full and compact views.
+- **10 chapters / 300 seconds:** welcome (12 s), Spotlight remote controls (48 s), navigating the classic guide (30 s), changing channels and selecting programming (30 s), pause/shuffle/performance modes (30 s), Bluetooth pairing and remote battery information (30 s), QuickLaunch triple-click (30 s), troubleshooting (30 s), promotional channel previews (30 s), upcoming features (30 s). Chapter starts: 0, 12, 60, 90, 120, 150, 180, 210, 240, 270; loops at 300 s. All instructions are taken from implemented/verified features (Eco/Balanced/Smooth, shuffle 30–90 s, speed 0.25×–4.0×, read-only BlueZ battery thresholds and explicit charging only, QuickLaunch disabled by default with 1000 ms tty4 gesture, troubleshooting flags).
+- **Honest roadmap:** the upcoming chapter and `ROADMAP_ITEMS` say `PLANNED ONLY - NOT AVAILABLE YET`, `ROADMAP ONLY - NOT IN THIS BUILD` and `PLANNED - NOT AVAILABLE YET`; planned items are CatFlix Studio AI schedule feed / ready `ScheduleProvider` API, real `actual=True` schedule data, and expandable CH 99 chapters. No unfinished feature is advertised as available.
+- **Guide, previews and tuning:** CH 99 appears at the end of the guide with station `INFO`, selected info `OFFLINE INSTRUCTIONAL LOOP - 5 MIN`, placeholder `~` schedule entries, and an animated clipped live preview (`CH 99 CUSTOMER INFO`, Mr. Whiskers, compact `[TOP] [NEXT] [BACK]` remote, captions, scrolling ticker). The preview is also used in the retro TV menu and is safe at tiny sizes. `9` followed by `9` tunes CH 99 in playback and guide; a single `9` still tunes CH 09 immediately and a timeout never retunes it. CH 99 tuning shows the classic channel banner (`CH 99`, `INFO`, placeholder program) and HUD `CH 99 · Customer Information Network` / `ECO · INFO MODE ENABLED`.
+- **Shuffle:** `ShowController` gained `ci_in_shuffle=False`; `_next_shuffle_key()` rotates `SHUFFLE_KEYS` (CH 01–18) and appends `customerinfo` only when opted in. `CatFlixApp` accepts/passes `ci_in_shuffle`; CLI adds `--ci-in-shuffle` / `--no-ci-in-shuffle` and env `CATFLIX_CI_IN_SHUFFLE=1|0`. CH 00 remains always excluded; CH 18 options are unchanged. Cat Mode uses the same default exclusion.
+- **Offline, time-based, extensible:** no network imports/calls, no AI model and no external feed are used by CH 99; smoke test patches `socket.socket` to fail during rendering. Animation and chapter timing use elapsed time only, compatible with Eco 12 FPS. `InstructionSegment`, `SEGMENTS`, `loop_seconds()`, `segment_at()`, `beat_at()`, `promo_channels()`, `CustomerInformationChannel(..., segments=...)` support adding/reordering chapters offline. CH 18 news activation remains off while CH 99 plays or is previewed.
+- **Preserved behavior:** existing v2.2 guide/news/CH 00, Bluetooth/USB Spotlight, QuickLaunch, battery notifications, VulnWatch integration, Eco/Balanced/Smooth, Cat Mode, terminal restore, plus all 18 prior channels. No R510 production services, display/console viewport settings, Bluetooth settings, shell startup files or nested `/home/matt/CatFlix/CatFlix` were modified. No push/merge was done.
+
+### CH 99 files and assets
+
+- New: `channels/customer_info.py` (data-driven 10-chapter loop, layouts, Mr. Whiskers, full/compact remote, promo/roadmap cards, preview, `CustomerInformationChannel`), `tests/test_customer_info.py` (16 tests).
+- Modified: `channels/__init__.py` (CH 99 registry/aliases/`SHUFFLE_KEYS`/module mapping), `schedule.py` (INFO station ID, CH 99 placeholders), `engine.py` (`ci_in_shuffle`, shuffle keys), `catflix.py` (preview/guide/menu/input/CLI/banner integration), `tests/test_v2.py`, `tests/test_cli.py`, `tests/test_v22.py`, `tests/test_guide_satellite.py` (updated for 19 entries, new wrap ordering and CH 99 name/row behavior), `scripts/recordings/channels.json` (`customer-info` GIF spec), `scripts/capture_v22_screens.py` (live CH 99 and guide CH 99 captures), `scripts/recordings/README.md`, `README.md`.
+- Added live assets: `assets/v22/customer-info-80x30.png`, `assets/v22/guide-ch99-80x30.png`, `assets/gifs/customer-info.gif` (26 s, 120×36, 15 FPS capture, 390 frames captured / 375 optimized, 1.50 MB). Existing v2.2 screenshots were recaptured with the current app to include CH 99 guide/menu behavior. Visual inspection of the PNGs and GIF frames (title card, welcome, NEXT highlight) confirmed the blue background, Mr. Whiskers, three-button remote, lower third, progress bar, announcements ticker and 80×30 fit. No private/real calendar or task data is present.
+
+### CH 99 checks and results
+
+- `python3 -m py_compile` passed for `battery.py catflix.py engine.py news.py quicklaunch.py schedule.py spotlight.py sprites.py channels/*.py tests/*.py scripts/record_gifs.py scripts/benchmark_profiles.py scripts/render_v21_screenshots.py scripts/capture_v22_screens.py`; `git diff --check` clean.
+- Full suite: `python3 -m unittest discover -s tests -q` → **Ran 233 tests in 48.753s — OK** (exit 0). `tests/test_customer_info.py` alone: **16 tests OK**; CH 99 + guide satellite subset: **31 tests OK**.
+- Real PTY Eco 80×30 CH 99 benchmark (`scripts.benchmark_profiles.run_profile('eco', '99', 15.0, cols=80, rows=30)`): target/actual **12 / 11.99 FPS**, **0 of 178 dropped**, external CPU **3.52%**, internal CPU **2.56%**, peak RSS **38,956 KB (~38.9 MB)**, max frame gap **85 ms**, exit 0. Single run on this machine; not a general guarantee.
+- GIF generation: `scripts/generate-previews.sh --only customer-info` recorded live CH 99 at 120×36 and wrote `assets/gifs/customer-info.gif` (1.50 MB). Live PNGs captured through private tmux PTY via `scripts/capture_v22_screens.py --out assets/v22`.
+
+### CH 99 limitations and unverified physical items
+
+- **No physical 80×30 console acceptance was performed in this session.** The 80×30 layout, HUD-safe rows, palette, ASCII fallback, responsive sizes, animated preview clipping, remote highlights and guide row were verified by unit/headless tests, live tmux PNGs and GIF frames, not by viewing the physical Kali monitor. Final spacing/readability on the physical console remains for Matty to confirm.
+- `CustomerInformationChannel` uses a text-layout renderer verified at 120×36 for the GIF; the GIF is not a physical-monitor recording. Existing tty4 CatFlix process (if still running from an earlier session) was not killed; no display/framebuffer/kernel console settings or R510 services were changed.
+- The roadmap remains honest placeholder content: no real AI schedule feed, no live external provider and no real `actual=True` guide data exist yet. No AI/network is required for CH 99.
+- No push, merge to `main`, deployment or release was done.
+
+### CH 99 physical acceptance commands
+
+```sh
+cd /home/matt/CatFlix
+git branch --show-current     # feature/catflix-v2.2-broadcast-update
+git log --oneline -3          # b7c3818 CH 99 implementation + handoff commit
+./catflix.py --no-logo --mode eco --channel 99
+./catflix.py --ascii --no-logo --mode eco --channel 99
+./catflix.py --no-logo --mode eco --open-guide   # select 99, check preview/info
+python3 -m unittest tests.test_customer_info tests.test_guide_satellite tests.test_v22 tests.test_cli -q
+python3 -m unittest discover -s tests -q
+```
+
+Manual checks: CH 99 opens with the retro title card, then Mr. Whiskers, the three-button remote, lower third, progress bar, scrolling announcements and offline footer at 80×30; watchdog/visual checks confirm the title card lasts about 1.8 s and chapters advance at 0 s, 12 s, 60 s, 90 s, 120 s, 150 s, 180 s, 210 s, 240 s, 270 s and loop at 300 s; during Spotlight (12–60 s) Top highlights 12–20 s, Next 20–28 s, Back 28–36 s, Top 36–44 s, Top 44–52 s, and no button 52–60 s; press `9` then `9` during playback (single `9` stays CH 09 after timeout) and verify guide `9` then `9` jump, selected info `OFFLINE INSTRUCTIONAL LOOP - 5 MIN`, live preview and Enter watch; verify `S` shuffle never shows CH 99 by default and `--ci-in-shuffle` can include it; verify `↑`/`↓` wraps through CH 99 and CH 18/17; check HUD rows 0/last are not overwritten by channel text, ASCII mode uses ASCII glyphs, and the console restores on exit. Do not modify display/console viewport services, Bluetooth settings, R510 production services or nested `/home/matt/CatFlix/CatFlix` during acceptance.
+
+The older classic-guide, battery, QuickLaunch and Bluetooth sections below are preserved as historical handoff material; their test counts and physical acceptance items remain as recorded at those times.
 
 ## Latest update: Classic satellite-receiver program guide
 
