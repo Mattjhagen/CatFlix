@@ -81,6 +81,14 @@ JOKES = (
     "the cat found a box. The box won.",
     "the snowman was not available for comment.",
     "the mice formed a committee and adjourned for snacks.",
+    "the parrot repeated the punchline better than the comedian.",
+    "the anglerfish swore the light bulb was always on.",
+    "the tractor took the scenic route around the barn. Twice.",
+    "the maze mice filed a complaint about the cheese placement.",
+    "the friendly ghost waved. The cat waved back.",
+    "the volcano sneezed ash on the stegosaurus.",
+    "the ducklings formed a very orderly queue.",
+    "the arcade cat set a new high score and took a nap.",
 )
 
 
@@ -822,6 +830,7 @@ class ShowController:
         self.shuffle_elapsed = 0.0
         self.shuffle_interval = 30.0
         self._history: List[str] = []
+        self.last_single_key: Optional[str] = None
         self._last_frame: Optional[Frame] = None
         self.laser_overlay = self._new_laser()
         self.easter = EasterEggLayer(self)
@@ -866,6 +875,7 @@ class ShowController:
             key = key or "mice"
             self.current = self._create(key)
             self._history = [key]
+            self.last_single_key = key
             self.shuffle_elapsed = 0.0
 
     # -- properties ----------------------------------------------------------
@@ -923,6 +933,8 @@ class ShowController:
         self.pending = None
         self.transition = None
         self.mode = tr["new_mode"]
+        if self.mode == "single":
+            self.last_single_key = channel.id
         self._history.append(channel.id)
         self._history = self._history[-6:]
         if self.mode == "shuffle":
@@ -977,6 +989,17 @@ class ShowController:
             self._complete_transition(announce=False)
         nxt = self._next_shuffle_key()
         return self.start_transition(nxt, reason="shuffle", new_mode="shuffle")
+
+    def disable_shuffle(self) -> bool:
+        """Leave shuffle mode and return to the last single channel."""
+        from channels import SCRIPTED_KEYS
+
+        if not self.in_shuffle:
+            return False
+        if self.transition is not None:
+            self._complete_transition(announce=False)
+        target = self.last_single_key if self.last_single_key in SCRIPTED_KEYS else "mice"
+        return self.start_transition(target, reason="manual", new_mode="single")
 
     # -- time and drawing ----------------------------------------------------
 

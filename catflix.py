@@ -23,7 +23,17 @@ _ROOT = os.path.dirname(os.path.realpath(__file__))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from channels import ALL_KEYS, CHANNELS, SCRIPTED_KEYS, channel_info, normalize_channel
+from channels import (
+    ALL_KEYS,
+    CHANNELS,
+    MENU_ITEMS,
+    SCRIPTED_KEYS,
+    SHUFFLE_INFO,
+    VULNWATCH_INFO,
+    channel_info,
+    guide_items,
+    normalize_channel,
+)
 from engine import (
     BaseChannel,
     CursesRenderer,
@@ -55,12 +65,14 @@ from sprites import (
     draw_spider,
 )
 
-VERSION = "1.2.0"
+VERSION = "2.0.0"
 DEFAULT_CAT_MODE_MINUTES = 15.0
 SPEED_MIN = 0.25
 SPEED_MAX = 4.0
 SPEED_STEP = 0.25
-MENU_KEYS = [c["key"] for c in CHANNELS]  # keys 1-9 tune scenes; 0 and S open shuffle
+DIGIT_TIMEOUT = 0.75  # seconds to wait for the second digit of CH 10-17
+# Numbered channels (1-17) are followed by the non-numbered shuffle mode.
+MENU_KEYS = [c["key"] for c in MENU_ITEMS]
 SHUFFLE_INDEX = MENU_KEYS.index("shuffle")
 MODE_LABELS: Dict[str, str] = {
     "mice": "PURR MODE ENABLED",
@@ -72,6 +84,14 @@ MODE_LABELS: Dict[str, str] = {
     "laser": "LASER MODE ENABLED",
     "winter": "FROSTY MODE ENABLED",
     "city": "CITY MODE ENABLED",
+    "rainforest": "JUNGLE MODE ENABLED",
+    "deepsea": "ABYSS MODE ENABLED",
+    "farm": "HARVEST MODE ENABLED",
+    "maze": "CHEESE MODE ENABLED",
+    "haunted": "SPOOKY MODE ENABLED",
+    "dinosaur": "ROAR MODE ENABLED",
+    "duckpond": "POND MODE ENABLED",
+    "arcade": "ARCADE MODE ENABLED",
     "shuffle": "SHUFFLE MODE ENABLED",
 }
 LIVE_LABELS: Dict[str, str] = {"fireplace": "Christmas Special"}
@@ -364,6 +384,82 @@ def _draw_preview(frame: Frame, key: str, px: int, py: int, t: float) -> None:
         draw_mouse(frame, px + 17, py + 2, -1, WHITE, t * 12.0)
         frame.put(px + 1, py + 4, "·", DIM)
         frame.put(px + 26, py + 1, "·", SKY)
+    elif key == "rainforest":
+        frame.text(px + 1, py, "  /\\  /\\  ", GREEN)
+        frame.text(px + 1, py + 1, " /  \\/  \\ ", GREEN)
+        frame.text(px + 2, py + 2, " |~|~|~| ", DIM)
+        px2 = px + 12 + int(round(3 * math.sin(t * 1.7)))
+        frame.put(px2, py + 1, "o", YELLOW)
+        frame.put(px2 + 2, py + 1, ">", RED)
+        for k in range(3):
+            frame.put(px + 20 + k * 2, py + int((t * 9 + k * 1.7) % 5), "/", SKY)
+        frame.put(px + 2 + int(round(3 * math.sin(t * 1.3))), py + 4, "o", PINK)
+        frame.text(px + 9, py + 4, "(___) ", GREEN)
+    elif key == "deepsea":
+        jx = px + 4 + int(round(2 * math.sin(t * 0.9)))
+        frame.text(jx, py, " ___ ", CYAN)
+        frame.text(jx, py + 1, "(o o)", MAGENTA)
+        frame.text(jx, py + 2, "\\___/", MAGENTA)
+        for k in range(3):
+            frame.put(jx + 1 + k * 2, py + 3 + (int(t * 4 + k) % 2), "|", SKY)
+        frame.text(px + 16, py + 1, "<>< ", YELLOW)
+        for k in range(3):
+            frame.put(px + 24, py + 4 - int((t * 4 + k * 1.5) % 5), "o", WHITE)
+    elif key == "farm":
+        frame.text(px + 1, py + 1, " /\\ ", WHITE)
+        frame.text(px + 1, py + 2, "/__\\", RED)
+        frame.text(px + 1, py + 3, "|[]|", RED)
+        frame.text(px + 9 + int(round(3 * math.sin(t * 2))), py + 3, ">(o)", WHITE)
+        tx = px + 17 + int(round(4 * math.sin(t * 1.2)))
+        frame.text(tx, py + 2, "___ ", GREEN)
+        frame.text(tx - 1, py + 3, "/_\\ ", GREEN)
+        frame.put(px + 24, py + 4, "O", YELLOW)
+        frame.put(px + 25, py + 4, "O", YELLOW)
+    elif key == "maze":
+        for r in range(4):
+            line = "".join("#" if ((r * 5 + c * 3 + int(t * 0.8)) % 7 in (0, 1, 3)) else " " for c in range(9))
+            frame.text(px + 3, py + r, line, BLUE if r % 2 else DIM)
+        frame.text(px + 3 + int(round(2 + 2 * math.sin(t * 1.6))), py + 1, "o>", WHITE)
+        frame.text(px + 11, py + 2, "◆", YELLOW)
+        frame.put(px + 17, py + 1, "~", SKY)
+    elif key == "haunted":
+        frame.put(px + 22, py, "(", WHITE)
+        frame.put(px + 23, py + 1, ")", WHITE)
+        frame.text(px + 12, py + 1, " /\\/\\ ", PINK)
+        frame.text(px + 12, py + 2, " (o o)", WHITE)
+        frame.text(px + 13, py + 3, " ~~~ ", SKY)
+        frame.text(px + 2, py + 2, "  /\\  ", BLUE)
+        frame.text(px + 1, py + 3, " /  \\ ", BLUE)
+        frame.text(px + 1, py + 4, "/____\\", DIM)
+        frame.text(px + 18, py + 4, "~~~", DIM)
+    elif key == "dinosaur":
+        frame.text(px + 1, py, "  /\\  ", DIM)
+        frame.text(px + 1, py + 1, " /  \\ ", BROWN)
+        frame.text(px + 1, py + 2, "/__▲_\\", BROWN)
+        frame.put(px + 3, py + 1, "▲", RED)
+        frame.put(px + 2, py + 3, "·", ORANGE)
+        dx = int(round(3 * math.sin(t * 1.0)))
+        frame.text(px + 11 + dx, py + 1, " ____", GREEN)
+        frame.text(px + 10 + dx, py + 2, "/ o  \\_", GREEN)
+        frame.text(px + 10 + dx, py + 3, "|__|__|", GREEN)
+        frame.put(px + 23, py + 1, "v", CYAN)
+    elif key == "duckpond":
+        dx = px + 3 + int(round(3 * math.sin(t * 1.1)))
+        frame.text(dx, py + 1, " _/o\\_ ", YELLOW)
+        frame.text(dx, py + 2, "(___  >", YELLOW)
+        frame.text(dx - 2, py + 3, " ~ ~ ~ ", SKY)
+        frame.text(px + 16, py + 3, "(___) ", GREEN)
+        frame.put(px + 24 + int(round(2 * math.sin(t * 2))), py + 1, "o", CYAN)
+        frame.put(px + 26 + int(round(2 * math.sin(t * 2))), py + 1, "~", CYAN)
+        frame.put(px + 18, py, "*", PINK)
+    elif key == "arcade":
+        hx = px + 8 + int(round(5 * math.sin(t * 1.8)))
+        frame.text(hx, py + 2, "/\\_/\\", YELLOW)
+        frame.text(hx, py + 3, "(o.o)", YELLOW)
+        frame.put(px + 4 + int((t * 7) % 18), py + int((t * 11) % 3), "★", CYAN)
+        frame.put(px + 2 + int((t * 5) % 16), py + 1, "◆", PINK)
+        frame.put(px + 20, py + 1, "·", SKY)
+        frame.put(px + 22, py + 3, "+", MAGENTA)
 
 
 def _draw_knob(frame: Frame, x: int, y: int, marker: str, style: int = YELLOW) -> None:
@@ -413,7 +509,7 @@ def _draw_tv_menu(frame: Frame, selected: int, t: float) -> None:
     lw = split - 2
     rx = ix + split + 2
     rw = iw - split - 2
-    info = CHANNELS[selected]
+    info = MENU_ITEMS[selected]
     preview_key = SCRIPTED_KEYS[int(t / 1.6) % len(SCRIPTED_KEYS)] if info["key"] == "shuffle" else info["key"]
 
     # Screen header and moving marquee.
@@ -428,7 +524,7 @@ def _draw_tv_menu(frame: Frame, selected: int, t: float) -> None:
     # Left side: current channel information.
     frame.text(ix + 2, iy + 2, "CHANNEL" if info["key"] != "shuffle" else "SHUFFLE MODE", SKY, max_width=lw)
     label_x = ix + 2
-    badge = "[" + info["number"] + "]"
+    badge = "[" + (info["number"] if info["number"] else "S") + "]"
     label_x = frame.text(label_x, iy + 3, badge, YELLOW)
     label_x = frame.text(label_x + 1, iy + 3, info["name"].upper(), WHITE, max_width=max(0, ix + split - 1 - label_x))
     tag_lines = textwrap.wrap(info["tagline"], width=max(10, lw))[:2]
@@ -439,21 +535,31 @@ def _draw_tv_menu(frame: Frame, selected: int, t: float) -> None:
 
     # Right side: every channel choice.
     frame.text(rx, iy + 2, "CHANNELS", SKY, max_width=rw)
-    for idx, item in enumerate(CHANNELS):
-        row = iy + 3 + idx
-        if row >= iy + ih - 1:
+    list_top = iy + 3
+    list_rows = max(1, (iy + ih - 1) - list_top)
+    total = len(MENU_ITEMS)
+    start = 0 if total <= list_rows else max(0, min(total - list_rows, selected - list_rows // 2))
+    for row_i in range(list_rows):
+        idx = start + row_i
+        if idx >= total:
             break
+        item = MENU_ITEMS[idx]
+        row = list_top + row_i
         is_selected = idx == selected
         marker = "►" if is_selected else " "
         name_style = YELLOW if is_selected else WHITE
         num_style = YELLOW if is_selected else CYAN
         frame.text(rx, row, marker, YELLOW)
-        num_text = str(item["number"])
-        frame.text(rx + 2, row, num_text, num_style)
-        name_x = rx + 2 + len(num_text) + 1
+        num_text = item["number"] if item["number"] else "S"
+        frame.text(rx + 2, row, num_text.rjust(2), num_style, max_width=2)
+        name_x = rx + 5
         frame.text(name_x, row, item["name"].upper(), name_style, max_width=max(0, rx + rw - name_x))
+    if start > 0:
+        frame.put(rx + rw - 1, list_top, "▲", YELLOW)
+    if start + list_rows < total:
+        frame.put(rx + rw - 1, list_top + list_rows - 1, "▼", YELLOW)
 
-    hint = "↑/↓ BROWSE  1-9 CH  0 SHUF  ENTER WATCH  Q QUIT"
+    hint = "↑↓ BROWSE  1-17 CH  S SHUF  ENTER WATCH  Q QUIT"
     _inner_text(frame, ix, iw, iy + ih - 1, hint, SKY)
 
     # Right control panel: knobs, VU meter, and power light.
@@ -489,7 +595,7 @@ def _draw_compact_menu(frame: Frame, selected: int, t: float) -> None:
         _draw_title(frame, 2, w - 4, 1)
         list_top = 3 if h >= 10 else 2
         bottom_reserved = 3 if h >= 10 else 1
-        total = len(CHANNELS)
+        total = len(MENU_ITEMS)
         visible = max(1, min(total, h - list_top - bottom_reserved))
         start = 0 if visible >= total else max(0, min(total - visible, selected - visible // 2))
         for row_i in range(visible):
@@ -497,15 +603,16 @@ def _draw_compact_menu(frame: Frame, selected: int, t: float) -> None:
             row_y = list_top + row_i
             if row_y >= h - 1:
                 break
-            info = CHANNELS[idx]
+            info = MENU_ITEMS[idx]
             is_sel = idx == selected
             marker = "►" if is_sel else " "
-            text = f"{marker} {info['number']} {info['name'].upper()}"
+            num_text = info["number"] if info["number"] else "S"
+            text = f"{marker} {num_text.rjust(2)} {info['name'].upper()}"
             frame.text(2, row_y, text, YELLOW if is_sel else (WHITE if idx % 2 == 0 else SKY), max_width=w - 4)
         if h >= 10:
-            desc = CHANNELS[selected]["tagline"]
+            desc = MENU_ITEMS[selected]["tagline"]
             frame.text(2, h - 3, desc, SKY, max_width=w - 4)
-            _inner_text(frame, 1, w - 2, h - 2, "1-9 START  0 SHUF  ↑↓ BROWSE  ENTER  Q QUIT", CYAN)
+            _inner_text(frame, 1, w - 2, h - 2, "1-17 START  S SHUF  ↑↓ BROWSE  ENTER  Q QUIT", CYAN)
         return
 
     # Very small terminal: keep the menu usable with just the essentials.
@@ -513,15 +620,16 @@ def _draw_compact_menu(frame: Frame, selected: int, t: float) -> None:
     if h >= 1:
         frame.text(max(0, (w - len(title)) // 2), 0, title, YELLOW, max_width=w)
     visible = max(1, h - 1)
-    total = len(CHANNELS)
+    total = len(MENU_ITEMS)
     start = max(0, min(max(0, total - visible), selected - visible // 2))
     for row_i in range(visible):
         idx = start + row_i
-        if idx >= len(CHANNELS):
+        if idx >= total:
             break
-        info = CHANNELS[idx]
+        info = MENU_ITEMS[idx]
         marker = ">" if idx == selected else " "
-        text = f"{marker}{info['number']} {info['name']}"
+        num_text = info["number"] if info["number"] else "S"
+        text = f"{marker}{num_text.rjust(2)} {info['name']}"
         frame.text(0, 1 + row_i, text, YELLOW if idx == selected else WHITE, max_width=w)
 
 
@@ -529,7 +637,7 @@ def draw_channel_menu(frame: Frame, selected: int, t: float, ascii_only: bool = 
     """Draw the retro TV channel selection screen."""
     frame.clear()
     w, h = frame.w, frame.h
-    selected = max(0, min(len(CHANNELS) - 1, int(selected)))
+    selected = max(0, min(len(MENU_ITEMS) - 1, int(selected)))
 
     # Backdrop sparkle field.
     count = max(6, min(54, (w * h) // 65))
@@ -549,11 +657,26 @@ def channel_select_screen(
     stdscr: Any, renderer: CursesRenderer, fps: float = 24.0, initial: int = 0
 ) -> Optional[str]:
     """Run the channel menu.  Returns a channel key, or None to quit."""
-    selected = max(0, min(len(CHANNELS) - 1, int(initial)))
+    selected = max(0, min(len(MENU_ITEMS) - 1, int(initial)))
     start = time.monotonic()
     next_tick = start
     fps = max(8.0, min(30.0, float(fps)))
+    pending: Optional[str] = None
+    deadline = 0.0
+
+    def choose(number: str) -> Optional[str]:
+        key = normalize_channel(number)
+        if key is None or key == "shuffle":
+            return None
+        return key
+
     while True:
+        now = time.monotonic()
+        if pending is not None and now >= deadline:
+            chosen = choose(pending)
+            pending = None
+            if chosen is not None:
+                return chosen
         while True:
             key = stdscr.getch()
             if key == -1:
@@ -564,17 +687,30 @@ def channel_select_screen(
             if key in (ord("q"), ord("Q"), 27, 3):
                 return None
             if key in (curses.KEY_UP, ord("k"), ord("K"), curses.KEY_LEFT, ord("h")):
-                selected = (selected - 1) % len(CHANNELS)
+                pending = None
+                selected = (selected - 1) % len(MENU_ITEMS)
             elif key in (curses.KEY_DOWN, ord("j"), ord("J"), curses.KEY_RIGHT, ord("l")):
-                selected = (selected + 1) % len(CHANNELS)
+                pending = None
+                selected = (selected + 1) % len(MENU_ITEMS)
             elif key in (10, 13, curses.KEY_ENTER, ord(" ")):
+                pending = None
                 return MENU_KEYS[selected]
-            elif ord("1") <= key <= ord("9"):
-                digit = key - ord("1")
-                if digit < len(MENU_KEYS):
-                    return MENU_KEYS[digit]
-            elif key == ord("0"):
-                return "shuffle"
+            elif ord("0") <= key <= ord("9"):
+                digit = chr(key)
+                if pending == "1" and digit in "01234567":
+                    pending = None
+                    chosen = choose("1" + digit)
+                    if chosen is not None:
+                        return chosen
+                elif digit == "1":
+                    pending = "1"
+                    deadline = time.monotonic() + DIGIT_TIMEOUT
+                elif digit != "0":
+                    pending = None
+                    chosen = choose(digit)
+                    if chosen is not None:
+                        return chosen
+                # "0" alone is reserved for CH 00 and ignored in standalone.
             elif key in (ord("s"), ord("S")):
                 return "shuffle"
         _sync_size(stdscr, renderer)
@@ -583,6 +719,155 @@ def channel_select_screen(
         draw_channel_menu(frame, selected, time.monotonic() - start, frame.ascii_only)
         renderer.present(frame)
         next_tick = _pace(next_tick, fps)
+
+
+# ---------------------------------------------------------------------------
+# Scrollable channel guide with animated previews
+# ---------------------------------------------------------------------------
+
+
+def _guide_number(item: Dict[str, str]) -> str:
+    if item["key"] == "vulnwatch":
+        return "00"
+    if item["number"]:
+        return f"{int(item['number']):02d}"
+    return "S"
+
+
+def draw_guide(
+    frame: Frame,
+    selected: int,
+    current_key: str,
+    t: float,
+    ascii_only: bool = False,
+    vulnwatch: bool = False,
+    vulnwatch_status: str = "",
+) -> None:
+    """Draw the scrollable, animated channel guide."""
+    frame.clear()
+    w, h = frame.w, frame.h
+    items = guide_items(vulnwatch)
+    if not items:
+        return
+    selected = max(0, min(len(items) - 1, int(selected)))
+
+    # Backdrop sparkles.
+    count = max(6, min(54, (w * h) // 65))
+    for i in range(count):
+        x = (i * 53 + 7) % max(1, w)
+        y = (i * 29 + 3) % max(1, h)
+        if math.sin(t * 1.5 + i * 1.9) > -0.25:
+            frame.put(x, y, "·" if i % 4 else "✦", SKY if i % 3 else DIM)
+
+    item = items[selected]
+    num = _guide_number(item)
+    title_style = GREEN if item["key"] == "vulnwatch" else YELLOW
+
+    # Small terminals: a compact scrolling list keeps every name readable.
+    # The split list + animated preview layout needs about 52 columns.
+    if w < 52 or h < 10:
+        if w >= 30 and h >= 8:
+            frame.box(0, 0, w, h, BLUE, double=True)
+            frame.text(2, 1, "▶ CATFLIX", YELLOW, max_width=12)
+            list_top = 3
+            footer_h = 3
+        else:
+            title = "▶ CATFLIX GUIDE" if w >= 18 else "GUIDE"
+            frame.text(0, 0, title[:w], YELLOW, max_width=w)
+            list_top = 1
+            footer_h = 1 if h >= 5 else 0
+        visible = max(1, h - list_top - footer_h)
+        total = len(items)
+        start = 0 if total <= visible else max(0, min(total - visible, selected - visible // 2))
+        for i in range(visible):
+            idx = start + i
+            if idx >= total:
+                break
+            entry = items[idx]
+            is_sel = idx == selected
+            marker = ">" if frame.ascii_only else ("►" if is_sel else " ")
+            entry_num = _guide_number(entry)
+            playing = " ●" if entry["key"] == current_key and entry["key"] != "vulnwatch" else ""
+            text = f"{marker} {entry_num} {entry['name'].upper()}{playing}"
+            style = GREEN if entry["key"] == "vulnwatch" else (YELLOW if is_sel else WHITE)
+            frame.text(0 if list_top == 1 else 1, list_top + i, text, style, max_width=w - (0 if list_top == 1 else 2))
+        if start > 0 and list_top > 1:
+            frame.put(w - 2, list_top, "▲", YELLOW)
+        if start + visible < total and list_top > 1:
+            frame.put(w - 2, list_top + visible - 1, "▼", YELLOW)
+        if footer_h:
+            item = items[selected]
+            title = f"CH {num} · {item['name']}"
+            if footer_h >= 3 and w >= len(title) + 4:
+                frame.text(2, h - 3, title, title_style, max_width=w - 4)
+            hint = "↑↓ ENTER WATCH  ESC BACK  S SHUF  Q QUIT" if w >= 46 else ("ENTER WATCH  ESC BACK" if w >= 24 else "ENTER ESC")
+            hint_y = (h - 1) if list_top == 1 else ((h - 2) if footer_h >= 3 else (h - 1))
+            frame.text(2 if list_top > 1 else 0, hint_y, hint[: max(1, w - (4 if list_top > 1 else 0))], SKY, max_width=w - (4 if list_top > 1 else 0))
+        return
+
+    # Full guide frame with golden brand, channel title, list and preview.
+    frame.box(0, 0, w, h, BLUE, double=True)
+    frame.text(2, 1, "▶ CATFLIX", YELLOW, max_width=12)
+    if w >= 62:
+        frame.text(max(12, (w - 13) // 2), 1, "CHANNEL GUIDE", SKY, max_width=13)
+    title = f"CH {num} · {item['name']}"
+    if w >= len(title) + 20:
+        frame.text(w - len(title) - 2, 1, title, title_style, max_width=len(title))
+    frame.hline(2, 1, w - 2, "─", DIM)
+
+    left_x = 2
+    list_top = 3
+    list_bottom = h - 3
+    visible = max(1, list_bottom - list_top + 1)
+    left_w = max(14, min(28, int(w * 0.40)))
+    total = len(items)
+    start = 0 if total <= visible else max(0, min(total - visible, selected - visible // 2))
+    for i in range(visible):
+        idx = start + i
+        if idx >= total:
+            break
+        entry = items[idx]
+        is_sel = idx == selected
+        y = list_top + i
+        marker = "►" if is_sel else " "
+        frame.text(left_x, y, marker, YELLOW if is_sel else DIM, max_width=1)
+        entry_num = _guide_number(entry)
+        num_style = GREEN if entry["key"] == "vulnwatch" else (YELLOW if is_sel else CYAN)
+        nx = frame.text(left_x + 2, y, entry_num, num_style, max_width=2)
+        playing = " ●" if entry["key"] == current_key and entry["key"] != "vulnwatch" else ""
+        name_style = GREEN if entry["key"] == "vulnwatch" else (YELLOW if is_sel else WHITE)
+        frame.text(nx + 1, y, entry["name"].upper() + playing, name_style, max_width=max(0, left_x + left_w - (nx + 1)))
+    if start > 0:
+        frame.put(left_x + left_w, list_top, "▲", YELLOW)
+    if start + visible < total:
+        frame.put(left_x + left_w, list_bottom, "▼", YELLOW)
+    frame.vline(left_x + left_w + 1, 3, h - 4, "│", SKY)
+
+    # Right side: selected channel information and an animated preview.
+    rx = left_x + left_w + 3
+    rw = w - rx - 2
+    if rw >= 10:
+        frame.text(rx, 3, item["name"], title_style, max_width=rw)
+        tag_lines = textwrap.wrap(item["tagline"], width=max(8, rw))[:2]
+        for i, line in enumerate(tag_lines):
+            frame.text(rx, 4 + i, line, SKY, max_width=rw)
+        py = 4 + len(tag_lines) + 1
+        if item["key"] == "vulnwatch":
+            frame.text(rx, py, "VULNWATCH", GREEN, max_width=rw)
+            frame.text(rx, py + 1, "/##\\", GREEN, max_width=rw)
+            frame.text(rx, py + 2, "\\##/", GREEN, max_width=rw)
+            status = vulnwatch_status.strip() or "REMOTE DASHBOARD · CH 00"
+            frame.text(rx, py + 4, status, WHITE if vulnwatch_status.strip() else SKY, max_width=rw)
+        else:
+            _draw_preview(frame, item["key"], rx + 2, py, t)
+        if current_key in SCRIPTED_KEYS and h >= 10:
+            now = channel_info(current_key)["name"]
+            frame.text(rx, h - 3, "● NOW PLAYING · " + now, SKY, max_width=rw)
+
+    long_hint = "↑↓ SELECT  ENTER WATCH  1-17 JUMP  ESC BACK  S SHUF  SPACE PAUSE  H HUD  Q QUIT"
+    short_hint = "↑↓ ENTER  ESC BACK  S SHUF  Q QUIT"
+    hint = long_hint if len(long_hint) <= w - 4 else (short_hint if len(short_hint) <= w - 4 else "ESC BACK")
+    frame.text(max(2, (w - len(hint)) // 2), h - 2, hint, SKY, max_width=max(0, w - 4))
 
 
 # ---------------------------------------------------------------------------
@@ -705,8 +990,8 @@ def draw_hud(
 
         # Optional control hint, only when it fits cleanly between the captions.
         available = mode_start - live_end - 4
-        medium_hint = "1-9 CH  S SHUF  SPACE  +/-  H HUD  Q QUIT"
-        short_hint = "SPACE  H HUD  Q QUIT"
+        medium_hint = "↑↓ CH  ←→ GUIDE  S SHUF  SPACE  H HUD  Q QUIT"
+        short_hint = "S SHUF  H HUD  Q QUIT"
         hint = medium_hint if len(medium_hint) <= available else (short_hint if len(short_hint) <= available else "")
         if hint:
             hint_x = live_end + 2 + max(0, (available - len(hint)) // 2)
@@ -774,6 +1059,8 @@ class CatFlixApp:
         speed: float = 1.0,
         jokes: bool = True,
         laser_color: str = "blue",
+        vulnwatch: bool = False,
+        vulnwatch_status: str = "",
         seed: Optional[int] = None,
     ) -> None:
         self.renderer = renderer
@@ -800,6 +1087,14 @@ class CatFlixApp:
             jokes=bool(jokes and not self.cat_mode),
             laser_color=laser_color,
         )
+        self.vulnwatch = bool(vulnwatch)
+        self.vulnwatch_status = str(vulnwatch_status or "")
+        self.guide_open = False
+        self.guide_selected = 0
+        self.guide_from_key: Optional[str] = None
+        self.return_to_vulnwatch = False
+        self._digit_buffer: Optional[str] = None
+        self._digit_deadline = 0.0
         self.seed = seed
 
     # -- feedback ------------------------------------------------------------
@@ -817,38 +1112,115 @@ class CatFlixApp:
 
     # -- input ---------------------------------------------------------------
 
-    def handle_key(self, key: int) -> None:
-        if key in (ord("q"), ord("Q"), 27, 3):
-            self.running = False
+    # -- guide, digits, and channel selection --------------------------------
+
+    def guide_items(self) -> List[Dict[str, str]]:
+        return guide_items(self.vulnwatch)
+
+    def open_guide(self) -> None:
+        if self.cat_mode or self.guide_open:
             return
-        if key in (-1, curses.KEY_RESIZE):
-            return
-        if key in (curses.KEY_LEFT, curses.KEY_RIGHT):
-            order = MENU_KEYS
-            current = self.controller.channel_key
-            idx = order.index(current) if current in order else 0
-            step = 1 if key == curses.KEY_RIGHT else -1
-            next_key = order[(idx + step) % len(order)]
-            if next_key == "shuffle":
-                self.controller.enable_shuffle()
-                self.notify("Shuffle mode ON")
-            else:
-                self.controller.switch_to(next_key)
-                self.notify("Tuned to " + channel_info(next_key)["name"])
-            return
-        digit = key - ord("1")
-        if 0 <= digit < len(MENU_KEYS):
-            chan = MENU_KEYS[digit]
-            if chan == "shuffle":
-                self.controller.enable_shuffle()
-                self.notify("Shuffle mode ON")
-            else:
-                self.controller.switch_to(chan)
-                self.notify("Tuned to " + channel_info(chan)["name"])
-            return
-        if key == ord("0"):
+        items = self.guide_items()
+        key = self.controller.channel_key
+        idx = next((i for i, item in enumerate(items) if item["key"] == key), 0)
+        self.guide_selected = max(0, min(len(items) - 1, idx))
+        self.guide_from_key = key
+        self.guide_open = True
+        self._digit_buffer = None
+
+    def close_guide(self) -> bool:
+        if not self.guide_open:
+            return False
+        self.guide_open = False
+        self._digit_buffer = None
+        return True
+
+    def _tune(self, key: str) -> None:
+        if key == "shuffle":
             self.controller.enable_shuffle()
             self.notify("Shuffle mode ON")
+        else:
+            self.controller.switch_to(key)
+            self.notify("Tuned to " + channel_info(key)["name"])
+
+    def _toggle_shuffle(self) -> None:
+        if self.controller.in_shuffle:
+            self.controller.disable_shuffle()
+            self.notify("Shuffle mode OFF")
+        else:
+            self.controller.enable_shuffle()
+            self.notify("Shuffle mode ON")
+
+    def _step_channel(self, step: int) -> None:
+        keys = SCRIPTED_KEYS
+        current = self.controller.channel_key
+        idx = keys.index(current) if current in keys else 0
+        self._tune(keys[(idx + step) % len(keys)])
+
+    def _resolve_number(self, number: str) -> None:
+        key = normalize_channel(number)
+        if key is None or key == "shuffle":
+            return
+        if self.guide_open:
+            for idx, item in enumerate(self.guide_items()):
+                if item["key"] == key:
+                    self.guide_selected = idx
+                    break
+        else:
+            self._tune(key)
+
+    def _digit_press(self, digit: str) -> None:
+        if self._digit_buffer == "1" and digit in "01234567":
+            number = "1" + digit
+            self._digit_buffer = None
+            self._resolve_number(number)
+            return
+        if digit == "0":
+            # CH 00 is reserved for VulnWatch.  It never selects shuffle.
+            self._digit_buffer = None
+            if self.vulnwatch and not self.guide_open:
+                self._return_to_vulnwatch()
+            return
+        if digit == "1":
+            if self._digit_buffer is not None:
+                self._resolve_number(self._digit_buffer)
+            self._digit_buffer = "1"
+            self._digit_deadline = time.monotonic() + DIGIT_TIMEOUT
+            return
+        if self._digit_buffer is not None:
+            previous = self._digit_buffer
+            self._digit_buffer = None
+            self._resolve_number(previous)
+        self._resolve_number(digit)
+
+    def resolve_pending_digit(self, force: bool = False) -> Optional[str]:
+        """Resolve a pending single digit (for example 1 -> CH 01)."""
+        if self._digit_buffer is None:
+            return None
+        if not force and time.monotonic() < self._digit_deadline:
+            return None
+        number = self._digit_buffer
+        self._digit_buffer = None
+        self._resolve_number(number)
+        return number
+
+    def _return_to_vulnwatch(self) -> None:
+        self.return_to_vulnwatch = True
+        self.guide_open = False
+        self.running = False
+
+    def _handle_live_key(self, key: int) -> None:
+        if ord("0") <= key <= ord("9"):
+            self._digit_press(chr(key))
+            return
+        if key in (curses.KEY_UP, ord("k"), ord("K")):
+            self._step_channel(-1)
+            return
+        if key in (curses.KEY_DOWN, ord("j"), ord("J")):
+            self._step_channel(1)
+            return
+        if key in (curses.KEY_LEFT, curses.KEY_RIGHT):
+            self.open_guide()
             return
         if key == ord(" "):
             self.paused = not self.paused
@@ -891,14 +1263,80 @@ class CatFlixApp:
                 self.notify("Interface shown")
             return
         if key in (ord("s"), ord("S")):
-            self.controller.enable_shuffle()
-            self.notify("Shuffle mode ON")
+            self._toggle_shuffle()
             return
         if key in (ord("e"), ord("E")):
             kind = self.controller.trigger_easter_egg()
             label = {"nyan": "Nyan Cat", "ufo": "UFO abduction", "duck": "Rubber duck"}.get(kind, kind)
             self.notify("Easter egg: " + label + "!", seconds=2.2)
             return
+
+    def _handle_guide_key(self, key: int) -> None:
+        items = self.guide_items()
+        if ord("0") <= key <= ord("9"):
+            self._digit_press(chr(key))
+            return
+        if key in (curses.KEY_UP, ord("k"), ord("K")):
+            self.guide_selected = max(0, self.guide_selected - 1)
+            return
+        if key in (curses.KEY_DOWN, ord("j"), ord("J")):
+            self.guide_selected = min(len(items) - 1, self.guide_selected + 1)
+            return
+        if key == curses.KEY_PPAGE:
+            self.guide_selected = max(0, self.guide_selected - 8)
+            return
+        if key == curses.KEY_NPAGE:
+            self.guide_selected = min(len(items) - 1, self.guide_selected + 8)
+            return
+        if key == curses.KEY_HOME:
+            self.guide_selected = 0
+            return
+        if key == curses.KEY_END:
+            self.guide_selected = len(items) - 1
+            return
+        if key in (10, 13, curses.KEY_ENTER):
+            item = items[self.guide_selected]
+            if item["key"] == "vulnwatch":
+                self._return_to_vulnwatch()
+                return
+            self.guide_open = False
+            self._tune(item["key"])
+            return
+        if key == ord(" "):
+            self.paused = not self.paused
+            self.notify("Paused" if self.paused else "Resumed")
+            return
+        if key in (ord("s"), ord("S")):
+            self.guide_open = False
+            self._toggle_shuffle()
+            return
+        if key in (ord("h"), ord("H")):
+            if self.cat_mode:
+                return
+            self.ui_visible = not self.ui_visible
+            self.controller.set_ui_visible(self.ui_visible)
+            if self.ui_visible:
+                self.notify("Interface shown")
+            return
+
+    def handle_key(self, key: int) -> None:
+        if key in (ord("q"), ord("Q"), 3):
+            self.running = False
+            return
+        if key in (-1, curses.KEY_RESIZE):
+            return
+        if not (ord("0") <= key <= ord("9")):
+            self._digit_buffer = None
+        if key == 27:
+            if self.guide_open:
+                self.close_guide()
+            else:
+                self.running = False
+            return
+        if self.guide_open:
+            self._handle_guide_key(key)
+            return
+        self._handle_live_key(key)
 
     def handle_resize(self) -> bool:
         try:
@@ -915,6 +1353,13 @@ class CatFlixApp:
     # -- rendering -----------------------------------------------------------
 
     def render(self, frame: Frame) -> None:
+        if self.guide_open and self.ui_visible and not self.cat_mode:
+            draw_guide(
+                frame, self.guide_selected, self.controller.channel_key, time.monotonic(),
+                ascii_only=getattr(self.renderer, "ascii_only", False),
+                vulnwatch=self.vulnwatch, vulnwatch_status=self.vulnwatch_status,
+            )
+            return
         self.controller.render(frame)
         if self.ui_visible and not self.cat_mode:
             draw_hud(frame, self.controller, self.paused, self.speed, self._remaining())
@@ -950,6 +1395,8 @@ class CatFlixApp:
                 if not self.running:
                     break
 
+            if self._digit_buffer is not None and time.monotonic() >= self._digit_deadline:
+                self.resolve_pending_digit(force=True)
             if self.handle_resize():
                 pass
             if not self.running:
@@ -1017,10 +1464,10 @@ def _duration_type(value: str) -> float:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="CatFlix",
-        description="CatFlix: terminal entertainment for cats. Bright moving objects, nine scenes plus shuffle, zero network.",
-        epilog="Examples: CatFlix | CatFlix --channel mice | CatFlix --channel space | CatFlix --cat-mode --duration 30 | CatFlix --cat-mode --duration 0",
+        description="CatFlix: terminal entertainment for cats. Bright moving objects, seventeen numbered scenes plus shuffle, zero network.",
+        epilog="Examples: CatFlix | CatFlix --channel mice | CatFlix --channel 10 | CatFlix --channel rainforest | CatFlix --cat-mode --duration 30 | CatFlix --cat-mode --duration 0",
     )
-    parser.add_argument("-c", "--channel", metavar="NAME", help="Start channel: mice, fish, birds, bugs, space, fireplace, laser, winter, city, shuffle (or 1-9, 0 for shuffle).")
+    parser.add_argument("-c", "--channel", metavar="NAME", help="Start channel: mice, fish, birds, bugs, space, fireplace, laser, winter, city, rainforest, deepsea, farm, maze, haunted, dinosaur, duckpond, arcade, or shuffle (or 1-17). S selects shuffle; CH 00 is reserved for VulnWatch.")
     parser.add_argument("--cat-mode", action="store_true", help="Unattended mode: no menus or text, automatic scene rotation, 15 minutes by default.")
     parser.add_argument("--duration", type=_duration_type, default=None, metavar="MINUTES", help="Session length in minutes. 0 means continuous (cat mode default: 15).")
     parser.add_argument("--fps", type=_fps_type, default=30, metavar="N", help="Target frames per second, 1-60 (default: 30).")
@@ -1029,6 +1476,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-logo", action="store_true", help="Skip the animated startup logo.")
     parser.add_argument("--no-jokes", action="store_true", help="Do not show the 'Previously on CatFlix...' banner.")
     parser.add_argument("--seed", type=int, default=None, help="Random seed for repeatable scenes.")
+    parser.add_argument("--vulnwatch", action="store_true", help="Integration mode: show the reserved CH 00 VulnWatch gateway row in the guide. Does not connect to R510.")
+    parser.add_argument("--vulnwatch-status", default="", metavar="TEXT", help="Status text shown on the CH 00 guide row when --vulnwatch is set.")
     parser.add_argument("--list-channels", action="store_true", help="List channels and exit.")
     parser.add_argument("--version", action="version", version=f"CatFlix {VERSION}")
     return parser
@@ -1041,15 +1490,21 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     if args.channel is not None:
         key = normalize_channel(args.channel)
         if key is None:
+            if str(args.channel).strip() == "0":
+                parser.error("CH 00 is reserved for the remote VulnWatch dashboard. Use S or --channel shuffle for shuffle.")
             parser.error("unknown channel %r. Choose from: %s." % (args.channel, ", ".join(ALL_KEYS)))
     args.channel_key = key
     return args
 
 
 def list_channels_text() -> str:
-    lines = ["CatFlix channels:", "", "  #  NAME                 KEY       TAGLINE"]
+    lines = ["CatFlix channels:", "", "   #  NAME                 KEY        TAGLINE"]
     for item in CHANNELS:
-        lines.append(f"  {item['number']}  {item['name']:<20} {item['key']:<9} {item['tagline']}")
+        lines.append(f"  {int(item['number']):02d}  {item['name']:<20} {item['key']:<10} {item['tagline']}")
+    lines.append(f"   S  {SHUFFLE_INFO['name']:<20} {'shuffle':<10} {SHUFFLE_INFO['tagline']}")
+    lines.append("")
+    lines.append("  CH 00 is reserved for the remote VulnWatch dashboard (not part of shuffle or standalone).")
+    lines.append("  Shuffle is a mode, not a numbered channel: automatic shuffle rotates CH 01-CH 17 only.")
     return "\n".join(lines)
 
 
@@ -1078,6 +1533,7 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
             laser_color=args.laser_color, seed=args.seed,
         )
         app.run()
+        setattr(args, "return_to_vulnwatch", False)
         return
 
     if not args.no_logo:
@@ -1099,8 +1555,11 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
         renderer, stdscr, cat_mode=False, mode=start_mode, start_channel=start_channel,
         duration_seconds=duration, fps=args.fps, jokes=not args.no_jokes,
         laser_color=args.laser_color, seed=args.seed,
+        vulnwatch=bool(getattr(args, "vulnwatch", False)),
+        vulnwatch_status=str(getattr(args, "vulnwatch_status", "") or ""),
     )
     app.run()
+    setattr(args, "return_to_vulnwatch", bool(app.return_to_vulnwatch))
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -1123,7 +1582,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except curses.error as exc:
         print(f"Curses could not start: {exc}. Check that TERM is set (for example TERM=xterm-256color).", file=sys.stderr)
         return 1
-    if not args.cat_mode:
+    if getattr(args, "return_to_vulnwatch", False):
+        print("Returning to VulnWatch (CH 00).")
+    elif not args.cat_mode:
         print("CatFlix signed off. Meow.")
     return 0
 

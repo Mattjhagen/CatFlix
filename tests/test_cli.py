@@ -85,14 +85,31 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(catflix.parse_args(["--channel", "7"]).channel_key, "laser")
         self.assertEqual(catflix.parse_args(["--channel", "8"]).channel_key, "winter")
         self.assertEqual(catflix.parse_args(["--channel", "9"]).channel_key, "city")
-        self.assertEqual(catflix.parse_args(["--channel", "0"]).channel_key, "shuffle")
-        self.assertEqual(catflix.parse_args(["--channel", "10"]).channel_key, "shuffle")
+        self.assertEqual(catflix.parse_args(["--channel", "10"]).channel_key, "rainforest")
+        self.assertEqual(catflix.parse_args(["--channel", "11"]).channel_key, "deepsea")
+        self.assertEqual(catflix.parse_args(["--channel", "12"]).channel_key, "farm")
+        self.assertEqual(catflix.parse_args(["--channel", "13"]).channel_key, "maze")
+        self.assertEqual(catflix.parse_args(["--channel", "14"]).channel_key, "haunted")
+        self.assertEqual(catflix.parse_args(["--channel", "15"]).channel_key, "dinosaur")
+        self.assertEqual(catflix.parse_args(["--channel", "16"]).channel_key, "duckpond")
+        self.assertEqual(catflix.parse_args(["--channel", "17"]).channel_key, "arcade")
+        self.assertEqual(catflix.parse_args(["--channel", "rainforest"]).channel_key, "rainforest")
+        self.assertEqual(catflix.parse_args(["--channel", "deep sea"]).channel_key, "deepsea")
+        self.assertEqual(catflix.parse_args(["--channel", "farm life"]).channel_key, "farm")
+        self.assertEqual(catflix.parse_args(["--channel", "mouse maze"]).channel_key, "maze")
+        self.assertEqual(catflix.parse_args(["--channel", "haunted house"]).channel_key, "haunted")
+        self.assertEqual(catflix.parse_args(["--channel", "dinosaur world"]).channel_key, "dinosaur")
+        self.assertEqual(catflix.parse_args(["--channel", "duck pond"]).channel_key, "duckpond")
+        self.assertEqual(catflix.parse_args(["--channel", "catflix arcade"]).channel_key, "arcade")
+        self.assertEqual(catflix.parse_args(["--channel", "shuffle"]).channel_key, "shuffle")
         self.assertEqual(catflix.parse_args(["-c", "laser", "--fps", "24", "--ascii"]).fps, 24)
         self.assertEqual(catflix.parse_args(["--laser-color", "red"]).laser_color, "red")
 
     def test_invalid_arguments_are_rejected(self) -> None:
         for argv in (
             ["--channel", "nope"],
+            ["--channel", "0"],
+            ["--channel", "18"],
             ["--fps", "0"],
             ["--fps", "61"],
             ["--fps", "abc"],
@@ -184,16 +201,20 @@ class ScreenDrawingTests(unittest.TestCase):
         self.assertIn("press any key to skip", text)
 
     def test_retro_tv_menu_lists_every_channel_and_marks_selection(self) -> None:
-        frame = Frame(100, 30)
         for selected, item in enumerate(CHANNELS):
             frame = Frame(100, 30)
             catflix.draw_channel_menu(frame, selected, 1.7)
             text = frame.to_text()
-            for other in CHANNELS:
-                self.assertIn(other["name"].upper(), text)
             self.assertIn("CHANNELS", text)
             self.assertIn("Q QUIT", text)
-            self.assertIn("► " + item["number"] + " " + item["name"].upper(), text)
+            # The list scrolls, so the selected channel is always visible.
+            self.assertIn("► " + item["number"].rjust(2) + " " + item["name"].upper(), text)
+        # Shuffle is a non-numbered row at the end of the menu.
+        frame = Frame(100, 30)
+        catflix.draw_channel_menu(frame, len(CHANNELS), 1.7)
+        text = frame.to_text()
+        self.assertIn("CATFLIX SHUFFLE", text)
+        self.assertIn("S CATFLIX SHUFFLE", text)
         ascii_frame = Frame(100, 30, ascii_only=True)
         catflix.draw_channel_menu(ascii_frame, 7, 2.3, ascii_only=True)
         self.assertTrue(all(ord(ch) < 128 for ch in ascii_frame.chars))
@@ -351,6 +372,7 @@ class AppControlTests(unittest.TestCase):
         self.assertTrue(ctrl.in_shuffle)
         self.assertNotEqual(ctrl.channel_key, "mice")
         app.handle_key(ord("1"))
+        app.resolve_pending_digit(force=True)
         self.assertFalse(ctrl.in_shuffle)
         self.assertEqual(ctrl.channel_key, "mice")
         ctrl.update(0.7)
@@ -377,20 +399,38 @@ class AppControlTests(unittest.TestCase):
             duration_seconds=None, fps=30, seed=2,
         )
         ctrl = app.controller
-        app.handle_key(curses.KEY_RIGHT)
+        # Up/Down switch channels during playback.
+        app.handle_key(curses.KEY_DOWN)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "aquarium")
         self.assertEqual(ctrl.current.name, "Fish Tank")
         self.assertEqual(app.toast_text, "Tuned to Fish Tank")
-        app.handle_key(curses.KEY_RIGHT)
+        app.handle_key(curses.KEY_DOWN)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "birds")
-        app.handle_key(curses.KEY_LEFT)
+        app.handle_key(curses.KEY_UP)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "aquarium")
-        app.handle_key(curses.KEY_LEFT)
+        app.handle_key(curses.KEY_UP)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "mice")
+        app.handle_key(curses.KEY_UP)
+        ctrl.update(0.7)
+        self.assertEqual(ctrl.channel_key, "arcade")
+        # Left/Right open the guide instead of switching channels.
+        app.handle_key(curses.KEY_LEFT)
+        self.assertTrue(app.guide_open)
+        frame = renderer.frame
+        frame.clear()
+        app.render(frame)
+        self.assertIn("CHANNEL GUIDE", frame.to_text())
+        app.handle_key(27)
+        self.assertFalse(app.guide_open)
+        self.assertTrue(app.running)
+        self.assertEqual(ctrl.channel_key, "arcade")
+        app.handle_key(curses.KEY_RIGHT)
+        self.assertTrue(app.guide_open)
+        app.handle_key(27)
         app.handle_key(ord("q"))
 
     def test_space_tunes_all_six_required_channels(self) -> None:
@@ -411,6 +451,7 @@ class AppControlTests(unittest.TestCase):
         ]
         for key, channel_key, name in expected:
             app.handle_key(ord(key))
+            app.resolve_pending_digit(force=True)
             ctrl.update(0.7)
             self.assertEqual(ctrl.channel_key, channel_key)
             self.assertEqual(ctrl.current.name, name)
@@ -462,7 +503,7 @@ class AppControlTests(unittest.TestCase):
         app.handle_key(ord("6"))
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "fireplace")
-        app.handle_key(ord("0"))
+        app.handle_key(ord("s"))
         self.assertTrue(ctrl.in_shuffle)
         app.handle_key(27)
         self.assertFalse(app.running)
