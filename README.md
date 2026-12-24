@@ -236,10 +236,10 @@ cd /home/matt/CatFlix
 python3 scripts/catflix-quicklaunch status
 ps -eo pid,tty,args | grep -E 'CatFlix|catflix.py|vulnwatch-catflix' | grep -v grep || true
 
-# 2. After approving the ~/.zshrc source line and enabling QuickLaunch:
+# 2. Enable QuickLaunch and source the integration temporarily in the existing
+#    tty4 zsh. This does NOT edit ~/.zshrc and needs no startup-file approval:
 scripts/catflix-quicklaunch enable
-# Source the integration in the current tty4 zsh if it was not in ~/.zshrc yet:
-# source /home/matt/CatFlix/scripts/catflix-quicklaunch.zsh
+source /home/matt/CatFlix/scripts/catflix-quicklaunch.zsh
 
 # 3. Automated checks
 python3 -m unittest tests.test_quicklaunch tests.test_spotlight -q

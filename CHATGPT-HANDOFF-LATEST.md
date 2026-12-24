@@ -11,6 +11,7 @@ Version: **CatFlix 2.2.0**
 - V2.2 implementation commit: **`93b39e6 Add v2.2 Broadcast Update: retro guide, CH18 news and live assets`** (22 files changed, 3120 insertions, 97 deletions).
 - V2.2 handoff commit: **`79a1bca Add CatFlix v2.2 broadcast update handoff`**.
 - Bluetooth Spotlight implementation commit: **`4a54ec9 Add Bluetooth Spotlight support and transport diagnostics`** (5 files changed, 899 insertions, 73 deletions).
+- QuickLaunch implementation commit: **`204fda6 Add CatFlix QuickLaunch for Spotlight Top triple-click`** (6 files changed, 1952 insertions, 6 deletions).
 - This handoff update is added in the follow-up commit on the same feature branch; after that commit the working tree is clean.
 - **Not merged into `main`, not pushed, not released/published.** Merge and release wait for Matty's physical monitor acceptance.
 - No destructive Git operations were performed; existing v2.1 work was preserved.
@@ -21,7 +22,107 @@ Version: **CatFlix 2.2.0**
 SHA256: aba780419aec5594970ac5fb8fa320e5e7d80a26dafc3cd84d7b915bf1711db7
 ```
 
-The existing `CATFLIX-HANDOFF-LATEST.md` (v2.1) is preserved as historical handoff material. This file is the current v2.2 + Bluetooth Spotlight handoff.
+The existing `CATFLIX-HANDOFF-LATEST.md` (v2.1) is preserved as historical handoff material. This file is the current v2.2 + Bluetooth Spotlight + QuickLaunch handoff.
+
+## Latest update: CatFlix QuickLaunch — Spotlight Top triple-click
+
+Implementation commit: **`204fda6 Add CatFlix QuickLaunch for Spotlight Top triple-click`** (6 files changed, 1952 insertions, 6 deletions).
+
+### Verified hardware and existing shell findings
+
+- User-verified hardware: direct Bluetooth Spotlight `046d:b503` (bus `0005`); Top button `EV_KEY BTN_LEFT (272)`; long holds enter motion-pointer mode instead of producing sustained button events; two physical triple-click tests succeeded at **520 ms** and **632 ms**.
+- Existing physical shell inspected **read-only**: `/usr/bin/zsh` interactive login shell on tty4, PID `3299934`; `~/.zshrc` has a custom `precmd()` and zsh-syntax-highlighting/autosuggestions hooks, with no QuickLaunch integration; `~/.zprofile` sources `~/.profile`. No shell startup file was modified.
+- No permissions, udev rules, systemd units, Bluetooth pairing, R510 services, display/framebuffer configuration or `catflix-viewport.service` were modified. No existing process was killed.
+- At handoff time the physical tty4 had CatFlix PID `3416699` (`python3 /home/matt/.local/bin/CatFlix --eco`) running; it still owned tty4 foreground and the Spotlight pointer grab. It must exit normally (`q`) before physical QuickLaunch acceptance. A tmux development session also existed in this tool environment. Our tool session itself has `TMUX` set, so QuickLaunch status/diagnostics run here report `env_block=TMUX is set`; the physical tty4 shell must be checked from its own console environment.
+- QuickLaunch state at handoff: **disabled** (`~/.config/catflix/quicklaunch.enabled` absent); shell integration **not installed/sourced** in `~/.zshrc`; no QuickLaunch listener running.
+
+### Implementation decisions and safety model
+
+- **Shell integration instead of a privileged daemon:** `scripts/catflix-quicklaunch.zsh` uses zsh `precmd`, `preexec`, `zshexit` and `add-zsh-hook`. `precmd` starts a background `scripts/catflix-quicklaunch listen` process through a process-substitution pipe (`exec {fd}< <(...)`) and registers `zle -F $fd`; `preexec` stops the listener and releases its grab before **any** foreground command; `zshexit` cleans up. `catflix-quicklaunch-unload` removes hooks and stops the listener.
+- **No terminal injection:** the listener writes only `LAUNCH\n` to its internal pipe. A `zle -F` handler reads that notification, calls `zle -I`, verifies the ZLE buffer, runs `run.sh --eco` (or `CATFLIX_QUICKLAUNCH_BIN` for tests) directly in the foreground, then restarts the listener and redraws the prompt via `zle reset-prompt`. No xdotool, TIOCSTI, `print -z`, shell `eval` or synthetic keystrokes are used.
+- **Partial input protection:** private PTY testing showed zsh does not expose `BUFFER`/`LBUFFER` directly inside a `zle -F` handler. The integration registers a ZLE widget (`_catflix_quicklaunch_capture_buffer`) and invokes it from the handler to read the current buffer. If the buffer is non-empty, CatFlix is not launched and the user's line is preserved. If the widget cannot be invoked, the handler fails safe and does not launch.
+- **Only while idle:** `preexec` stops the listener before every command, so it never interrupts active commands, VulnWatch, SSH, tmux or Freebuff. Target defaults to `/dev/tty4` (`CATFLIX_QUICKLAUNCH_TTY` overrides for tests only). `TMUX`, `SSH_CONNECTION`, `SSH_TTY`, `FREEBUFF`, `CODEBUFF` and `STY` are rejected by both shell integration and listener.
+- **Foreground/ownership check:** `quicklaunch.shell_is_idle()` verifies the owner shell is alive, its `/proc/<pid>/fd/0` resolves to the target TTY, and `/proc/<pid>/stat` field `tpgid` equals the shell process group. This reliably detects a busy terminal in real tty4 and private PTYs without opening the TTY for ioctl (the local PTY harness returned `ENOTTY` from `tcgetpgrp`). The main listener loop also checks this at most once per second while idle and exits if the shell is no longer idle.
+- **Gesture:** `TripleClickGesture` uses monotonic timestamps. Only pointer-role `BTN_LEFT` (272) keys are observed; three presses within **1000 ms** from the first trigger; duplicate press events within **25 ms** are ignored; presses after timeout/trigger reset silently. Movement, releases, key repeats, unrelated roles/codes and incomplete gestures do not launch.
+- **Device ownership:** `spotlight.py` gained optional `roles`, `press_observer` and `emit_actions` hooks. QuickLaunch passes `roles=("pointer",)`, `emit_actions=False`, and a press observer, so it owns only the validated Spotlight pointer interface and never opens the keyboard/buttons role or unrelated devices. Discovery, Bluetooth `046d:b503` preference, USB `046d:c53e` fallback, validation and sleep/disconnect/reconnect recovery are inherited unchanged. On trigger the input reader is stopped (release/close) **before** `LAUNCH` is written; while CatFlix runs there is no QuickLaunch listener competing for input.
+- **Duplicate prevention:** a per-user non-blocking `flock` listener lock (`~/.cache` or `$XDG_RUNTIME_DIR` `catflix-quicklaunch.lock`, override `CATFLIX_QUICKLAUNCH_LOCK_FILE`) blocks a second listener; `find_catflix_processes()` scans `/proc` for this user's `python3 .../catflix.py`, `CatFlix`, and `scripts/vulnwatch-catflix` processes (never matching `catflix-quicklaunch`) and blocks launch while any exist. Listener `start()` also verifies the pointer grab is held at trigger time before launching.
+- **Explicit enable/disable and diagnostics:** `scripts/catflix-quicklaunch enable` creates `~/.config/catflix/quicklaunch.enabled` atomically; `disable` removes it and sends `SIGTERM` to an active listener PID only after verifying its `/proc/<pid>/cmdline` is a QuickLaunch `listen` process. `status` and `diagnostics` report enable state, target/current TTY, environment block, shell integration detection (read-only `~/.zshrc` scan), shell idle reason, listener lock/PID, running CatFlix/VulnWatch instances, gesture settings and Spotlight diagnostics. Diagnostics never grab devices.
+
+### QuickLaunch files
+
+- New: `quicklaunch.py` (gesture, state, lock, process scan, idle/TTY checks, listener, diagnostics), `scripts/catflix-quicklaunch` (CLI: enable/disable/status/diagnostics/listen), `scripts/catflix-quicklaunch.zsh` (optional zsh integration), `tests/test_quicklaunch.py` (13 tests).
+- Modified: `spotlight.py` (optional role filter, press observer, emit-actions switch), `README.md` (QuickLaunch docs, tests, acceptance, measurements), `CHATGPT-HANDOFF-LATEST.md` (this update).
+- No changes to `catflix.py`, `engine.py`, channels, R510 controller behavior, system files or shell startup files.
+
+### QuickLaunch tests and checks
+
+- Full suite: `python3 -m unittest discover -s tests -q` → **Ran 178 tests in 47.587s — OK** (exit 0).
+- QuickLaunch + Spotlight suite: `python3 -m unittest tests.test_quicklaunch tests.test_spotlight -q` → **Ran 42 tests in 10.035s — OK** (exit 0).
+- `python3 -m py_compile` passed for `catflix.py`, `engine.py`, `news.py`, `quicklaunch.py`, `spotlight.py`, `sprites.py`, `channels/*.py`, `tests/*.py`, `scripts/record_gifs.py`, `scripts/benchmark_profiles.py`, `scripts/render_v21_screenshots.py`, `scripts/capture_v22_screens.py`, `scripts/vulnwatch-catflix`, `scripts/catflix-quicklaunch`.
+- `zsh -n scripts/catflix-quicklaunch.zsh`, `bash -n run.sh scripts/generate-previews.sh scripts/vulnwatch-catflix`, and `git diff --check` passed.
+- `tests/test_quicklaunch.py` covers: verified 520 ms / 632 ms timings; single/double/slow/incomplete clicks; duplicate press events; ignored pointer movement, unrelated roles and non-BTN_LEFT codes; environment and target-TTY checks; real PTY idle vs busy foreground detection; real `SpotlightInput` with fake devices showing only the pointer role is opened (buttons/keyboard role never opened), Bluetooth disconnect/reconnect, grab release before `LAUNCH`; duplicate listener lock and existing CatFlix/VulnWatch blocking launch; disabled and environment-blocked listener start; CLI enable/status/diagnostics/disable and `disable` stopping a locked dummy listener; zsh PTY lifecycle (listener start, `preexec` stop, direct `--eco` stub launch, return to prompt and listener restart, partial-buffer preservation via the ZLE widget, unload cleanup, tmux block).
+- The zsh PTY lifecycle test uses a fake listener CLI and stub CatFlix command to simulate `LAUNCH` and foreground execution; the real listener test uses fake Spotlight device pipes. Physical hardware/Pty acceptance remains pending.
+
+### Measured idle resource usage
+
+- Method: isolated private-PTY zsh prompt with a clean environment, running the real `scripts/catflix-quicklaunch listen` with real Spotlight discovery/`SpotlightInput`, reading `/proc/<pid>/stat` and `/proc/<pid>/status` over 10 s.
+- Result: **3 CPU ticks over 10 s** (30 ms at `SC_CLK_TCK=100`) = **0.30% of one core**; **RSS 18,308 KB → 18,328 KB (~18.3 MB)**.
+- The existing tty4 CatFlix PID `3416699` held the pointer grab during the measurement, so the listener's grab was unavailable (`EBUSY`); this is a single-run harness measurement, not a physical grab-held measurement. The idle loop is event-driven `select` with a 1 s rescan and 1 s liveness check. Re-measure on physical tty4 after closing other CatFlix instances if desired.
+
+### Physical QuickLaunch acceptance commands
+
+The integration can be sourced temporarily into the existing tty4 zsh **without editing `~/.zshrc`**, so physical acceptance requires no startup-file approval. Permanent installation after approval is adding `source /home/matt/CatFlix/scripts/catflix-quicklaunch.zsh` to `~/.zshrc`.
+
+```sh
+cd /home/matt/CatFlix
+
+# 1. Confirm branch/clean tree/git log (follow-up handoff commit is newest)
+git branch --show-current     # feature/catflix-v2.2-broadcast-update
+git status --short            # expected: no output
+git log --oneline -3          # QuickLaunch implementation + handoff commit
+
+# 2. On the physical tty4: exit the existing CatFlix normally with q so the
+#    original zsh prompt returns. Do not kill unrelated processes.
+ps -eo pid,tty,args | grep -E 'CatFlix|catflix.py|vulnwatch-catflix' | grep -v grep || true
+
+# 3. At the tty4 zsh prompt, enable QuickLaunch and source the integration
+#    temporarily in this shell (this does NOT edit ~/.zshrc):
+scripts/catflix-quicklaunch enable
+source /home/matt/CatFlix/scripts/catflix-quicklaunch.zsh
+
+# 4. From another terminal, inspect the live tty4 listener if desired
+#    (replace <TTY4_SHELL_PID>; env -u removes tmux/SSH variables from this
+#    diagnostic process only):
+# env -u TMUX -u SSH_CONNECTION -u SSH_TTY scripts/catflix-quicklaunch \
+#   diagnostics --owner-pid <TTY4_SHELL_PID> --tty /dev/tty4 --no-spotlight
+
+# 5. Automated checks
+python3 -m unittest tests.test_quicklaunch tests.test_spotlight -q
+python3 -m unittest discover -s tests -q
+
+# 6. After acceptance cleanup on tty4 (leaves QuickLaunch disabled and
+#    startup files unchanged):
+catflix-quicklaunch-unload
+scripts/catflix-quicklaunch disable
+```
+
+Physical manual checks:
+
+1. **Incomplete gestures:** single Top click, double Top click, and slow triple click (total > 1000 ms) do not launch or type anything. The shell prompt stays usable.
+2. **Triple-click launch:** three quick Top clicks within 1000 ms launch CatFlix in **Eco** mode in the same tty4 terminal. Press `q`: CatFlix exits, the original zsh prompt returns, and the listener restarts. Repeat a single click (nothing) and another triple click (launches again).
+3. **Running controls:** while CatFlix runs, Top/Middle/Bottom, guide navigation and double-click pause/resume work as before; there is no competing listener or second CatFlix instance.
+4. **Busy terminal:** run `sleep 5` at the tty4 prompt; triple-click Top during `sleep` — no launch, no interruption. After `sleep` exits, triple-click launches.
+5. **Blocked environments / duplicates:** from SSH/tmux, status/diagnostics report `env_block` and the integration does not start a listener; with another CatFlix already running, triple-clicking at tty4 must not start a second instance.
+6. **Bluetooth sleep/disconnect:** let the Spotlight sleep/disconnect and reconnect; triple-click must still launch and existing buttons must keep working.
+7. **Live listener inspection:** typing any command at the integrated prompt (including `scripts/catflix-quicklaunch status`) stops the listener in `preexec` and restarts it when the prompt returns; inspect the live lock/PID from another terminal as shown in step 4.
+
+### QuickLaunch limitations and unverified physical items
+
+- **Physical QuickLaunch triple-click launch has not been performed on the physical tty4 console.** It is verified by automated tests and private-PTY integration tests with a fake listener/stub CatFlix. The physical zsh `zle -F` + registered-widget buffer check, `TERM=linux` 80×30 screen transition into CatFlix, and real Spotlight triple-click handoff remain for physical acceptance.
+- **No shell startup file was modified**; `~/.zshrc` does not source the integration, QuickLaunch is disabled, and the existing tty4 CatFlix (PID `3416699` at handoff) was left running. The user must exit it normally (`q`) and either source the integration temporarily or approve adding the `~/.zshrc` line.
+- The pointer grab was unavailable during the idle-resource measurement because existing CatFlix owned it; measure idle CPU/RSS again at the physical prompt if a grab-held figure is needed. Measurement is a single run on this machine.
+- USB `046d:c53e` fallback and Bluetooth sleep/disconnect/reconnect are covered by existing Spotlight/QuickLaunch automated tests and fake-device listener tests, not by a physical QuickLaunch hardware test in this session.
+- The `zle -F` buffer capture depends on interactive zsh ZLE widget support; it fails safe (no launch) if the widget cannot be invoked. No root, udev, systemd, permissions, Bluetooth pairing or R510 changes were made.
 
 ## Latest update: Bluetooth Spotlight support
 
@@ -117,6 +218,11 @@ Manual Bluetooth acceptance checks:
 6. Re-run the v2.2 physical guide/CH 18/CH 00 and post-reboot viewport checks from the earlier section; no system display or service changes were made by this update.
 
 ## Files changed
+
+### QuickLaunch files (commit `204fda6`)
+
+- New: `quicklaunch.py`, `scripts/catflix-quicklaunch`, `scripts/catflix-quicklaunch.zsh`, `tests/test_quicklaunch.py`.
+- Modified: `spotlight.py` (optional `roles`, `press_observer`, `emit_actions`), `README.md` (QuickLaunch docs/tests/acceptance/measurements), `CHATGPT-HANDOFF-LATEST.md` (QuickLaunch handoff, this follow-up commit).
 
 ### New files
 
@@ -215,6 +321,7 @@ All runs exited 0. Before optimization, CH 18 Eco measured 13.82% external CPU a
 ## Known limitations
 
 - **Physical monitor acceptance of v2.2 is pending.** The physical Kali console findings from the user are: `/dev/tty4`, `TERM=linux`, framebuffer 1024×768, monitor signal 640×480, font 8×16, corrected 80×30; Fireplace, Spotlight and Eco 12 FPS passed on the physical display in v2.1, and `catflix-viewport.service` is installed. Post-reboot verification of that service and physical v2.2 guide/CH 18/Spotlight acceptance have not been performed here and must not be claimed.
+- **Physical QuickLaunch acceptance is pending.** Automated and private-PTY tests pass, but no physical triple-click launch was performed in this session. `~/.zshrc` was not edited, QuickLaunch is disabled, and the existing tty4 CatFlix PID `3416699` was left running at handoff; exit it normally (`q`) before acceptance. The idle measurement was taken without a pointer grab because existing CatFlix owned the pointer; grab-held idle usage and physical Bluetooth sleep/reconnect while idle await acceptance.
 - No changes were made to `catflix-viewport.service`, systemd, graphics drivers, framebuffer, GRUB, display configuration, udev, Bluetooth pairing, system permissions, or R510 production services. No physical Spotlight button press or Bluetooth sleep/reconnect cycle was performed during the Bluetooth implementation session; raw button events were verified separately by the user with `evtest`. Bluetooth CatFlix integration/auto-reconnect await physical acceptance, and the existing CatFlix process owning `event10` must be closed before checking both grabs.
 - News depends on third-party public feeds. Availability, XML format, rate limits and headline content can change. One feed per category is enabled; there is no full-article view, search or real-time push. Local Omaha/Nebraska news is optional and may be disabled. Long headlines are truncated in narrow lower thirds and bubble text wraps within the bubble limits.
 - Offline mode can still show fresh cached headlines labelled `LIVE NEWS` until the 15-minute cache window ages; older cache is labelled `STALE CACHED NEWS`; no cache/network shows an honest offline label.
@@ -267,4 +374,4 @@ Manual checks while running the commands:
 
 ## Approval gate
 
-Do **not** merge `feature/catflix-v2.2-broadcast-update` into `main`, push it to a shared remote, or publish a release until Matty explicitly approves physical monitor acceptance of v2.2 and physical Bluetooth Spotlight integration/acceptance. After approval, review `git status`, commit/merge intentionally, and only then publish or deploy.
+Do **not** merge `feature/catflix-v2.2-broadcast-update` into `main`, push it to a shared remote, or publish a release until Matty explicitly approves physical monitor acceptance of v2.2, physical Bluetooth Spotlight integration/acceptance, and physical QuickLaunch acceptance. Do not add the QuickLaunch source line to `~/.zshrc` without approval. After approval, review `git status`, commit/merge intentionally, and only then publish or deploy.
