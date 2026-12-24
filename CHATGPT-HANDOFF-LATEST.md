@@ -8,8 +8,10 @@ Version: **CatFlix 2.2.0**
 
 - Base branch/commit before v2.2: `828532f Add Logitech Spotlight input, handoff and diagnostics`.
 - Dedicated feature branch: **`feature/catflix-v2.2-broadcast-update`** (created from `828532f`).
-- Implementation commit: **`93b39e6 Add v2.2 Broadcast Update: retro guide, CH18 news and live assets`** (22 files changed, 3120 insertions, 97 deletions).
-- This handoff document is added in the follow-up commit on the same feature branch; after that commit the working tree is clean.
+- V2.2 implementation commit: **`93b39e6 Add v2.2 Broadcast Update: retro guide, CH18 news and live assets`** (22 files changed, 3120 insertions, 97 deletions).
+- V2.2 handoff commit: **`79a1bca Add CatFlix v2.2 broadcast update handoff`**.
+- Bluetooth Spotlight implementation commit: **`4a54ec9 Add Bluetooth Spotlight support and transport diagnostics`** (5 files changed, 899 insertions, 73 deletions).
+- This handoff update is added in the follow-up commit on the same feature branch; after that commit the working tree is clean.
 - **Not merged into `main`, not pushed, not released/published.** Merge and release wait for Matty's physical monitor acceptance.
 - No destructive Git operations were performed; existing v2.1 work was preserved.
 - Recovery checkpoint created before development:
@@ -19,7 +21,100 @@ Version: **CatFlix 2.2.0**
 SHA256: aba780419aec5594970ac5fb8fa320e5e7d80a26dafc3cd84d7b915bf1711db7
 ```
 
-The existing `CATFLIX-HANDOFF-LATEST.md` (v2.1) is preserved as historical handoff material. This file is the current v2.2 handoff.
+The existing `CATFLIX-HANDOFF-LATEST.md` (v2.1) is preserved as historical handoff material. This file is the current v2.2 + Bluetooth Spotlight handoff.
+
+## Latest update: Bluetooth Spotlight support
+
+### Verified hardware findings (from user)
+
+| Transport | sysfs bus | Vendor | Product | Interfaces | User verification |
+| --- | --- | --- | --- | --- | --- |
+| USB receiver | `0003` | `046d` | `c53e` | keyboard-like buttons, mouse-like pointer | Original receiver had repeated USB protocol errors (-71) and unexpected disconnects, including when connected directly to the computer. |
+| Direct Bluetooth | `0005` | `046d` | `b503` | `SPOTLIGHT Keyboard`, `SPOTLIGHT Mouse` | Direct Bluetooth pairing succeeded; all three buttons verified with `evtest` (press and release). |
+
+Verified mappings (both transports): Top = `EV_KEY BTN_LEFT (272)`, MSC_SCAN `90001`; Middle = `EV_KEY KEY_RIGHT (106)`, MSC_SCAN `7004f`; Bottom = `EV_KEY KEY_LEFT (105)`, MSC_SCAN `70050`. Existing playback, guide, double-click and VulnWatch handoff actions are unchanged.
+
+### Implementation details
+
+- `spotlight.py` now supports both USB `046d:c53e` on bus `0003` and Bluetooth `046d:b503` on bus `0005`. Discovery validates bus, vendor, product, device identity (`uniq` or shared sysfs device path) and capabilities before any open/grab. Bus mismatches, unsupported capabilities, unrelated keys/mice/Bluetooth devices, and the separate `046d:c534` receiver and paired devices are excluded/ignored.
+- **Bluetooth is preferred when both transports are available.** Only one transport is selected at a time, and runtime enforces at most one handle per role. Duplicate discovery entries, duplicate role ownership, and mixed-transport duplicate events are prevented. Keyboard/mouse interfaces are paired by identity where possible.
+- The Bluetooth `SPOTLIGHT Keyboard` reports `EV_REL` and many extra keys, so the buttons role requires `KEY_LEFT` + `KEY_RIGHT` without `BTN_LEFT`; the pointer role requires `BTN_LEFT` + `EV_REL` without `KEY_LEFT`/`KEY_RIGHT`. This was found by live sysfs inspection on the current Bluetooth hardware (the old USB-only check rejected the Bluetooth keyboard).
+- Automatic recovery: the reader compares sysfs device identity and `stat`/`fstat` node metadata, closes stale descriptors, forces an immediate rescan on read EOF/error or `select` failure, and reopens/regrabs recreated devices even when the event number stays the same. Missing devices rescan at least every 0.25 s; disconnect state is reported as `reconnecting` until the selected interfaces are open/grabbed again. Runtime state includes selected transport, connection state, active roles/grabs, reconnect count and last disconnect reason.
+- `CatFlix --diagnostics` and `scripts/vulnwatch-catflix --diagnostics` now report available transports, selected transport and selection policy, device selection, per-device bus/product/transport/capabilities/identity, readability, writability, openability (read-only probe), connection state, and excluded/ignored devices. Diagnostics never grab devices and need no root. The controller keeps fail-closed isolation behavior and now grabs Bluetooth `046d:b503` (preferred) or USB `046d:c53e` while VulnWatch is shown.
+- **No system changes were made:** no Bluetooth pairing changes, permissions, udev rules, systemd units, R510 services, display/framebuffer/GRUB configuration or `catflix-viewport.service` edits. No existing process was killed.
+
+### Live unprivileged access verification on this Kali account
+
+- Live `discover_spotlight_devices()` selected `transport=bluetooth`, `available_transports=['bluetooth']`, with `buttons=/dev/input/event9` (`SPOTLIGHT Keyboard`, `046d:b503`, bus `0005`, caps `EV_KEY,EV_REL,KEY_LEFT+KEY_RIGHT`) and `pointer=/dev/input/event10` (`SPOTLIGHT Mouse`, `046d:b503`, bus `0005`, caps `EV_KEY,EV_REL,BTN_LEFT`). Both share identity `bluetooth:046d:b503:f1:37:2f:5c:39:d2`. Paired `046d:4023`/`046d:4091` devices (`event7`/`event8`) remain excluded.
+- `matt` has read/write ACL access to `/dev/input/event9` and `/dev/input/event10`; `os.access(..., R_OK)` and `W_OK` are true for both. Unprivileged `open_evdev()` succeeded for both interfaces (diagnostics reports `readable=yes writable=yes openable=yes` and `connection_state=available`).
+- Unprivileged `EVIOCGRAB` succeeded and was released on `event9`. On `event10`, the grab check returned `EBUSY` ("Device or resource busy"), not a permission error, because an already-running CatFlix process (PID `3436187`, `/home/matt/.local/bin/CatFlix` in tmux session `catflix-dev`) owned that pointer grab. That process was left untouched. This confirms unprivileged open access but means an independent pointer grab could not be completed while it was running; close other CatFlix instances before physical acceptance.
+- A live USB `046d:c53e` receiver was not present during this check (only `b503` Bluetooth Spotlight and `c534` paired devices were in sysfs), so USB fallback is verified by automated tests, not by a current live USB grab. The user reported the USB receiver experienced repeated -71 protocol errors/disconnects.
+
+### Bluetooth regression tests and latest test results
+
+- Latest full suite after Bluetooth changes: `python3 -m unittest discover -s tests -q` → **Ran 165 tests in 39.343s — OK** (exit 0).
+- Spotlight + controller suite: `python3 -m unittest tests.test_spotlight tests.test_vulnwatch_controller -q` → **Ran 40 tests in 1.653s — OK**.
+- `py_compile` passed for all project, test and script files; `bash -n run.sh scripts/generate-previews.sh scripts/vulnwatch-catflix` passed; `git diff --check` clean; `./catflix.py --version` reports `CatFlix 2.2.0`.
+- Added regression coverage for: Bluetooth `b503` keyboard+mouse discovery; bus-mismatch rejection (`b503` on `0003`, `c53e` on `0005`); unrelated Bluetooth/keyboard exclusion and preserved `c534` exclusion; USB fallback; Bluetooth-over-USB preference with no duplicate handles/events; identity pairing when multiple Bluetooth identities exist; runtime vendor/product/bus validation before open/grab; duplicate discovery/role prevention; stale file descriptor/recreated same-event-number recovery; Bluetooth sleep/disappear then reconnect using the same event nodes; permission errors and diagnostics `permission_denied`; Bluetooth button mappings including double-click; diagnostics transport/selection/access/connection state; controller diagnostics reporting `046d:b503` and transport/connection fields.
+
+### Bluetooth limitations (unverified items)
+
+- **Physical CatFlix Bluetooth integration and automatic sleep/disconnect/reconnect recovery are not yet verified on the physical Spotlight.** The user verified pairing and raw button events with `evtest`; this session verified discovery/open diagnostics and automated reconnect tests, but did not press physical buttons or power-cycle the Bluetooth device during a running CatFlix session.
+- The pointer grab on `event10` was busy because an existing CatFlix process was running; only `event9` grab/release was independently verified. Close all other CatFlix instances before claiming/testing grab success on both interfaces.
+- USB `c53e` fallback is covered by tests; the USB receiver was not attached during this check, and the user reported USB -71 errors/disconnects.
+- Physical VulnWatch controller handoff over Bluetooth (Top opens CatFlix guide; Next/Back consumed/dropped while remote TUI shown) remains pending physical acceptance. Automated controller tests cover fail-closed, release/regrab, and Top handoff behavior.
+- Diagnostics reports discovery state (`available`, `permission_denied`, `open_failed`, `no_devices`) without grabbing; runtime device state is available from `SpotlightInput.diagnostics_lines()` while the app is running but is not printed live inside the HUD. No udev rule or permission change was made.
+
+### Exact Bluetooth physical acceptance commands
+
+Close any other CatFlix instance first (press `q` in its terminal/tmux window; do not blindly kill processes). Do not modify Bluetooth pairing, permissions, udev rules, systemd units, framebuffer/GRUB/display config or R510 services.
+
+```sh
+cd /home/matt/CatFlix
+
+# 1. Confirm branch/clean tree and diagnostics as the normal user
+./catflix.py --version
+./catflix.py --diagnostics | sed -n '/Spotlight/,$p'
+scripts/vulnwatch-catflix --diagnostics | sed -n '/Spotlight\|controller grabs/,$p'
+python3 -m unittest tests.test_spotlight tests.test_vulnwatch_controller -q
+
+# 2. Optional unprivileged open/grab probe (no sudo; close CatFlix first)
+python3 - <<'PY'
+import fcntl, os, spotlight
+result = spotlight.discover_spotlight_devices()
+print("selected_transport=", result.transport, "available=", result.transports_available)
+for info in result.devices:
+    fd = spotlight.open_evdev(info.path)
+    try:
+        try:
+            fcntl.ioctl(fd, spotlight.EVIOCGRAB, 1)
+            print(info.role, info.path, "open=ok grab=ok")
+            fcntl.ioctl(fd, spotlight.EVIOCGRAB, 0)
+        except OSError as exc:
+            print(info.role, info.path, "open=ok grab_failed=", exc)
+    finally:
+        os.close(fd)
+PY
+
+# 3. Playback/guide mapping over Bluetooth (repeat for CH 18 too)
+./catflix.py --no-logo --mode eco --channel fireplace
+./catflix.py --no-logo --mode eco --channel news
+
+# 4. VulnWatch controller with Spotlight isolation
+scripts/vulnwatch-catflix
+
+# 5. Full automated suite
+python3 -m unittest discover -s tests -q
+```
+
+Manual Bluetooth acceptance checks:
+
+1. Diagnostics must show `selected_transport=bluetooth`, available roles `buttons` and `pointer`, `bus=0005`, `product=b503`, `transport=bluetooth`, `readable=yes`, `writable=yes`, `openable=yes`, `connection_state=available`, and no `046d:c534` devices selected. Probe step 2 should report `open=ok grab=ok` for both interfaces when no other CatFlix process is running.
+2. In `fireplace` and `news`: Top single click opens the guide; Middle/Next moves selection down (or next channel outside guide); Bottom/Back moves up (or previous channel); Top in guide selects; Top double-click pauses/resumes in playback; one press causes exactly one action (no duplicate arrow or double step); `Esc` returns/restores terminal.
+3. Let the Spotlight sleep or disconnect/reconnect (power switch or idle timeout; do not change pairing): after it reconnects, all buttons must work again without restarting CatFlix, with no duplicate events. The app should recover from the recreated input device even if its event number stays the same.
+4. With `scripts/vulnwatch-catflix`: while VulnWatch is displayed, Next/Back must not reach the remote TUI; Top must open the local CatFlix guide; if Spotlight cannot be grabbed, the controller must fail closed with status 2 instead of forwarding events. If CatFlix is closed and SSH reconnects, Spotlight must be released/regrabbed cleanly.
+5. USB fallback (only if a `046d:c53e` receiver is physically attached): with Bluetooth absent/disconnected, diagnostics should show `selected_transport=usb`, `bus=0003`, roles `buttons`/`pointer`, and all buttons should behave the same. If both transports are attached, diagnostics must show `available_transports=bluetooth,usb`, `selected_transport=bluetooth`, and only the Bluetooth paths selected.
+6. Re-run the v2.2 physical guide/CH 18/CH 00 and post-reboot viewport checks from the earlier section; no system display or service changes were made by this update.
 
 ## Files changed
 
@@ -34,7 +129,10 @@ The existing `CATFLIX-HANDOFF-LATEST.md` (v2.1) is preserved as historical hando
 
 ### Modified files
 
-- `catflix.py` — v2.2 version, full-screen retro guide (`draw_guide`, `_guide_metrics`, `_guide_scroll_window`, `guide_scroll_target`, clipped `_draw_guide_preview`), safe CH 00 preview, CH 18 preview/information, smooth guide scrolling state, app-owned news activation/deactivation/stop, CLI flags `--news-in-shuffle`, `--no-news-in-shuffle`, `--news-offline`, aliases/help for `18`/`news`, guide layout and interactions.
+- `catflix.py` — v2.2 version, full-screen retro guide (`draw_guide`, `_guide_metrics`, `_guide_scroll_window`, `guide_scroll_target`, clipped `_draw_guide_preview`), safe CH 00 preview, CH 18 preview/information, smooth guide scrolling state, app-owned news activation/deactivation/stop, CLI flags `--news-in-shuffle`, `--no-news-in-shuffle`, `--news-offline`, aliases/help for `18`/`news`, guide layout and interactions; Bluetooth update changed the `--no-spotlight` help text to cover USB `046d:c53e` and Bluetooth `046d:b503`.
+- `spotlight.py` — Bluetooth update: dual-transport USB `046d:c53e` (bus `0003`) / Bluetooth `046d:b503` (bus `0005`) discovery with bus/vendor/product/identity/capability validation, Bluetooth preference, one-transport/role ownership, Bluetooth keyboard capability compatibility, duplicate prevention, same-event-number recreated-node/stale-FD recovery, sleep/disconnect rescan, runtime connection state and transport/selection diagnostics.
+- `scripts/vulnwatch-catflix` — Bluetooth update: diagnostics and fail-closed messages now name Bluetooth `046d:b503` (preferred) and USB `046d:c53e`; controller uses updated `SpotlightInput` discovery/recovery.
+- `tests/test_spotlight.py` — Bluetooth update: new discovery, transport preference/fallback, validation, reconnect/stale-FD, duplicate, permission, mappings and diagnostics regression tests.
 - `channels/__init__.py` — CH 18 registry entry (`key="news"`, number 18), aliases (`18`, `news`, `catflix news`, `catflix news network`, `news network`, `cfnn`, etc.), module mapping, `create_channel(..., news_service=...)`.
 - `engine.py` — navy/gold/cyan/dim/red guide styles and selection bar; `STYLE_COUNT=19`; `NewsService` injection through `ShowController`; CH 18 shuffle configuration; CH 00 excluded from shuffle; ASCII fast path in glyph handling (significant CPU reduction).
 - `sprites.py` — style IDs 13–18 and style count 19.
@@ -77,9 +175,9 @@ Live capture during this session showed real BBC headline data in CH 18 and in t
 
 ## Test results
 
-Final checks run on the implementation commit (before adding this handoff file):
+Final v2.2 checks run on the v2.2 implementation commit (before adding the first handoff file); latest Bluetooth-update results are in the section above:
 
-- `python3 -m unittest discover -s tests -q` → **Ran 157 tests in 38.489s — OK** (exit 0).
+- `python3 -m unittest discover -s tests -q` → **Ran 157 tests in 38.489s — OK** (v2.2 baseline; latest full suite is 165 tests OK after Bluetooth additions).
 - `python3 -m py_compile catflix.py engine.py news.py spotlight.py sprites.py channels/*.py tests/*.py scripts/record_gifs.py scripts/benchmark_profiles.py scripts/render_v21_screenshots.py scripts/capture_v22_screens.py scripts/vulnwatch-catflix` → OK.
 - `bash -n run.sh scripts/generate-previews.sh scripts/vulnwatch-catflix` → OK.
 - `./catflix.py --version` → `CatFlix 2.2.0`.
@@ -117,7 +215,7 @@ All runs exited 0. Before optimization, CH 18 Eco measured 13.82% external CPU a
 ## Known limitations
 
 - **Physical monitor acceptance of v2.2 is pending.** The physical Kali console findings from the user are: `/dev/tty4`, `TERM=linux`, framebuffer 1024×768, monitor signal 640×480, font 8×16, corrected 80×30; Fireplace, Spotlight and Eco 12 FPS passed on the physical display in v2.1, and `catflix-viewport.service` is installed. Post-reboot verification of that service and physical v2.2 guide/CH 18/Spotlight acceptance have not been performed here and must not be claimed.
-- No changes were made to `catflix-viewport.service`, systemd, graphics drivers, framebuffer, GRUB, display configuration, udev, or R510 production services. No physical Spotlight button press was performed in this session; Spotlight remains covered by automated/PTY tests and prior physical v2.1 acceptance.
+- No changes were made to `catflix-viewport.service`, systemd, graphics drivers, framebuffer, GRUB, display configuration, udev, Bluetooth pairing, system permissions, or R510 production services. No physical Spotlight button press or Bluetooth sleep/reconnect cycle was performed during the Bluetooth implementation session; raw button events were verified separately by the user with `evtest`. Bluetooth CatFlix integration/auto-reconnect await physical acceptance, and the existing CatFlix process owning `event10` must be closed before checking both grabs.
 - News depends on third-party public feeds. Availability, XML format, rate limits and headline content can change. One feed per category is enabled; there is no full-article view, search or real-time push. Local Omaha/Nebraska news is optional and may be disabled. Long headlines are truncated in narrow lower thirds and bubble text wraps within the bubble limits.
 - Offline mode can still show fresh cached headlines labelled `LIVE NEWS` until the 15-minute cache window ages; older cache is labelled `STALE CACHED NEWS`; no cache/network shows an honest offline label.
 - The v2.2 screenshots/GIFs were captured with live network data at capture time; regenerating `catflix-news.gif` later may show different headlines. The full 17-channel GIF gallery was not regenerated in this update.
@@ -169,4 +267,4 @@ Manual checks while running the commands:
 
 ## Approval gate
 
-Do **not** merge `feature/catflix-v2.2-broadcast-update` into `main`, push it to a shared remote, or publish a release until Matty explicitly approves physical monitor acceptance of v2.2. After approval, review `git status`, commit/merge intentionally, and only then publish or deploy.
+Do **not** merge `feature/catflix-v2.2-broadcast-update` into `main`, push it to a shared remote, or publish a release until Matty explicitly approves physical monitor acceptance of v2.2 and physical Bluetooth Spotlight integration/acceptance. After approval, review `git status`, commit/merge intentionally, and only then publish or deploy.
