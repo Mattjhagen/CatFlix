@@ -75,7 +75,7 @@ OUTER_BG = (9, 10, 13)
 TERMINAL_BG = (0, 0, 0)
 BORDER = (45, 48, 56)
 
-Cell = Tuple[str, Tuple[int, int, int], bool, bool]
+Cell = Tuple[Any, ...]  # (glyph, fg, bold, dim[, bg])
 
 FONT_CANDIDATES = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
@@ -124,18 +124,32 @@ ANSI_CSI_RE = re.compile(r"\x1b\[([0-9;?]*)([@-~])")
 # ---------------------------------------------------------------------------
 
 
+def _ansi_color(idx: int) -> Tuple[int, int, int]:
+    if idx < 8:
+        return NORMAL[idx]
+    if idx < 16:
+        return BRIGHT[idx - 8]
+    if idx >= 232:
+        v = 8 + (idx - 232) * 10
+        return (v, v, v)
+    n = idx - 16
+    r, g, b = n // 36, (n // 6) % 6, n % 6
+    return tuple(0 if c == 0 else 55 + c * 40 for c in (r, g, b))
+
+
 def _apply_sgr(
     params: str,
     fg: Tuple[int, int, int],
     bold: bool,
     dim: bool,
-) -> Tuple[Tuple[int, int, int], bool, bool]:
+    bg: Optional[Tuple[int, int, int]] = None,
+) -> Tuple[Tuple[int, int, int], bool, bool, Optional[Tuple[int, int, int]]]:
     parts = [int(p) if p else 0 for p in params.split(";")] if params else [0]
     j = 0
     while j < len(parts):
         p = parts[j]
         if p == 0:
-            fg, bold, dim = DEFAULT_FG, False, False
+            fg, bold, dim, bg = DEFAULT_FG, False, False, None
         elif p == 1:
             bold = True
         elif p == 2:
@@ -145,41 +159,41 @@ def _apply_sgr(
             dim = False
         elif p == 39:
             fg = DEFAULT_FG
+        elif p == 49:
+            bg = None
         elif 30 <= p <= 37:
             fg = NORMAL[p - 30]
         elif 90 <= p <= 97:
             fg = BRIGHT[p - 90]
+        elif 40 <= p <= 47:
+            bg = NORMAL[p - 40]
+        elif 100 <= p <= 107:
+            bg = BRIGHT[p - 100]
         elif p in (38, 48) and j + 1 < len(parts):
             mode = parts[j + 1]
             if mode == 5 and j + 2 < len(parts):
-                idx = parts[j + 2]
+                color = _ansi_color(parts[j + 2])
                 if p == 38:
-                    if idx < 8:
-                        fg = NORMAL[idx]
-                    elif idx < 16:
-                        fg = BRIGHT[idx - 8]
-                    elif idx >= 232:
-                        v = 8 + (idx - 232) * 10
-                        fg = (v, v, v)
-                    else:
-                        n = idx - 16
-                        r, g, b = n // 36, (n // 6) % 6, n % 6
-                        fg = tuple(0 if c == 0 else 55 + c * 40 for c in (r, g, b))
+                    fg = color
+                else:
+                    bg = color
                 j += 2
             elif mode == 2 and j + 4 < len(parts):
+                color = (parts[j + 2], parts[j + 3], parts[j + 4])
                 if p == 38:
-                    fg = (parts[j + 2], parts[j + 3], parts[j + 4])
+                    fg = color
+                else:
+                    bg = color
                 j += 4
         j += 1
-    return fg, bold, dim
+    return fg, bold, dim, bg
 
 
-def parse_ansi_line(raw: str, cols: int) -> List[Cell]:
-    """Parse one captured terminal row into exactly ``cols`` styled cells."""
+def _parse_ansi_line_state(
+    raw: str, cols: int, state: Tuple[Tuple[int, int, int], bool, bool, Optional[Tuple[int, int, int]]]
+) -> Tuple[List[Cell], Tuple[Tuple[int, int, int], bool, bool, Optional[Tuple[int, int, int]]]]:
     cells: List[Cell] = []
-    fg: Tuple[int, int, int] = DEFAULT_FG
-    bold = False
-    dim = False
+    fg, bold, dim, bg = state
     i = 0
     n = len(raw)
     while i < n:
@@ -189,7 +203,7 @@ def parse_ansi_line(raw: str, cols: int) -> List[Cell]:
             if m:
                 params, final = m.group(1), m.group(2)
                 if final == "m":
-                    fg, bold, dim = _apply_sgr(params, fg, bold, dim)
+                    fg, bold, dim, bg = _apply_sgr(params, fg, bold, dim, bg)
                 i = m.end()
                 continue
             # Charset selection (ESC ( B) or other two-byte escapes.
@@ -203,22 +217,39 @@ def parse_ansi_line(raw: str, cols: int) -> List[Cell]:
             continue
         if ch == "\t":
             while len(cells) < cols and len(cells) % 8:
-                cells.append((" ", fg, bold, dim))
+                cells.append((" ", fg, bold, dim, bg))
             i += 1
             continue
         if len(cells) < cols:
-            cells.append((ch, fg, bold, dim))
+            cells.append((ch, fg, bold, dim, bg))
         i += 1
+    # tmux trims trailing blanks after leaving the active background colour
+    # set.  Fill the rest of the row with the current SGR state so a navy
+    # guide background or yellow selection bar reaches the edge.
     while len(cells) < cols:
-        cells.append((" ", DEFAULT_FG, False, False))
+        cells.append((" ", fg, bold, dim, bg))
+    return cells, (fg, bold, dim, bg)
+
+
+def parse_ansi_line(raw: str, cols: int) -> List[Cell]:
+    """Parse one captured terminal row into exactly ``cols`` styled cells."""
+    cells, _state = _parse_ansi_line_state(
+        raw, cols, (DEFAULT_FG, False, False, None)
+    )
     return cells
 
 
 def parse_capture(raw: str, cols: int, rows: int) -> List[List[Cell]]:
     lines = raw.split("\n")
-    screen = [parse_ansi_line(line, cols) for line in lines[:rows]]
+    screen: List[List[Cell]] = []
+    state: Tuple[Tuple[int, int, int], bool, bool, Optional[Tuple[int, int, int]]] = (
+        DEFAULT_FG, False, False, None
+    )
+    for line in lines[:rows]:
+        cells, state = _parse_ansi_line_state(line, cols, state)
+        screen.append(cells)
     while len(screen) < rows:
-        screen.append([(" ", DEFAULT_FG, False, False)] * cols)
+        screen.append([(" ", state[0], state[1], state[2], state[3])] * cols)
     return screen
 
 
@@ -315,10 +346,17 @@ class TerminalRenderer:
             for c in range(self.cols):
                 if c >= len(row):
                     break
-                glyph, fg, bold, dim = row[c]
+                cell = row[c]
+                glyph, fg, bold, dim = cell[:4]
+                cell_bg = cell[4] if len(cell) > 4 else None
+                x = pad + c * cw
+                if cell_bg is not None:
+                    draw.rectangle(
+                        [x, top, x + cw - 1, top + ch - 1],
+                        fill=cell_bg,
+                    )
                 if not glyph or glyph == " ":
                     continue
-                x = pad + c * cw
                 color = tuple(int(v * 0.72) for v in fg) if dim else fg
                 rect = BLOCK_RECTS.get(glyph)
                 if rect is not None:
@@ -468,14 +506,24 @@ def record_channel(
 ) -> List[Image.Image]:
     channel = str(spec["channel"])
     use_seed = int(seed if seed is not None else spec.get("seed", 1))
+    argv = ["--channel", channel, "--no-logo", "--no-jokes", "--fps", "30", "--seed", str(use_seed)]
+    if spec.get("news_offline"):
+        argv.append("--news-offline")
     session = start_app_session(
         f"ch-{spec['name']}",
-        app_argv("--channel", channel, "--no-logo", "--no-jokes", "--fps", "30", "--seed", str(use_seed)),
+        app_argv(*argv),
         cols,
         rows,
     )
     try:
         time.sleep(0.65)  # first painted frame + scene warm-up
+        if spec.get("open_guide"):
+            # Right arrow opens the real full-screen guide in the live app.
+            _tmux("send-keys", "-t", session, "Right")
+            time.sleep(0.45)
+            for _ in range(int(spec.get("guide_down", 0))):
+                _tmux("send-keys", "-t", session, "Down")
+                time.sleep(0.10)
         return capture_frames(session, duration, fps, cols, rows, renderer)
     finally:
         stop_app_session(session)

@@ -35,6 +35,12 @@ from sprites import (
     STYLE_COUNT,
     WHITE,
     YELLOW,
+    NAVY,
+    NAVY_GOLD,
+    NAVY_CYAN,
+    NAVY_DIM,
+    NAVY_RED,
+    SELECT_BAR,
     ascii_char,
     draw_ant,
     draw_beetle,
@@ -52,13 +58,14 @@ from sprites import (
 __all__ = [
     "ASCII_FALLBACK", "BLUE", "BROWN", "CYAN", "DEFAULT", "DIM", "GREEN",
     "MAGENTA", "ORANGE", "PINK", "RED", "SKY", "STYLE_COUNT", "WHITE", "YELLOW",
+    "NAVY", "NAVY_GOLD", "NAVY_CYAN", "NAVY_DIM", "NAVY_RED", "SELECT_BAR",
     "Frame", "Viewport", "FramePacer", "CursesRenderer", "HeadlessRenderer", "BaseChannel", "ExtraLayer",
     "EasterEggLayer", "ShowController", "LASER_COLORS", "LASER_STYLES", "JOKES",
     "display_width", "glyph_width", "terminal_winsize",
 ]
 
-# (base curses colour, use bright variant when available, bold, dim)
-STYLE_SPECS: Dict[int, Tuple[int, bool, bool, bool]] = {
+# (base curses colour, use bright variant when available, bold, dim[, background])
+STYLE_SPECS: Dict[int, Tuple[Any, ...]] = {
     DEFAULT: (curses.COLOR_WHITE, False, False, False),
     BLUE: (curses.COLOR_BLUE, True, True, False),
     CYAN: (curses.COLOR_CYAN, True, True, False),
@@ -72,6 +79,12 @@ STYLE_SPECS: Dict[int, Tuple[int, bool, bool, bool]] = {
     PINK: (curses.COLOR_MAGENTA, False, False, False),
     SKY: (curses.COLOR_CYAN, False, False, False),
     BROWN: (curses.COLOR_YELLOW, False, False, True),
+    NAVY: (curses.COLOR_WHITE, True, False, False, curses.COLOR_BLUE),
+    NAVY_GOLD: (curses.COLOR_YELLOW, True, True, False, curses.COLOR_BLUE),
+    NAVY_CYAN: (curses.COLOR_CYAN, True, False, False, curses.COLOR_BLUE),
+    NAVY_DIM: (curses.COLOR_CYAN, False, False, False, curses.COLOR_BLUE),
+    NAVY_RED: (curses.COLOR_RED, True, True, False, curses.COLOR_BLUE),
+    SELECT_BAR: (curses.COLOR_BLACK, False, True, False, curses.COLOR_YELLOW),
 }
 
 LASER_COLORS = ("blue", "yellow", "white", "red")
@@ -108,6 +121,8 @@ def glyph_width(ch: str) -> int:
     """Return terminal cells used by one glyph (0, 1, or 2)."""
     if not ch:
         return 0
+    if ord(ch[0]) < 128:
+        return 1
     if unicodedata.combining(ch):
         return 0
     return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
@@ -123,8 +138,12 @@ def single_cell_glyph(ch: str, ascii_only: bool = False) -> str:
     if not ch:
         return " "
     c = ch[0]
-    if ord(c) < 32:
+    code = ord(c)
+    if code < 32 or code == 127:
         return " "
+    # Fast path: every printable ASCII character is already one cell wide.
+    if code < 128:
+        return c
     if ascii_only or glyph_width(c) != 1:
         if ord(c) >= 128:
             mapped = ascii_char(c)
@@ -527,12 +546,17 @@ class CursesRenderer:
             except (curses.error, AttributeError, ValueError):
                 total_colors = 8
         for style_id in range(STYLE_COUNT):
-            base, bright, bold, dim = STYLE_SPECS.get(style_id, (curses.COLOR_WHITE, False, False, False))
+            spec = STYLE_SPECS.get(style_id, (curses.COLOR_WHITE, False, False, False))
+            base, bright, bold, dim = spec[:4]
+            background = spec[4] if len(spec) > 4 else curses.COLOR_BLACK
             attr = 0
             if self.colors:
                 fg = base + 8 if bright and total_colors >= 16 else base
+                bg = background
+                if bg != curses.COLOR_BLACK and total_colors < 16:
+                    bg = curses.COLOR_BLUE if background != curses.COLOR_YELLOW else curses.COLOR_YELLOW
                 try:
-                    curses.init_pair(style_id + 1, fg, curses.COLOR_BLACK)
+                    curses.init_pair(style_id + 1, fg, bg)
                     attr = curses.color_pair(style_id + 1)
                 except curses.error:
                     attr = 0
@@ -1111,10 +1135,14 @@ class ShowController:
         ui_visible: bool = True,
         jokes: bool = True,
         laser_color: str = "blue",
+        news_service: Any = None,
+        news_in_shuffle: bool = True,
     ) -> None:
         self.w = max(1, int(width))
         self.h = max(1, int(height))
         self.viewport = Viewport(self.w, self.h)
+        self.news_service = news_service
+        self.news_in_shuffle = bool(news_in_shuffle)
         self.ascii_only = bool(ascii_only)
         self.rng = rng or random.Random()
         self.jokes = bool(jokes)
@@ -1148,7 +1176,8 @@ class ShowController:
         from channels import create_channel
 
         channel = create_channel(
-            key, self.w, self.h, ascii_only=self.ascii_only, rng=self.rng, ui_visible=self.ui_visible
+            key, self.w, self.h, ascii_only=self.ascii_only, rng=self.rng,
+            ui_visible=self.ui_visible, news_service=self.news_service,
         )
         if hasattr(channel, "set_laser_color"):
             channel.set_laser_color(self.laser_color)
@@ -1215,11 +1244,14 @@ class ShowController:
         current_key = self.channel_key
         blocked = set(self._history[-2:])
         blocked.add(current_key)
-        candidates = [k for k in SCRIPTED_KEYS if k not in blocked]
+        keys = list(SCRIPTED_KEYS)
+        if not self.news_in_shuffle and "news" in keys:
+            keys.remove("news")
+        candidates = [k for k in keys if k not in blocked]
         if not candidates:
-            candidates = [k for k in SCRIPTED_KEYS if k != current_key]
+            candidates = [k for k in keys if k != current_key]
         if not candidates:
-            candidates = list(SCRIPTED_KEYS)
+            candidates = keys
         return self.rng.choice(candidates)
 
     def _complete_transition(self, announce: bool = True) -> None:

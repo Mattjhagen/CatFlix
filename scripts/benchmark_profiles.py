@@ -57,9 +57,12 @@ def drain(fd: int) -> None:
             break
 
 
-def run_profile(profile: str, channel: str, duration: float) -> Dict[str, Any]:
+def run_profile(
+    profile: str, channel: str, duration: float,
+    cols: int = COLS, rows: int = ROWS, open_guide: bool = False,
+) -> Dict[str, Any]:
     master, slave = pty.openpty()
-    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     stats_path = f"/tmp/catflix-bench-{profile}-{os.getpid()}.json"
     try:
         os.unlink(stats_path)
@@ -77,6 +80,8 @@ def run_profile(profile: str, channel: str, duration: float) -> Dict[str, Any]:
         sys.executable, CATFLIX_PY, "--channel", channel, "--no-logo",
         "--mode", profile, "--seed", "5", "--duration", "0",
     ]
+    if open_guide:
+        cmd.append("--news-offline")
     started = time.monotonic()
     proc = subprocess.Popen(
         cmd, stdin=slave, stdout=slave, stderr=slave, env=env,
@@ -86,8 +91,9 @@ def run_profile(profile: str, channel: str, duration: float) -> Dict[str, Any]:
     os.set_blocking(master, False)
     hz = os.sysconf("SC_CLK_TCK")
     samples: List[Dict[str, int]] = []
-    key_times = (15.0, 35.0)
+    key_times = () if open_guide else (15.0, 35.0)
     keys_sent = 0
+    guide_opened = not open_guide
     sample_next = 0.0
     last_sample_ticks = 0
     while True:
@@ -98,6 +104,13 @@ def run_profile(profile: str, channel: str, duration: float) -> Dict[str, Any]:
             break
         if elapsed >= duration:
             break
+        if not guide_opened and elapsed >= 0.8:
+            # Right arrow opens the real full-screen guide.
+            try:
+                os.write(master, b"\x1bOC")
+            except OSError:
+                pass
+            guide_opened = True
         if keys_sent < len(key_times) and elapsed >= key_times[keys_sent]:
             try:
                 os.write(master, b"h")
@@ -146,7 +159,8 @@ def run_profile(profile: str, channel: str, duration: float) -> Dict[str, Any]:
     return {
         "profile_requested": profile,
         "channel": channel,
-        "terminal": f"{COLS}x{ROWS}",
+        "open_guide": bool(open_guide),
+        "terminal": f"{cols}x{rows}",
         "elapsed_seconds": round(elapsed, 2),
         "exit_code": proc.returncode,
         "external_cpu_percent": round(external_cpu, 2),
@@ -166,13 +180,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     if "--duration" in args:
         idx = args.index("--duration")
         duration = float(args[idx + 1])
+    cols, rows = COLS, ROWS
+    if "--cols" in args:
+        cols = int(args[args.index("--cols") + 1])
+    if "--rows" in args:
+        rows = int(args[args.index("--rows") + 1])
+    open_guide = "--open-guide" in args
+    profiles = ["eco", "balanced", "smooth"]
+    if "--profile" in args:
+        profiles = [args[args.index("--profile") + 1]]
     out_path = "/tmp/catflix-v21-benchmark.json"
     if "--out" in args:
         idx = args.index("--out")
         out_path = args[idx + 1]
     results = []
-    for profile in ("eco", "balanced", "smooth"):
-        result = run_profile(profile, channel, duration)
+    for profile in profiles:
+        result = run_profile(profile, channel, duration, cols=cols, rows=rows, open_guide=open_guide)
         results.append(result)
         print(json.dumps(result, sort_keys=True), flush=True)
     with open(out_path, "w", encoding="utf-8") as handle:

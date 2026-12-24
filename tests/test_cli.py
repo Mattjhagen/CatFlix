@@ -94,6 +94,8 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(catflix.parse_args(["--channel", "15"]).channel_key, "dinosaur")
         self.assertEqual(catflix.parse_args(["--channel", "16"]).channel_key, "duckpond")
         self.assertEqual(catflix.parse_args(["--channel", "17"]).channel_key, "arcade")
+        self.assertEqual(catflix.parse_args(["--channel", "18"]).channel_key, "news")
+        self.assertEqual(catflix.parse_args(["--channel", "news"]).channel_key, "news")
         self.assertEqual(catflix.parse_args(["--channel", "rainforest"]).channel_key, "rainforest")
         self.assertEqual(catflix.parse_args(["--channel", "deep sea"]).channel_key, "deepsea")
         self.assertEqual(catflix.parse_args(["--channel", "farm life"]).channel_key, "farm")
@@ -125,7 +127,7 @@ class ParserTests(unittest.TestCase):
         for argv in (
             ["--channel", "nope"],
             ["--channel", "0"],
-            ["--channel", "18"],
+            ["--channel", "19"],
             ["--fps", "0"],
             ["--fps", "61"],
             ["--fps", "abc"],
@@ -181,6 +183,7 @@ class ParserTests(unittest.TestCase):
         self.assertIn("Mouse Hunt", proc.stdout)
         self.assertIn("Christmas Fireplace", proc.stdout)
         self.assertIn("CatFlix Shuffle", proc.stdout)
+        self.assertIn("CatFlix News Network", proc.stdout)
         version = subprocess.run(
             [sys.executable, CATFLIX_PY, "--version"], cwd=ROOT, capture_output=True, text=True, timeout=20
         )
@@ -432,7 +435,7 @@ class AppControlTests(unittest.TestCase):
         self.assertEqual(ctrl.channel_key, "mice")
         app.handle_key(curses.KEY_UP)
         ctrl.update(0.7)
-        self.assertEqual(ctrl.channel_key, "arcade")
+        self.assertEqual(ctrl.channel_key, "news")
         # Left/Right open the guide instead of switching channels.
         app.handle_key(curses.KEY_LEFT)
         self.assertTrue(app.guide_open)
@@ -443,7 +446,7 @@ class AppControlTests(unittest.TestCase):
         app.handle_key(27)
         self.assertFalse(app.guide_open)
         self.assertTrue(app.running)
-        self.assertEqual(ctrl.channel_key, "arcade")
+        self.assertEqual(ctrl.channel_key, "news")
         app.handle_key(curses.KEY_RIGHT)
         self.assertTrue(app.guide_open)
         app.handle_key(27)
@@ -530,14 +533,15 @@ def _restored(output: bytes) -> bool:
 
 
 def _run_pty(
-    args: Sequence[str], sends: Sequence[Tuple[float, bytes]], timeout: float = 12.0, rows: int = 30, cols: int = 100
+    args: Sequence[str], sends: Sequence[Tuple[float, bytes]], timeout: float = 12.0, rows: int = 30, cols: int = 100,
+    term: Optional[str] = None,
 ) -> Tuple[int, bytes, bool]:
     """Run the real CLI on a pseudo-terminal, send keys on a schedule, and read ANSI output."""
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     env = dict(os.environ)
     env.update({
-        "TERM": "xterm-256color", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+        "TERM": term or "xterm-256color", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
         "CATFLIX_DISABLE_SPOTLIGHT": "1",
     })
 

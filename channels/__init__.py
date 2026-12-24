@@ -30,6 +30,7 @@ CHANNELS: List[Dict[str, str]] = [
     {"key": "dinosaur", "number": "15", "name": "Dinosaur World", "tagline": "Prehistoric vegetation, walking dinosaurs, flying reptiles, and animated volcanoes."},
     {"key": "duckpond", "number": "16", "name": "Duck Pond", "tagline": "Ducks, ducklings, frogs, lily pads, dragonflies, fish, and water ripples."},
     {"key": "arcade", "number": "17", "name": "CatFlix Arcade", "tagline": "Original retro arcade action: moving sprites, collectibles, and colorful effects."},
+    {"key": "news", "number": "18", "name": "CatFlix News Network", "tagline": "Real headlines from verified public feeds, read by fictional cat anchors Walter Catkite and Katie Purric."},
 ]
 
 # Shuffle is a non-numbered mode.  It never occupies a channel number and is
@@ -76,6 +77,7 @@ _MODULES: Dict[str, str] = {
     "dinosaur": "channels.dinosaur",
     "duckpond": "channels.duckpond",
     "arcade": "channels.arcade",
+    "news": "channels.news",
 }
 
 _ALIASES: Dict[str, str] = {
@@ -106,6 +108,8 @@ _ALIASES: Dict[str, str] = {
     "duck_pond": "duckpond", "duck-pond": "duckpond", "duckpond": "duckpond", "pond": "duckpond",
     "17": "arcade", "arcade": "arcade", "catflix arcade": "arcade", "catflix_arcade": "arcade",
     "catflix-arcade": "arcade", "game": "arcade",
+    "18": "news", "news": "news", "catflix news": "news", "catflix_news": "news",
+    "catflix-news": "news", "catflix news network": "news", "news network": "news", "cfnn": "news",
     # Shuffle is selected by name or by the S key, never by a channel number.
     "shuffle": "shuffle", "random": "shuffle", "mix": "shuffle",
 }
@@ -150,10 +154,16 @@ def create_channel(
     ascii_only: bool = False,
     rng: Optional[random.Random] = None,
     ui_visible: bool = True,
+    news_service: Any = None,
 ) -> Any:
     """Create one of the scripted scene channels (accepts names and aliases)."""
     key = normalize_channel(key) or key
     if key not in _MODULES:
         raise KeyError(f"Unknown scene channel: {key!r}")
     module = importlib.import_module(_MODULES[key])
+    if key == "news":
+        return module.create(
+            width, height, ascii_only=ascii_only, rng=rng, ui_visible=ui_visible,
+            news_service=news_service,
+        )
     return module.create(width, height, ascii_only=ascii_only, rng=rng, ui_visible=ui_visible)

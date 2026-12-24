@@ -119,6 +119,24 @@
       "seed": 17,
       "duration": 9.0,
       "title": "CH 17 - CatFlix Arcade"
+    },
+    {
+      "name": "catflix-news",
+      "channel": "18",
+      "channel_key": "news",
+      "seed": 5,
+      "duration": 10.0,
+      "title": "CH 18 - CatFlix News Network"
+    },
+    {
+      "name": "retro-guide",
+      "channel": "6",
+      "channel_key": "fireplace",
+      "seed": 14,
+      "duration": 9.0,
+      "title": "CatFlix v2.2 Retro TV Guide",
+      "open_guide": true,
+      "note": "Starts the real app and presses Right to open the full-screen retro guide."
     }
   ],
   "trailer": {

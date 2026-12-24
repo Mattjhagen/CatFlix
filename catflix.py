@@ -25,6 +25,7 @@ _ROOT = os.path.dirname(os.path.realpath(__file__))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
+from news import NewsService, format_published, sanitize_text
 from spotlight import (
     DEFAULT_DOUBLE_CLICK_MS,
     SPOTLIGHT_DOUBLE_CLICK_MAX_MS,
@@ -61,9 +62,15 @@ from engine import (
     DIM,
     GREEN,
     MAGENTA,
+    NAVY,
+    NAVY_CYAN,
+    NAVY_DIM,
+    NAVY_GOLD,
+    NAVY_RED,
     ORANGE,
     PINK,
     RED,
+    SELECT_BAR,
     SKY,
     WHITE,
     YELLOW,
@@ -78,7 +85,7 @@ from sprites import (
     draw_spider,
 )
 
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 DEFAULT_CAT_MODE_MINUTES = 15.0
 SPEED_MIN = 0.25
 SPEED_MAX = 4.0
@@ -193,6 +200,7 @@ MODE_LABELS: Dict[str, str] = {
     "dinosaur": "ROAR MODE ENABLED",
     "duckpond": "POND MODE ENABLED",
     "arcade": "ARCADE MODE ENABLED",
+    "news": "NEWS MODE ENABLED",
     "shuffle": "SHUFFLE MODE ENABLED",
 }
 LIVE_LABELS: Dict[str, str] = {"fireplace": "Christmas Special"}
@@ -417,7 +425,16 @@ def show_startup(stdscr: Any, renderer: CursesRenderer, fps: float = 30.0, durat
 # ---------------------------------------------------------------------------
 
 
-def _draw_preview(frame: Frame, key: str, px: int, py: int, t: float) -> None:
+def _draw_preview(
+    frame: Frame,
+    key: str,
+    px: int,
+    py: int,
+    t: float,
+    *,
+    vulnwatch_status: str = "",
+    news_snapshot: Optional[Dict[str, Any]] = None,
+) -> None:
     """A small animated scene preview for the selected channel."""
     if key == "mice":
         facing = 1 if int(t * 0.65) % 2 == 0 else -1
@@ -564,6 +581,48 @@ def _draw_preview(frame: Frame, key: str, px: int, py: int, t: float) -> None:
         frame.put(px + 2 + int((t * 5) % 16), py + 1, "◆", PINK)
         frame.put(px + 20, py + 1, "·", SKY)
         frame.put(px + 22, py + 3, "+", MAGENTA)
+    elif key == "space":
+        frame.put(px + 3, py + 1, "✦", WHITE)
+        frame.put(px + 9, py, "·", SKY)
+        frame.put(px + 19, py + 2, "·", SKY)
+        frame.text(px + 11, py, "_____", CYAN)
+        frame.text(px + 10, py + 1, "/ O o \\", YELLOW)
+        frame.put(px + 14, py + 2, "·", CYAN)
+        frame.put(px + 4 + int(round(2 * math.sin(t * 1.6))), py + 3, "o", WHITE)
+        frame.text(px + 3, py + 3, "( _ )", BLUE)
+        frame.put(px + 22 + int(round(2 * math.sin(t * 2.2))), py + 1, "o", YELLOW)
+    elif key == "news":
+        snap = news_snapshot or {}
+        items = snap.get("items") or []
+        frame.text(px + 1, py, "CATFLIX NEWS NETWORK", YELLOW)
+        frame.text(px + 1, py + 1, "WALTER", CYAN)
+        frame.text(px + 14, py + 1, "KATIE", CYAN)
+        if px + 1 < frame.w:
+            frame.text(px + 1, py + 2, "(o.o)", YELLOW)
+            frame.text(px + 14, py + 2, "(o.o)", SKY)
+        headline = ""
+        if items:
+            headline = sanitize_text(items[0].get("title", ""), 100)
+            tag = "STALE NEWS: " if snap.get("stale") else "LIVE NEWS: "
+            text_line = tag + headline
+        else:
+            text_line = str(snap.get("status_text") or "LOADING NEWS") + " — CATFLIX NEWS NETWORK"
+        scroll = int(t * 9) % max(1, len(text_line) + 4)
+        line = (text_line + "   " + text_line)[scroll: scroll + 34]
+        if not line:
+            line = text_line
+        frame.text(px, py + 4, line, WHITE)
+    elif key == "vulnwatch":
+        # Safe informational preview only.  It never opens SSH, starts
+        # monitoring, or runs a second VulnWatch session.
+        blink = int(t * 2.0) % 2 == 0
+        frame.put(px + 1, py, "●" if blink else "○", GREEN if blink else DIM)
+        frame.text(px + 3, py, "CH 00 INFO PREVIEW", GREEN)
+        frame.text(px + 4, py + 1, "/##\\", GREEN)
+        frame.text(px + 3, py + 2, "|####|", GREEN)
+        frame.text(px + 4, py + 3, "\\##/", GREEN)
+        status = sanitize_text(vulnwatch_status.strip() or "REMOTE DASHBOARD · SAFE PREVIEW", 80)
+        frame.text(px + 1, py + 4, status, WHITE)
 
 
 def _draw_knob(frame: Frame, x: int, y: int, marker: str, style: int = YELLOW) -> None:
@@ -838,7 +897,7 @@ def _guide_number(item: Dict[str, str]) -> str:
     return "S"
 
 
-def draw_guide(
+def _draw_guide_v21_legacy(
     frame: Frame,
     selected: int,
     current_key: str,
@@ -978,6 +1037,482 @@ def draw_guide(
     short_hint = "↑↓ ENTER  ESC BACK  S SHUF  Q QUIT"
     hint = long_hint if len(long_hint) <= w - 4 else (short_hint if len(short_hint) <= w - 4 else "ESC BACK")
     frame.text(max(2, vp.center_x(len(hint))), h - 2, hint, SKY, max_width=max(0, w - 4))
+
+
+# ---------------------------------------------------------------------------
+# v2.2 full-screen retro television guide
+# ---------------------------------------------------------------------------
+
+GUIDE_LAYOUT_SIZES: Tuple[Tuple[int, int], ...] = (
+    (40, 12), (80, 24), (80, 30), (120, 40), (128, 48), (160, 50), (240, 67),
+)
+
+
+def _guide_clock(now: Optional[float] = None) -> str:
+    ts = time.time() if now is None else float(now)
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
+
+
+def _guide_metrics(w: int, h: int) -> Dict[str, Any]:
+    """Shared guide geometry so rendering and smooth scrolling agree."""
+    if w < 30 or h < 8:
+        list_top = 1
+        footer_h = 1 if h >= 5 else 0
+        return {
+            "tiny": True,
+            "list_top": list_top,
+            "list_header_y": -1,
+            "visible": max(1, h - list_top - footer_h),
+            "footer_y": h - 1,
+            "footer_h": footer_h,
+            "name_col": max(1, min(12, w - 6)),
+            "preview": (0, 0, 0, 0),
+            "info": (0, 0, 0, 0),
+            "divider_y": -1,
+        }
+    content_left = 1
+    content_w = max(1, w - 2)
+    studio_top = 2
+    studio_h = max(4, min(11, int(round(h * 0.32))))
+    studio_h = min(studio_h, max(4, h - 5))
+    preview_w = max(14, min(content_w - 14, int(content_w * 0.44)))
+    if content_w < 20:
+        preview_w = max(8, content_w // 2)
+    preview_rect = (content_left, studio_top, preview_w, studio_h)
+    info_x = content_left + preview_w + 1
+    info_w = max(1, w - info_x - 1)
+    info_rect = (info_x, studio_top, info_w, studio_h)
+    divider_y = studio_top + studio_h
+    list_header_y = divider_y + 1
+    list_top = list_header_y + 1
+    footer_y = h - 1
+    visible = max(1, footer_y - list_top)
+    name_col = min(20, max(8, w - 6 - 8))
+    return {
+        "tiny": False,
+        "content_left": content_left,
+        "studio_top": studio_top,
+        "studio_h": studio_h,
+        "preview": preview_rect,
+        "info": info_rect,
+        "divider_y": divider_y,
+        "list_header_y": list_header_y,
+        "list_top": list_top,
+        "visible": visible,
+        "footer_y": footer_y,
+        "footer_h": 1,
+        "name_col": name_col,
+    }
+
+
+def _guide_scroll_window(
+    total: int, visible: int, selected: int, scroll_offset: Optional[float] = None
+) -> int:
+    """Return the first visible guide row, keeping the selection visible."""
+    if total <= 0:
+        return 0
+    visible = max(1, int(visible))
+    max_start = max(0, total - visible)
+    if total <= visible:
+        return 0
+    target = max(0, min(max_start, int(selected) - visible // 2))
+    if scroll_offset is None:
+        start = target
+    else:
+        start = int(round(max(0.0, min(float(max_start), float(scroll_offset)))))
+    if selected < start:
+        start = int(selected)
+    if selected >= start + visible:
+        start = int(selected) - visible + 1
+    return max(0, min(max_start, start))
+
+
+def guide_scroll_target(w: int, h: int, total: int, selected: int) -> int:
+    metrics = _guide_metrics(w, h)
+    return _guide_scroll_window(total, int(metrics["visible"]), selected, None)
+
+
+def _guide_program(item: Dict[str, str], news_snapshot: Optional[Dict[str, Any]] = None) -> str:
+    key = item.get("key", "")
+    if key == "vulnwatch":
+        return "Remote VulnWatch dashboard gateway. Informational preview only."
+    if key == "news":
+        snap = news_snapshot or {}
+        items = snap.get("items") or []
+        if items:
+            first = items[0]
+            tag = "STALE NEWS: " if snap.get("stale") else "LIVE NEWS: "
+            source = sanitize_text(first.get("source", ""), 40)
+            title = sanitize_text(first.get("title", ""), 120)
+            return tag + title + (f" [{source}]" if source else "")
+        return str(snap.get("status_text") or item.get("tagline", ""))
+    return item.get("tagline", "")
+
+
+def _draw_guide_preview(
+    frame: Frame,
+    key: str,
+    x: int,
+    y: int,
+    pw: int,
+    ph: int,
+    t: float,
+    ascii_only: bool,
+    vulnwatch_status: str = "",
+    news_snapshot: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Render a live animated preview clipped to its own inner viewport."""
+    inner_w = max(0, int(pw) - 2)
+    inner_h = max(0, int(ph) - 2)
+    if inner_w <= 0 or inner_h <= 0:
+        return
+    inner = Frame(inner_w, inner_h, ascii_only)
+    inner.clear()
+    if key == "vulnwatch":
+        _draw_vulnwatch_preview_inner(inner, t, vulnwatch_status)
+    elif key == "news":
+        _draw_news_preview_inner(inner, t, news_snapshot)
+    else:
+        px = max(0, (inner_w - 27) // 2)
+        py = max(0, (inner_h - 5) // 2)
+        _draw_preview(inner, key, px, py, t)
+        if inner.nonblank() < 3 or inner_w < 20 or inner_h < 3:
+            # Keep even tiny preview boxes clearly animated and identifiable.
+            inner.clear()
+            label = key.upper()
+            while display_width(label) > inner_w:
+                label = label[:-1]
+            inner.text(max(0, (inner_w - display_width(label)) // 2), max(0, inner_h // 2), label, YELLOW, max_width=inner_w)
+            blink = int(t * 3.0) % 2 == 0
+            inner.put(min(inner_w - 1, int(t * 4) % max(1, inner_w)), 0, "●" if blink else "○", CYAN)
+    # Blit every cell so the preview is strictly clipped to its own box.
+    for yy in range(inner_h):
+        base = yy * inner_w
+        for xx in range(inner_w):
+            idx = base + xx
+            frame.put(x + 1 + xx, y + 1 + yy, inner.chars[idx], inner.styles[idx])
+
+
+def _draw_vulnwatch_preview_inner(inner: Frame, t: float, vulnwatch_status: str) -> None:
+    inner.clear()
+    w, h = inner.w, inner.h
+    if w <= 0 or h <= 0:
+        return
+    inner.fill(0, 0, w, h, " ", NAVY)
+    blink = int(t * 2.0) % 2 == 0
+    inner.put(0, 0, "●" if blink else "○", NAVY_RED if blink else NAVY_DIM)
+    inner.text(2, 0, "CH 00 VULNWATCH", NAVY_GOLD, max_width=max(0, w - 2))
+    if h >= 3 and w >= 12:
+        sx = max(1, w // 2 - 3)
+        inner.text(sx, 1, "/####\\", NAVY_CYAN, max_width=w - sx)
+        inner.text(sx, 2, "|INFO|", NAVY_CYAN, max_width=w - sx)
+        if h >= 4:
+            inner.text(sx, 3, "\\####/", NAVY_CYAN, max_width=w - sx)
+    status = sanitize_text(vulnwatch_status.strip() or "SAFE INFORMATIONAL PREVIEW", 80)
+    status_y = max(0, h - 1)
+    if h >= 5:
+        inner.fill(0, status_y - 1, w, 1, " ", NAVY)
+        inner.text(0, status_y - 1, "SAFE PREVIEW - NO SESSION", NAVY_DIM, max_width=w)
+    inner.fill(0, status_y, w, 1, " ", NAVY)
+    inner.text(0, status_y, status, NAVY, max_width=w)
+
+
+def _draw_news_preview_inner(inner: Frame, t: float, news_snapshot: Optional[Dict[str, Any]]) -> None:
+    inner.clear()
+    w, h = inner.w, inner.h
+    if w <= 0 or h <= 0:
+        return
+    inner.fill(0, 0, w, h, " ", NAVY)
+    snap = news_snapshot or {}
+    items = snap.get("items") or []
+    blink = int(t * 2.0) % 2 == 0
+    label = "NEWS" if w < 14 else "CATFLIX NEWS"
+    inner.text(0, 0, ("● " if not inner.ascii_only else "O ") + "ON AIR", NAVY_RED if blink else NAVY_DIM, max_width=max(0, w // 2))
+    if w >= len(label) + 10:
+        inner.text(w - len(label), 0, label, NAVY_GOLD, max_width=len(label))
+    headline = ""
+    if items:
+        headline = sanitize_text(items[0].get("title", ""), 120)
+        tag = "STALE: " if snap.get("stale") else "LIVE: "
+        ticker_text = tag + headline
+    else:
+        ticker_text = str(snap.get("status_text") or "LOADING NEWS")
+    if h >= 4:
+        ay = max(1, h - 4)
+        if w >= 16:
+            inner.text(1, ay, "(o.o) ", NAVY_GOLD)
+            inner.text(max(8, w - 8), ay, "(o.o)", NAVY_CYAN)
+            if h >= 5:
+                inner.text(1, ay + 1, " >^< ", NAVY_GOLD)
+                inner.text(max(8, w - 8), ay + 1, " >^< ", NAVY_CYAN)
+    # Scrolling ticker is always animating, even in tiny boxes.
+    line = (ticker_text + " +++ " + ticker_text + " +++ ")[: max(60, len(ticker_text) * 2 + 12)]
+    offset = int(t * 9.0) % max(1, len(ticker_text) + 5)
+    chunk = line[offset: offset + w]
+    if not chunk:
+        chunk = ticker_text[:w]
+    while display_width(chunk) < w:
+        chunk += " "
+    if h >= 2:
+        inner.fill(0, h - 1, w, 1, " ", NAVY)
+        inner.text(0, h - 1, chunk, NAVY_GOLD, max_width=w)
+    else:
+        inner.text(0, 0, chunk[: max(0, w - 8)], NAVY_GOLD, max_width=max(0, w - 8))
+
+
+def _guide_selected_lines(
+    item: Dict[str, str], width: int, news_snapshot: Optional[Dict[str, Any]] = None
+) -> List[Tuple[str, int]]:
+    key = item.get("key", "")
+    width = max(4, int(width))
+    lines: List[Tuple[str, int]] = []
+    if key == "news":
+        snap = news_snapshot or {}
+        items = snap.get("items") or []
+        if items:
+            stale = bool(snap.get("stale"))
+            first = items[0]
+            tag = "STALE CACHED NEWS" if stale else "REAL NEWS"
+            lines.append((tag + " · FICTIONAL CAT ANCHORS", NAVY_RED if stale else NAVY_GOLD))
+            title = sanitize_text(first.get("title", ""), 180)
+            for line in textwrap.wrap(title, width=width) or [title]:
+                lines.append((line, NAVY))
+            summary = sanitize_text(first.get("summary", ""), 260)
+            for line in textwrap.wrap(summary, width=width)[:2]:
+                lines.append((line, NAVY_CYAN))
+            bits = [sanitize_text(first.get("source", ""), 40)]
+            cat = sanitize_text(first.get("category", ""), 24)
+            if cat:
+                bits.append(cat.upper())
+            when = format_published(first.get("published", ""))
+            if when:
+                bits.append(when)
+            lines.append((" · ".join(b for b in bits if b), NAVY_CYAN))
+            lines.append((str(snap.get("status_text") or ""), NAVY_DIM))
+        else:
+            status_text = str(snap.get("status_text") or "LOADING NEWS")
+            lines.append((status_text, NAVY_GOLD))
+            lines.append(("REAL NEWS FEED · FICTIONAL CAT ANCHORS", NAVY_CYAN))
+            for line in textwrap.wrap(str(item.get("tagline", "")), width=width)[:2]:
+                lines.append((line, NAVY))
+        return lines
+    if key == "vulnwatch":
+        lines.append(("VULNWATCH GATEWAY · CH 00", NAVY_GOLD))
+        for line in textwrap.wrap(str(item.get("tagline", "")), width=width)[:2]:
+            lines.append((line, NAVY))
+        lines.append(("INFORMATIONAL PREVIEW ONLY", NAVY_CYAN))
+        return lines
+    lines.append(("CATFLIX ORIGINAL · FICTIONAL ENTERTAINMENT", NAVY_CYAN))
+    for line in textwrap.wrap(str(item.get("tagline", "")), width=width)[:4]:
+        lines.append((line, NAVY))
+    return lines
+
+
+def draw_guide(
+    frame: Frame,
+    selected: int,
+    current_key: str,
+    t: float,
+    ascii_only: bool = False,
+    vulnwatch: bool = False,
+    vulnwatch_status: str = "",
+    profile_label: str = "",
+    *,
+    paused: bool = False,
+    in_shuffle: bool = False,
+    now: Optional[float] = None,
+    scroll_offset: Optional[float] = None,
+    news_snapshot: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Draw the v2.2 full-screen retro television program guide."""
+    ascii_only = bool(ascii_only or frame.ascii_only)
+    frame.clear(NAVY)
+    vp = frame.viewport
+    w, h = vp.width, vp.height
+    items = guide_items(vulnwatch)
+    if not items:
+        return
+    selected = max(0, min(len(items) - 1, int(selected)))
+    item = items[selected]
+    num = _guide_number(item)
+    metrics = _guide_metrics(w, h)
+    now_ts = time.time() if now is None else float(now)
+    clock = _guide_clock(now_ts)
+    total = len(items)
+    title_style = NAVY_GOLD if item["key"] != "vulnwatch" else NAVY_CYAN
+
+    # ---- tiny fallback -------------------------------------------------
+    if metrics["tiny"]:
+        title = "▶ CATFLIX" if w >= 10 else "CATFLIX"[:w]
+        frame.text(0, 0, title, NAVY_GOLD, max_width=w)
+        if w >= 22 and h >= 2:
+            frame.text(max(len(title) + 1, w - len(clock)), 0, clock, NAVY_CYAN, max_width=w)
+        list_top = int(metrics["list_top"])
+        visible = int(metrics["visible"])
+        start = _guide_scroll_window(total, visible, selected, scroll_offset)
+        for i in range(visible):
+            idx = start + i
+            if idx >= total:
+                break
+            entry = items[idx]
+            y = list_top + i
+            is_sel = idx == selected
+            marker = ">" if ascii_only else "►"
+            text = f"{marker if is_sel else ' '} {_guide_number(entry)} {entry['name'].upper()}"
+            if is_sel:
+                frame.fill(0, y, w, 1, " ", SELECT_BAR)
+                frame.text(0, y, text, SELECT_BAR, max_width=w)
+            else:
+                frame.text(0, y, text, NAVY if entry["key"] != "vulnwatch" else NAVY_CYAN, max_width=w)
+        if int(metrics["footer_h"]) and w >= 10:
+            hint = "ENTER ESC" if w < 24 else "ENTER WATCH  ESC BACK"
+            frame.text(max(0, (w - len(hint)) // 2), h - 1, hint, NAVY_CYAN, max_width=w)
+        return
+
+    content_left = int(metrics["content_left"])
+    studio_top = int(metrics["studio_top"])
+    studio_h = int(metrics["studio_h"])
+    preview_rect = metrics["preview"]
+    info_rect = metrics["info"]
+
+    # ---- header: gold CATFLIX brand, guide title, local date/time -------
+    brand = "▶ CATFLIX" if not ascii_only else "> CATFLIX"
+    frame.text(1, 0, brand, NAVY_GOLD, max_width=max(0, w - 2))
+    if w >= 50:
+        guide_title = "CHANNEL GUIDE"
+        gx = max(16, (w - len(guide_title)) // 2)
+        frame.text(gx, 0, guide_title, NAVY_CYAN, max_width=len(guide_title))
+    if w >= len(clock) + 12:
+        frame.text(w - len(clock) - 1, 0, clock, NAVY_CYAN, max_width=len(clock))
+
+    # ---- playback status / mode row -------------------------------------
+    frame.fill(0, 1, w, 1, " ", NAVY)
+    status_x = 1
+    state_text = "PAUSED" if paused else "PLAYING"
+    state_style = NAVY_RED if paused else NAVY_GOLD
+    status_x = frame.text(status_x, 1, "■ " if paused and not ascii_only else ("|| " if paused else "● "), state_style, max_width=w)
+    status_x = frame.text(status_x, 1, state_text, state_style, max_width=max(0, w - status_x - 1))
+    current_label = ""
+    if current_key == "vulnwatch":
+        current_label = "CH 00 VULNWATCH"
+    elif current_key in SCRIPTED_KEYS:
+        cinfo = channel_info(current_key)
+        current_label = f"CH {int(cinfo['number']):02d} {cinfo['name'].upper()}"
+    elif current_key == "shuffle":
+        current_label = "SHUFFLE"
+    if current_label and status_x + 3 + len(current_label) < w:
+        status_x = frame.text(status_x + 2, 1, "NOW ", NAVY_DIM, max_width=w)
+        status_x = frame.text(status_x, 1, current_label, NAVY, max_width=max(0, w - status_x - 1))
+    if in_shuffle and status_x + 10 < w:
+        status_x = frame.text(status_x + 2, 1, "SHUFFLE", NAVY_CYAN, max_width=8)
+    if profile_label and status_x + 2 + len(profile_label) < w:
+        frame.text(w - len(profile_label) - 1, 1, profile_label, NAVY_GOLD, max_width=len(profile_label))
+
+    # ---- upper-left: animated preview clipped to its own viewport -------
+    px, py, pw, ph = preview_rect
+    frame.box(px, py, pw, ph, NAVY_GOLD, double=True)
+    _draw_guide_preview(
+        frame, item["key"], px, py, pw, ph, t, ascii_only,
+        vulnwatch_status=vulnwatch_status,
+        news_snapshot=news_snapshot if item["key"] == "news" else None,
+    )
+    if pw >= 14:
+        tag = "LIVE PREVIEW" if item["key"] != "vulnwatch" else "SAFE PREVIEW"
+        tag_text = " " + tag + " "
+        interior = pw - 2
+        if len(tag_text) > interior:
+            tag_text = " " + tag[: max(0, interior - 2)] + " "
+        if len(tag_text) <= interior:
+            tx = px + 1 + (interior - len(tag_text)) // 2
+            # Put the caption on the top border without losing the corners.
+            frame.text(tx, py, tag_text, NAVY_GOLD, max_width=interior)
+
+    # ---- upper-right: selected channel information ----------------------
+    ix, iy, iw, ih = info_rect
+    if iw >= 6 and ih >= 1:
+        title = f"CH {num} · {item['name'].upper()}"
+        frame.text(ix, iy, title, title_style, max_width=iw)
+        if ih >= 2:
+            lines = _guide_selected_lines(item, max(4, iw), news_snapshot)
+            # The vulnwatch status text is shown explicitly when selected.
+            if item["key"] == "vulnwatch":
+                status = sanitize_text(vulnwatch_status.strip() or "REMOTE DASHBOARD · SAFE PREVIEW", 80)
+                lines.append((status, NAVY if vulnwatch_status.strip() else NAVY_CYAN))
+            max_lines = max(0, ih - 1)
+            for row_i, (text, style) in enumerate(lines[:max_lines]):
+                clean = text
+                while display_width(clean) > iw:
+                    clean = clean[:-1]
+                frame.text(ix, iy + 1 + row_i, clean, style, max_width=iw)
+
+    # ---- divider and full-width scrolling channel listings --------------
+    divider_y = int(metrics["divider_y"])
+    frame.hline(divider_y, 0, w - 1, "═" if not ascii_only else "=", NAVY_CYAN)
+    list_header_y = int(metrics["list_header_y"])
+    list_top = int(metrics["list_top"])
+    visible = int(metrics["visible"])
+    name_col = int(metrics["name_col"])
+    name_x = 6
+    desc_x = name_x + name_col + 2
+    frame.fill(0, list_header_y, w, 1, " ", NAVY)
+    frame.text(2, list_header_y, "CH", NAVY_DIM, max_width=2)
+    frame.text(name_x, list_header_y, "CHANNEL", NAVY_DIM, max_width=max(0, name_col))
+    if desc_x + 6 < w:
+        frame.text(desc_x, list_header_y, "NOW / PROGRAM", NAVY_DIM, max_width=max(0, w - desc_x - 1))
+    start = _guide_scroll_window(total, visible, selected, scroll_offset)
+    for row_i in range(visible):
+        idx = start + row_i
+        if idx >= total:
+            break
+        entry = items[idx]
+        y = list_top + row_i
+        is_sel = idx == selected
+        playing = entry["key"] == current_key and entry["key"] != "vulnwatch"
+        if is_sel:
+            frame.fill(0, y, w, 1, " ", SELECT_BAR)
+            row_style = SELECT_BAR
+            secondary_style = SELECT_BAR
+        elif entry["key"] == "vulnwatch":
+            row_style = NAVY_CYAN
+            secondary_style = NAVY_DIM
+        else:
+            row_style = NAVY
+            secondary_style = NAVY_DIM
+        marker = "►" if is_sel else ("●" if playing else " ")
+        if ascii_only:
+            marker = ">" if is_sel else ("O" if playing else " ")
+        frame.put(1, y, marker, row_style)
+        entry_num = _guide_number(entry)
+        frame.text(3, y, entry_num, row_style, max_width=2)
+        name_text = entry["name"].upper()
+        frame.text(name_x, y, name_text, row_style, max_width=name_col)
+        if desc_x < w:
+            program = _guide_program(entry, news_snapshot)
+            frame.text(desc_x, y, program, secondary_style, max_width=max(0, w - desc_x - 1))
+    if start > 0:
+        frame.put(w - 2, list_header_y, "▲" if not ascii_only else "^", NAVY_GOLD)
+    if start + visible < total:
+        frame.put(w - 2, list_top + min(visible, total - start) - 1, "▼" if not ascii_only else "v", NAVY_GOLD)
+
+    # ---- footer hint + position indicator --------------------------------
+    footer_y = int(metrics["footer_y"])
+    frame.fill(0, footer_y, w, 1, " ", NAVY)
+    page = f"{selected + 1}/{total}"
+    has_page = w >= len(page) + 12
+    if has_page:
+        frame.text(w - len(page) - 1, footer_y, page, NAVY_GOLD, max_width=len(page))
+    avail = w - (len(page) + 3 if has_page else 2)
+    hints = (
+        "↑↓ SELECT  ENTER WATCH  ESC BACK  1-18 JUMP  S SHUF  SPACE PAUSE  H HUD  Q QUIT",
+        "↑↓ SELECT  ENTER WATCH  ESC BACK  S SHUF  Q QUIT",
+        "ENTER WATCH  ESC BACK  Q QUIT",
+        "ENTER ESC",
+        "",
+    )
+    hint = next((hint for hint in hints if display_width(hint) <= avail), "")
+    if hint:
+        hx = max(1, (w - display_width(hint) - (len(page) + 1 if has_page else 0)) // 2)
+        frame.text(hx, footer_y, hint, NAVY_CYAN, max_width=max(0, avail))
 
 
 # ---------------------------------------------------------------------------
@@ -1197,6 +1732,9 @@ class CatFlixApp:
         spotlight: Any = None,
         spotlight_enabled: bool = False,
         spotlight_double_click_ms: int = DEFAULT_DOUBLE_CLICK_MS,
+        news_service: Optional[NewsService] = None,
+        news_in_shuffle: bool = True,
+        news_offline: bool = False,
     ) -> None:
         self.renderer = renderer
         self.stdscr = stdscr
@@ -1216,6 +1754,9 @@ class CatFlixApp:
         self.toast_text: Optional[str] = None
         self.toast_timer = 0.0
         self.rng = random.Random(seed) if seed is not None else random.Random()
+        self._owns_news = news_service is None
+        self.news = news_service or NewsService(network_enabled=not bool(news_offline))
+        self.news_in_shuffle = bool(news_in_shuffle)
         self.controller = ShowController(
             renderer.w,
             renderer.h,
@@ -1226,6 +1767,8 @@ class CatFlixApp:
             ui_visible=self.ui_visible,
             jokes=bool(jokes and not self.cat_mode),
             laser_color=laser_color,
+            news_service=self.news,
+            news_in_shuffle=self.news_in_shuffle,
         )
         self.vulnwatch = bool(vulnwatch)
         self.vulnwatch_status = str(vulnwatch_status or "")
@@ -1233,6 +1776,7 @@ class CatFlixApp:
         self.guide_selected = 0
         self.guide_from_key: Optional[str] = None
         self.guide_from_startup = False
+        self._guide_scroll: Optional[float] = None
         self.return_to_vulnwatch = False
         self._digit_buffer: Optional[str] = None
         self._digit_deadline = 0.0
@@ -1306,7 +1850,24 @@ class CatFlixApp:
         idx = next((i for i, item in enumerate(items) if item["key"] == target), 0)
         self.guide_selected = max(0, min(len(items) - 1, idx))
         self.guide_open = True
+        self._guide_scroll = float(guide_scroll_target(self.renderer.w, self.renderer.h, len(items), self.guide_selected))
         self._digit_buffer = None
+
+    def _update_guide_scroll(self, dt: float) -> None:
+        if not self.guide_open:
+            self._guide_scroll = None
+            return
+        items = self.guide_items()
+        target = float(guide_scroll_target(self.renderer.w, self.renderer.h, len(items), self.guide_selected))
+        if self._guide_scroll is None:
+            self._guide_scroll = target
+            return
+        delta = target - self._guide_scroll
+        if abs(delta) <= 0.01:
+            self._guide_scroll = target
+            return
+        step = max(0.0, min(1.0, float(dt) * 14.0))
+        self._guide_scroll += delta * step
 
     def close_guide(self) -> bool:
         if not self.guide_open:
@@ -1361,7 +1922,7 @@ class CatFlixApp:
             self._tune(key)
 
     def _digit_press(self, digit: str) -> None:
-        if self._digit_buffer == "1" and digit in "01234567":
+        if self._digit_buffer == "1" and digit in "012345678":
             number = "1" + digit
             self._digit_buffer = None
             self._resolve_number(number)
@@ -1636,6 +2197,16 @@ class CatFlixApp:
 
     # -- rendering -----------------------------------------------------------
 
+    def _news_active(self) -> bool:
+        """News should fetch only while CH18 is playing or previewed."""
+        if self.controller.channel_key == "news":
+            return True
+        if self.guide_open:
+            items = self.guide_items()
+            if 0 <= self.guide_selected < len(items) and items[self.guide_selected]["key"] == "news":
+                return True
+        return False
+
     def render(self, frame: Frame) -> None:
         if self.guide_open and self.ui_visible and not self.cat_mode:
             draw_guide(
@@ -1643,6 +2214,9 @@ class CatFlixApp:
                 ascii_only=getattr(self.renderer, "ascii_only", False),
                 vulnwatch=self.vulnwatch, vulnwatch_status=self.vulnwatch_status,
                 profile_label=performance_label(self.profile, self.fps),
+                paused=self.paused, in_shuffle=self.controller.in_shuffle,
+                scroll_offset=self._guide_scroll,
+                news_snapshot=self.news.snapshot(),
             )
             return
         self.controller.render(frame)
@@ -1762,6 +2336,12 @@ class CatFlixApp:
                 real_dt = max(0.0, min(0.25, now - last))
                 last = now
 
+                if self._news_active():
+                    self.news.activate()
+                else:
+                    self.news.deactivate()
+                self._update_guide_scroll(real_dt)
+
                 # Drain all pending keys without blocking the animation.
                 key_seen_at: Optional[float] = None
                 while True:
@@ -1829,6 +2409,13 @@ class CatFlixApp:
                 self._pacer.wait()
         finally:
             self._stop_spotlight()
+            self.news.deactivate()
+            stopper = getattr(self.news, "stop", None)
+            if callable(stopper):
+                try:
+                    stopper()
+                except Exception:
+                    pass
             self._write_run_stats(started_wall, started_cpu)
 
 
@@ -1883,10 +2470,10 @@ def _spotlight_enabled_for_args(args: argparse.Namespace) -> bool:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="CatFlix",
-        description="CatFlix: terminal entertainment for cats. Bright moving objects, seventeen numbered scenes plus shuffle, zero network.",
-        epilog="Examples: CatFlix | CatFlix --channel mice | CatFlix --channel 10 | CatFlix --channel rainforest | CatFlix --cat-mode --duration 30 | CatFlix --cat-mode --duration 0",
+        description="CatFlix: terminal entertainment for cats. Bright moving objects, eighteen numbered scenes plus shuffle, and a news channel.",
+        epilog="Examples: CatFlix | CatFlix --channel mice | CatFlix --channel 10 | CatFlix --channel news | CatFlix --channel rainforest | CatFlix --cat-mode --duration 30 | CatFlix --cat-mode --duration 0",
     )
-    parser.add_argument("-c", "--channel", metavar="NAME", help="Start channel: mice, fish, birds, bugs, space, fireplace, laser, winter, city, rainforest, deepsea, farm, maze, haunted, dinosaur, duckpond, arcade, or shuffle (or 1-17). S selects shuffle; CH 00 is reserved for VulnWatch.")
+    parser.add_argument("-c", "--channel", metavar="NAME", help="Start channel: mice, fish, birds, bugs, space, fireplace, laser, winter, city, rainforest, deepsea, farm, maze, haunted, dinosaur, duckpond, arcade, news, or shuffle (or 1-18). S selects shuffle; CH 00 is reserved for VulnWatch.")
     parser.add_argument("--cat-mode", action="store_true", help="Unattended mode: no menus or text, automatic scene rotation, 15 minutes by default.")
     parser.add_argument("--duration", type=_duration_type, default=None, metavar="MINUTES", help="Session length in minutes. 0 means continuous (cat mode default: 15).")
     parser.add_argument("--fps", type=_fps_type, default=None, metavar="N", help="Target frames per second, 1-60. Explicit --fps takes precedence over --mode/--eco.")
@@ -1902,6 +2489,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--open-guide", action="store_true", help="Start with the channel guide open (used by the VulnWatch C handoff).")
     parser.add_argument("--resume-last", action="store_true", help="Start on the last watched entertainment channel from the state file (menu if none).")
     parser.add_argument("--hud-diagnostics", action="store_true", help="Show measured FPS and estimated CPU use in the HUD telemetry.")
+    parser.add_argument("--news-in-shuffle", action=argparse.BooleanOptionalAction, default=True, help="Include CH 18 CatFlix News Network in automatic shuffle (default: on). Use --no-news-in-shuffle to keep shuffle to CH 01-CH 17. CH 00 is never included.")
+    parser.add_argument("--news-offline", action="store_true", help="Use only the local news cache; never fetch RSS/Atom feeds from the network (also CATFLIX_NEWS_OFFLINE=1).")
     parser.add_argument("--no-spotlight", action="store_true", help="Disable Logitech Spotlight receiver input (evdev 046d:c53e).")
     parser.add_argument("--spotlight-double-click-ms", type=_spotlight_double_click_type, default=None, metavar="MS", help=f"Spotlight Top double-click window in milliseconds ({SPOTLIGHT_DOUBLE_CLICK_MIN_MS}-{SPOTLIGHT_DOUBLE_CLICK_MAX_MS}; default {DEFAULT_DOUBLE_CLICK_MS}, env CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS).")
     parser.add_argument("--diagnostics", action="store_true", help="Print terminal, TTY, viewport, rendering, performance and Spotlight diagnostics, then exit.")
@@ -1929,6 +2518,14 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
                 parser.error(str(exc))
         else:
             args.spotlight_double_click_ms = DEFAULT_DOUBLE_CLICK_MS
+    raw_shuffle = (os.environ.get("CATFLIX_NEWS_IN_SHUFFLE") or "").strip().lower()
+    if raw_shuffle in ("0", "false", "no", "off"):
+        args.news_in_shuffle = False
+    elif raw_shuffle in ("1", "true", "yes", "on"):
+        args.news_in_shuffle = True
+    raw_offline = (os.environ.get("CATFLIX_NEWS_OFFLINE") or "").strip().lower()
+    if raw_offline in ("1", "true", "yes", "on"):
+        args.news_offline = True
     args.channel_key = key
     return args
 
@@ -1940,7 +2537,7 @@ def list_channels_text() -> str:
     lines.append(f"   S  {SHUFFLE_INFO['name']:<20} {'shuffle':<10} {SHUFFLE_INFO['tagline']}")
     lines.append("")
     lines.append("  CH 00 is reserved for the remote VulnWatch dashboard (not part of shuffle or standalone).")
-    lines.append("  Shuffle is a mode, not a numbered channel: automatic shuffle rotates CH 01-CH 17 only.")
+    lines.append("  Shuffle is a mode, not a numbered channel: automatic shuffle rotates CH 01-CH 18 (CH 18 optional with --no-news-in-shuffle).")
     return "\n".join(lines)
 
 
@@ -2038,6 +2635,7 @@ def _diagnostics_report(args: argparse.Namespace) -> str:
 def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> None:
     renderer = CursesRenderer(stdscr, ascii_only=bool(args.ascii))
     profile, fps = resolve_performance(args)
+    news_service = NewsService(network_enabled=not bool(getattr(args, "news_offline", False)))
     setattr(args, "effective_profile", profile)
     setattr(args, "effective_fps", fps)
     if args.cat_mode:
@@ -2048,6 +2646,8 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
             laser_color=args.laser_color, seed=args.seed, profile=profile,
             spotlight_enabled=_spotlight_enabled_for_args(args),
             spotlight_double_click_ms=int(getattr(args, "spotlight_double_click_ms", DEFAULT_DOUBLE_CLICK_MS)),
+            news_service=news_service,
+            news_in_shuffle=bool(getattr(args, "news_in_shuffle", True)),
         )
         app.run()
         setattr(args, "return_to_vulnwatch", False)
@@ -2084,6 +2684,8 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
         state=ui_state, state_path=state_file(),
         spotlight_enabled=_spotlight_enabled_for_args(args),
         spotlight_double_click_ms=int(getattr(args, "spotlight_double_click_ms", DEFAULT_DOUBLE_CLICK_MS)),
+        news_service=news_service,
+        news_in_shuffle=bool(getattr(args, "news_in_shuffle", True)),
     )
     app.run()
     setattr(args, "return_to_vulnwatch", bool(app.return_to_vulnwatch))

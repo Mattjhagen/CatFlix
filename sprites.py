@@ -24,7 +24,16 @@ DIM = 9
 PINK = 10
 SKY = 11
 BROWN = 12
-STYLE_COUNT = 13
+# v2.2 retro-guide and news-studio styles: foreground on a dark blue (or
+# high-contrast yellow selection) background.  The renderer maps these to
+# curses colour pairs; basic 8-colour consoles still get blue/yellow.
+NAVY = 13
+NAVY_GOLD = 14
+NAVY_CYAN = 15
+NAVY_DIM = 16
+NAVY_RED = 17
+SELECT_BAR = 18
+STYLE_COUNT = 19
 
 # Every non-ASCII glyph that can reach the screen should have a safe ASCII
 # replacement.  Unknown non-ASCII characters are replaced with "o".

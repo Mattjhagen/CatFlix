@@ -60,13 +60,14 @@ def make_app(w: int = 100, h: int = 30, start: str = "mice", **kwargs):
 
 class RegistryV2Tests(unittest.TestCase):
     def test_seventeen_numbered_channels_and_non_numbered_shuffle(self) -> None:
-        self.assertEqual(len(CHANNELS), 17)
-        self.assertEqual([int(item["number"]) for item in CHANNELS], list(range(1, 18)))
+        self.assertEqual(len(CHANNELS), 18)
+        self.assertEqual([int(item["number"]) for item in CHANNELS], list(range(1, 19)))
         self.assertEqual(
             [item["name"] for item in CHANNELS[9:]],
             [
                 "Rainforest", "Deep Sea", "Farm Life", "Mouse Maze",
                 "Haunted House", "Dinosaur World", "Duck Pond", "CatFlix Arcade",
+                "CatFlix News Network",
             ],
         )
         self.assertEqual(SCRIPTED_KEYS, [item["key"] for item in CHANNELS])
@@ -76,6 +77,8 @@ class RegistryV2Tests(unittest.TestCase):
         for number, key in zip(range(10, 18), NEW_KEYS):
             self.assertEqual(normalize_channel(str(number)), key)
             self.assertEqual(create_channel(str(number), 80, 24).id, key)
+        self.assertEqual(normalize_channel("18"), "news")
+        self.assertEqual(create_channel("18", 80, 24).id, "news")
         self.assertIsNone(normalize_channel("0"))
         self.assertEqual(normalize_channel("shuffle"), "shuffle")
 
@@ -101,11 +104,11 @@ class RegistryV2Tests(unittest.TestCase):
                 self.assertNotIn(key, ("shuffle", "vulnwatch"))
                 ctrl.switch_to(key)
                 ctrl.update(0.7)
-            self.assertRegex(str(ctrl.current.number), r"^([1-9]|1[0-7])$")
+            self.assertRegex(str(ctrl.current.number), r"^([1-9]|1[0-8])$")
 
     def test_list_channels_text_includes_new_lineup_and_reserved_note(self) -> None:
         text = catflix.list_channels_text()
-        for name in ("Rainforest", "Deep Sea", "Farm Life", "Mouse Maze", "Haunted House", "Dinosaur World", "Duck Pond", "CatFlix Arcade"):
+        for name in ("Rainforest", "Deep Sea", "Farm Life", "Mouse Maze", "Haunted House", "Dinosaur World", "Duck Pond", "CatFlix Arcade", "CatFlix News Network"):
             self.assertIn(name, text)
         self.assertIn("CatFlix Shuffle", text)
         self.assertIn("CH 00 is reserved", text)
@@ -621,7 +624,7 @@ class GuideAndNavigationTests(unittest.TestCase):
         self.assertEqual(ctrl.channel_key, "mice")
         app.handle_key(curses.KEY_UP)
         ctrl.update(0.7)
-        self.assertEqual(ctrl.channel_key, "arcade")
+        self.assertEqual(ctrl.channel_key, "news")
         app.handle_key(curses.KEY_DOWN)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "mice")
@@ -706,11 +709,15 @@ class GuideAndNavigationTests(unittest.TestCase):
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "fireplace")
 
-        # 1 followed by an out-of-range second digit resolves both.
+        # 18 is now the CatFlix News Network; 1 followed by 9 resolves both.
         app.handle_key(ord("1"))
         app.handle_key(ord("8"))
         ctrl.update(0.7)
-        self.assertEqual(ctrl.channel_key, "winter")
+        self.assertEqual(ctrl.channel_key, "news")
+        app.handle_key(ord("1"))
+        app.handle_key(ord("9"))
+        ctrl.update(0.7)
+        self.assertEqual(ctrl.channel_key, "city")
 
         # 0 is reserved for CH 00: standalone ignores it and never shuffles.
         channel_before = ctrl.channel_key
@@ -728,7 +735,7 @@ class GuideAndNavigationTests(unittest.TestCase):
         app.handle_key(ord("s"))
         self.assertFalse(ctrl.in_shuffle)
         ctrl.update(0.7)
-        self.assertEqual(ctrl.channel_key, "winter")
+        self.assertEqual(ctrl.channel_key, "city")
         self.assertFalse(ctrl.in_shuffle)
 
         # Digits in the guide highlight instead of tuning; Enter watches.

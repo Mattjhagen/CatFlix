@@ -2,22 +2,88 @@
 
 ### All the entertainment. None of the subscription fees. Just paws.
 
-CatFlix turns a terminal into a full-screen television for cats: seventeen numbered channels, a golden TV overlay, bright moving objects, layered ASCII scenery, and smooth, gentle animation. It is built for a real cat watching from across the room — and for the humans who enjoy the show too.
+CatFlix turns a terminal into a full-screen television for cats: eighteen numbered channels, a full-screen 1990s-style retro television guide, a golden TV overlay, bright moving objects, layered ASCII scenery, and smooth, gentle animation. It is built for a real cat watching from across the room — and for the humans who enjoy the show too.
 
 - Python 3 and `curses`; **no runtime dependencies beyond the standard library**.
-- Works on Linux and macOS. No network, accounts, APIs, root access, or extra packages.
-- Seventeen numbered channels: **Mouse Hunt, Fish Tank, Bird Watch, Bug Invasion, Space Cats, Christmas Fireplace**, the three bonus scenes, and eight channels added in v2.0: **Rainforest, Deep Sea, Farm Life, Mouse Maze, Haunted House, Dinosaur World, Duck Pond, CatFlix Arcade**.
-- Shuffle is a non-numbered mode (`S` key) and never occupies a numbered channel. Automatic shuffle rotates CH 01–CH 17 only.
+- Works on Linux and macOS. No accounts, paid services, API keys, root access, or extra packages. Entertainment channels stay offline; CH 18 optionally fetches public RSS/Atom headlines asynchronously and works offline from a local cache.
+- Eighteen numbered channels: **Mouse Hunt, Fish Tank, Bird Watch, Bug Invasion, Space Cats, Christmas Fireplace**, the three bonus scenes, eight v2.0 channels (**Rainforest, Deep Sea, Farm Life, Mouse Maze, Haunted House, Dinosaur World, Duck Pond, CatFlix Arcade**), and **CH 18 CatFlix News Network**.
+- Shuffle is a non-numbered mode (`S` key) and never occupies a numbered channel. Automatic shuffle rotates CH 01–CH 18 by default; CH 18 is optional with `--no-news-in-shuffle`.
 - **CH 00 is reserved** for the remote VulnWatch dashboard and is never included in standalone shuffle.
-- A scrollable, animated **channel guide** with two-digit channel selection.
+- A full-screen, dark-blue **retro television guide** with a clipped live preview, selected-channel information, scrolling listings, current local date/time, and a high-contrast yellow selection bar.
 - Every channel has a complete animated ASCII environment and the same golden television interface.
 - Unattended **Cat Mode** for 15 minutes by default, or any length you choose.
 - ASCII-only mode for basic Linux consoles.
 - Terminal state is restored after `Q`, `Esc`, or `Ctrl+C`.
 - **v2.1:** Eco (12 FPS), Balanced (20 FPS), and Smooth (30 FPS) performance profiles; `E` cycles modes. Eco is the default.
-- **v2.1:** one responsive terminal viewport shared by the logo, menu, guide, HUD, and all 17 channels. Layouts recalculate on resize and stay inside the visible terminal.
+- **v2.1 / v2.2:** one responsive terminal viewport shared by the logo, menu, guide, HUD, and all 18 channels, including the physical 80×30 Kali console. Layouts recalculate on resize and stay inside the visible terminal.
+- **v2.2:** CH 18 CatFlix News Network uses real headlines from verified public feeds, fictional cat anchors Walter Catkite and Katie Purric, animated speech bubbles, lower thirds, ticker, world map, and honest stale/offline labels.
+- **v2.2:** guide previews render in-process and are clipped to their own viewport; CH 00 shows a safe informational preview only (never a monitoring session).
 - **v2.1:** `CatFlix --diagnostics` reports TTY, kernel/curses sizes, viewport, encoding, profile, Spotlight devices, and SSH/tmux status; `--hud-diagnostics` shows measured FPS and estimated CPU use in the HUD.
 - **v2.1 Spotlight input:** the Logitech Spotlight receiver (`046d:c53e`) works as Next/Back/Top buttons during playback and in the guide, with configurable double-click pause/resume. Devices are detected by USB ID and capabilities, not fixed event numbers. No root is needed.
+
+## What's new in v2.2 — The Broadcast Update
+
+### Full-screen retro television guide
+
+![CatFlix v2.2 retro television guide at 80x30](assets/v22/guide-80x30.png)
+
+*Real live capture of the v2.2 guide at the physical 80×30 console size. The dark blue guide fills the viewport with gold CATFLIX branding, a clipped animated preview (upper-left), selected channel information (upper-right), local date/time, playback status/profile, and full-width scrolling listings with a yellow selection bar.*
+
+The guide keeps keyboard and Logitech Spotlight navigation and works at **40×12, 80×24, 80×30, 120×40, 128×48, 160×50 and 240×67** (80×30 is the priority physical console size). It shows channel numbers, names, current program descriptions, the active profile, paused/playing and shuffle state, plus a position counter. Selecting a channel updates the preview automatically; `Esc` cancels and returns to the previous channel. Previews are drawn into their own inner `Frame` and blitted cell-by-cell, so nothing leaks outside the preview box. No separate playback process is started. CH 00 shows a shield/label preview and status text only — **SAFE PREVIEW - NO SESSION** — and never opens SSH or starts monitoring. CH 18's preview shows the real headline/status when available, clearly labelled as real news with fictional anchors.
+
+A second live guide capture shows CH 18 selected with its live news preview:
+
+![CatFlix v2.2 guide with CH 18 selected at 80x30](assets/v22/guide-news-80x30.png)
+
+![CatFlix v2.2 guide recording](assets/gifs/retro-guide.gif)
+
+*Guide recording: the real `catflix.py` process at 120×36; the recorder presses Right to open the guide, then captures the live preview and interface.*
+
+### CH 18 · CatFlix News Network
+
+![CH 18 CatFlix News Network at 80x30](assets/v22/news-80x30.png)
+
+*Real live capture at 80×30 showing headlines fetched from the public feeds during capture. Anchors Walter Catkite and Katie Purric are fictional cat characters; the headline, source and timestamp are real RSS/Atom data.*
+
+![CH 18 CatFlix News Network recording](assets/gifs/catflix-news.gif)
+
+CH 18 is an animated terminal-native news broadcast: two animated cat anchors, a professional news desk with nameplates, a world-map backdrop, blinking `ON AIR` indicator, scrolling ticker, lower-third headline banner with source/category/UTC timestamp, animated speech bubbles that wrap correctly and never overlap the anchors, ticker or HUD, and an occasional harmless studio-mouse joke. Anchors alternate turns deterministically using templates around the verified headline and description; no extra facts are invented. A persistent label distinguishes **REAL NEWS** from **FICTIONAL CAT ANCHORS**.
+
+### Real RSS/Atom news (optional, asynchronous)
+
+- `news.py` uses only the standard library (`urllib`, `xml.etree.ElementTree`, `email.utils`, `json`, `threading`) — no API keys, no paid services, no external AI provider.
+- The background worker is event-driven and starts only while CH 18 is playing or its guide preview is selected. It refreshes at most once every 15 minutes (`REFRESH_SECONDS = 900`), using the cache timestamp across restarts; it never blocks the animation or input loop and does not poll when news is inactive.
+- Headlines and permitted short descriptions are cached atomically in `~/.config/catflix/news_cache.json` (override with `CATFLIX_NEWS_CACHE`). Stale cache is clearly labelled **STALE CACHED NEWS**; with no cache/network CH 18 shows **NEWS OFFLINE - NO VERIFIED HEADLINES AVAILABLE**. `--news-offline` (or `CATFLIX_NEWS_OFFLINE=1`) disables network fetching and uses only the cache.
+- All external content is treated strictly as untrusted data: DOCTYPE/ENTITY feeds are rejected; markup, scripts, ANSI escapes and control characters are stripped; text is normalised and truncated; responses are bounded by timeout (6 s) and size (512 KiB). Nothing fetched is executed or interpreted as an instruction.
+- Duplicate stories are removed by normalised headline. Each item keeps its source name, category, publication timestamp and link. Local Omaha/Nebraska news is optional (`CATFLIX_NEWS_LOCAL=0`).
+- CH 18 is included in automatic shuffle by default; use `--no-news-in-shuffle` (or `CATFLIX_NEWS_IN_SHUFFLE=0`) to keep shuffle to CH 01–CH 17. CH 00 is never included.
+
+Public feeds verified with real HTTP requests on 2026-12-24 (no key required):
+
+| Category | Source | Feed | Verification |
+| --- | --- | --- | --- |
+| World | BBC World | `https://feeds.bbci.co.uk/news/world/rss.xml` | HTTP 200, RSS XML |
+| US | NPR National | `https://feeds.npr.org/1003/rss.xml` | HTTP 200, RSS XML |
+| Science | NPR Science | `https://feeds.npr.org/1007/rss.xml` | HTTP 200, RSS XML |
+| Technology | NPR Technology | `https://feeds.npr.org/1019/rss.xml` | HTTP 200, RSS XML |
+| Business | NPR Business | `https://feeds.npr.org/1006/rss.xml` | HTTP 200, RSS XML |
+| Positive | Good News Network | `https://www.goodnewsnetwork.org/feed/` | HTTP 200, RSS XML |
+| Local (optional) | Omaha World-Herald | `https://omaha.com/search/?f=rss` | HTTP 200, RSS XML |
+
+Feeds checked but **not enabled**: Positive News returned HTTP 403 (Cloudflare challenge), KETV returned HTML instead of RSS, and Nebraska Public Media returned HTTP 404. No credentials are stored or printed.
+
+### v2.2 performance at 80×30
+
+Measured with `scripts/benchmark_profiles.py` (real PTY, 15 s per run, `/proc` sampling + CatFlix stats; one run, not a general guarantee):
+
+| Screen | Profile | Target / actual FPS | External CPU (% one core) | Internal CPU | Peak RSS | Dropped | Max gap |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| CH 18 News | Eco | 12 / 11.99 | 5.76% | 4.92% | 36.9 MB | 0 of 179 | 83.6 ms |
+| CH 18 News | Balanced | 20 / 19.99 | 8.62% | 7.82% | 36.9 MB | 0 of 298 | 50.3 ms |
+| CH 18 News | Smooth | 30 / 29.98 | 12.22% | 11.50% | 36.9 MB | 0 of 446 | 33.8 ms |
+| Retro guide | Eco | 12 / 11.99 | 5.95% | 5.10% | 37.0 MB | 0 of 179 | 83.6 ms |
+
+The guide run includes the Right-arrow open action (max key→present latency 9.7 ms). CH 18's refresh/cache checks add negligible steady-state work; network fetching runs off the animation thread.
 
 ## What's new in v2.1
 
@@ -215,10 +281,11 @@ These eight channels use the same real-app recorder and golden TV overlay. Every
 | `15` | CH 15 | **Dinosaur World** | Prehistoric ferns and cycads, walking dinosaurs, flying reptiles, and animated volcanoes with lava and ash. |
 | `16` | CH 16 | **Duck Pond** | Ducks with trailing ducklings, frogs, lily pads, dragonflies, fish, reeds, and expanding water ripples. |
 | `17` | CH 17 | **CatFlix Arcade** | Original retro arcade-inspired autonomous action with moving sprites, collectibles, and colorful effects. |
-| `S` (not numbered) | — | **CatFlix Shuffle** | A new random scene every 30–90 seconds from CH 01–CH 17. Shuffle never occupies a channel number. |
+| `18` | CH 18 | **CatFlix News Network** | Real headlines from verified public feeds read by fictional cat anchors Walter Catkite and Katie Purric, with desk, world map, ON AIR, ticker, lower thirds, and speech bubbles. |
+| `S` (not numbered) | — | **CatFlix Shuffle** | A new random scene every 30–90 seconds from CH 01–CH 18 (CH 18 optional with `--no-news-in-shuffle`). Shuffle never occupies a channel number. |
 | — | CH 00 | **VulnWatch** *(reserved)* | Reserved for the actual remote VulnWatch dashboard. Never assigned to shuffle and never included in automatic shuffle. Shown in the guide only with `--vulnwatch`. |
 
-The six original channels and the eight v2.0 channels are the primary lineup. The three bonus scenes remain available on keys `7`–`9` and in automatic shuffle. CLI aliases include `fish`, `fish tank`, `aquarium`, `bird`, `bug`, `space`, `space cats`, `fire`, `xmas`, `christmas`, `snow`, `cats`, `rainforest`/`rain`/`jungle`, `deepsea`/`deep sea`/`ocean`, `farm`/`farm life`, `maze`/`mouse maze`, `haunted`/`haunted house`, `dinosaur`/`dino`, `duckpond`/`duck pond`/`pond`, `arcade`/`game`, and `shuffle` for shuffle. `--channel 0` is rejected because CH 00 is reserved.
+The six original channels, the eight v2.0 channels, and CH 18 are the primary lineup. The three bonus scenes remain available on keys `7`–`9` and in automatic shuffle. CLI aliases include `fish`, `fish tank`, `aquarium`, `bird`, `bug`, `space`, `space cats`, `fire`, `xmas`, `christmas`, `snow`, `cats`, `rainforest`/`rain`/`jungle`, `deepsea`/`deep sea`/`ocean`, `farm`/`farm life`, `maze`/`mouse maze`, `haunted`/`haunted house`, `dinosaur`/`dino`, `duckpond`/`duck pond`/`pond`, `arcade`/`game`, `news`/`catflix news`/`cfnn`, and `shuffle` for shuffle. `--channel 0` is rejected because CH 00 is reserved.
 
 ### Golden television interface
 
@@ -285,6 +352,9 @@ python3 catflix.py --channel haunted      # CH 14 · Haunted House
 python3 catflix.py --channel dinosaur     # CH 15 · Dinosaur World
 python3 catflix.py --channel duckpond     # CH 16 · Duck Pond
 python3 catflix.py --channel arcade       # CH 17 · CatFlix Arcade
+python3 catflix.py --channel news         # CH 18 · CatFlix News Network
+python3 catflix.py --channel 18           # CH 18 · CatFlix News Network
+python3 catflix.py --channel news --news-offline   # cache only (no network)
 python3 catflix.py --channel shuffle      # automatic channel surfing (S)
 python3 catflix.py --cat-mode             # unattended, text-free, 15 minutes by default
 python3 catflix.py --cat-mode --duration 30
@@ -301,9 +371,9 @@ python3 catflix.py --list-channels
 | Key | Action |
 | --- | --- |
 | `1`–`9` | Tune directly to CH 01–CH 09. `2`–`9` tune immediately; `1` waits briefly (about 0.75 s) for a second digit. |
-| `10`–`17` | Two-digit channel selection with a short input timeout: press `1` then the second digit to tune to CH 10–CH 17. |
+| `10`–`18` | Two-digit channel selection with a short input timeout: press `1` then the second digit to tune to CH 10–CH 18. `17` is Arcade and `18` is CatFlix News Network. |
 | `0` | Reserved for CH 00. Ignored in standalone mode; in `--vulnwatch` integration mode it returns to the VulnWatch gateway. It never selects shuffle. |
-| `↑` / `↓` | Previous / next numbered channel during playback (wraps CH 01–CH 17) |
+| `↑` / `↓` | Previous / next numbered channel during playback (wraps CH 01–CH 18) |
 | `←` / `→` | Open the channel guide |
 | `S` | Toggle shuffle mode on or off. Turning it off returns to the last single channel. |
 | `Space` | Pause or resume |
@@ -319,11 +389,11 @@ python3 catflix.py --list-channels
 | `Q` / `Ctrl+C` | Quit gracefully; the terminal is restored |
 | `Esc` | Close the guide (returns to the previously watched channel), or quit when no guide is open. With `--vulnwatch`, `Esc` during playback or in the startup guide returns to VulnWatch; with `--open-guide` (C handoff), `Esc` in the startup guide also returns to VulnWatch. |
 
-**Channel guide controls:** `↑`/`↓` or `j`/`k` select a channel (the list scrolls), `PageUp`/`PageDown`/`Home`/`End` jump through the list, digits jump the highlight (two-digit input supported), `Enter` watches the selected channel, `Esc` closes the guide and returns to the previously watched channel, `S` toggles shuffle and closes the guide, `Space` pauses/resumes, `H` toggles the HUD, and `Q` quits. The guide shows an animated preview for the highlighted channel and scrolls through any number of rows.
+**Channel guide controls:** `↑`/`↓` or `j`/`k` select a channel (the list scrolls smoothly), `PageUp`/`PageDown`/`Home`/`End` jump through the list, digits jump the highlight (two-digit input supported, including `18`), `Enter` watches the selected channel, `Esc` closes the guide and returns to the previously watched channel, `S` toggles shuffle and closes the guide, `Space` pauses/resumes, `H` toggles the HUD, and `Q` quits. The guide shows a clipped animated preview and selected-channel information for the highlighted channel and scrolls through any number of rows; CH 00 is a safe informational preview only.
 
 **Logitech Spotlight (`046d:c53e`) controls:** Middle/Next = next channel; Bottom/Back = previous channel; Top single click = open guide (in playback) or select (in the guide); Top double-click = pause/resume in playback. Inside the guide, Middle moves the selection down, Bottom moves it up, and Top selects the highlighted channel. In the integrated VulnWatch display, Top opens the local CatFlix guide. Keyboard Left/Right still open the guide; Spotlight events never become VulnWatch admin/patch commands. Long-press is unverified and unsupported.
 
-**Retro TV menu:** `↑`/`↓` or `j`/`k` browse, `←`/`→` also move through the list, `1`–`9` tune directly, two-digit `10`–`17` tune directly with the short timeout, `S` selects shuffle, `Enter` watches the selected row, and `Q`/`Esc` quits.
+**Retro TV menu:** `↑`/`↓` or `j`/`k` browse, `←`/`→` also move through the list, `1`–`9` tune directly, two-digit `10`–`18` tune directly with the short timeout, `S` selects shuffle, `Enter` watches the selected row, and `Q`/`Esc` quits.
 
 `B`, `M`, and `F` work on every channel. Native scenes add to their own world (for example `F` adds real fish in Fish Tank, `M` adds real mice in Mouse Hunt and Christmas Fireplace, and `M` adds real mice for Cat City cats to chase); on other channels the visitors appear as an animated overlay. Counts are capped so key-mashing cannot run away with CPU or memory.
 
@@ -372,16 +442,21 @@ All GIFs in `assets/gifs/` are recorded **directly from the real running applica
 | `dinosaur-world.gif` | 8.1 s | 135 | 1.52 MB |
 | `duck-pond.gif` | 8.1 s | 135 | 1.07 MB |
 | `catflix-arcade.gif` | 8.1 s | 135 | 0.63 MB |
+| `retro-guide.gif` (v2.2) | 9.0 s | 135 captured | 0.06 MB |
+| `catflix-news.gif` (v2.2, live CH 18) | 10.0 s | 150 captured | 0.43 MB |
 | `catflix-trailer.gif` | 14.5 s | startup logo + eleven live previews + closing card | 2.91 MB |
 
-The recorder launches `catflix.py --channel N --no-logo --fps 30` in a tmux PTY at 120×36, captures the full rendered screen with `tmux capture-pane -p -e` at 15 FPS, renders every frame with Pillow using DejaVu Sans Mono, quantises to one shared palette, and writes a looping GIF with optimized delta frames. The complete screen — scenery, every moving object, and the golden TV overlay — is preserved. Fish Tank uses seed 139 so the crab enters during the 12-second window; Christmas Fireplace uses seed 14 so a floor mouse appears around 4.5 seconds.
+*The two v2.2 GIFs are real live captures with optimized unique frames (13 for the mostly static guide plus animated preview, 100 for the continuously moving news broadcast).*
+
+The recorder launches `catflix.py --channel N --no-logo --fps 30` in a tmux PTY at 120×36, captures the full rendered screen with `tmux capture-pane -p -e` at 15 FPS, renders every frame with Pillow using DejaVu Sans Mono, quantises to one shared palette, and writes a looping GIF with optimized delta frames. The complete screen — scenery, every moving object, and the golden TV overlay — is preserved. Fish Tank uses seed 139 so the crab enters during the 12-second window; Christmas Fireplace uses seed 14 so a floor mouse appears around 4.5 seconds. The v2.2 recorder carries ANSI background colours across wrapped capture-pane lines and fills trailing cells so the dark-blue guide/news backgrounds reach the screen edges; recording specs can send `open_guide` (Right arrow) and pass `news_offline` for deterministic captures.
 
 ### Regenerating the GIFs
 
 ```sh
-scripts/generate-previews.sh                       # all six channels + trailer
+scripts/generate-previews.sh                       # all recordings + trailer
 scripts/generate-previews.sh --only fish-tank      # one channel by name, key, or number
 scripts/generate-previews.sh --only mouse-hunt,space-cats,trailer
+scripts/generate-previews.sh --only catflix-news,retro-guide
 scripts/generate-previews.sh --only bird-watch --duration 3 --fps 10
 ```
 
@@ -404,7 +479,7 @@ Dependencies for the recorder only (CatFlix itself needs none of these):
 - Slow, gentle light changes. There are no full-screen strobes or rapid flashes. Christmas Fireplace is deliberately the slowest, most relaxing channel.
 - `--ascii` maps every non-ASCII glyph to a single ASCII character before drawing, for basic Linux consoles. Every channel works in ASCII mode too.
 
-A terminal of at least **120×36** is recommended for the full view shown in the recordings. **100×30** and **80×24** work with a compact overlay; smaller sizes still run.
+The v2.2 guide is designed for the physical Kali console at **80×30** (TERM=linux, 640×480 monitor signal with an 8×16 font) and also supports **40×12, 80×24, 120×40, 128×48, 160×50 and 240×67**. A terminal of at least **120×36** is recommended for the 17 entertainment-channel recordings; **100×30** and **80×24** work with a compact overlay, and smaller sizes still run.
 
 For the best view, use a dark terminal profile with a black background:
 
@@ -416,7 +491,9 @@ TERM=xterm-256color CatFlix
 
 | Option | Meaning |
 | --- | --- |
-| `-c`, `--channel NAME` | Start at `mice`, `fish`/`aquarium`, `birds`, `bugs`, `space`, `fireplace`, `laser`, `winter`, `city`, `rainforest`, `deepsea`, `farm`, `maze`, `haunted`, `dinosaur`, `duckpond`, `arcade`, or `shuffle` (also accepts numbers `1`–`17` and aliases such as `mouse`, `fish tank`, `bird`, `bug`, `space cats`, `fire`, `xmas`, `snow`, `cats`, `rain`, `jungle`, `deep sea`, `ocean`, `farm life`, `mouse maze`, `haunted house`, `dino`, `dinosaur world`, `duck pond`, `pond`, `game`) |
+| `-c`, `--channel NAME` | Start at `mice`, `fish`/`aquarium`, `birds`, `bugs`, `space`, `fireplace`, `laser`, `winter`, `city`, `rainforest`, `deepsea`, `farm`, `maze`, `haunted`, `dinosaur`, `duckpond`, `arcade`, `news`/`catflix news`/`cfnn`, or `shuffle` (also accepts numbers `1`–`18` and aliases such as `mouse`, `fish tank`, `bird`, `bug`, `space cats`, `fire`, `xmas`, `snow`, `cats`, `rain`, `jungle`, `deep sea`, `ocean`, `farm life`, `mouse maze`, `haunted house`, `dino`, `dinosaur world`, `duck pond`, `pond`, `game`) |
+| `--news-in-shuffle` / `--no-news-in-shuffle` | Include (default) or exclude CH 18 from automatic shuffle (env `CATFLIX_NEWS_IN_SHUFFLE=1|0`). CH 00 is always excluded. |
+| `--news-offline` | Never fetch news; read the local cache only and show stale/offline labels as appropriate (env `CATFLIX_NEWS_OFFLINE=1`). |
 | `--vulnwatch` | Integration mode: show the reserved CH 00 VulnWatch gateway row in the guide and make `Esc`/`0` return to the caller. CatFlix itself does not connect to R510; use `scripts/vulnwatch-catflix` for the SSH handoff. |
 | `--vulnwatch-status TEXT` | Optional status text shown on the CH 00 guide row when `--vulnwatch` is set. |
 | `--cat-mode` | Unattended, text-free, auto-rotating mode |
@@ -443,11 +520,11 @@ TERM=xterm-256color CatFlix
 CatFlix runs locally on Kali. VulnWatch runs remotely on the Dell R510 and is displayed on Kali through SSH. This repository keeps those concerns separate:
 
 - **CH 00 is reserved** for the actual remote VulnWatch dashboard. It is not in `CHANNELS`, not a shuffle slot, and never appears in automatic shuffle.
-- Automatic shuffle only rotates `CH 01`–`CH 17`. `--channel 0` is rejected, and pressing `0` standalone is ignored.
+- Automatic shuffle rotates `CH 01`–`CH 18` (CH 18 optional with `--no-news-in-shuffle`). `CH 00` is always excluded. `--channel 0` is rejected, and pressing `0` standalone is ignored.
 - With `--vulnwatch`, the guide shows a `CH 00 · VulnWatch` gateway row. Selecting it in the guide (or pressing `0` during playback) exits CatFlix with the return-to-VulnWatch signal, so the caller can resume foreground ownership. CatFlix itself never opens SSH connections, starts monitoring, or runs on R510.
 - `scripts/vulnwatch-catflix` is the Kali-owned terminal controller. It owns exactly one foreground `ssh -t` child at a time, launches local CatFlix only after the R510 TUI returns exit status 42, and reconnects after CatFlix exits. While VulnWatch is displayed it exclusively grabs the Spotlight `046d:c53e` interfaces, drops Spotlight Next/Back events, and treats Spotlight Top as a local guide handoff (it interrupts SSH first and restores terminal attributes). If the Spotlight devices are present but cannot be grabbed, it exits with status 2 instead of running ungrabbed. `VULNWATCH_CATFLIX_HANDOFF=signal` is the only remote-side hook; the remote TUI runs no command on a key press. Host names/binaries are validated to prevent SSH option injection; no `StrictHostKeyChecking=no`, passwords, or private keys are embedded.
 - Environment overrides: `VULNWATCH_SSH_HOST` (default `r510`), `VULNWATCH_REMOTE_BIN` (default `vulnwatch`), `VULNWATCH_SSH_BIN` (default `ssh`), `CATFLIX_SCRIPT`, `CATFLIX_STATE_FILE`, `CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS`. R510 needs the VulnWatch TUI available (`vulnwatch tui`); `bin/vulnwatch-tui` tmux launch is preserved unchanged for normal use. `scripts/vulnwatch-catflix --diagnostics` prints SSH/CatFlix/Spotlight diagnostics without connecting.
-- Standalone CatFlix has no network or VulnWatch dependency and works offline. R510 connection details and the final production deployment were not verified from this workspace (R510 SSH required an interactive Tailscale check); the controller and TUI handoff are covered by isolated tests.
+- Standalone entertainment channels have no network or VulnWatch dependency and work offline. CH 18 optionally reads public RSS/Atom feeds only while active or previewed, and `--news-offline` disables all network access. R510 connection details and the final production deployment were not verified from this workspace (R510 SSH required an interactive Tailscale check); the controller and TUI handoff are covered by isolated tests.
 - The nested v2 project at `/home/matt/CatFlix/CatFlix` contains prior VulnWatch integration work and the original Classic Mouse Hunt mode. It is preserved unchanged and is ignored by this repository's Git.
 - `CatFlix` on `PATH` resolves to `~/.local/bin/CatFlix → /home/matt/CatFlix/catflix.py`.
 
@@ -455,12 +532,13 @@ CatFlix runs locally on Kali. VulnWatch runs remotely on the Dell R510 and is di
 
 ```text
 CatFlix/
-├── catflix.py                   CLI, startup logo, retro TV menu, TV overlay, controls, main loop
+├── catflix.py                   CLI, startup logo, retro TV menu, full-screen v2.2 guide, TV overlay, controls, main loop
 ├── engine.py                    Frame buffer, curses/headless renderers, BaseChannel, extras, Easter eggs, shuffle controller
+├── news.py                      Optional async RSS/Atom fetch, sanitisation, dedupe, atomic cache, stale/offline snapshots
 ├── spotlight.py                 Logitech Spotlight 046d:c53e discovery, event reader, grab/dedupe, double-click decoder
 ├── sprites.py                   Sprite art, ASCII fallbacks, mirroring, drawing helpers
 ├── channels/
-│   ├── __init__.py              Channel registry (CH 01–17, non-numbered shuffle, CH 00 reservation), aliases, factory
+│   ├── __init__.py              Channel registry (CH 01–18, non-numbered shuffle, CH 00 reservation), aliases, factory
 │   ├── mice.py                  CH 01 · Mouse Hunt
 │   ├── aquarium.py              CH 02 · Fish Tank
 │   ├── birds.py                 CH 03 · Bird Watch
@@ -477,7 +555,8 @@ CatFlix/
 │   ├── haunted.py               CH 14 · Haunted House
 │   ├── dinosaur.py              CH 15 · Dinosaur World
 │   ├── duckpond.py              CH 16 · Duck Pond
-│   └── arcade.py                CH 17 · CatFlix Arcade
+│   ├── arcade.py                CH 17 · CatFlix Arcade
+│   └── news.py                  CH 18 · CatFlix News Network (anchors, desk, map, bubbles, ticker, lower third)
 ├── assets/
 │   ├── catflix-mouse-hunt.png
 │   ├── catflix-christmas-fireplace.png
@@ -496,11 +575,21 @@ CatFlix/
 │       ├── dinosaur-world.gif
 │       ├── duck-pond.gif
 │       ├── catflix-arcade.gif
+│       ├── retro-guide.gif
+│       ├── catflix-news.gif
 │       └── catflix-trailer.gif
+│   └── v22/
+│       ├── guide-80x30.png
+│       ├── guide-120x40.png
+│       ├── guide-news-80x30.png
+│       ├── news-80x30.png
+│       └── news-120x40.png
 ├── scripts/
 │   ├── vulnwatch-catflix        Kali-owned SSH/CatFlix controller with Spotlight Top handoff and diagnostics
 │   ├── generate-previews.sh     Rebuild README GIFs from the real app
-│   ├── record_gifs.py           tmux + ANSI + Pillow GIF recorder
+│   ├── record_gifs.py           tmux + ANSI + Pillow GIF recorder (ANSI background carry, guide/news flags)
+│   ├── capture_v22_screens.py   Live PNG capture for the v2.2 guide/news at 80×30 and 120×40
+│   ├── benchmark_profiles.py    PTY benchmark (--channel, --profile, --cols/--rows, --open-guide)
 │   └── recordings/
 │       ├── channels.json        Channel lineups, seeds, durations, terminal size, trailer segments
 │       └── README.md            Recorder design, dependencies, usage
@@ -510,22 +599,25 @@ CatFlix/
 │   ├── test_cli.py
 │   ├── test_v2.py               New channels, guide, two-digit input, CH 00, sizes, memory/CPU
 │   ├── test_v21.py              Profiles, viewport/clipping, diagnostics, VulnWatch guide handoff
+│   ├── test_v22.py              v2.2 guide, clipping, CH 18, RSS/Atom, malicious feeds, cache/stale/offline, workers, TERM=linux 80×30
 │   ├── test_spotlight.py        Spotlight discovery/capabilities, events, clicks, reconnect, mappings, controller isolation
 │   └── test_vulnwatch_controller.py  SSH/controller handoff, offline and Ctrl+C behavior
 ├── README.md
 ├── CATFLIX-HANDOFF-LATEST.md
+├── CHATGPT-HANDOFF-LATEST.md    Current v2.2 handoff (branch, checkpoint, architecture, test/perf results, acceptance)
 └── run.sh
 ```
 
 Key design points:
 
 - `Frame` stores one character and one style ID per cell. All drawing, including ASCII fallback, happens off-screen.
-- `CursesRenderer` maps 13 named styles to bright curses colours when the terminal has 16 or more colours, and falls back to bold/dim attributes on basic terminals or monochrome terminals. It writes style runs with `addnstr`, `noutrefresh()`, and `doupdate()`.
+- `CursesRenderer` maps 19 named styles (including the v2.2 navy guide/news palette and selection bar) to bright curses colours when the terminal has 16 or more colours, and falls back to bold/dim attributes on basic terminals or monochrome terminals. It writes style runs with `addnstr`, `noutrefresh()`, and `doupdate()`.
 - `BaseChannel` provides time, an `ExtraLayer` for `B`/`M`/`F` visitors, resize hooks, and update/draw hooks. Each channel overrides the hooks for its own scene. Space Cats and the other new scenes use layered draw passes (background, planets/scenery, foreground objects) and time-based sine motion for smooth movement.
 - `ShowController` owns the current channel, manual switches, shuffle timing, transitions, the optional laser overlay, and Easter eggs. It never imports channels at module load time, so channels can import `engine` safely.
 - `Viewport` is the single bounds helper for logo, menu, guide, HUD, and channels; `FramePacer` provides monotonic scheduling, sleep, dropped-frame accounting, and maximum frame-gap stats. `CursesRenderer.sync_size` treats kernel TIOCGWINSZ as authoritative and resets its cell caches on resize.
 - `CatFlixApp` handles keys, arrow navigation, pause/speed, performance profile cycling, Cat Mode restrictions, toast messages, session duration, `FramePacer` scheduling, diagnostics counters, persisted guide/channel state, and terminal resizes. `--vulnwatch` mode wires `Esc`/`0`/guide selection to return to the caller. It also drains Spotlight actions from `spotlight.py` and suppresses duplicate terminal arrows when a grab is unavailable.
 - `spotlight.py` uses only the Python standard library (`/sys` discovery, `fcntl.ioctl` grab, `select` reader thread, `struct` input_event parsing). It never runs as root, never opens `046d:c534`, and never writes to evdev or VulnWatch stdin.
+- v2.2 `CatFlixApp` owns news activation: `NewsService.activate()` runs only when CH 18 is playing/pending or the guide preview selects CH 18, and `deactivate()`/`stop()` runs otherwise. `NewsChannel` only reads immutable snapshots, draws deterministic dialogue templates, and never performs blocking I/O inside update/draw. The guide renders previews into an inner `Frame` and clips every cell; CH 00 uses a static safe information preview.
 
 ## Tests and checks
 
@@ -535,11 +627,11 @@ Run the complete suite from the project root:
 python3 -m unittest discover -v
 ```
 
-The 137 tests cover:
+The 157 tests cover:
 
 - frame clipping, copying, boxes, fills, and strict ASCII-only output;
 - shuffle intervals (30–90 s), no immediate repeats, random ordering, transition wipes, “Previously on CatFlix...” visibility rules, and shuffle exclusion of CH 00 and the non-numbered shuffle mode;
-- the seventeen numbered channels in order, the eight v2.0 channels and their aliases, and `0` rejected as a reserved channel number;
+- the eighteen numbered channels in order, the eight v2.0 channels and CH 18/news aliases, and `0` rejected as a reserved channel number;
 - every channel at sizes from 6×4 to 160×50, in Unicode and ASCII, including live resizes and spawning caps;
 - channel-specific behaviour: mice hiding/twitching, birds landing/dropping feathers with trees and nests, fish/bubbles/plants/coral/schools/big fish/crab, all bug types plus garden flowers/fireflies, Space Cats starfields/planets/astronaut cats/UFO abduction, laser motion/pauses/colours, Christmas Fireplace flames/ornaments/embers/sparks/snow/ZZZ/floor mice/Santa mouse/sleigh, Santa mouse in winter, and every Cat City state and encounter;
 - new channel behaviour: rainforest rain/parrots/butterflies/hopping frogs/waterfall, deep-sea jellyfish/squid/anglerfish lure/bubbles/currents, farm tractors/pecking chickens/hopping rabbits, procedural solvable mazes with autonomous cheese collection and regeneration, haunted bats/ghosts/dangling spiders/fog/slow window glow, walking dinosaurs/pterosaurs/erupting volcanoes/rising ash, ducks with trailing ducklings/frogs/dragonflies/fish/expanding ripples, and arcade collectibles/hero movement/particles/score;
@@ -549,7 +641,8 @@ The 137 tests cover:
 - real pseudo-terminal runs of the CLI: key controls and quit, Ctrl+C terminal restoration, Cat Mode automatic exit without UI text, the default logo → TV menu → channel → Esc flow, ASCII mode, two-digit channel tuning, guide navigation, and 40×12/80×24/120×40/160×50 terminal sizes;
 - bounded memory and CPU cost for all eight new channels, with bounded particle/ripple/bubble/ash collections after long runs.
 - v2.1 performance profiles (Eco/Balanced/Smooth), `--fps` precedence, `E` cycling versus lowercase `e` Easter egg, HUD profile/diagnostics display, monotonic `FramePacer` sleep/drop accounting, and time-based animation consistency;
-- the shared viewport and layout containment: logo, menu, guide, HUD, and all 17 channels at 40×12, 80×24, 100×30, 120×40, 160×50, 200×60, 240×67 and 320×90 in Unicode and ASCII; Mouse Maze centering/scaling/play-area bounds and Fireplace fireplace/window/tree/presents/stockings/cat coordinates, including large-terminal scaling;
+- the shared viewport and layout containment: logo, menu, guide, HUD, and all 18 channels at 40×12, 80×24, 100×30, 120×40, 160×50, 200×60, 240×67 and 320×90 in Unicode and ASCII; Mouse Maze centering/scaling/play-area bounds and Fireplace fireplace/window/tree/presents/stockings/cat coordinates, including large-terminal scaling;
+- v2.2 (`tests/test_v22.py`): responsive guide layouts at 40×12, 80×24, 80×30, 120×40, 128×48, 160×50 and 240×67, navy background fill, preview clipping/animation, CH 00 safe preview, smooth scrolling/selection/digit jump/Spotlight/Enter/cancel-preserves-previous-channel, RSS and Atom parsing, malicious/malformed/DOCTYPE feeds, ANSI/control/HTML stripping, dedupe, bounded timeout/size, atomic cache, stale/offline indicators, worker activation/refresh/cleanup, deterministic dialogue, CH 18 rendering at all sizes, bubble wrapping/overlap bounds, stale/offline CH 18, app news activation only for CH 18/preview, shuffle inclusion config, and a native `TERM=linux` 80×30 PTY run;
 - live resizing while watching channels and while navigating the guide; diagnostics fields and no secret/IP environment leakage;
 - VulnWatch handoff behavior: `--open-guide` startup, `Esc` from guide/playback, `0` direct return, persisted last channel/guide selection, corrupt-state handling, standalone safety, and real PTY return-to-VulnWatch runs;
 - Kali controller `scripts/vulnwatch-catflix`: host/binary validation (SSH option injection rejected), fixed scoped `ssh -t` command with `VULNWATCH_CATFLIX_HANDOFF=signal`, host-key checks untouched, exit-42 handoff → local CatFlix → reconnect, one-time offline fallback, no duplicate launches, and Ctrl+C status 130;
@@ -558,7 +651,7 @@ The 137 tests cover:
 Quick syntax checks:
 
 ```sh
-python3 -m py_compile catflix.py engine.py spotlight.py sprites.py channels/*.py tests/*.py scripts/record_gifs.py scripts/benchmark_profiles.py scripts/render_v21_screenshots.py
+python3 -m py_compile catflix.py engine.py news.py spotlight.py sprites.py channels/*.py tests/*.py scripts/record_gifs.py scripts/benchmark_profiles.py scripts/render_v21_screenshots.py scripts/capture_v22_screens.py
 python3 -m py_compile scripts/vulnwatch-catflix
 bash -n run.sh scripts/generate-previews.sh
 ```
@@ -568,7 +661,7 @@ bash -n run.sh scripts/generate-previews.sh
 Contributions are welcome — especially new channels, visual polish, and cat-friendly improvements.
 
 1. Fork the repo and create a branch.
-2. Keep CatFlix's runtime **standard-library only and offline**.
+2. Keep CatFlix's runtime **standard-library only**. Entertainment channels must stay offline; any network feature must be optional, asynchronous, safely sanitised and cached like CH 18 news.
 3. To add a channel, create `channels/<name>.py` with a class deriving from `BaseChannel` (use `create()` at the bottom), register it in `channels/__init__.py`, and add it to `CHANNELS` (which also adds it to automatic shuffle). Keep CH 00 reserved for VulnWatch and keep shuffle as a non-numbered mode.
 4. Preserve the golden TV overlay labels, Cat Mode text suppression, ASCII fallback, small-terminal guards, and terminal restoration.
 5. Add or update tests in `tests/` and run `python3 -m unittest discover`.
@@ -581,7 +674,7 @@ No license file is currently included in this repository. Contact the project ow
 
 ## Notes
 
-- CatFlix does not open sockets or call APIs. In normal mode it writes only a tiny state file at `~/.config/catflix/state.json` (last watched channel and last guide selection; override with `CATFLIX_STATE_FILE`) when launched through the CLI; it contains no credentials. `--vulnwatch` remains a guide/return gateway and never connects to R510; `scripts/vulnwatch-catflix` owns SSH.
+- Entertainment channels do not open sockets or call APIs. CH 18 optionally fetches public RSS/Atom feeds only while it is active or previewed, caches results atomically at `~/.config/catflix/news_cache.json` (override with `CATFLIX_NEWS_CACHE`), and can be forced offline with `--news-offline` or `CATFLIX_NEWS_OFFLINE=1`. No API keys or credentials are used or stored. The CLI also writes a tiny state file at `~/.config/catflix/state.json` (last watched channel and last guide selection; override with `CATFLIX_STATE_FILE`); it contains no credentials. `--vulnwatch` remains a guide/return gateway and never connects to R510; `scripts/vulnwatch-catflix` owns SSH.
 - `CatFlix --diagnostics` is safe to run from the physical Kali console, SSH, or tmux. It reports TTY sizes and Spotlight interfaces without printing credentials or unrelated environment values. Spotlight input reads `/dev/input/event*` for `046d:c53e` only; it does not run as root, does not modify the devices, and releases exclusive grabs on exit. No udev rule was installed; if permissions are missing on another account, ask before installing the narrow rule shown above.
 - `TERM` must be set to a terminal type curses knows, such as `xterm-256color`. If curses cannot start, CatFlix prints a short hint instead of a traceback.
 - If you run CatFlix from a script, it needs an interactive terminal; when stdin or stdout is not a TTY it exits with status 2 and a message.
