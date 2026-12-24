@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import contextlib
+import curses
 import io
 import os
 import pty
 import random
+import re
 import select
 import struct
 import subprocess
@@ -72,7 +74,19 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(catflix.parse_args(["--channel", "mouse"]).channel_key, "mice")
         self.assertEqual(catflix.parse_args(["--channel", "snow"]).channel_key, "winter")
         self.assertEqual(catflix.parse_args(["--channel", "fish"]).channel_key, "aquarium")
-        self.assertEqual(catflix.parse_args(["--channel", "8"]).channel_key, "shuffle")
+        self.assertEqual(catflix.parse_args(["--channel", "fish tank"]).channel_key, "aquarium")
+        self.assertEqual(catflix.parse_args(["--channel", "2"]).channel_key, "aquarium")
+        self.assertEqual(catflix.parse_args(["--channel", "3"]).channel_key, "birds")
+        self.assertEqual(catflix.parse_args(["--channel", "5"]).channel_key, "space")
+        self.assertEqual(catflix.parse_args(["--channel", "space cats"]).channel_key, "space")
+        self.assertEqual(catflix.parse_args(["--channel", "fireplace"]).channel_key, "fireplace")
+        self.assertEqual(catflix.parse_args(["--channel", "fire"]).channel_key, "fireplace")
+        self.assertEqual(catflix.parse_args(["--channel", "6"]).channel_key, "fireplace")
+        self.assertEqual(catflix.parse_args(["--channel", "7"]).channel_key, "laser")
+        self.assertEqual(catflix.parse_args(["--channel", "8"]).channel_key, "winter")
+        self.assertEqual(catflix.parse_args(["--channel", "9"]).channel_key, "city")
+        self.assertEqual(catflix.parse_args(["--channel", "0"]).channel_key, "shuffle")
+        self.assertEqual(catflix.parse_args(["--channel", "10"]).channel_key, "shuffle")
         self.assertEqual(catflix.parse_args(["-c", "laser", "--fps", "24", "--ascii"]).fps, 24)
         self.assertEqual(catflix.parse_args(["--laser-color", "red"]).laser_color, "red")
 
@@ -117,6 +131,10 @@ class ParserTests(unittest.TestCase):
             catflix.resolve_session(catflix.parse_args(["--channel", "laser", "--duration", "0"])),
             ("single", "laser", None),
         )
+        self.assertEqual(
+            catflix.resolve_session(catflix.parse_args(["--channel", "5"])),
+            ("single", "space", None),
+        )
 
     def test_list_channels_and_version(self) -> None:
         text = catflix.list_channels_text()
@@ -128,6 +146,7 @@ class ParserTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("Mouse Hunt", proc.stdout)
+        self.assertIn("Christmas Fireplace", proc.stdout)
         self.assertIn("CatFlix Shuffle", proc.stdout)
         version = subprocess.run(
             [sys.executable, CATFLIX_PY, "--version"], cwd=ROOT, capture_output=True, text=True, timeout=20
@@ -181,7 +200,7 @@ class ScreenDrawingTests(unittest.TestCase):
 
     def test_menu_compact_and_tiny_layouts(self) -> None:
         for w, h in ((70, 21), (50, 16), (40, 12), (30, 9), (20, 7), (12, 4), (6, 2)):
-            for selected in (0, 3, 7):
+            for selected in (0, 3, 5, 7, 9):
                 frame = Frame(w, h)
                 catflix.draw_channel_menu(frame, selected, 0.8)
                 self.assertGreater(frame.nonblank(), 0, (w, h, selected))
@@ -195,8 +214,16 @@ class ScreenDrawingTests(unittest.TestCase):
         ctrl.render(frame)
         catflix.draw_hud(frame, ctrl, False, 1.25, 754.0)
         text = frame.to_text()
-        for expected in ("CATFLIX", "CH 1", "MOUSE HUNT", "SPEED 1.25x", "LEFT 12:34", "LASER OFF", "Q QUIT"):
+        for expected in (
+            "CATFLIX", "CH 01 · Mouse Hunt", "● LIVE · Mouse Hunt", "PURR MODE ENABLED",
+            "SPEED 1.25x", "LEFT 12:34", "LASER OFF", "Q QUIT",
+        ):
             self.assertIn(expected, text)
+        # The channel title is in the upper-right corner and live/mode captions
+        # sit on the bottom row.
+        self.assertIn("CH 01 · Mouse Hunt", frame.row_text(0))
+        self.assertIn("LIVE · Mouse Hunt", frame.row_text(29))
+        self.assertIn("PURR MODE ENABLED", frame.row_text(29))
 
         ctrl.joke_text = "the red dot got away. Again."
         ctrl.joke_timer = 2.0
@@ -215,6 +242,34 @@ class ScreenDrawingTests(unittest.TestCase):
         ctrl.render(ascii_frame)
         catflix.draw_hud(ascii_frame, ctrl, True, 1.0, None)
         self.assertTrue(all(ord(ch) < 128 for ch in ascii_frame.chars))
+
+    def test_christmas_fireplace_hud_shows_special_branding(self) -> None:
+        ctrl = ShowController(100, 30, rng=random.Random(4), mode="single", start_channel="fireplace")
+        ctrl.update(0.7)
+        frame = Frame(100, 30)
+        ctrl.render(frame)
+        catflix.draw_hud(frame, ctrl, False, 1.0, 900.0)
+        text = frame.to_text()
+        for expected in (
+            "CATFLIX",
+            "CH 06 · Christmas Fireplace",
+            "LIVE · Christmas Special",
+            "COZY MODE ENABLED",
+        ):
+            self.assertIn(expected, text)
+        self.assertIn("CH 06 · Christmas Fireplace", frame.row_text(0))
+        self.assertIn("LIVE · Christmas Special", frame.row_text(29))
+        self.assertIn("COZY MODE ENABLED", frame.row_text(29))
+        # Narrower terminals keep the channel caption and drop the rest cleanly.
+        narrow = ShowController(64, 22, rng=random.Random(4), mode="single", start_channel="fireplace")
+        narrow.update(0.7)
+        narrow_frame = Frame(64, 22)
+        narrow.render(narrow_frame)
+        catflix.draw_hud(narrow_frame, narrow, False, 1.0, None)
+        narrow_text = narrow_frame.to_text()
+        self.assertIn("CH 06 · Christmas Fireplace", narrow_text)
+        self.assertIn("LIVE · Christmas Special", narrow_text)
+        self.assertIn("COZY MODE ENABLED", narrow_text)
 
 
 class AppControlTests(unittest.TestCase):
@@ -283,6 +338,15 @@ class AppControlTests(unittest.TestCase):
         app.handle_key(ord("e"))
         self.assertIsNotNone(ctrl.easter.active)
 
+        app.handle_key(ord("6"))
+        self.assertEqual(app.toast_text, "Tuned to Christmas Fireplace")
+        ctrl.update(0.7)
+        self.assertEqual(ctrl.channel_key, "fireplace")
+        self.assertEqual(ctrl.current.id, "fireplace")
+        frame.clear()
+        app.render(frame)
+        self.assertIn("CH 06 · Christmas Fireplace", frame.to_text())
+
         app.handle_key(ord("s"))
         self.assertTrue(ctrl.in_shuffle)
         self.assertNotEqual(ctrl.channel_key, "mice")
@@ -304,6 +368,54 @@ class AppControlTests(unittest.TestCase):
 
         app.handle_key(ord("q"))
         self.assertFalse(app.running)
+
+    def test_arrow_keys_cycle_channels(self) -> None:
+        screen = FakeScreen(100, 30)
+        renderer = HeadlessRenderer(100, 30)
+        app = catflix.CatFlixApp(
+            renderer, screen, cat_mode=False, mode="single", start_channel="mice",
+            duration_seconds=None, fps=30, seed=2,
+        )
+        ctrl = app.controller
+        app.handle_key(curses.KEY_RIGHT)
+        ctrl.update(0.7)
+        self.assertEqual(ctrl.channel_key, "aquarium")
+        self.assertEqual(ctrl.current.name, "Fish Tank")
+        self.assertEqual(app.toast_text, "Tuned to Fish Tank")
+        app.handle_key(curses.KEY_RIGHT)
+        ctrl.update(0.7)
+        self.assertEqual(ctrl.channel_key, "birds")
+        app.handle_key(curses.KEY_LEFT)
+        ctrl.update(0.7)
+        self.assertEqual(ctrl.channel_key, "aquarium")
+        app.handle_key(curses.KEY_LEFT)
+        ctrl.update(0.7)
+        self.assertEqual(ctrl.channel_key, "mice")
+        app.handle_key(ord("q"))
+
+    def test_space_tunes_all_six_required_channels(self) -> None:
+        screen = FakeScreen(100, 30)
+        renderer = HeadlessRenderer(100, 30)
+        app = catflix.CatFlixApp(
+            renderer, screen, cat_mode=False, mode="single", start_channel="mice",
+            duration_seconds=None, fps=30, seed=2,
+        )
+        ctrl = app.controller
+        expected = [
+            ("1", "mice", "Mouse Hunt"),
+            ("2", "aquarium", "Fish Tank"),
+            ("3", "birds", "Bird Watch"),
+            ("4", "bugs", "Bug Invasion"),
+            ("5", "space", "Space Cats"),
+            ("6", "fireplace", "Christmas Fireplace"),
+        ]
+        for key, channel_key, name in expected:
+            app.handle_key(ord(key))
+            ctrl.update(0.7)
+            self.assertEqual(ctrl.channel_key, channel_key)
+            self.assertEqual(ctrl.current.name, name)
+            self.assertEqual(app.toast_text, "Tuned to " + name)
+        app.handle_key(ord("q"))
 
     def test_escape_and_ctrl_c_quit(self) -> None:
         for key in (27, 3):
@@ -347,7 +459,10 @@ class AppControlTests(unittest.TestCase):
         self.assertEqual(channel.extras.count("bug"), 4)
         app.handle_key(ord("c"))
         self.assertEqual(ctrl.laser_color, "yellow")
-        app.handle_key(ord("8"))
+        app.handle_key(ord("6"))
+        ctrl.update(0.7)
+        self.assertEqual(ctrl.channel_key, "fireplace")
+        app.handle_key(ord("0"))
         self.assertTrue(ctrl.in_shuffle)
         app.handle_key(27)
         self.assertFalse(app.running)
@@ -448,7 +563,7 @@ class PtyIntegrationTests(unittest.TestCase):
     def test_channel_keys_and_graceful_quit(self) -> None:
         rc, out, timed_out = _run_pty(
             ["--channel", "mice", "--no-logo", "--fps", "30", "--seed", "1"],
-            [(0.8, b"bmflc+-  hhs"), (1.8, b"q")],
+            [(0.8, b"bmflc+-  hhs" + b"6"), (1.8, b"q")],
         )
         self.assertFalse(timed_out, "CatFlix did not exit")
         self.assertEqual(rc, 0)
@@ -497,6 +612,36 @@ class PtyIntegrationTests(unittest.TestCase):
         self.assertEqual(rc, 0, out[-500:])
         self.assertNotIn(b"Traceback", out)
         self.assertTrue(_restored(out))
+
+    def test_christmas_fireplace_option_and_key_six(self) -> None:
+        rc, out, timed_out = _run_pty(
+            ["--channel", "fireplace", "--no-logo", "--fps", "20", "--seed", "4"],
+            [(1.0, b"q")],
+        )
+        self.assertFalse(timed_out)
+        self.assertEqual(rc, 0, out[-500:])
+        self.assertNotIn(b"Traceback", out)
+        clean = re.sub(rb"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\([A-Z0-9]|\x1b[=>]", b"", out)
+        self.assertIn(b"Christmas Fireplace", clean)
+        self.assertIn(b"COZY MODE ENABLED", clean)
+        self.assertTrue(_restored(out))
+
+        # Pressing 6 from another channel immediately tunes to the fireplace.
+        rc2, out2, timed_out2 = _run_pty(
+            ["--channel", "mice", "--no-logo", "--fps", "20", "--seed", "4"],
+            [(0.7, b"6"), (1.9, b"q")],
+        )
+        self.assertFalse(timed_out2)
+        self.assertEqual(rc2, 0, out2[-500:])
+        self.assertNotIn(b"Traceback", out2)
+        clean2 = re.sub(rb"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\([A-Z0-9]|\x1b[=>]", b"", out2)
+        # The curses diff renderer only rewrites changed cells, so the full
+        # mode caption need not appear as one contiguous byte run; the new
+        # words and the Christmas live caption do.
+        self.assertIn(b"COZY", clean2)
+        self.assertIn(b"Christmas Special", clean2)
+        self.assertIn(b"Christmas Fireplace", clean2)
+        self.assertTrue(_restored(out2))
 
 
 if __name__ == "__main__":

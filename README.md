@@ -1,102 +1,178 @@
 # CatFlix
 
-**Terminal entertainment for cats.** CatFlix turns a terminal into a full-screen, black-background show of bright moving mice, birds, fish, bugs, laser dots, snow, and city cats. It is designed for a real cat watching from across the room: blue, yellow, and white objects, large sprites, smooth animation, and no flicker.
+### All the entertainment. None of the subscription fees. Just paws.
 
-- Python 3 and `curses`, standard library only.
+CatFlix turns a terminal into a full-screen television for cats: six fully developed channels, a golden TV overlay, bright moving objects, layered ASCII scenery, and smooth, gentle animation. It is built for a real cat watching from across the room — and for the humans who enjoy the show too.
+
+- Python 3 and `curses`; **no runtime dependencies beyond the standard library**.
 - Works on Linux and macOS. No network, accounts, APIs, root access, or extra packages.
-- Eight channels, including automatic shuffle.
+- Six main channels: **Mouse Hunt, Fish Tank, Bird Watch, Bug Invasion, Space Cats, Christmas Fireplace** — plus three bonus scenes and automatic shuffle.
+- Every channel has a complete animated ASCII environment and the same golden television interface.
 - Unattended **Cat Mode** for 15 minutes by default, or any length you choose.
 - ASCII-only mode for basic Linux consoles.
 - Terminal state is restored after `Q`, `Esc`, or `Ctrl+C`.
 
-## Launch
+<p align="center">
+  <img src="assets/gifs/catflix-trailer.gif" alt="CatFlix trailer: startup logo, previews of all six channels with TV-static transitions, and the closing message Made for cats. Enjoyed by humans." width="860">
+</p>
 
-From this folder:
+*Trailer: the real startup logo, live previews of all six channels with the actual transition wipes, and the closing card — “Made for cats. Enjoyed by humans.”*
+
+## The channels
+
+Every GIF below is a full-screen recording of the real running app at 120×36 characters, captured with `scripts/generate-previews.sh`. The gallery scales down those exact files; click any image to open the full-size recording. Nothing is cropped, redrawn, or simplified for the README.
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="assets/gifs/mouse-hunt.gif"><img src="assets/gifs/mouse-hunt.gif" alt="CH 01 Mouse Hunt — a miniature room with mouse holes, cheese, crates, animated mice, and twitching whiskers" width="100%"></a>
+      <br><strong>CH 01 · Mouse Hunt</strong><br>
+      A miniature room with mouse holes, cheese, crates, a snowy window, a portrait, books, a rug, and unpredictable chase sequences. Mice scurry, stop, twitch their whiskers, dash, and hide.
+    </td>
+    <td align="center" width="50%">
+      <a href="assets/gifs/fish-tank.gif"><img src="assets/gifs/fish-tank.gif" alt="CH 02 Fish Tank — sandy floor, rocks, coral, swaying seaweed, schools of fish, crabs, and rising bubbles" width="100%"></a>
+      <br><strong>CH 02 · Fish Tank</strong><br>
+      A complete underwater aquarium: sandy floor, rocks, branching, fan, and tube coral, swaying seaweed, coordinated schools of tiny fish, larger fish, a visiting crab, and rising bubbles.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="assets/gifs/bird-watch.gif"><img src="assets/gifs/bird-watch.gif" alt="CH 03 Bird Watch — woodland trees, branches, clouds, flying birds, nests with baby birds, and falling feathers" width="100%"></a>
+      <br><strong>CH 03 · Bird Watch</strong><br>
+      A woodland watch: leafy trees, branches, drifting clouds, a warm sun, flying and perched birds, nests with bobbing baby birds, wildflowers, and falling feathers.
+    </td>
+    <td align="center" width="50%">
+      <a href="assets/gifs/bug-invasion.gif"><img src="assets/gifs/bug-invasion.gif" alt="CH 04 Bug Invasion — a garden with flowers, grass, spiderwebs, crawling insects, butterflies, and fireflies" width="100%"></a>
+      <br><strong>CH 04 · Bug Invasion</strong><br>
+      A miniature garden full of tall wildflowers, grass blades, leafy bushes, two spiderwebs, crawling spiders, beetles and ants, fluttering butterflies, darting flies, and glowing fireflies.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="assets/gifs/space-cats.gif"><img src="assets/gifs/space-cats.gif" alt="CH 05 Space Cats — planets, Saturn-like rings, starfields, comets, spaceships, UFOs, and floating astronaut cats" width="100%"></a>
+      <br><strong>CH 05 · Space Cats</strong><br>
+      Outer space with a twinkling starfield, nebula dust, a Saturn-like ringed planet, a small pink planet, a curved horizon, space station, astronaut cats, rockets, comets, shooting stars, aliens, floating mice, and a UFO beaming one up.
+    </td>
+    <td align="center" width="50%">
+      <a href="assets/gifs/christmas-fireplace.gif"><img src="assets/gifs/christmas-fireplace.gif" alt="CH 06 Christmas Fireplace — a furnished living room with a brick fireplace, flames, embers, stockings, tree, presents, snowy window, sleeping cat, and mice" width="100%"></a>
+      <br><strong>CH 06 · Christmas Fireplace</strong><br>
+      A fully furnished living room: brick walls, a brick fireplace with animated flames and glowing embers, stockings, a wreath, candles, garland, a decorated tree, wrapped presents, a curtained window with falling snow, a sleeping cat, and occasional mice.
+    </td>
+  </tr>
+</table>
+
+### Channel lineup
+
+| Key | Channel | Name | Environment |
+| --- | --- | --- | --- |
+| `1` | CH 01 | **Mouse Hunt** | Miniature room: mouse holes, cheese, crates, window, portrait, shelf, rug, animated mice, twitching whiskers, chasing and hiding. |
+| `2` | CH 02 | **Fish Tank** | Sandy floor, rocks, coral, swaying seaweed, fish schools, big fish, crabs, shells, and rising bubbles. |
+| `3` | CH 03 | **Bird Watch** | Woodland trees, branches, clouds, sun, flying/perched birds, nests with baby birds, wildflowers, and falling feathers. |
+| `4` | CH 04 | **Bug Invasion** | Garden with flowers, grass, bushes, spiderwebs, spiders, butterflies, ants, beetles, flies, and fireflies. |
+| `5` | CH 05 | **Space Cats** | Planets, ringed planet, starfields, nebula, horizon, space station, astronaut cats, rockets, comets, shooting stars, aliens, and UFOs. |
+| `6` | CH 06 | **Christmas Fireplace** | Brick fireplace, flames, embers, stockings, wreath, candles, garland, tree, presents, snowy window, sleeping cat, mice, and a rare Santa sleigh. |
+| `7` | CH 07 | **Laser Chase** *(bonus)* | A bright, glowing dot with smooth acceleration, random targets, pauses, and sharp turns in four colours. |
+| `8` | CH 08 | **Winter Wonderland** *(bonus)* | Snowfall, pine trees with slow lights, birds, running mice, and a mouse in a Santa hat. |
+| `9` | CH 09 | **Cat City** *(bonus)* | Miniature skyline, street lamps, cinema marquee, patrolling cats, chasing, napping, stretching, and comic encounters. |
+| `0` or `S` | CH 10 | **CatFlix Shuffle** | A new random scene every 30–90 seconds, including all scenes and the Christmas fireplace. |
+
+The six channels in the gallery are the primary lineup. The three bonus scenes remain available on keys `7`–`9` and in automatic shuffle. CLI aliases include `fish`, `fish tank`, `aquarium`, `bird`, `bug`, `space`, `space cats`, `fire`, `xmas`, `christmas`, `snow`, `cats`, and `0`/`10` for shuffle.
+
+### Golden television interface
+
+Every channel draws the same television chrome over the scene:
+
+- **Upper-left:** golden `▶ CATFLIX` branding.
+- **Upper-right:** channel number and title, for example `CH 01 · Mouse Hunt` or `CH 06 · Christmas Fireplace`.
+- **Lower-left:** live status, for example `● LIVE · Space Cats` or `● LIVE · Christmas Special`.
+- **Lower-right:** mode indicator — `PURR MODE ENABLED`, `ZEN MODE ENABLED`, `TWEET MODE ENABLED`, `BUZZ MODE ENABLED`, `COSMIC MODE ENABLED`, `COZY MODE ENABLED`, and so on.
+- **Between them:** compact speed/time/laser telemetry when space allows, plus a control hint. Narrow terminals drop the extra details cleanly instead of wrapping.
+
+`H` hides the overlay for a pure full-screen view, and Cat Mode never shows text at all.
+
+## Install
+
+### Linux
+
+Requirements: Python 3.9+ with the standard `curses` module and a 256-colour terminal. No pip packages are needed to run CatFlix.
 
 ```sh
-./run.sh
-python3 catflix.py
+git clone https://github.com/Mattjhagen/CatFlix.git
+cd CatFlix
+chmod +x catflix.py run.sh
+mkdir -p ~/.local/bin
+ln -sfn "$PWD/catflix.py" ~/.local/bin/CatFlix
 ```
 
-From any folder, use the `CatFlix` command. It is installed as a symlink in `~/.local/bin/CatFlix` (or `~/bin/CatFlix`) pointing at `catflix.py`:
+Make sure `~/.local/bin` is on your `PATH`, then run `CatFlix` from any folder. If your Python lives somewhere unusual, put `PYTHON=/path/to/python3` in the environment when using `run.sh`.
+
+### macOS
+
+Requirements: Python 3.9+ (from python.org or Homebrew) and Terminal/iTerm2 with a dark profile. The standard-library `curses` module is included with Python; no pip packages are required.
 
 ```sh
-CatFlix
+git clone https://github.com/Mattjhagen/CatFlix.git
+cd CatFlix
+chmod +x catflix.py run.sh
+mkdir -p ~/.local/bin
+ln -sfn "$PWD/catflix.py" ~/.local/bin/CatFlix
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
-If you copy the project somewhere else, recreate the link:
+If `TERM` is unusual, start it explicitly with `TERM=xterm-256color CatFlix`.
+
+## Quick start
 
 ```sh
-chmod +x ~/CatFlix/catflix.py
-ln -sfn ~/CatFlix/catflix.py ~/.local/bin/CatFlix
-```
+./run.sh                                  # animated logo, then the retro TV channel menu
+python3 catflix.py                        # same, using Python directly
+CatFlix                                   # global command from the symlink above
 
-Make sure `~/.local/bin` is on your `PATH`.
-
-### CLI examples
-
-```sh
-python3 catflix.py                          # animated logo, then the retro TV channel menu
-python3 catflix.py --channel mice           # straight to Mouse Hunt after the logo
-python3 catflix.py --channel aquarium
-python3 catflix.py --channel shuffle        # random scene every 30-90 seconds
-python3 catflix.py --cat-mode               # unattended, no text, 15-minute default
-python3 catflix.py --cat-mode --duration 30 # 30-minute cat session
-python3 catflix.py --cat-mode --duration 0  # continuous cat mode
-python3 catflix.py --fps 30                 # target frame rate
-python3 catflix.py --ascii                  # ASCII-only graphics
-python3 catflix.py --channel laser --laser-color red
-python3 catflix.py --no-logo --channel city # skip the startup logo
+python3 catflix.py --channel mice         # CH 01 · Mouse Hunt
+python3 catflix.py --channel fish         # CH 02 · Fish Tank
+python3 catflix.py --channel birds        # CH 03 · Bird Watch
+python3 catflix.py --channel bugs         # CH 04 · Bug Invasion
+python3 catflix.py --channel space        # CH 05 · Space Cats
+python3 catflix.py --channel fireplace    # CH 06 · Christmas Fireplace
+python3 catflix.py --channel shuffle      # automatic channel surfing
+python3 catflix.py --cat-mode             # unattended, text-free, 15 minutes by default
+python3 catflix.py --cat-mode --duration 30
+python3 catflix.py --cat-mode --duration 0   # continuous Cat Mode
+python3 catflix.py --ascii                # ASCII-only graphics
+python3 catflix.py --no-logo --channel space
 python3 catflix.py --list-channels
 ```
 
-`--duration` is measured in minutes. `0` means continuous playback. Without `--duration`, normal mode runs until you quit, and Cat Mode uses 15 minutes. If `--cat-mode` is combined with `--channel mice` (or another scene), that scene starts first and the show still rotates from there.
+`--duration` is in minutes. `0` means continuous. Without `--duration`, normal mode runs until you quit, while Cat Mode defaults to 15 minutes. If `--cat-mode` is combined with a channel, that channel starts first and the show still rotates from there.
 
-## Controls
+## Keyboard controls
 
 | Key | Action |
 | --- | --- |
-| `1`–`7` | Select a channel: Mouse Hunt, Bird Watch, Aquarium, Bug Invasion, Laser Chase, Winter Wonderland, Cat City |
-| `8` | Select CatFlix Shuffle |
+| `1`–`6` | Tune directly to the six main channels: Mouse Hunt, Fish Tank, Bird Watch, Bug Invasion, Space Cats, Christmas Fireplace |
+| `7`–`9` | Tune to bonus channels Laser Chase, Winter Wonderland, Cat City |
+| `0` or `S` | Turn on CatFlix Shuffle |
+| `←` / `→` | Previous / next channel |
 | `Space` | Pause or resume |
-| `+` / `-` | Increase or decrease animation speed (0.25x–4.0x) |
+| `+` / `-` | Increase or decrease animation speed (0.25×–4.0×) |
 | `B` | Spawn 4 extra bugs |
 | `M` | Release 5 extra mice |
 | `F` | Spawn 4 extra fish |
-| `L` | Toggle the animated laser dot (in Laser Chase it turns the main dot on or off) |
+| `L` | Toggle the animated laser dot (in Laser Chase it toggles the main dot) |
 | `C` | Cycle laser colour: blue → yellow → white → red |
-| `H` | Hide or show the interface (normal mode only; Cat Mode never shows text) |
+| `H` | Hide or show the television overlay (normal mode only; Cat Mode never shows text) |
 | `S` | Enable shuffle mode |
 | `E` | Trigger an Easter egg now: Nyan Cat, UFO abduction, or rubber duck |
-| `Q` / `Esc` | Quit gracefully |
+| `Q` / `Esc` | Quit gracefully; the terminal is restored |
 | `Ctrl+C` | Quit gracefully; the terminal is restored |
 
-In the retro TV menu: `↑`/`↓` or `j`/`k` browse, `1`–`8` tune in directly, `Enter` watches the selected channel, `S` starts shuffle, and `Q`/`Esc` quits.
+In the retro TV menu: `↑`/`↓` or `j`/`k` browse, `←`/`→` also move through the list, `1`–`9` tune in directly, `0` selects shuffle, `Enter` watches the selected channel, `S` starts shuffle, and `Q`/`Esc` quits.
 
-`B`, `M`, and `F` work on every channel. Native scenes add to their own world (for example, `F` adds real fish in Aquarium and `M` adds real cats' prey in Cat City and Mouse Hunt); on other channels the visitors appear as an animated overlay. Counts are capped so key mashing cannot run away with CPU or memory.
-
-## Channels
-
-1. **Mouse Hunt** — mice scurry, stop, twitch their whiskers, dash away, vanish behind crates, and pop up at holes or the screen edge. Cheese occasionally moves.
-2. **Bird Watch** — flapping birds fly across the sky, land on branches, look around, take off, and drop drifting feathers.
-3. **Aquarium** — colourful fish (including a slow giant fish), rising bubbles, swaying seaweed, rocks, and an occasional crab.
-4. **Bug Invasion** — crawling spiders, fluttering butterflies, beetles and ants walking around every edge, and flies that suddenly change direction.
-5. **Laser Chase** — a bright dot with a soft glow and trail, smooth acceleration, random targets, pauses, and sharp direction changes. Works in blue, yellow, white, and red.
-6. **Winter Wonderland** — falling snow, pine trees with slow lights, mice running through snow, birds flying between trees, and a mouse who occasionally wears a Santa hat.
-7. **Cat City** — a miniature skyline, street lamps and cinema marquee; cats walk, chase mice, pounce, play with yarn, sleep, stretch, jump, and stop for short comic encounters.
-8. **CatFlix Shuffle** — picks a random scene every 30–90 seconds. It never repeats the current scene immediately, avoids the two previous choices, and uses a fresh interval and order every time. Transitions are a moving TV-static wipe, not a blank screen. In normal mode a short **"Previously on CatFlix..."** joke appears after automatic switches.
-
-### Extra fun
-
-- An animated startup logo with a blinking CatFlix mascot and a mouse running along the bottom. Any key skips it.
-- A retro television channel-selector with rabbit-ear antenna, knobs, VU meter, power light, and a live mini preview of each channel.
-- Occasional Easter eggs in every scene: Nyan Cat with a rainbow ribbon, a UFO beaming up a mouse, and an oversized ASCII rubber duck. Press `E` to summon one.
-- "Previously on CatFlix..." shuffle jokes. Use `--no-jokes` to turn them off; they never appear in Cat Mode.
-- Every session uses procedural placement and random timing, so the same scene is never quite the same.
+`B`, `M`, and `F` work on every channel. Native scenes add to their own world (for example `F` adds real fish in Fish Tank, `M` adds real mice in Mouse Hunt and Christmas Fireplace, and `M` adds real mice for Cat City cats to chase); on other channels the visitors appear as an animated overlay. Counts are capped so key-mashing cannot run away with CPU or memory.
 
 ## Cat Mode
 
-`CatFlix --cat-mode` is the unattended mode:
+`CatFlix --cat-mode` is the unattended mode for real cats:
 
 - No logo, menu, status bar, hints, jokes, or speech captions. The whole terminal is animation.
 - Rotates scenes automatically, even if you name a starting channel.
@@ -105,17 +181,64 @@ In the retro TV menu: `↑`/`↓` or `j`/`k` browse, `1`–`8` tune in directly,
 - Runs for **15 minutes by default**. Change it with `--duration MINUTES`; `--duration 0` runs continuously.
 - `Q`, `Esc`, and `Ctrl+C` still quit gracefully. Other controls still work if you press them, but no text is shown. `H` is ignored.
 
+## CH 06 · Christmas Fireplace special
+
+![CatFlix — Christmas Fireplace](assets/catflix-christmas-fireplace.png)
+
+Christmas Fireplace is the slow, cozy special: brick walls and a brick fireplace, layered dancing flames, glowing embers, drifting sparks, four stockings, a wreath with a bow, candles, evergreen garland, a decorated tree with slowly changing ornaments, wrapped presents, a curtained window with mullions and falling snow, a patterned rug, and a sleeping cat whose breathing and floating `Z`s drift through the warm light. Occasional floor mice cross the room, a rare mouse wears a Santa hat, and Santa's sleigh sometimes passes outside the window.
+
+Press `6` or run `python3 catflix.py --channel fireplace` to open it. Its overlay reads `CH 06 · Christmas Fireplace`, `LIVE · Christmas Special`, and `COZY MODE ENABLED`. It is also part of automatic shuffle. The pace is deliberately gentle: no rapid flashing.
+
+### Mouse Hunt reference screenshot
+
+![CatFlix — Mouse Hunt](assets/catflix-mouse-hunt.png)
+
+*Original Mouse Hunt reference screenshot supplied by the project owner. The live channel has since been expanded with the room background shown in the GIF above.*
+
+## Preview recordings (README GIFs)
+
+All GIFs in `assets/gifs/` are recorded **directly from the real running application** — no separate simplified animations are used for documentation.
+
+| Recording | Duration | Frames captured | File size |
+| --- | --- | --- | --- |
+| `mouse-hunt.gif` | 8.1 s | 135 | 0.57 MB |
+| `fish-tank.gif` | 10.8 s | 180 | 1.27 MB |
+| `bird-watch.gif` | 8.1 s | 135 | 0.72 MB |
+| `bug-invasion.gif` | 8.1 s | 135 | 1.31 MB |
+| `space-cats.gif` | 8.1 s | 135 | 0.92 MB |
+| `christmas-fireplace.gif` | 8.1 s | 135 | 0.50 MB |
+| `catflix-trailer.gif` | 11.2 s | startup logo + six live previews + closing card | 1.56 MB |
+
+The recorder launches `catflix.py --channel N --no-logo --fps 30` in a tmux PTY at 120×36, captures the full rendered screen with `tmux capture-pane -p -e` at 15 FPS, renders every frame with Pillow using DejaVu Sans Mono, quantises to one shared palette, and writes a looping GIF with optimized delta frames. The complete screen — scenery, every moving object, and the golden TV overlay — is preserved. Fish Tank uses seed 139 so the crab enters during the 12-second window; Christmas Fireplace uses seed 14 so a floor mouse appears around 4.5 seconds.
+
+### Regenerating the GIFs
+
+```sh
+scripts/generate-previews.sh                       # all six channels + trailer
+scripts/generate-previews.sh --only fish-tank      # one channel by name, key, or number
+scripts/generate-previews.sh --only mouse-hunt,space-cats,trailer
+scripts/generate-previews.sh --only bird-watch --duration 3 --fps 10
+```
+
+Dependencies for the recorder only (CatFlix itself needs none of these):
+
+- Python 3.9+ with Pillow: `python3 -m pip install --user Pillow`
+- `tmux`
+- DejaVu Sans Mono regular and bold (override paths with `CATFLIX_GIF_FONT` and `CATFLIX_GIF_FONT_BOLD`)
+
+**VHS is not installed on this machine and nothing was installed system-wide.** The checked-in generator uses tmux + Pillow, which were already available. Recording definitions live in `scripts/recordings/channels.json`; details are in `scripts/recordings/README.md`. The recorder uses a private tmux socket (`-L catflix-gif-rec`) and never touches your own tmux sessions.
+
 ## Cat-friendly rendering
 
-- Black background, high-contrast objects, and a palette built around blue, yellow, and white, with cyan, green, pink, and red accents.
-- Large multi-row sprites (cats, birds, fish, spiders, butterflies, the rubber duck) rather than single-character dots.
+- Black background, high-contrast objects, and a palette built around blue, yellow, and white, with cyan, green, pink, orange, and red accents.
+- Large multi-row sprites and detailed multi-line ASCII scenery, with layered backgrounds and foregrounds in every channel.
 - Smooth **double-buffered** output: every scene draws into a `Frame` grid, then `CursesRenderer` writes the finished frame to curses' virtual screen and calls `doupdate()` once.
 - Target **30 FPS** by default. `--fps` accepts 1–60. The loop sleeps between frames to keep CPU use low.
 - Adapts to the terminal size every frame and on `KEY_RESIZE`. Channels rebuild their layout, clamp moving objects, and never crash on very small terminals.
-- Slow, gentle light changes. There are no full-screen strobes or rapid flashes.
-- `--ascii` maps every non-ASCII glyph to a single ASCII character before drawing, for basic Linux consoles.
+- Slow, gentle light changes. There are no full-screen strobes or rapid flashes. Christmas Fireplace is deliberately the slowest, most relaxing channel.
+- `--ascii` maps every non-ASCII glyph to a single ASCII character before drawing, for basic Linux consoles. Every channel works in ASCII mode too.
 
-A terminal of at least **100×30** (width × height) is recommended. **80×24** works with a compact menu and a shorter HUD hint. Smaller sizes still run.
+A terminal of at least **120×36** is recommended for the full view shown in the recordings. **100×30** and **80×24** work with a compact overlay; smaller sizes still run.
 
 For the best view, use a dark terminal profile with a black background:
 
@@ -127,14 +250,14 @@ TERM=xterm-256color CatFlix
 
 | Option | Meaning |
 | --- | --- |
-| `-c`, `--channel NAME` | Start at `mice`, `birds`, `aquarium`, `bugs`, `laser`, `winter`, `city`, or `shuffle` (also accepts numbers and aliases such as `mouse`, `fish`, `snow`, `cats`, `8`) |
+| `-c`, `--channel NAME` | Start at `mice`, `fish`/`aquarium`, `birds`, `bugs`, `space`, `fireplace`, `laser`, `winter`, `city`, or `shuffle` (also accepts numbers `1`–`9`, `0`/`10` for shuffle, and aliases such as `mouse`, `fish tank`, `bird`, `bug`, `space cats`, `fire`, `xmas`, `snow`, `cats`) |
 | `--cat-mode` | Unattended, text-free, auto-rotating mode |
 | `--duration MINUTES` | Session length; `0` is continuous; Cat Mode default is `15` |
 | `--fps N` | Target FPS, 1–60 (default `30`) |
 | `--ascii` | ASCII-only glyphs |
 | `--laser-color COLOR` | `blue`, `yellow`, `white`, or `red` (default `blue`) |
 | `--no-logo` | Skip the startup logo |
-| `--no-jokes` | Hide "Previously on CatFlix..." banners |
+| `--no-jokes` | Hide “Previously on CatFlix...” banners |
 | `--seed N` | Seed the random generator for repeatable shows |
 | `--list-channels` | Print the channel table and exit |
 | `--version` | Print the version and exit |
@@ -152,18 +275,37 @@ The VulnWatch shortcut runs `CatFlix --no-logo`, so `Esc` always quits from the 
 
 ```text
 CatFlix/
-├── catflix.py          CLI, startup logo, retro TV menu, HUD, controls, main loop
-├── engine.py           Frame buffer, curses/headless renderers, BaseChannel, extras, Easter eggs, shuffle controller
-├── sprites.py          Sprite art, ASCII fallbacks, mirroring, sprite drawing helpers
+├── catflix.py                   CLI, startup logo, retro TV menu, TV overlay, controls, main loop
+├── engine.py                    Frame buffer, curses/headless renderers, BaseChannel, extras, Easter eggs, shuffle controller
+├── sprites.py                   Sprite art, ASCII fallbacks, mirroring, drawing helpers
 ├── channels/
-│   ├── __init__.py     Channel registry, aliases, factory
-│   ├── mice.py         Mouse Hunt
-│   ├── birds.py        Bird Watch
-│   ├── aquarium.py     Aquarium
-│   ├── bugs.py         Bug Invasion
-│   ├── laser.py        Laser Dot + Laser Chase
-│   ├── winter.py       Winter Wonderland
-│   └── city.py         Cat City
+│   ├── __init__.py              Channel registry (CH 01–06 + bonus + shuffle), aliases, factory
+│   ├── mice.py                  CH 01 · Mouse Hunt
+│   ├── aquarium.py              CH 02 · Fish Tank
+│   ├── birds.py                 CH 03 · Bird Watch
+│   ├── bugs.py                  CH 04 · Bug Invasion
+│   ├── space.py                 CH 05 · Space Cats
+│   ├── fireplace.py             CH 06 · Christmas Fireplace
+│   ├── laser.py                 CH 07 · Laser Chase (bonus)
+│   ├── winter.py                CH 08 · Winter Wonderland (bonus)
+│   └── city.py                  CH 09 · Cat City (bonus)
+├── assets/
+│   ├── catflix-mouse-hunt.png
+│   ├── catflix-christmas-fireplace.png
+│   └── gifs/
+│       ├── mouse-hunt.gif
+│       ├── fish-tank.gif
+│       ├── bird-watch.gif
+│       ├── bug-invasion.gif
+│       ├── space-cats.gif
+│       ├── christmas-fireplace.gif
+│       └── catflix-trailer.gif
+├── scripts/
+│   ├── generate-previews.sh     Rebuild README GIFs from the real app
+│   ├── record_gifs.py           tmux + ANSI + Pillow GIF recorder
+│   └── recordings/
+│       ├── channels.json        Channel lineups, seeds, durations, terminal size, trailer segments
+│       └── README.md            Recorder design, dependencies, usage
 ├── tests/
 │   ├── test_engine.py
 │   ├── test_channels.py
@@ -176,9 +318,9 @@ Key design points:
 
 - `Frame` stores one character and one style ID per cell. All drawing, including ASCII fallback, happens off-screen.
 - `CursesRenderer` maps 13 named styles to bright curses colours when the terminal has 16 or more colours, and falls back to bold/dim attributes on basic terminals or monochrome terminals. It writes style runs with `addnstr`, `noutrefresh()`, and `doupdate()`.
-- `BaseChannel` provides time, an `ExtraLayer` for `B`/`M`/`F` visitors, resize hooks, and update/draw hooks. Each channel overrides the hooks for its own scene.
+- `BaseChannel` provides time, an `ExtraLayer` for `B`/`M`/`F` visitors, resize hooks, and update/draw hooks. Each channel overrides the hooks for its own scene. Space Cats and the other new scenes use layered draw passes (background, planets/scenery, foreground objects) and time-based sine motion for smooth movement.
 - `ShowController` owns the current channel, manual switches, shuffle timing, transitions, the optional laser overlay, and Easter eggs. It never imports channels at module load time, so channels can import `engine` safely.
-- `CatFlixApp` handles keys, pause/speed, Cat Mode restrictions, toast messages, session duration, frame pacing, and terminal resizes.
+- `CatFlixApp` handles keys, arrow navigation, pause/speed, Cat Mode restrictions, toast messages, session duration, frame pacing, and terminal resizes.
 
 ## Tests and checks
 
@@ -188,22 +330,39 @@ Run the complete suite from the project root:
 python3 -m unittest discover -v
 ```
 
-The 46 tests cover:
+The 59 tests cover:
 
 - frame clipping, copying, boxes, fills, and strict ASCII-only output;
-- shuffle intervals (30–90 s), no immediate repeats, random ordering, transition wipes, and "Previously on CatFlix..." visibility rules;
+- shuffle intervals (30–90 s), no immediate repeats, random ordering, transition wipes, and “Previously on CatFlix...” visibility rules;
+- the required six-channel order and registry aliases (`fish`, `fish tank`, `space cats`, `0`/`10` for shuffle);
 - every channel at sizes from 6×4 to 140×44, in Unicode and ASCII, including live resizes and spawning caps;
-- channel-specific behaviour: mice hiding/twitching, birds landing and dropping feathers, fish/bubbles/plants/big fish/crab, all bug types, laser motion/pauses/colours, Santa mouse, and every Cat City state and encounter;
-- CLI parsing, aliases, invalid values, durations, channel list, and non-TTY refusal;
-- key controls, Cat Mode text suppression, logo/menu/HUD drawing, and screen size limits;
-- real pseudo-terminal runs of the CLI: key controls and quit, Ctrl+C terminal restoration, Cat Mode automatic exit without UI text, the default logo → TV menu → channel → Esc flow, and ASCII laser mode.
+- channel-specific behaviour: mice hiding/twitching, birds landing/dropping feathers with trees and nests, fish/bubbles/plants/coral/schools/big fish/crab, all bug types plus garden flowers/fireflies, Space Cats starfields/planets/astronaut cats/UFO abduction, laser motion/pauses/colours, Christmas Fireplace flames/ornaments/embers/sparks/snow/ZZZ/floor mice/Santa mouse/sleigh, Santa mouse in winter, and every Cat City state and encounter;
+- CLI parsing, aliases (including `fish`, `space`, `fireplace`, `fire`, `xmas`, `6`, `0`, `10`), invalid values, durations, channel list, and non-TTY refusal;
+- key controls, arrow-key channel cycling, tuning `1`–`6`, Cat Mode text suppression, logo/menu/HUD drawing, and screen size limits;
+- real pseudo-terminal runs of the CLI: key controls and quit, Ctrl+C terminal restoration, Cat Mode automatic exit without UI text, the default logo → TV menu → channel → Esc flow, ASCII laser mode, and Christmas Fireplace by `--channel fireplace` and by pressing `6`.
 
-A quick syntax check is also useful:
+Quick syntax checks:
 
 ```sh
-python3 -m py_compile catflix.py engine.py sprites.py channels/*.py tests/*.py
-bash -n run.sh
+python3 -m py_compile catflix.py engine.py sprites.py channels/*.py tests/*.py scripts/record_gifs.py
+bash -n run.sh scripts/generate-previews.sh
 ```
+
+## Contributing
+
+Contributions are welcome — especially new channels, visual polish, and cat-friendly improvements.
+
+1. Fork the repo and create a branch.
+2. Keep CatFlix's runtime **standard-library only and offline**.
+3. To add a channel, create `channels/<name>.py` with a class deriving from `BaseChannel` (use `create()` at the bottom), register it in `channels/__init__.py`, and add it to `SCRIPTED_KEYS`/`CHANNELS` if it belongs in shuffle.
+4. Preserve the golden TV overlay labels, Cat Mode text suppression, ASCII fallback, small-terminal guards, and terminal restoration.
+5. Add or update tests in `tests/` and run `python3 -m unittest discover`.
+6. If you change visuals, regenerate affected previews with `scripts/generate-previews.sh --only <name>` and commit the updated GIFs. Do not simplify documentation animations or hand-draw replacement GIFs.
+7. Avoid committing caches, virtual environments, or the `CatFlix.zip` archive.
+
+## License
+
+No license file is currently included in this repository. Contact the project owner before redistributing.
 
 ## Notes
 

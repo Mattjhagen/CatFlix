@@ -846,8 +846,10 @@ class ShowController:
         return channel
 
     def _start(self, mode: str, start_channel: Optional[str]) -> None:
-        from channels import SCRIPTED_KEYS
+        from channels import SCRIPTED_KEYS, normalize_channel
 
+        if start_channel is not None:
+            start_channel = normalize_channel(start_channel) or start_channel
         key: Optional[str] = None
         if start_channel in SCRIPTED_KEYS:
             key = start_channel
@@ -933,8 +935,9 @@ class ShowController:
             channel.set_laser_color(self.laser_color)
 
     def start_transition(self, key: str, reason: str = "manual", new_mode: str = "single") -> bool:
-        from channels import SCRIPTED_KEYS
+        from channels import SCRIPTED_KEYS, normalize_channel
 
+        key = normalize_channel(key) or key
         if key not in SCRIPTED_KEYS:
             return False
         if self.transition is not None:
@@ -957,8 +960,9 @@ class ShowController:
 
     def switch_to(self, key: str) -> bool:
         """Switch to a channel by key (or 'shuffle').  Starts a quick wipe."""
-        from channels import SCRIPTED_KEYS
+        from channels import SCRIPTED_KEYS, normalize_channel
 
+        key = normalize_channel(key) or key
         if key == "shuffle":
             return self.enable_shuffle()
         if key not in SCRIPTED_KEYS:

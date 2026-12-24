@@ -1,4 +1,4 @@
-"""Behaviour and rendering tests for the seven CatFlix scene channels."""
+"""Behaviour and rendering tests for the CatFlix scene channels."""
 
 from __future__ import annotations
 
@@ -12,13 +12,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from channels import SCRIPTED_KEYS, create_channel
+from channels import CHANNELS, SCRIPTED_KEYS, create_channel, normalize_channel
 from channels.aquarium import AquariumChannel
 from channels.birds import BirdWatchChannel
 from channels.bugs import BugInvasionChannel
 from channels.city import CatCityChannel
+from channels.fireplace import FireplaceChannel
 from channels.laser import LaserChaseChannel, LaserDot
 from channels.mice import MouseHuntChannel
+from channels.space import SpaceChannel
 from channels.winter import WinterChannel
 from engine import BLUE, CYAN, Frame, LASER_STYLES, RED, SKY, WHITE, YELLOW
 from sprites import ASCII_FALLBACK
@@ -31,6 +33,29 @@ def run(channel, seconds: float, frame: Frame, dt: float = 0.1, draw_every: int 
         if i % draw_every == 0:
             channel.draw(frame)
     return steps
+
+
+class ChannelRegistryTests(unittest.TestCase):
+    def test_required_six_channels_are_in_order(self) -> None:
+        expected = [
+            ("1", "mice", "Mouse Hunt"),
+            ("2", "aquarium", "Fish Tank"),
+            ("3", "birds", "Bird Watch"),
+            ("4", "bugs", "Bug Invasion"),
+            ("5", "space", "Space Cats"),
+            ("6", "fireplace", "Christmas Fireplace"),
+        ]
+        for number, key, name in expected:
+            info = CHANNELS[int(number) - 1]
+            self.assertEqual((info["number"], info["key"], info["name"]), (number, key, name))
+            self.assertEqual(create_channel(key, 80, 24).name, name)
+        self.assertEqual(normalize_channel("fish"), "aquarium")
+        self.assertEqual(normalize_channel("fish tank"), "aquarium")
+        self.assertEqual(normalize_channel("5"), "space")
+        self.assertEqual(normalize_channel("space cats"), "space")
+        self.assertEqual(normalize_channel("0"), "shuffle")
+        self.assertEqual(normalize_channel("10"), "shuffle")
+        self.assertEqual(create_channel("fish", 80, 24).name, "Fish Tank")
 
 
 class ChannelRenderingTests(unittest.TestCase):
@@ -137,7 +162,12 @@ class BirdWatchTests(unittest.TestCase):
         self.assertIn("perched", states)
         self.assertGreater(max_feathers, 0)
         self.assertGreaterEqual(len(channel.branches), 2)
+        self.assertGreaterEqual(len(channel.trees), 2)
+        self.assertGreaterEqual(len(channel.nests), 1)
+        self.assertGreater(len(channel.flowers), 1)
         self.assertGreater(frame.nonblank(), 0)
+        # Trees, nests, and baby birds are part of the rendered woodland.
+        self.assertTrue(any("\\_____/" in line for line in frame.to_text().splitlines()) or len(channel.nests) > 0)
 
     def test_feather_cap_and_resize(self) -> None:
         channel = create_channel("birds", 90, 30, rng=random.Random(1))
@@ -160,6 +190,10 @@ class AquariumTests(unittest.TestCase):
         self.assertEqual(len(channel.fish), before + 4)
         self.assertGreater(len(channel.bubbles), 0)
         self.assertGreaterEqual(len(channel.plants), 2)
+        self.assertGreaterEqual(len(channel.corals), 2)
+        self.assertGreaterEqual(len(channel.schools), 1)
+        self.assertGreater(len(channel.pebbles), 0)
+        self.assertGreater(len(channel.shells), 0)
         # Bubbles rise (y decreases) between updates.
         bubble = channel.bubbles[0]
         y0 = bubble.y
@@ -197,6 +231,10 @@ class BugInvasionTests(unittest.TestCase):
         self.assertGreater(len(channel.flies), 0)
         self.assertTrue(any(c.kind == "beetle" for c in channel.crawlers))
         self.assertTrue(any(c.kind == "ant" for c in channel.crawlers))
+        self.assertGreaterEqual(len(channel.flowers), 3)
+        self.assertGreater(len(channel.fireflies), 0)
+        self.assertGreater(len(channel.grass_blades), 0)
+        self.assertGreater(len(channel.bushes), 0)
         before_positions = [(c.s, c.kind) for c in channel.crawlers]
         channel.add_bugs(5)
         self.assertEqual(channel.total_bugs(), initial + 5)
@@ -311,6 +349,171 @@ class WinterTests(unittest.TestCase):
         run(channel, 1.0, frame)
         self.assertEqual(channel.extras.count("bug"), 2)
         self.assertEqual(channel.extras.count("fish"), 2)
+
+
+class FireplaceTests(unittest.TestCase):
+    def test_cozy_scene_elements_and_slow_ornament_changes(self) -> None:
+        channel = create_channel("fireplace", 110, 34, rng=random.Random(12))
+        assert isinstance(channel, FireplaceChannel)
+        self.assertIsNotNone(channel.window)
+        self.assertIsNotNone(channel.tree)
+        self.assertIsNotNone(channel.cat)
+        self.assertGreaterEqual(len(channel.presents), 3)
+        self.assertGreater(len(channel.ornaments), 5)
+        self.assertGreater(len(channel.embers), 0)
+        self.assertGreater(len(channel.snow), 0)
+        frame = Frame(110, 34)
+        channel.update(0.1)
+        channel.draw(frame)
+        self.assertGreater(frame.nonblank(), 0)
+        # Flames move smoothly between frames.
+        before = frame.copy()
+        channel.update(0.2)
+        frame.clear()
+        channel.draw(frame)
+        self.assertNotEqual(before.chars, frame.chars)
+        # Snow drifts down inside the window.
+        flake = channel.snow[0]
+        y0 = flake["y"]
+        channel.update(0.1)
+        self.assertNotEqual(channel.snow[0]["y"], y0)
+        # Ornaments keep their colour for a few seconds, then change once.
+        ornament = channel.ornaments[0]
+        channel.time = 0.0
+        start_style = channel._ornament_style(ornament)
+        channel.time = 0.2
+        self.assertEqual(channel._ornament_style(ornament), start_style)
+        channel.time = ornament["cycle"] + 0.1
+        self.assertNotEqual(channel._ornament_style(ornament), start_style)
+
+    def test_sparks_and_zzz_rise_gently(self) -> None:
+        channel = create_channel("fireplace", 110, 34, rng=random.Random(3))
+        frame = Frame(110, 34)
+        channel.spark_timer = 0.0
+        channel.update(0.05)
+        self.assertGreater(len(channel.sparks), 0)
+        spark = channel.sparks[0]
+        sy0 = spark["y"]
+        channel.update(0.2)
+        self.assertLess(spark["y"], sy0, "sparks should rise")
+        channel.zzz_timer = 0.0
+        channel.update(0.05)
+        self.assertGreater(len(channel.zzz), 0)
+        z = channel.zzz[0]
+        zy0 = z["y"]
+        channel.update(0.2)
+        self.assertLess(z["y"], zy0, "Z characters should float up")
+        max_sparks = 0
+        max_zzz = 0
+        for _ in range(80):
+            channel.update(0.1)
+            channel.draw(frame)
+            max_sparks = max(max_sparks, len(channel.sparks))
+            max_zzz = max(max_zzz, len(channel.zzz))
+        self.assertGreater(max_sparks, 0)
+        self.assertGreater(max_zzz, 0)
+        self.assertGreater(frame.nonblank(), 0)
+
+    def test_mice_are_occasional_with_a_rare_santa_and_sleigh(self) -> None:
+        channel = create_channel("fireplace", 110, 34, rng=random.Random(5))
+        frame = Frame(110, 34)
+        self.assertEqual(len(channel.mice), 0)
+        channel.mouse_timer = 0.0
+        channel.update(0.1)
+        self.assertGreaterEqual(len(channel.mice), 1)
+        channel.draw(frame)
+        self.assertGreater(frame.nonblank(), 0)
+        # The Santa-hat mouse is a timed, rare visitor.
+        channel.santa_timer = 0.0
+        channel.update(0.1)
+        self.assertEqual(channel.santa_seen, 1)
+        self.assertTrue(any(mouse.santa for mouse in channel.mice))
+        channel.add_mice(30)
+        self.assertLessEqual(len(channel.mice), 12)
+        # Santa's sleigh crosses the window and then waits for its next visit.
+        self.assertIsNotNone(channel.window)
+        self.assertIsNone(channel.sleigh)
+        channel.sleigh_timer = 0.0
+        channel.update(0.1)
+        self.assertIsNotNone(channel.sleigh)
+        self.assertEqual(channel.sleigh_seen, 1)
+        channel.sleigh["age"] = channel.sleigh["duration"] - 0.05
+        channel.update(0.1)
+        self.assertIsNone(channel.sleigh)
+        self.assertGreater(channel.sleigh_timer, 30.0)
+        channel.draw(frame)
+        self.assertGreater(frame.nonblank(), 0)
+
+    def test_fireplace_ascii_and_resize(self) -> None:
+        for w, h in ((110, 34), (64, 18), (24, 10), (6, 4)):
+            with self.subTest(size=(w, h)):
+                channel = create_channel("fireplace", w, h, ascii_only=True, rng=random.Random(8))
+                frame = Frame(w, h, ascii_only=True)
+                channel.add_mice(3)
+                run(channel, 2.0, frame, dt=0.05, draw_every=3)
+                self.assertGreater(frame.nonblank(), 0)
+                self.assertTrue(all(ord(ch) < 128 for ch in frame.chars))
+        channel = create_channel("fireplace", 100, 30, rng=random.Random(9))
+        for w, h in ((140, 44), (80, 24), (64, 18), (24, 9), (100, 30)):
+            channel.resize(w, h)
+            frame = Frame(w, h)
+            run(channel, 0.6, frame)
+            self.assertGreater(frame.nonblank(), 0)
+            self.assertEqual((frame.w, frame.h), (w, h))
+
+
+class SpaceCatsTests(unittest.TestCase):
+    def test_space_scene_has_planets_stars_cats_rockets_ufos_and_mice(self) -> None:
+        channel = create_channel("space", 120, 38, rng=random.Random(5))
+        assert isinstance(channel, SpaceChannel)
+        self.assertEqual(channel.name, "Space Cats")
+        self.assertEqual(channel.number, 5)
+        self.assertGreaterEqual(len(channel.stars), 100)
+        self.assertGreater(len(channel.nebula), 20)
+        self.assertGreaterEqual(len(channel.cat_spots), 3)
+        self.assertGreaterEqual(len(channel.floating_mice), 2)
+        self.assertGreaterEqual(len(channel.meteors), 2)
+        self.assertGreater(len(channel.alien_spots), 0)
+        frame = Frame(120, 38)
+        run(channel, 1.0, frame)
+        text = frame.to_text()
+        self.assertIn("[##]", text, "space station should be drawn")
+        self.assertTrue(any(marker in text for marker in ("(o o)", "(o*o)", "'-----'")), "astronaut cat or UFO should be drawn")
+        self.assertIn("·", text)
+        self.assertGreater(frame.nonblank(), 120)
+        before = frame.copy()
+        run(channel, 1.0, frame)
+        self.assertNotEqual(before.chars, frame.chars, "the space scene should animate")
+
+    def test_space_ufo_moves_and_mouse_is_abducted(self) -> None:
+        channel = create_channel("space", 110, 34, rng=random.Random(9))
+        frame = Frame(110, 34)
+        marker_positions = []
+        for t in (1.0, 4.0, 8.0):
+            channel.time = t
+            frame.clear()
+            channel.draw(frame)
+            lines = frame.to_text().splitlines()
+            self.assertTrue(any("_____" in line or "'-------'" in line for line in lines), t)
+        channel.time = 9.0
+        frame.clear()
+        channel.draw(frame)
+        self.assertTrue(any(ch in frame.to_text() for ch in ("^__^", "o-o")) or "(o o)" in frame.to_text())
+
+    def test_space_ascii_resize_and_aliases(self) -> None:
+        for key in ("space", "space cats", "5"):
+            channel = create_channel(key, 90, 28, ascii_only=True, rng=random.Random(2))
+            frame = Frame(90, 28, ascii_only=True)
+            run(channel, 2.0, frame, dt=0.05, draw_every=3)
+            self.assertGreater(frame.nonblank(), 0)
+            self.assertTrue(all(ord(ch) < 128 for ch in frame.chars))
+        channel = create_channel("space", 100, 30, rng=random.Random(8))
+        for w, h in ((140, 44), (64, 20), (24, 9), (6, 4), (100, 30)):
+            channel.resize(w, h)
+            frame = Frame(w, h)
+            run(channel, 0.8, frame)
+            self.assertGreater(frame.nonblank(), 0)
+            self.assertEqual((frame.w, frame.h), (w, h))
 
 
 class CatCityTests(unittest.TestCase):

@@ -1,4 +1,4 @@
-"""Channel 7: Cat City."""
+"""Channel 8: Cat City."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from engine import (
 from sprites import draw_cat, draw_mouse
 
 NAME = "Cat City"
-NUMBER = 7
+NUMBER = 9
 TAGLINE = "Cats on patrol: chasing, napping, stretching, and plotting."
 
 MOUSE_W = 11

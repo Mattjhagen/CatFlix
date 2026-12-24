@@ -55,12 +55,26 @@ from sprites import (
     draw_spider,
 )
 
-VERSION = "1.0.0"
+VERSION = "1.2.0"
 DEFAULT_CAT_MODE_MINUTES = 15.0
 SPEED_MIN = 0.25
 SPEED_MAX = 4.0
 SPEED_STEP = 0.25
-MENU_KEYS = [c["key"] for c in CHANNELS]  # 1-7 scenes, then shuffle at index 7
+MENU_KEYS = [c["key"] for c in CHANNELS]  # keys 1-9 tune scenes; 0 and S open shuffle
+SHUFFLE_INDEX = MENU_KEYS.index("shuffle")
+MODE_LABELS: Dict[str, str] = {
+    "mice": "PURR MODE ENABLED",
+    "aquarium": "ZEN MODE ENABLED",
+    "birds": "TWEET MODE ENABLED",
+    "bugs": "BUZZ MODE ENABLED",
+    "space": "COSMIC MODE ENABLED",
+    "fireplace": "COZY MODE ENABLED",
+    "laser": "LASER MODE ENABLED",
+    "winter": "FROSTY MODE ENABLED",
+    "city": "CITY MODE ENABLED",
+    "shuffle": "SHUFFLE MODE ENABLED",
+}
+LIVE_LABELS: Dict[str, str] = {"fireplace": "Christmas Special"}
 
 LOGO_LINES: Tuple[str, ...] = (
     " ██████╗ █████╗ ████████╗███████╗██╗     ██╗██╗  ██╗",
@@ -330,6 +344,21 @@ def _draw_preview(frame: Frame, key: str, px: int, py: int, t: float) -> None:
         frame.text(px + 20, py + 3, "/  \\", GREEN)
         frame.text(px + 19, py + 4, "/____\\", GREEN)
         frame.put(px + 22, py + 1, "*", WHITE)
+    elif key == "fireplace":
+        frame.text(px + 2, py, "  ▄▄▄▄  ", BROWN)
+        frame.text(px + 2, py + 1, " ▒▒▒▒▒▒ ", BROWN)
+        frame.text(px + 2, py + 2, " ▒████▒ ", RED)
+        frame.text(px + 2, py + 3, " ▒█▲▲█▒ ", ORANGE)
+        frame.put(px + 5, py + 4, "▲" if math.sin(t * 2.0) > 0 else "█", YELLOW)
+        frame.text(px + 14, py, "   /\\   ", GREEN)
+        frame.text(px + 13, py + 1, "  /  \\  ", GREEN)
+        frame.text(px + 12, py + 2, " /    \\ ", GREEN)
+        frame.text(px + 11, py + 3, "/______\\", GREEN)
+        frame.put(px + 14, py + 1, "●", YELLOW)
+        frame.put(px + 17, py + 2, "●", RED)
+        frame.put(px + 14, py + 3, "●", BLUE)
+        frame.put(px + 24, py, "❄", WHITE)
+        frame.put(px + 22, py + 2, "·", SKY)
     elif key == "city":
         draw_cat(frame, px + 9, py + 4, 1, YELLOW, "walk", int(t * 7.0) % 2)
         draw_mouse(frame, px + 17, py + 2, -1, WHITE, t * 12.0)
@@ -408,7 +437,7 @@ def _draw_tv_menu(frame: Frame, selected: int, t: float) -> None:
     prev_top = iy + max(7, ih - 6)
     _draw_preview(frame, preview_key, ix + 3, prev_top, t)
 
-    # Right side: all eight choices.
+    # Right side: every channel choice.
     frame.text(rx, iy + 2, "CHANNELS", SKY, max_width=rw)
     for idx, item in enumerate(CHANNELS):
         row = iy + 3 + idx
@@ -419,10 +448,12 @@ def _draw_tv_menu(frame: Frame, selected: int, t: float) -> None:
         name_style = YELLOW if is_selected else WHITE
         num_style = YELLOW if is_selected else CYAN
         frame.text(rx, row, marker, YELLOW)
-        frame.text(rx + 2, row, item["number"], num_style)
-        frame.text(rx + 4, row, item["name"].upper(), name_style, max_width=max(0, rw - 4))
+        num_text = str(item["number"])
+        frame.text(rx + 2, row, num_text, num_style)
+        name_x = rx + 2 + len(num_text) + 1
+        frame.text(name_x, row, item["name"].upper(), name_style, max_width=max(0, rx + rw - name_x))
 
-    hint = "↑/↓ BROWSE   1-8 TUNE IN   ENTER WATCH   Q QUIT"
+    hint = "↑/↓ BROWSE  1-9 CH  0 SHUF  ENTER WATCH  Q QUIT"
     _inner_text(frame, ix, iw, iy + ih - 1, hint, SKY)
 
     # Right control panel: knobs, VU meter, and power light.
@@ -458,8 +489,9 @@ def _draw_compact_menu(frame: Frame, selected: int, t: float) -> None:
         _draw_title(frame, 2, w - 4, 1)
         list_top = 3 if h >= 10 else 2
         bottom_reserved = 3 if h >= 10 else 1
-        visible = max(1, min(8, h - list_top - bottom_reserved))
-        start = 0 if visible >= 8 else max(0, min(8 - visible, selected - visible // 2))
+        total = len(CHANNELS)
+        visible = max(1, min(total, h - list_top - bottom_reserved))
+        start = 0 if visible >= total else max(0, min(total - visible, selected - visible // 2))
         for row_i in range(visible):
             idx = start + row_i
             row_y = list_top + row_i
@@ -473,7 +505,7 @@ def _draw_compact_menu(frame: Frame, selected: int, t: float) -> None:
         if h >= 10:
             desc = CHANNELS[selected]["tagline"]
             frame.text(2, h - 3, desc, SKY, max_width=w - 4)
-            _inner_text(frame, 1, w - 2, h - 2, "1-8 START  ↑↓ BROWSE  ENTER  Q QUIT", CYAN)
+            _inner_text(frame, 1, w - 2, h - 2, "1-9 START  0 SHUF  ↑↓ BROWSE  ENTER  Q QUIT", CYAN)
         return
 
     # Very small terminal: keep the menu usable with just the essentials.
@@ -481,7 +513,8 @@ def _draw_compact_menu(frame: Frame, selected: int, t: float) -> None:
     if h >= 1:
         frame.text(max(0, (w - len(title)) // 2), 0, title, YELLOW, max_width=w)
     visible = max(1, h - 1)
-    start = max(0, min(max(0, 8 - visible), selected - visible // 2))
+    total = len(CHANNELS)
+    start = max(0, min(max(0, total - visible), selected - visible // 2))
     for row_i in range(visible):
         idx = start + row_i
         if idx >= len(CHANNELS):
@@ -536,8 +569,12 @@ def channel_select_screen(
                 selected = (selected + 1) % len(CHANNELS)
             elif key in (10, 13, curses.KEY_ENTER, ord(" ")):
                 return MENU_KEYS[selected]
-            elif ord("1") <= key <= ord("8"):
-                return MENU_KEYS[key - ord("1")]
+            elif ord("1") <= key <= ord("9"):
+                digit = key - ord("1")
+                if digit < len(MENU_KEYS):
+                    return MENU_KEYS[digit]
+            elif key == ord("0"):
+                return "shuffle"
             elif key in (ord("s"), ord("S")):
                 return "shuffle"
         _sync_size(stdscr, renderer)
@@ -569,59 +606,111 @@ def draw_hud(
     speed: float,
     remaining: Optional[float],
 ) -> None:
-    """Draw the one-line status bar, hint line, joke banner, toast, and pause."""
+    """Draw the golden television chrome.
+
+    Top-left: the golden CatFlix brand.  Top-right: channel number and title.
+    Bottom-left: live status.  Bottom-right: mode indicator.  A compact
+    telemetry strip and a control hint sit between them when space allows.
+    """
     w, h = frame.w, frame.h
     if w < 12 or h < 1:
         return
     info = channel_info(controller.channel_key)
+    channel_key = info["key"]
     shuffle = controller.in_shuffle
     remaining_shuffle = max(0, int(round(controller.shuffle_interval - controller.shuffle_elapsed)))
+    title = f"CH {int(info['number']):02d} · {info['name']}"
+    mode_text = MODE_LABELS.get(channel_key, "TV MODE ENABLED")
+    live_name = LIVE_LABELS.get(channel_key, info["name"])
     if shuffle:
-        left_parts: List[Tuple[str, int]] = [
-            ("▶ ", BLUE), ("CATFLIX", YELLOW), ("  SHUFFLE", CYAN), ("  ", DEFAULT),
-            (info["name"].upper(), WHITE), ("  NEXT ", SKY), (f"{remaining_shuffle}s", ORANGE),
-        ]
-    else:
-        left_parts = [
-            ("▶ ", BLUE), ("CATFLIX", YELLOW), (f"  CH {info['number']}", CYAN), ("  ", DEFAULT),
-            (info["name"].upper(), WHITE),
-        ]
-    laser_on = controller.laser_active
-    right_parts: List[Tuple[str, int]] = [
-        ("SPEED ", SKY), (_format_speed(speed), CYAN), ("  ", DEFAULT),
-        ("LEFT ", SKY), (_format_clock(remaining) if remaining is not None else "LIVE", WHITE), ("  ", DEFAULT),
-        ("LASER ", SKY), ("ON" if laser_on else "OFF", YELLOW if laser_on else DIM),
-    ]
-    if paused:
-        right_parts.extend([("  ", DEFAULT), ("PAUSED", RED)])
+        live_name = f"{live_name} · NEXT {remaining_shuffle}s"
+        mode_text = "SHUFFLE MODE ENABLED"
 
-    # Top bar: clear the row first so scene glyphs do not reduce contrast.
+    # ---- Top row: golden brand (left), telemetry (middle), channel (right).
     frame.hline(0, 0, w - 1, " ", DEFAULT)
-    left_text = "".join(text for text, _ in left_parts)
-    right_text = "".join(text for text, _ in right_parts)
-    if len(left_text) + len(right_text) + 2 <= w:
-        x = 0
-        for text, style in left_parts:
-            x = frame.text(x, 0, text, style, max_width=w)
-        x = w - len(right_text)
-        for text, style in right_parts:
-            x = frame.text(x, 0, text, style, max_width=w)
+    brand = "▶ CATFLIX"
+    x = 1 if w >= 4 else 0
+    if w >= len(brand) + 2:
+        x = frame.text(x, 0, brand, YELLOW, max_width=w)
+        brand_right = x
     else:
-        x = 0
-        for text, style in left_parts:
-            x = frame.text(x, 0, text, style, max_width=w)
+        brand_right = frame.text(0, 0, brand, YELLOW, max_width=w)
 
-    hint = "1-7 CH 8 SHUF  SPACE PAUSE  +/- SPEED  B BUGS  M MICE  F FISH  L LASER  C COLOR  E EGG  H HUD  S SHUF  Q QUIT"
-    short_hint = "1-7 CH 8 SHUF  SPACE  +/-  B BUGS  M MICE  F FISH  L LASER  H HUD  Q QUIT"
-    tiny_hint = "1-8 CH  SPACE  H HUD  Q QUIT"
+    laser_on = controller.laser_active
+    tele_parts: List[Tuple[str, int]] = [("SPEED ", SKY), (_format_speed(speed), CYAN)]
+    if remaining is not None:
+        tele_parts.extend([("  LEFT ", SKY), (_format_clock(remaining), WHITE)])
+    else:
+        tele_parts.extend([("  ", DEFAULT), ("LIVE", WHITE)])
+    tele_parts.extend([("  LASER ", SKY), ("ON" if laser_on else "OFF", YELLOW if laser_on else DIM)])
+    if paused:
+        tele_parts.extend([("  ", DEFAULT), ("PAUSED", RED)])
+    telemetry = "".join(text for text, _ in tele_parts)
+
+    title_style = YELLOW
+    title_right = w - 1
+    if w >= len(title) + 2:
+        title_x = w - len(title) - 1
+        # Golden channel number, pale title, all in the upper-right corner.
+        frame.text(title_x, 0, title, YELLOW, max_width=len(title))
+        title_right = title_x - 1
+        # Mark the channel number itself in bright gold and the title in white.
+        frame.text(title_x, 0, title[:5], YELLOW, max_width=5)
+        frame.text(title_x + 5, 0, title[5:], WHITE, max_width=w - title_x - 5)
+    else:
+        # Very narrow: show as much of the channel title as fits.
+        title_x = max(0, w - len(title))
+        frame.text(title_x, 0, title[: w - title_x], YELLOW, max_width=w - title_x)
+        title_right = title_x - 1
+
+    # Fit the telemetry between the brand and the channel title when possible.
+    tele_x = title_right - len(telemetry) - 1
+    if tele_x > brand_right + 1:
+        tx = tele_x
+        for text, style in tele_parts:
+            tx = frame.text(tx, 0, text, style, max_width=title_right)
+    else:
+        short_parts = [("SPEED ", SKY), (_format_speed(speed), CYAN)]
+        if remaining is not None:
+            short_parts.extend([("  LEFT ", SKY), (_format_clock(remaining), WHITE)])
+        short_telemetry = "".join(text for text, _ in short_parts)
+        sx = title_right - len(short_telemetry) - 1
+        if sx > brand_right + 1:
+            tx = sx
+            for text, style in short_parts:
+                tx = frame.text(tx, 0, text, style, max_width=title_right)
+
+    # ---- Bottom row: live status (left), hint (middle), mode (right).
     if h >= 2:
         frame.hline(h - 1, 0, w - 1, " ", DEFAULT)
-        if w >= len(hint) + 2:
-            frame.text(1, h - 1, hint, SKY, max_width=w - 2)
-        elif w >= len(short_hint) + 2:
-            frame.text(1, h - 1, short_hint, SKY, max_width=w - 2)
-        elif w >= len(tiny_hint) + 2:
-            frame.text(1, h - 1, tiny_hint, SKY, max_width=w - 2)
+        bottom = h - 1
+        # Live status.
+        live_parts: List[Tuple[str, int]] = [
+            ("● ", RED), ("LIVE", WHITE), (" · ", SKY), (live_name, WHITE),
+        ]
+        live_text = "".join(text for text, _ in live_parts)
+        live_x = 1
+        lx = live_x
+        for text, style in live_parts:
+            lx = frame.text(lx, bottom, text, style, max_width=w)
+        live_end = live_x + len(live_text)
+
+        # Mode indicator, right aligned.
+        mode_x = w - len(mode_text) - 1
+        if mode_x >= live_end + 1:
+            frame.text(mode_x, bottom, mode_text, YELLOW, max_width=w)
+            mode_start = mode_x
+        else:
+            mode_start = w
+
+        # Optional control hint, only when it fits cleanly between the captions.
+        available = mode_start - live_end - 4
+        medium_hint = "1-9 CH  S SHUF  SPACE  +/-  H HUD  Q QUIT"
+        short_hint = "SPACE  H HUD  Q QUIT"
+        hint = medium_hint if len(medium_hint) <= available else (short_hint if len(short_hint) <= available else "")
+        if hint:
+            hint_x = live_end + 2 + max(0, (available - len(hint)) // 2)
+            frame.text(hint_x, bottom, hint, SKY, max_width=max(0, mode_start - hint_x - 2))
 
     # "Previously on CatFlix..." banner during shuffle transitions.
     if controller.joke_text and controller.joke_timer > 0 and w >= 22 and h >= 7:
@@ -734,12 +823,30 @@ class CatFlixApp:
             return
         if key in (-1, curses.KEY_RESIZE):
             return
-        if ord("1") <= key <= ord("7"):
-            chan = SCRIPTED_KEYS[key - ord("1")]
-            self.controller.switch_to(chan)
-            self.notify("Tuned to " + channel_info(chan)["name"])
+        if key in (curses.KEY_LEFT, curses.KEY_RIGHT):
+            order = MENU_KEYS
+            current = self.controller.channel_key
+            idx = order.index(current) if current in order else 0
+            step = 1 if key == curses.KEY_RIGHT else -1
+            next_key = order[(idx + step) % len(order)]
+            if next_key == "shuffle":
+                self.controller.enable_shuffle()
+                self.notify("Shuffle mode ON")
+            else:
+                self.controller.switch_to(next_key)
+                self.notify("Tuned to " + channel_info(next_key)["name"])
             return
-        if key == ord("8"):
+        digit = key - ord("1")
+        if 0 <= digit < len(MENU_KEYS):
+            chan = MENU_KEYS[digit]
+            if chan == "shuffle":
+                self.controller.enable_shuffle()
+                self.notify("Shuffle mode ON")
+            else:
+                self.controller.switch_to(chan)
+                self.notify("Tuned to " + channel_info(chan)["name"])
+            return
+        if key == ord("0"):
             self.controller.enable_shuffle()
             self.notify("Shuffle mode ON")
             return
@@ -910,10 +1017,10 @@ def _duration_type(value: str) -> float:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="CatFlix",
-        description="CatFlix: terminal entertainment for cats. Bright moving objects, eight channels, zero network.",
-        epilog="Examples: CatFlix | CatFlix --channel mice | CatFlix --cat-mode --duration 30 | CatFlix --cat-mode --duration 0",
+        description="CatFlix: terminal entertainment for cats. Bright moving objects, nine scenes plus shuffle, zero network.",
+        epilog="Examples: CatFlix | CatFlix --channel mice | CatFlix --channel space | CatFlix --cat-mode --duration 30 | CatFlix --cat-mode --duration 0",
     )
-    parser.add_argument("-c", "--channel", metavar="NAME", help="Start channel: mice, birds, aquarium, bugs, laser, winter, city, shuffle (or 1-8).")
+    parser.add_argument("-c", "--channel", metavar="NAME", help="Start channel: mice, fish, birds, bugs, space, fireplace, laser, winter, city, shuffle (or 1-9, 0 for shuffle).")
     parser.add_argument("--cat-mode", action="store_true", help="Unattended mode: no menus or text, automatic scene rotation, 15 minutes by default.")
     parser.add_argument("--duration", type=_duration_type, default=None, metavar="MINUTES", help="Session length in minutes. 0 means continuous (cat mode default: 15).")
     parser.add_argument("--fps", type=_fps_type, default=30, metavar="N", help="Target frames per second, 1-60 (default: 30).")

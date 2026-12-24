@@ -22,7 +22,7 @@ from engine import (
 )
 
 NAME = "Laser Chase"
-NUMBER = 5
+NUMBER = 7
 TAGLINE = "One bright dot. Smooth moves. Total cat focus."
 
 

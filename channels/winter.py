@@ -1,4 +1,4 @@
-"""Channel 6: Winter Wonderland."""
+"""Channel 7: Winter Wonderland."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from engine import (
 from sprites import draw_bird, draw_mouse
 
 NAME = "Winter Wonderland"
-NUMBER = 6
+NUMBER = 8
 TAGLINE = "Snow, trees, birds, running mice, and a Santa hat."
 
 MOUSE_W = 11

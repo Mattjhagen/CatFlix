@@ -1,4 +1,4 @@
-"""Channel 3: Aquarium."""
+"""Channel 2: Fish Tank."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from engine import (
     DEFAULT,
     DIM,
     GREEN,
+    MAGENTA,
     ORANGE,
     PINK,
     RED,
@@ -24,8 +25,8 @@ from engine import (
 )
 from sprites import draw_crab, draw_fish
 
-NAME = "Aquarium"
-NUMBER = 3
+NAME = "Fish Tank"
+NUMBER = 2
 TAGLINE = "Colourful fish, rising bubbles, and swaying plants."
 
 FISH_W = 12
@@ -202,6 +203,50 @@ class AquariumChannel(BaseChannel):
             rw = rng.randint(3, 5)
             self.rocks.append((rx, rw, rng.choice((BROWN, DIM))))
 
+        # Coral colonies rooted on the sandy floor: branching, fan, and tube coral.
+        self.corals: List[Dict[str, Any]] = []
+        coral_count = max(2, min(6, w // 22))
+        for i in range(coral_count):
+            cx = int((i + 0.5) * w / coral_count) + rng.randint(-3, 3)
+            cx = max(2, min(w - 3, cx))
+            max_h = max(3, min(9, self.bottom_y - self.surface_y - 5))
+            self.corals.append(
+                {
+                    "x": cx,
+                    "height": rng.randint(max(3, max_h - 3), max_h),
+                    "kind": ("branch", "fan", "tube")[i % 3],
+                    "style": (PINK, RED, ORANGE, MAGENTA, YELLOW, CYAN)[i % 6],
+                    "phase": rng.uniform(0.0, 6.28),
+                }
+            )
+
+        # Pebbles and little shells scattered on the sand for texture.
+        self.pebbles: List[Tuple[int, str, int]] = []
+        for _ in range(max(8, min(36, w // 3))):
+            self.pebbles.append(
+                (rng.randint(0, max(0, w - 1)), rng.choice(("·", "▪", ".", "•")), rng.choice((BROWN, ORANGE, WHITE, PINK)))
+            )
+        self.shells: List[Tuple[int, int]] = []
+        for _ in range(max(1, min(4, w // 30))):
+            self.shells.append((rng.randint(1, max(1, w - 5)), rng.choice((WHITE, PINK, YELLOW))))
+
+        # Small coordinated schools of tiny fish that sweep through the tank.
+        self.schools: List[Dict[str, Any]] = []
+        school_count = 2 if w >= 74 else 1
+        for i in range(school_count):
+            self.schools.append(
+                {
+                    "offset": rng.uniform(0.0, 1.0),
+                    "speed": rng.uniform(0.012, 0.022),
+                    "dir": rng.choice((-1, 1)),
+                    "fy": rng.uniform(0.35, 0.75),
+                    "phase": rng.uniform(0.0, 6.28),
+                    "style": (CYAN, YELLOW, PINK)[i % 3],
+                    "accent": (SKY, WHITE, ORANGE)[i % 3],
+                    "count": 14 if w >= 100 else 10,
+                }
+            )
+
     def _resize_scene(self) -> None:
         self._rebuild_layout()
         for fish in self.fish:
@@ -268,6 +313,84 @@ class AquariumChannel(BaseChannel):
                 frame.put(px + side, y, ")" if side > 0 else "(", style)
                 frame.put(px + side * 2, y - 1, "·", style if style != CYAN else SKY)
 
+    def _draw_coral(self, frame: Frame, coral: Dict[str, Any]) -> None:
+        x = coral["x"]
+        base = self.bottom_y - 1
+        height = coral["height"]
+        style = coral["style"]
+        phase = coral["phase"]
+        sway = int(round(math.sin(self.time * 1.15 + phase) * 0.75))
+        kind = coral["kind"]
+        if kind == "branch":
+            frame.put(x, base, "█", style)
+            for i in range(1, height + 1):
+                yy = base - i
+                if yy < self.surface_y + 2:
+                    break
+                bend = int(round(math.sin(self.time * 0.9 + phase + i * 0.35) * (i / max(1, height)) * 1.1))
+                px = x + bend
+                frame.put(px, yy, "│" if i % 2 else ("(" if sway < 0 else ")"), style)
+                if i in (2, max(2, height // 2), max(2, height - 1)):
+                    frame.put(px - 1, yy, "/", style)
+                    frame.put(px + 1, yy, "\\", style)
+                    frame.put(px - 2, yy - 1, "o" if i % 2 else "·", ORANGE if i % 2 else PINK)
+                    frame.put(px + 2, yy - 1, "o" if i % 2 else "·", ORANGE if i % 2 else PINK)
+            tip_x = x + sway
+            frame.put(tip_x, base - height - 1, "✦" if height % 2 else "o", YELLOW if style != YELLOW else WHITE)
+        elif kind == "fan":
+            for j in range(height + 1):
+                yy = base - j
+                if yy < self.surface_y + 2:
+                    break
+                half = 1 + j // 2
+                for dx in range(-half, half + 1):
+                    if (dx + j) % 2 == 0 and yy == base - j:
+                        glyph = "|" if abs(dx) <= 1 and j < 3 else ("─" if (dx + j) % 4 == 0 else "·")
+                        frame.put(x + dx + int(round(math.sin(self.time * 1.2 + phase + j * 0.4) * 0.5)), yy, glyph, style if abs(dx) < half else (PINK if style != PINK else CYAN))
+            frame.put(x, base + 1, "_", style)
+            frame.put(x + sway, base - height - 1, "✦", YELLOW)
+        else:
+            heights = (height, max(2, height - 2), max(1, height - 4))
+            for col, ch_h in enumerate(heights):
+                px = x + col * 2
+                for j in range(ch_h):
+                    yy = base - j
+                    if yy < self.surface_y + 2:
+                        break
+                    frame.put(px, yy, "|" if j % 2 else ":", style)
+                    if j in (ch_h // 2,):
+                        frame.put(px, yy, "─", ORANGE)
+                frame.put(px, base - ch_h, "o" if col != 1 else "O", YELLOW if col == 1 else style)
+                if col == 0:
+                    frame.put(px - 1, base, "/", style)
+                    frame.put(px - 1, base - 1, "·", PINK)
+
+    def _draw_schools(self, frame: Frame) -> None:
+        w = frame.w
+        top = self.fish_top
+        bottom = self.fish_bottom
+        for si, school in enumerate(self.schools):
+            span = w + 70
+            base = (self.time * school["speed"] + school["offset"]) % 1.0
+            if school["dir"] > 0:
+                cx = -35 + base * span
+            else:
+                cx = w + 35 - base * span
+            direction = school["dir"]
+            cy = top + (bottom - top) * school["fy"] + math.sin(self.time * 0.8 + school["phase"]) * 2.5
+            count = school["count"]
+            for k in range(count):
+                row = k // 4
+                col = k % 4
+                fx = int(round(cx + direction * (col * 4 - row * 1)))
+                fy = int(round(cy + row * 2 - 3 + math.sin(self.time * 2.1 + k * 0.9 + school["phase"]) * 0.9))
+                if fx < 0 or fx > w - 3 or fy < self.surface_y + 2 or fy >= self.bottom_y - 1:
+                    continue
+                glyph = "><>" if (k + int(self.time * 5)) % 3 else "<><"
+                frame.text(fx, fy, glyph, school["style"] if k % 4 else school["accent"])
+                if k % 3 == 0:
+                    frame.put(fx - direction, fy, "·", school["accent"])
+
     def _draw_scene(self, frame: Frame) -> None:
         w, h = frame.w, frame.h
         surface = self.surface_y
@@ -290,16 +413,28 @@ class AquariumChannel(BaseChannel):
                 if py < bottom:
                     frame.put(px, py, "·", DIM)
 
-        # Sand and sea floor.
+        # Sandy sea floor: dunes, ripples, and glittering grains.
         if 0 <= bottom < h:
-            frame.hline(bottom, 0, w - 1, "▁", BROWN)
-            frame.hline(bottom, 0, w - 1, "~", BROWN)
+            for x in range(w):
+                ripple = math.sin(x * 0.45 + self.time * 0.8)
+                if ripple > 0.55 and x % 3 == 0:
+                    frame.put(x, bottom - 1, "~", ORANGE if x % 2 else BROWN)
+                ch = "▁" if (x + int(self.time * 2)) % 7 not in (2, 5) else "~"
+                frame.put(x, bottom, ch, BROWN if x % 4 else ORANGE)
+                if x % 5 == 1:
+                    frame.put(x, bottom - 1, ".", BROWN)
         if 0 <= bottom + 1 < h:
             for x in range(1, w, 3):
                 frame.put(x, bottom + 1, "·", ORANGE if x % 2 else BROWN)
-        if 0 <= bottom + 2 < h and bottom + 2 == h - 1:
+        if 0 <= bottom + 2 < h and bottom + 2 <= h - 2:
             for x in range(2, w, 5):
                 frame.put(x, bottom + 2, "▪" if not self.ascii_only else ".", DIM)
+        for px, glyph, style in self.pebbles:
+            if 0 <= bottom + 1 < h:
+                frame.put(px, bottom + 1, glyph if not self.ascii_only or glyph == "." else "·", style)
+        for sx, style in self.shells:
+            if 0 <= bottom - 1 < h:
+                frame.text(sx, bottom - 1, "~o~", style)
 
         # Rocks.
         for rx, rw, style in self.rocks:
@@ -307,10 +442,18 @@ class AquariumChannel(BaseChannel):
                 for k in range(rw):
                     frame.put(rx + k, bottom - 1, "▄" if k not in (0, rw - 1) else "▖", style)
                 frame.put(rx + rw // 2, bottom - 2, "▄", style)
+                frame.put(rx + rw // 2, bottom - 3, "·", ORANGE if style == BROWN else DIM)
+
+        # Coral colonies sit behind the swaying plants and fish.
+        for coral in self.corals:
+            self._draw_coral(frame, coral)
 
         # Swaying underwater plants, rooted on the sand.
         for plant in self.plants:
             self._draw_plant(frame, plant)
+
+        # Small schools sweep across the middle of the tank.
+        self._draw_schools(frame)
 
         # Fish swim in front of the plants, with the big fish behind the rest.
         if self.big_fish is not None:

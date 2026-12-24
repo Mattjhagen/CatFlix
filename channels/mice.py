@@ -6,12 +6,18 @@ import math
 import random
 from typing import Any, Dict, List, Optional, Tuple
 
-from engine import BaseChannel, Frame, BLUE, BROWN, CYAN, DEFAULT, DIM, ORANGE, SKY, WHITE, YELLOW
+from engine import BaseChannel, Frame, BLUE, BROWN, CYAN, DEFAULT, DIM, GREEN, MAGENTA, ORANGE, RED, SKY, WHITE, YELLOW
 from sprites import draw_mouse
 
 NAME = "Mouse Hunt"
 NUMBER = 1
-TAGLINE = "Scurrying mice, cheese, and very good hiding spots."
+TAGLINE = "Scurrying mice, cheese, twitching whiskers, and very good hiding spots."
+
+PORTRAIT_ART = (
+    r" /\_/\ ",
+    r"( o.o )",
+    r" > ^ < ",
+)
 
 CHEESE_ART = (
     "  _____  ",
@@ -189,7 +195,7 @@ class MouseHuntChannel(BaseChannel):
         self.sparkles: List[Dict[str, Any]] = []
         self.cheese_timer = self.rng.uniform(16.0, 28.0)
         self._rebuild_layout()
-        count = min(7, max(3, self.w // 24 + 2))
+        count = min(9, max(4, self.w // 20 + 2))
         for _ in range(count):
             self.mice.append(self._new_mouse())
 
@@ -238,6 +244,47 @@ class MouseHuntChannel(BaseChannel):
                 continue
             self.obstacles.append({"x": ox, "y": oy, "w": ow, "h": oh})
         self.obstacles.sort(key=lambda o: o["x"])
+
+        # ---- Cozy room shell: wainscoting, wallpaper, window, and picture --
+        self.wainscot_y = max(self.top_y + 4, self.floor_y - max(3, min(7, h // 5))) if h >= 16 else None
+        self.window: Optional[Dict[str, int]] = None
+        self.window_stars: List[Tuple[int, int, float]] = []
+        if w >= 64 and h >= 20 and self.wainscot_y is not None:
+            win_w = min(22, max(14, int(w * 0.17)))
+            win_h = min(8, max(5, int(h * 0.19)))
+            win_x = max(3, int(w * 0.06))
+            win_y = max(self.top_y + 2, 3)
+            if win_x + win_w < int(w * 0.30) and win_y + win_h < self.wainscot_y - 1:
+                self.window = {"x": win_x, "y": win_y, "w": win_w, "h": win_h}
+                for i in range(4):
+                    self.window_stars.append((rng.randint(1, win_w - 2), rng.randint(1, win_h - 2), rng.uniform(0.0, 6.28)))
+
+        self.picture: Optional[Dict[str, int]] = None
+        if w >= 84 and h >= 24 and self.wainscot_y is not None:
+            pic_w, pic_h = 11, 5
+            pic_x = min(w - pic_w - 3, int(w * 0.68))
+            pic_y = max(self.top_y + 2, 4)
+            if pic_y + pic_h < self.wainscot_y - 1:
+                self.picture = {"x": pic_x, "y": pic_y, "w": pic_w, "h": pic_h}
+
+        # A little wall shelf with books and a jar fills the middle of the room.
+        self.shelf: Optional[Dict[str, int]] = None
+        if w >= 90 and h >= 24 and self.wainscot_y is not None:
+            sh_w = 16
+            sh_x = int(w * 0.40)
+            sh_y = max(self.top_y + 4, 5)
+            win_right = self.window["x"] + self.window["w"] if self.window else 0
+            pic_left = self.picture["x"] if self.picture else w
+            if sh_x > win_right + 2 and sh_x + sh_w < pic_left - 1 and sh_y < self.wainscot_y - 4:
+                self.shelf = {"x": sh_x, "y": sh_y, "w": sh_w}
+
+        # A potted plant and a ball of yarn add floor-level life.
+        self.plant: Optional[Dict[str, int]] = None
+        if w >= 44 and h >= 16:
+            self.plant = {"x": max(3, min(w - 6, w - 9)), "base": self.floor_y}
+        self.yarn: Optional[Tuple[int, int]] = None
+        if w >= 44 and h >= 16:
+            self.yarn = (max(4, min(w - 8, int(w * 0.32))), self.floor_y)
 
         self._place_cheese()
 
@@ -311,26 +358,171 @@ class MouseHuntChannel(BaseChannel):
             self.add_sparkle(old[0] + 4, old[1] + 1)
             self.add_sparkle(self.cheese_x + 4, self.cheese_y + 1)
 
+    def _draw_window(self, frame: Frame) -> None:
+        win = self.window
+        if not win:
+            return
+        x, y, w, h = win["x"], win["y"], win["w"], win["h"]
+        frame.fill(x, y, w, h, " ", DEFAULT)
+        frame.box(x, y, w, h, SKY, double=False)
+        frame.hline(y, x + 1, x + w - 2, "═", BROWN)
+        frame.hline(y + h - 1, x + 1, x + w - 2, "═", BROWN)
+        midx, midy = x + w // 2, y + h // 2
+        frame.vline(midx, y + 1, y + h - 2, "│", BROWN)
+        frame.hline(midy, x + 1, x + w - 2, "─", BROWN)
+        frame.put(midx, midy, "┼", BROWN)
+        # Crescent moon and twinkling stars beyond the glass.
+        mx, my = x + w - 5, y + 1
+        if mx > midx and my + 1 < y + h - 1:
+            frame.put(mx, my, "(", YELLOW)
+            frame.put(mx + 1, my + 1, ")", YELLOW)
+            frame.put(mx, my + 1, "·", SKY)
+        for sx, sy, phase in self.window_stars:
+            gx, gy = x + sx, y + sy
+            if gx in (midx,) or gy in (midy, y, y + h - 1):
+                continue
+            if math.sin(self.time * 1.4 + phase) > -0.55:
+                frame.put(gx, gy, "✦" if int(phase * 3) % 2 else "·", WHITE if int(phase * 4) % 2 else SKY)
+        # Sill.
+        if y + h < frame.h - 1:
+            frame.hline(y + h, x, x + w - 1, "▄", BROWN)
+
+    def _draw_picture(self, frame: Frame) -> None:
+        pic = self.picture
+        if not pic:
+            return
+        x, y, pw, ph = pic["x"], pic["y"], pic["w"], pic["h"]
+        frame.fill(x + 1, y + 1, pw - 2, ph - 2, " ", DEFAULT)
+        frame.box(x, y, pw, ph, YELLOW, double=False)
+        frame.put(x + 1, y + 1, "╔", ORANGE)
+        frame.put(x + pw - 2, y + 1, "╗", ORANGE)
+        frame.put(x + 1, y + ph - 2, "╚", ORANGE)
+        frame.put(x + pw - 2, y + ph - 2, "╝", ORANGE)
+        px = x + (pw - 8) // 2
+        for row, line in enumerate(PORTRAIT_ART):
+            frame.text(px, y + 1 + row, line, WHITE if row != 1 else YELLOW)
+        # Tiny name plaque under the portrait.
+        if y + ph < frame.h:
+            frame.text(x + 3, y + ph, "· meow ·", SKY)
+
+    def _draw_room(self, frame: Frame) -> None:
+        w, h = frame.w, frame.h
+        floor_y = self.floor_y
+        top = self.top_y
+        wains = self.wainscot_y
+        # Wallpaper: small diamond dots on the upper wall.
+        upper_bottom = wains if wains is not None else floor_y - 1
+        for y in range(top + 1, max(top + 1, upper_bottom)):
+            row = y - top
+            if row % 3 == 1:
+                for x in range((row * 2) % 6, w, 6):
+                    frame.put(x, y, "·", DIM if (x + y) % 4 else BROWN)
+            elif row % 3 == 2:
+                for x in range((row * 3 + 2) % 12, w, 12):
+                    frame.put(x, y, "'", DIM)
+        # Wainscoting: warm wooden panels with a top rail.
+        if wains is not None:
+            if wains >= 0:
+                for x in range(w):
+                    frame.put(x, wains, "═" if x % 12 else "╦", BROWN)
+            for y in range(max(top + 1, wains + 1), floor_y):
+                for x in range(4, max(5, w - 2), 12):
+                    frame.put(x, y, "│", BROWN if y % 2 else DIM)
+                for xx in range(1, w):
+                    if (xx + y) % 17 == 0:
+                        frame.put(xx, y, "·", BROWN)
+        # Skirting board just above the floor line.
+        if floor_y - 1 > top:
+            for x in range(w):
+                if x % 10 == 0:
+                    frame.put(x, floor_y - 1, "╴", BROWN)
+                elif x % 10 == 1:
+                    frame.put(x, floor_y - 1, "╶", BROWN)
+        # Floor line and wooden boards below it.
+        if 0 <= floor_y < h:
+            frame.hline(floor_y, 0, w - 1, "─", BROWN)
+            for x in range(0, w, 6):
+                frame.put(x, floor_y, "┬", ORANGE)
+        for y in range(floor_y + 1, h - 1):
+            row = y - floor_y
+            off = (row * 5) % 13
+            for x in range(off, w, 13):
+                frame.put(x, y, "│", DIM)
+            for x in range(1 + (row % 2), w, 5):
+                if (x + y) % 3 == 0:
+                    frame.put(x, y, "─", BROWN)
+        # A warm woven rug in the middle of the floor.
+        if h - 2 > floor_y and w >= 60:
+            rx0, rx1 = int(w * 0.28), int(w * 0.72)
+            for x in range(rx0, rx1 + 1):
+                if x in (rx0, rx1):
+                    frame.put(x, floor_y + 1, "╚" if x == rx0 else "╝", YELLOW)
+                else:
+                    frame.put(x, floor_y + 1, "═" if (x - rx0) % 3 else "─", RED if (x - rx0) % 6 < 3 else ORANGE)
+                if floor_y + 2 < h - 1:
+                    frame.put(x, floor_y + 2, "~" if (x - rx0) % 4 == 0 else "·", MAGENTA if (x - rx0) % 8 < 4 else DIM)
+
+    def _draw_props(self, frame: Frame) -> None:
+        # Wall shelf: plank, brackets, books, and a little jar.
+        if self.shelf:
+            sx, sy, sw = self.shelf["x"], self.shelf["y"], self.shelf["w"]
+            frame.hline(sy, sx, sx + sw - 1, "═", BROWN)
+            frame.put(sx + 1, sy + 1, "\\", ORANGE)
+            frame.put(sx + 2, sy + 1, "_", ORANGE)
+            frame.put(sx + sw - 3, sy + 1, "_", ORANGE)
+            frame.put(sx + sw - 2, sy + 1, "/", ORANGE)
+            # Books standing on the shelf.
+            for k, (col, height) in enumerate(((RED, 3), (GREEN, 2), (CYAN, 3), (YELLOW, 2))):
+                bx = sx + 3 + k * 2
+                for j in range(height):
+                    frame.put(bx, sy - 1 - j, "█" if j % 2 == 0 else "▓", col)
+                    frame.put(bx + 1, sy - 1 - j, "▌" if j % 2 else "│", BROWN)
+            # A tiny jar with a star label and a cheese snack.
+            frame.text(sx + 11, sy - 1, "[o]", SKY)
+            frame.put(sx + 12, sy - 2, "^", YELLOW)
+            frame.put(sx + 13, sy - 1, "*", ORANGE)
+            frame.put(sx + 13, sy - 2, "·", YELLOW)
+
+        # Potted plant beside the wall.
+        if self.plant:
+            px, base = self.plant["x"], self.plant["base"]
+            if base - 1 >= 0:
+                frame.text(px - 1, base - 1, "\\_/", BROWN)
+                frame.text(px - 1, base - 2, "|_|", ORANGE)
+                frame.put(px, base - 2, "o", ORANGE)
+            for k, (dx, dy, glyph) in enumerate(((-2, 3, "/"), (2, 3, "\\"), (-1, 4, "("), (1, 4, ")"), (0, 5, "|"), (-2, 5, "~"), (2, 5, "~"))):
+                yy = base - 2 - dy
+                if yy > self.top_y:
+                    frame.put(px + dx, yy, glyph, GREEN if k % 2 else DIM)
+            if base - 8 > self.top_y:
+                frame.put(px, base - 8, "*", RED if int(self.time * 0.7) % 2 else YELLOW)
+                frame.put(px - 1, base - 8, "o", YELLOW)
+                frame.put(px + 1, base - 8, "o", YELLOW)
+        # A ball of yarn with a trailing thread.
+        if self.yarn:
+            yx, yb = self.yarn
+            yy = yb - 1
+            if yy > self.top_y:
+                frame.text(yx, yy, "(@)", MAGENTA)
+                frame.put(yx + 1, yy, "o", YELLOW)
+                for k in range(1, 7):
+                    frame.put(yx - k, yy + (k % 2), "~" if k % 2 else "-", MAGENTA)
+                frame.put(yx - 7, yy + 1, "·", MAGENTA)
+
     def _draw_scene(self, frame: Frame) -> None:
         w, h = frame.w, frame.h
         floor_y = self.floor_y
 
-        # Night-sky twinkles.
+        self._draw_room(frame)
+
+        # Night-sky twinkles (outside the window as well as overhead).
         for sx, sy, phase, style in self.stars:
             if math.sin(self.time * 1.8 + phase) > -0.55:
                 frame.put(sx, sy, "·" if style != BLUE else "✦", style)
 
-        # Floor line and its soft dotted shadow.
-        if 0 <= floor_y < h:
-            frame.hline(floor_y, 0, w - 1, "─", DIM)
-            if floor_y + 1 < h:
-                for x in range(1, w, 3):
-                    frame.put(x, floor_y + 1, "·", DIM)
-        if 0 <= floor_y - 4 < h:
-            # A faint baseboard gives the room some depth.
-            for x in range(0, w, 12):
-                frame.put(x, floor_y - 4, "╴", BLUE)
-                frame.put(x + 1, floor_y - 4, "╶", BLUE)
+        self._draw_window(frame)
+        self._draw_picture(frame)
+        self._draw_props(frame)
 
         # Mouse holes: little arches at floor level.
         for hx, hy in self.holes:

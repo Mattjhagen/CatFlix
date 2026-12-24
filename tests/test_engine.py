@@ -124,6 +124,21 @@ class ControllerTests(unittest.TestCase):
         self.assertGreaterEqual(len(set(sequence)), 5)
         self.assertNotEqual(sequence, (SCRIPTED_KEYS * 4)[: len(sequence)])
 
+    def test_shuffle_rotation_includes_christmas_fireplace(self) -> None:
+        self.assertIn("fireplace", SCRIPTED_KEYS)
+        ctrl = self.make("mice", seed=4)
+        ctrl.enable_shuffle()
+        ctrl.update(0.7)
+        seen = {ctrl.channel_key}
+        for _ in range(80):
+            ctrl.shuffle_interval = 0.05
+            ctrl.shuffle_elapsed = 0.0
+            ctrl.update(0.06)
+            ctrl.update(0.7)
+            seen.add(ctrl.channel_key)
+        self.assertIn("fireplace", seen)
+        self.assertTrue(seen.issubset(set(SCRIPTED_KEYS)))
+
     def test_previously_banner_respects_jokes_ui_and_cat_mode(self) -> None:
         ctrl = ShowController(100, 30, rng=random.Random(5), mode="single", start_channel="mice", jokes=True, ui_visible=True)
         ctrl.mode = "shuffle"
