@@ -20,6 +20,7 @@ CatFlix turns a terminal into a full-screen television for cats: eighteen number
 - **v2.2:** guide previews render in-process and are clipped to their own viewport; CH 00 shows a safe informational preview only (never a monitoring session).
 - **v2.1:** `CatFlix --diagnostics` reports TTY, kernel/curses sizes, viewport, encoding, profile, Spotlight devices, and SSH/tmux status; `--hud-diagnostics` shows measured FPS and estimated CPU use in the HUD.
 - **v2.1 / v2.2 Spotlight input:** the Logitech Spotlight works over the USB receiver (`046d:c53e`, bus `0003`) or direct Bluetooth (`046d:b503`, bus `0005`) as Next/Back/Top buttons during playback and in the guide, with configurable double-click pause/resume. Bluetooth is preferred when both transports are present. Devices are detected by bus/ID, identity and capabilities, never by fixed event numbers, and recover automatically after USB/Bluetooth disconnect or sleep/reconnect. No root is needed.
+- **v2.2 QuickLaunch (physical `tty4`):** at an idle zsh prompt, triple-clicking the Spotlight Top button within 1000 ms launches CatFlix in Eco mode in that terminal; exiting returns to the original shell and listening resumes. Single/double/slow clicks, movement, repeats, busy terminals, SSH/tmux/Freebuff, and existing CatFlix instances never launch. Explicit enable/disable and diagnostics; no root, startup files, udev, systemd or permissions are changed by the repository.
 
 ## What's new in v2.2 — The Broadcast Update
 
@@ -176,6 +177,87 @@ python3 -m unittest tests.test_spotlight tests.test_vulnwatch_controller -q
 ```
 
 Expected: Bluetooth is selected when present; USB is used when Bluetooth is absent; one button press produces one action; sleep/disconnect/reconnect recovers without restarting CatFlix. Full physical acceptance steps are in `CHATGPT-HANDOFF-LATEST.md`.
+
+## CatFlix QuickLaunch — Spotlight Top triple-click
+
+QuickLaunch adds a lightweight, unprivileged launcher for the physical Kali console (`tty4`). At an idle zsh prompt, triple-clicking the Spotlight Top button within 1000 ms runs CatFlix in Eco mode directly in the active terminal; quitting CatFlix returns to the original shell and QuickLaunch resumes listening.
+
+### Behaviour and safety
+
+- Only the Spotlight pointer role's Top button (`EV_KEY BTN_LEFT`, 272) counts. Three presses within **1000 ms** launch; single clicks, double clicks, slow/incomplete gestures, pointer movement, releases, key repeats and duplicate press events (within 25 ms) do nothing.
+- QuickLaunch uses the same dynamic discovery, bus/vendor/product/identity/capability validation, Bluetooth preference (`046d:b503`) and USB fallback (`046d:c53e`) as Spotlight input. It never opens unrelated keyboards/mice, the `046d:c534` receiver or the Spotlight keyboard/buttons role. Bluetooth sleep/disconnect/reconnect recovery is provided by `spotlight.py`.
+- While CatFlix runs, the listener has already stopped and released its grab, so existing remote controls keep ownership and QuickLaunch never competes for input. It never starts a second CatFlix instance.
+- The shell listener starts only while zsh is idle at the prompt. `preexec` stops it before **any** command, so it never interrupts active commands and never listens over VulnWatch, SSH, tmux or Freebuff. Target defaults to `/dev/tty4`; `TMUX`, `SSH_CONNECTION`, `SSH_TTY`, `FREEBUFF`, `CODEBUFF` and `STY` block it. The owner shell must be alive, have the target TTY as stdin, and be the terminal's foreground process group (checked through `/proc/<pid>/stat` `tpgid`).
+- A per-user non-blocking `flock` lock prevents duplicate listeners. Existing CatFlix/VulnWatch processes block launch. The explicit state file is `~/.config/catflix/quicklaunch.enabled` (`CATFLIX_QUICKLAUNCH_STATE_FILE` overrides it for tests).
+- `scripts/catflix-quicklaunch.zsh` integrates with the existing zsh via `precmd`, `preexec`, `zshexit` and a `zle -F` pipe handler. It launches `run.sh --eco` **directly in the foreground** (or `CATFLIX_QUICKLAUNCH_BIN` for tests); no keystrokes or commands are injected into the terminal. Before launch it captures the current ZLE buffer through a registered widget: if the user has typed a partial line, CatFlix is not started and the line is preserved. After CatFlix exits the listener restarts and the prompt redraws.
+- No root, udev rules, systemd units, permissions, Bluetooth pairing, R510 services or shell startup files are modified by repository code. The existing zsh (`/usr/bin/zsh`) and `~/.zshrc` were inspected read-only; QuickLaunch is **disabled by default** and its integration line is not installed in `~/.zshrc`.
+
+### Enable, install and disable
+
+```sh
+cd /home/matt/CatFlix
+scripts/catflix-quicklaunch status
+scripts/catflix-quicklaunch enable     # creates ~/.config/catflix/quicklaunch.enabled
+scripts/catflix-quicklaunch disable    # removes state and stops any active listener
+scripts/catflix-quicklaunch diagnostics --owner-pid $$ --tty "$TTY"
+```
+
+Installation requires your approval because it edits your shell startup file. Nothing in this repository edits it for you. Add this line to `~/.zshrc` (only after approval), then open a new `tty4` shell or source it in the existing one:
+
+```sh
+source /home/matt/CatFlix/scripts/catflix-quicklaunch.zsh
+```
+
+Run `scripts/catflix-quicklaunch enable` once. If another CatFlix instance is running, exit it normally (`q`); do not kill unrelated processes. `status` and `diagnostics` run from tmux/SSH report `env_block` because those environments are intentionally blocked; run them on physical `tty4` for physical status. Any command typed at the integrated prompt stops the listener for the duration of that command (`preexec`); it restarts automatically when the prompt returns. To inspect a live listener, run diagnostics from another terminal with the tty4 shell PID and `--tty /dev/tty4` (use `env -u TMUX -u SSH_CONNECTION -u SSH_TTY` if you only want the diagnostic process's environment block out of the report).
+
+Uninstall:
+
+```sh
+cd /home/matt/CatFlix
+scripts/catflix-quicklaunch disable
+catflix-quicklaunch-unload    # in the integrated zsh; or close/reopen the tty4 shell
+# Then remove the source line from ~/.zshrc after approval.
+```
+
+`catflix-quicklaunch-unload` removes the hooks and stops the listener in the current shell. `disable` removes the state file and stops any active listener; no system configuration is changed.
+
+### Idle resource usage
+
+Measured in an isolated private-PTY zsh prompt with a clean environment, running `scripts/catflix-quicklaunch listen` with real Spotlight discovery/`SpotlightInput` and sampling `/proc/<pid>/stat` for 10 s: **3 CPU ticks over 10 s (30 ms) = 0.30% of one core**, RSS start/end **18.3 MB / 18.3 MB**. The listener is event-driven (`select`); it wakes on input, an optional click deadline, device rescans (1 s) and a 1 s owner/tty liveness check. The existing tty4 CatFlix process owned the pointer grab during this measurement, so the grab was unavailable; this is a single-run harness measurement, not a physical grab-held measurement. Re-measure on physical tty4 after closing other CatFlix instances if needed.
+
+### Physical acceptance commands and checks
+
+Run on the physical Kali console at an idle `tty4` zsh prompt (close any running CatFlix normally with `q` first; never kill unrelated processes):
+
+```sh
+cd /home/matt/CatFlix
+
+# 1. Confirm branch/clean tree and that only one CatFlix will be used
+python3 scripts/catflix-quicklaunch status
+ps -eo pid,tty,args | grep -E 'CatFlix|catflix.py|vulnwatch-catflix' | grep -v grep || true
+
+# 2. After approving the ~/.zshrc source line and enabling QuickLaunch:
+scripts/catflix-quicklaunch enable
+# Source the integration in the current tty4 zsh if it was not in ~/.zshrc yet:
+# source /home/matt/CatFlix/scripts/catflix-quicklaunch.zsh
+
+# 3. Automated checks
+python3 -m unittest tests.test_quicklaunch tests.test_spotlight -q
+python3 -m unittest discover -s tests -q
+
+# 4. Optional read-only inspection from another terminal with the tty4 shell PID:
+# scripts/catflix-quicklaunch diagnostics --owner-pid <TTY4_SHELL_PID> --tty /dev/tty4 --no-spotlight
+```
+
+Manual physical checks:
+
+1. **No launch on incomplete gestures:** single Top click, double Top click, and three deliberately slow clicks (total more than 1000 ms) must not launch CatFlix or type into the terminal.
+2. **Triple-click launch:** three quick Top clicks within 1000 ms (previous physical tests were ~520 ms and ~632 ms) launch CatFlix in Eco mode in the same terminal. Press `q`; CatFlix exits, the original zsh prompt returns, and QuickLaunch resumes listening (a subsequent triple-click works again).
+3. **Remote controls while running:** while CatFlix runs, Top/Middle/Bottom, guide navigation, and double-click pause/resume behave as before; there is no competing listener or second CatFlix instance.
+4. **Busy command:** run `sleep 5` at the tty4 prompt; triple-click Top during `sleep` — nothing launches and `sleep` is not interrupted. After it finishes, triple-click launches normally.
+5. **Blocked environments:** from SSH/tmux, `status`/`diagnostics` report `env_block` and no listener starts; no launch over VulnWatch, SSH, tmux or Freebuff.
+6. **Duplicate instance:** with another CatFlix already running, triple-clicking at tty4 must not start a second instance (diagnostics lists the running instance).
+7. **Bluetooth disconnect/sleep:** let the Spotlight sleep/disconnect and reconnect; a subsequent triple-click must still launch and existing buttons must keep working.
 
 <p align="center">
   <img src="assets/gifs/catflix-trailer.gif" alt="CatFlix trailer: startup logo, live previews across the channel lineup with TV-static transitions, and the closing message Made for cats. Enjoyed by humans." width="860">
@@ -605,8 +687,11 @@ CatFlix/
 │       ├── guide-news-80x30.png
 │       ├── news-80x30.png
 │       └── news-120x40.png
+├── quicklaunch.py                Lightweight QuickLaunch listener, gesture, safety checks and diagnostics
 ├── scripts/
 │   ├── vulnwatch-catflix        Kali-owned SSH/CatFlix controller with Spotlight Top handoff and diagnostics
+│   ├── catflix-quicklaunch      QuickLaunch CLI (enable/disable/status/diagnostics/listen)
+│   ├── catflix-quicklaunch.zsh  Optional zsh precmd/preexec/zle -F integration
 │   ├── generate-previews.sh     Rebuild README GIFs from the real app
 │   ├── record_gifs.py           tmux + ANSI + Pillow GIF recorder (ANSI background carry, guide/news flags)
 │   ├── capture_v22_screens.py   Live PNG capture for the v2.2 guide/news at 80×30 and 120×40
@@ -622,6 +707,7 @@ CatFlix/
 │   ├── test_v21.py              Profiles, viewport/clipping, diagnostics, VulnWatch guide handoff
 │   ├── test_v22.py              v2.2 guide, clipping, CH 18, RSS/Atom, malicious feeds, cache/stale/offline, workers, TERM=linux 80×30
 │   ├── test_spotlight.py        Spotlight USB/Bluetooth discovery, transport preference, reconnect, stale FDs, mappings, permissions, controller isolation
+│   ├── test_quicklaunch.py      QuickLaunch gestures, PTY idle/foreground checks, handoff/reconnect, locks, CLI, zsh integration
 │   └── test_vulnwatch_controller.py  SSH/controller handoff, offline and Ctrl+C behavior
 ├── README.md
 ├── CATFLIX-HANDOFF-LATEST.md
@@ -637,7 +723,8 @@ Key design points:
 - `ShowController` owns the current channel, manual switches, shuffle timing, transitions, the optional laser overlay, and Easter eggs. It never imports channels at module load time, so channels can import `engine` safely.
 - `Viewport` is the single bounds helper for logo, menu, guide, HUD, and channels; `FramePacer` provides monotonic scheduling, sleep, dropped-frame accounting, and maximum frame-gap stats. `CursesRenderer.sync_size` treats kernel TIOCGWINSZ as authoritative and resets its cell caches on resize.
 - `CatFlixApp` handles keys, arrow navigation, pause/speed, performance profile cycling, Cat Mode restrictions, toast messages, session duration, `FramePacer` scheduling, diagnostics counters, persisted guide/channel state, and terminal resizes. `--vulnwatch` mode wires `Esc`/`0`/guide selection to return to the caller. It also drains Spotlight actions from `spotlight.py` and suppresses duplicate terminal arrows when a grab is unavailable.
-- `spotlight.py` uses only the Python standard library (`/sys` discovery, `fcntl.ioctl` grab, `select` reader thread, `struct` input_event parsing, `stat`/`fstat` node identity). It validates bus/vendor/product/identity/capabilities, prefers Bluetooth `046d:b503` over USB `046d:c53e`, uses one transport/role at a time, recovers from Bluetooth sleep/disconnect and recreated nodes (including same event number), and reports transport/connection state. It never runs as root, never opens `046d:c534` or unrelated devices, and never writes to evdev or VulnWatch stdin.
+- `spotlight.py` uses only the Python standard library (`/sys` discovery, `fcntl.ioctl` grab, `select` reader thread, `struct` input_event parsing, `stat`/`fstat` node identity). It validates bus/vendor/product/identity/capabilities, prefers Bluetooth `046d:b503` over USB `046d:c53e`, uses one transport/role at a time, recovers from Bluetooth sleep/disconnect and recreated nodes (including same event number), and reports transport/connection state. It never runs as root, never opens `046d:c534` or unrelated devices, and never writes to evdev or VulnWatch stdin. Optional `roles`, `press_observer` and `emit_actions` hooks let QuickLaunch observe pointer Top presses without emitting duplicate actions.
+- `quicklaunch.py` and `scripts/catflix-quicklaunch.zsh` keep launch logic in the user's shell: only the pointer role is grabbed while zsh is idle; the grab is released before `LAUNCH` is written to an internal pipe; the shell runs CatFlix directly in the foreground. The listener lock, state file, environment/TTY/foreground checks, existing-instance scan and monotonic triple-click gesture are all standard-library Python; no terminal command injection, privileged daemon or system change is used.
 - v2.2 `CatFlixApp` owns news activation: `NewsService.activate()` runs only when CH 18 is playing/pending or the guide preview selects CH 18, and `deactivate()`/`stop()` runs otherwise. `NewsChannel` only reads immutable snapshots, draws deterministic dialogue templates, and never performs blocking I/O inside update/draw. The guide renders previews into an inner `Frame` and clips every cell; CH 00 uses a static safe information preview.
 
 ## Tests and checks
@@ -648,7 +735,7 @@ Run the complete suite from the project root:
 python3 -m unittest discover -v
 ```
 
-The 165 tests cover:
+The 178 tests cover:
 
 - frame clipping, copying, boxes, fills, and strict ASCII-only output;
 - shuffle intervals (30–90 s), no immediate repeats, random ordering, transition wipes, “Previously on CatFlix...” visibility rules, and shuffle exclusion of CH 00 and the non-numbered shuffle mode;
@@ -668,12 +755,14 @@ The 165 tests cover:
 - VulnWatch handoff behavior: `--open-guide` startup, `Esc` from guide/playback, `0` direct return, persisted last channel/guide selection, corrupt-state handling, standalone safety, and real PTY return-to-VulnWatch runs;
 - Kali controller `scripts/vulnwatch-catflix`: host/binary validation (SSH option injection rejected), fixed scoped `ssh -t` command with `VULNWATCH_CATFLIX_HANDOFF=signal`, host-key checks untouched, exit-42 handoff → local CatFlix → reconnect, one-time offline fallback, no duplicate launches, and Ctrl+C status 130;
 - Spotlight (`tests/test_spotlight.py`): sysfs discovery by USB/Bluetooth bus/vendor/product/identity/capability with non-hardcoded event numbers, Bluetooth `046d:b503` keyboard+mouse discovery, USB `046d:c53e` fallback, Bluetooth-over-USB preference with no duplicate handles/events, bus-mismatch rejection, `046d:c534`/paired keyboard/unrelated device exclusion, identity pairing, event parsing and partial records, pointer-motion/release/repeat ignoring, configurable double-click detection without early single-click, grab/release and ungrabbed dedupe fallback, unprivileged permission error and diagnostics connection-state reporting, USB disconnect/reconnect to a new event node, Bluetooth sleep/disappear/reconnect and recreated same-event-number nodes with stale FDs, duplicate discovery/role prevention, playback/guide mappings, keyboard Left/Right preservation, duplicate-arrow suppression, lifecycle start/stop, CLI/env diagnostics, controller Top handoff with Next/Back dropped, fail-closed behavior, and controller `--diagnostics` Bluetooth/transport reporting.
+- QuickLaunch (`tests/test_quicklaunch.py`): verified 520 ms/632 ms triple-click timings, single/double/slow/incomplete clicks, duplicate events, ignored movement/roles/codes, environment/target-TTY checks, real PTY idle vs busy foreground detection, pointer-only device ownership (buttons role never opened), Bluetooth disconnect/reconnect with real `SpotlightInput` and fake devices, grab release before `LAUNCH`, duplicate listener lock and existing-instance launch blocking, disabled/environment-blocked listener start, CLI enable/status/diagnostics/disable, `disable` stopping an active listener, and zsh PTY lifecycle (listener start, `preexec` stop, direct `--eco` launch, restart after exit, partial-buffer preservation via the ZLE widget, unload, tmux block).
 
 Quick syntax checks:
 
 ```sh
-python3 -m py_compile catflix.py engine.py news.py spotlight.py sprites.py channels/*.py tests/*.py scripts/record_gifs.py scripts/benchmark_profiles.py scripts/render_v21_screenshots.py scripts/capture_v22_screens.py
-python3 -m py_compile scripts/vulnwatch-catflix
+python3 -m py_compile catflix.py engine.py news.py quicklaunch.py spotlight.py sprites.py channels/*.py tests/*.py scripts/record_gifs.py scripts/benchmark_profiles.py scripts/render_v21_screenshots.py scripts/capture_v22_screens.py
+python3 -m py_compile scripts/vulnwatch-catflix scripts/catflix-quicklaunch
+zsh -n scripts/catflix-quicklaunch.zsh
 bash -n run.sh scripts/generate-previews.sh
 ```
 
@@ -697,6 +786,7 @@ No license file is currently included in this repository. Contact the project ow
 
 - Entertainment channels do not open sockets or call APIs. CH 18 optionally fetches public RSS/Atom feeds only while it is active or previewed, caches results atomically at `~/.config/catflix/news_cache.json` (override with `CATFLIX_NEWS_CACHE`), and can be forced offline with `--news-offline` or `CATFLIX_NEWS_OFFLINE=1`. No API keys or credentials are used or stored. The CLI also writes a tiny state file at `~/.config/catflix/state.json` (last watched channel and last guide selection; override with `CATFLIX_STATE_FILE`); it contains no credentials. `--vulnwatch` remains a guide/return gateway and never connects to R510; `scripts/vulnwatch-catflix` owns SSH.
 - `CatFlix --diagnostics` is safe to run from the physical Kali console, SSH, or tmux. It reports TTY sizes and Spotlight interfaces without printing credentials or unrelated environment values. Spotlight input reads `/dev/input/event*` for USB `046d:c53e` or Bluetooth `046d:b503` only (Bluetooth preferred, validated by bus/vendor/product/identity/capabilities); it does not run as root, does not modify devices, and releases exclusive grabs on exit. No udev rule or system permission change was made; if permissions are missing on another account, ask before installing the narrow rule shown above.
+- QuickLaunch is optional and disabled unless `~/.config/catflix/quicklaunch.enabled` exists (`scripts/catflix-quicklaunch enable`). It is tied to the physical `tty4` zsh prompt and does not modify `~/.zshrc` automatically; add `source /home/matt/CatFlix/scripts/catflix-quicklaunch.zsh` only after approval. It never launches from SSH, tmux, Freebuff, VulnWatch, a busy terminal or while another CatFlix instance is running, and never injects terminal commands. Its listener releases the Spotlight pointer grab before CatFlix starts and restarts only after CatFlix exits.
 - `TERM` must be set to a terminal type curses knows, such as `xterm-256color`. If curses cannot start, CatFlix prints a short hint instead of a traceback.
 - If you run CatFlix from a script, it needs an interactive terminal; when stdin or stdout is not a TTY it exits with status 2 and a message.
 - The screen is restored with `curses.wrapper` on normal exit and `Ctrl+C`, including alternate-screen exit and cursor visibility.

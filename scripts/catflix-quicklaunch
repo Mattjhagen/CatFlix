@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Command-line interface for CatFlix QuickLaunch."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import signal
+import sys
+from typing import Optional, Sequence
+
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+import quicklaunch  # noqa: E402
+
+
+def _common(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--state-file",
+        default=None,
+        help="Enable-state file (default: ~/.config/catflix/quicklaunch.enabled or CATFLIX_QUICKLAUNCH_STATE_FILE).",
+    )
+    parser.add_argument(
+        "--lock-file",
+        default=None,
+        help="Listener lock file (default: runtime/catflix-quicklaunch.lock or CATFLIX_QUICKLAUNCH_LOCK_FILE).",
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="catflix-quicklaunch",
+        description="Lightweight Spotlight triple-click launcher for CatFlix on the physical tty4 console.",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    enable = subparsers.add_parser("enable", help="Enable QuickLaunch (creates the explicit state file).")
+    _common(enable)
+
+    disable = subparsers.add_parser("disable", help="Disable QuickLaunch and stop any active listener.")
+    _common(disable)
+
+    status = subparsers.add_parser("status", help="Show concise QuickLaunch status.")
+    _common(status)
+
+    diagnostics = subparsers.add_parser("diagnostics", help="Show detailed QuickLaunch and Spotlight diagnostics.")
+    _common(diagnostics)
+    diagnostics.add_argument("--owner-pid", type=int, default=None, help="Shell PID to inspect for idle/foreground state.")
+    diagnostics.add_argument("--tty", default=None, help="TTY path to inspect (default: current tty or configured target).")
+    diagnostics.add_argument("--no-spotlight", action="store_true", help="Skip Spotlight discovery in diagnostics.")
+    diagnostics.add_argument("--zshrc", default=None, help="zshrc path to inspect read-only for shell integration.")
+
+    listen = subparsers.add_parser("listen", help="Internal listener used by the zsh integration.")
+    _common(listen)
+    listen.add_argument("--tty", required=True, help="Active physical console TTY path (for example /dev/tty4).")
+    listen.add_argument("--owner-pid", type=int, required=True, help="PID of the shell that owns the idle prompt.")
+    listen.add_argument("--pid-file", default=None, help="Optional PID file for shell cleanup.")
+    listen.add_argument("--window-ms", type=int, default=quicklaunch.DEFAULT_WINDOW_MS, help="Triple-click window in ms (default 1000).")
+    listen.add_argument("--duplicate-ms", type=int, default=quicklaunch.DEFAULT_DUPLICATE_MS, help="Duplicate press filter in ms.")
+    listen.add_argument("--debug", action="store_true", help="Write decision messages to stderr.")
+
+    return parser
+
+
+def _status_lines(args: argparse.Namespace) -> list[str]:
+    state = args.state_file or quicklaunch.default_state_file()
+    lock = args.lock_file or quicklaunch.default_lock_file()
+    enabled = quicklaunch.is_enabled(state)
+    target = quicklaunch.default_target_tty()
+    lock_info = quicklaunch.listener_status(lock)
+    processes = quicklaunch.find_catflix_processes()
+    env_reason = quicklaunch.environment_block_reason()
+    lines = [
+        f"QuickLaunch: {'enabled' if enabled else 'disabled'}",
+        f"State file: {state}",
+        f"Target TTY: {target}",
+        f"Listener: {'running pid=' + str(lock_info.get('pid')) if lock_info.get('held') and lock_info.get('alive') else 'not running'}",
+        f"Shell integration in ~/.zshrc: {'installed' if quicklaunch._read_zshrc_integration() else 'not installed'}",
+        f"Environment block: {env_reason or 'none'}",
+        f"Running CatFlix/VulnWatch: {len(processes)}",
+    ]
+    for item in processes:
+        lines.append(f"  pid={item['pid']} {item['cmdline']}")
+    return lines
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "enable":
+        try:
+            path = quicklaunch.enable_quicklaunch(args.state_file)
+        except OSError as exc:
+            print(f"Could not enable QuickLaunch: {exc}", file=sys.stderr)
+            return 1
+        print(f"QuickLaunch enabled: {path}")
+        if not quicklaunch._read_zshrc_integration():
+            _repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            print(
+                "Shell integration is not yet sourced in ~/.zshrc. After approval, add:\n"
+                f"  source {os.path.join(_repo, 'scripts', 'catflix-quicklaunch.zsh')}"
+            )
+        return 0
+    if args.command == "disable":
+        path, stopped = quicklaunch.disable_quicklaunch(args.state_file, args.lock_file)
+        print(f"QuickLaunch disabled: {path}")
+        if stopped:
+            print(f"Stopped active listener pid {stopped}")
+        return 0
+    if args.command == "status":
+        print("\n".join(_status_lines(args)))
+        return 0
+    if args.command == "diagnostics":
+        lines = quicklaunch.diagnostics_lines(
+            state_file=args.state_file,
+            lock_file=args.lock_file,
+            tty_path=args.tty,
+            owner_pid=args.owner_pid,
+            include_spotlight=not args.no_spotlight,
+            zshrc_path=args.zshrc,
+        )
+        print("\n".join(lines))
+        return 0
+    if args.command == "listen":
+        pid_file = args.pid_file
+        if pid_file:
+            quicklaunch.write_pid_file(pid_file)
+        listener = quicklaunch.QuickLaunchListener(
+            tty_path=args.tty,
+            owner_pid=args.owner_pid,
+            state_file=args.state_file,
+            lock_file=args.lock_file,
+            window_ms=args.window_ms,
+            duplicate_ms=args.duplicate_ms,
+            debug=args.debug,
+            debug_stream=sys.stderr,
+        )
+
+        def _signal_handler(_signum: int, _frame: object) -> None:
+            listener.request_stop()
+
+        try:
+            signal.signal(signal.SIGTERM, _signal_handler)
+            signal.signal(signal.SIGINT, _signal_handler)
+        except ValueError:
+            pass
+        try:
+            return listener.run(sys.stdout)
+        finally:
+            quicklaunch.remove_pid_file(pid_file)
+    parser.error("unknown command")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

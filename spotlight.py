@@ -413,6 +413,9 @@ class SpotlightInput:
         sysfs_root: Optional[str] = None,
         dev_root: Optional[str] = None,
         stat_fn: Optional[Callable[[str], Any]] = None,
+        roles: Optional[Sequence[str]] = None,
+        press_observer: Optional[Callable[[str, int, float], None]] = None,
+        emit_actions: bool = True,
     ) -> None:
         self.double_click_ms = max(
             SPOTLIGHT_DOUBLE_CLICK_MIN_MS,
@@ -432,6 +435,9 @@ class SpotlightInput:
         self._clock = clock
         self._select = select_fn or select.select
         self._stat_fn = stat_fn or _default_node_key
+        self._roles = frozenset(roles) if roles else frozenset(("buttons", "pointer"))
+        self._press_observer = press_observer
+        self._emit_actions = bool(emit_actions)
 
         self._lock = threading.Lock()
         self._handles: Dict[str, _Handle] = {}
@@ -589,7 +595,7 @@ class SpotlightInput:
             self._select_identity_transport_locked(result)
             wanted: Dict[str, DeviceInfo] = {}
             for info in self._discovered:
-                if info.role not in ("buttons", "pointer") or not info.path:
+                if info.role not in self._roles or not info.path:
                     continue
                 expected = _TRANSPORT_BY_PRODUCT.get(info.product)
                 valid_identity = (
@@ -794,6 +800,11 @@ class SpotlightInput:
                 # Releases, key repeats (long-press is not a supported action),
                 # pointer movement and all non-key events are ignored.
                 continue
+            if self._press_observer is not None:
+                try:
+                    self._press_observer(role, code, now)
+                except Exception:
+                    pass
             if role == "buttons":
                 if code == KEY_RIGHT:
                     self._record_direction("right", now)
@@ -827,7 +838,8 @@ class SpotlightInput:
             self._emit(action)
 
     def _emit(self, action: SpotlightAction) -> None:
-        self._actions.put(action)
+        if self._emit_actions:
+            self._actions.put(action)
 
     # -- consumer API --------------------------------------------------------
 
