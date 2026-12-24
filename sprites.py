@@ -24,7 +24,15 @@ DIM = 9
 PINK = 10
 SKY = 11
 BROWN = 12
-STYLE_COUNT = 13
+# Customer-information styles (CH 98/99): foreground on a deep-blue field,
+# plus a gold highlight bar.  engine.py maps these to colour pairs with a
+# blue/yellow background instead of black.
+INFO_BG = 13
+INFO_GOLD = 14
+INFO_WHITE = 15
+INFO_DIM = 16
+INFO_HIGHLIGHT = 17
+STYLE_COUNT = 18
 
 # Every non-ASCII glyph that can reach the screen should have a safe ASCII
 # replacement.  Unknown non-ASCII characters are replaced with "o".

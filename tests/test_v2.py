@@ -86,12 +86,14 @@ class RegistryV2Tests(unittest.TestCase):
         self.assertNotIn("vulnwatch", SCRIPTED_KEYS)
         self.assertNotIn("0", [item["number"] for item in CHANNELS])
         self.assertNotIn("0", [str(item["number"]) for item in CHANNELS])
-        # CH 00 appears only in integration mode.
-        self.assertEqual([item["key"] for item in guide_items(False)], SCRIPTED_KEYS)
+        # CH 00 appears only in integration mode; CH 98/99 utility channels
+        # are in the guide but never in shuffle.
+        self.assertEqual([item["key"] for item in guide_items(False)],
+                         SCRIPTED_KEYS + ["tasks", "info"])
         integration = guide_items(True)
         self.assertEqual(integration[0]["key"], "vulnwatch")
         self.assertEqual(integration[0]["number"], "0")
-        self.assertEqual(len(integration), len(CHANNELS) + 1)
+        self.assertEqual(len(integration), len(CHANNELS) + 3)
         # Automatic shuffle only rotates numbered entertainment channels.
         for seed in range(25):
             ctrl = ShowController(100, 30, rng=random.Random(seed), mode="shuffle")
@@ -621,7 +623,8 @@ class GuideAndNavigationTests(unittest.TestCase):
         self.assertEqual(ctrl.channel_key, "mice")
         app.handle_key(curses.KEY_UP)
         ctrl.update(0.7)
-        self.assertEqual(ctrl.channel_key, "arcade")
+        # Wraps past CH 01 to CH 99 at the end of the guide.
+        self.assertEqual(ctrl.channel_key, "info")
         app.handle_key(curses.KEY_DOWN)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "mice")
@@ -654,9 +657,10 @@ class GuideAndNavigationTests(unittest.TestCase):
         # Guide selection clamps at both ends and scrolls through all rows.
         app.handle_key(curses.KEY_LEFT)
         app.handle_key(curses.KEY_END)
-        self.assertEqual(app.guide_selected, len(CHANNELS) - 1)
+        # Guide ends at CH 99, after CH 01-17 and CH 98.
+        self.assertEqual(app.guide_selected, len(CHANNELS) + 1)
         app.handle_key(curses.KEY_DOWN)
-        self.assertEqual(app.guide_selected, len(CHANNELS) - 1)
+        self.assertEqual(app.guide_selected, len(CHANNELS) + 1)
         app.handle_key(curses.KEY_HOME)
         self.assertEqual(app.guide_selected, 0)
         frame = renderer.frame
@@ -698,7 +702,7 @@ class GuideAndNavigationTests(unittest.TestCase):
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "mice")
 
-        # Digits 2-9 select directly without waiting.
+        # Digits 2-8 select directly without waiting (9 waits for 98/99).
         app.handle_key(ord("4"))
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "bugs")
@@ -745,7 +749,7 @@ class GuideAndNavigationTests(unittest.TestCase):
     def test_ch00_vulnwatch_gateway_and_standalone_safety(self) -> None:
         app, ctrl, _renderer, _screen = make_app(vulnwatch=True, vulnwatch_status="ONLINE")
         app.handle_key(curses.KEY_LEFT)
-        self.assertEqual(len(app.guide_items()), len(CHANNELS) + 1)
+        self.assertEqual(len(app.guide_items()), len(CHANNELS) + 3)
         app.handle_key(curses.KEY_HOME)
         self.assertEqual(app.guide_items()[app.guide_selected]["key"], "vulnwatch")
         app.handle_key(10)
