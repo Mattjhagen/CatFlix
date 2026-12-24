@@ -1,0 +1,1120 @@
+"""Core engine for CatFlix: frame buffer, curses renderer, channels, shuffle.
+
+The renderer is double-buffered twice over: every scene draws into a
+:class:`Frame` (our own buffer), then :class:`CursesRenderer` copies that frame
+to curses' virtual screen with ``noutrefresh`` and shows it with ``doupdate``.
+Nothing touches the physical terminal until the complete frame is ready.
+"""
+
+from __future__ import annotations
+
+import curses
+import math
+import random
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from sprites import (
+    ASCII_FALLBACK,
+    BLUE,
+    BROWN,
+    CYAN,
+    DEFAULT,
+    DIM,
+    GREEN,
+    MAGENTA,
+    ORANGE,
+    PINK,
+    RED,
+    SKY,
+    STYLE_COUNT,
+    WHITE,
+    YELLOW,
+    ascii_char,
+    draw_ant,
+    draw_beetle,
+    draw_bird,
+    draw_butterfly,
+    draw_cat,
+    draw_fish,
+    draw_mouse,
+    draw_spider,
+    draw_ufo,
+    draw_duck,
+    draw_nyan_cat,
+)
+
+__all__ = [
+    "ASCII_FALLBACK", "BLUE", "BROWN", "CYAN", "DEFAULT", "DIM", "GREEN",
+    "MAGENTA", "ORANGE", "PINK", "RED", "SKY", "STYLE_COUNT", "WHITE", "YELLOW",
+    "Frame", "CursesRenderer", "HeadlessRenderer", "BaseChannel", "ExtraLayer",
+    "EasterEggLayer", "ShowController", "LASER_COLORS", "LASER_STYLES", "JOKES",
+]
+
+# (base curses colour, use bright variant when available, bold, dim)
+STYLE_SPECS: Dict[int, Tuple[int, bool, bool, bool]] = {
+    DEFAULT: (curses.COLOR_WHITE, False, False, False),
+    BLUE: (curses.COLOR_BLUE, True, True, False),
+    CYAN: (curses.COLOR_CYAN, True, True, False),
+    YELLOW: (curses.COLOR_YELLOW, True, True, False),
+    WHITE: (curses.COLOR_WHITE, True, True, False),
+    RED: (curses.COLOR_RED, True, True, False),
+    GREEN: (curses.COLOR_GREEN, True, False, False),
+    MAGENTA: (curses.COLOR_MAGENTA, True, True, False),
+    ORANGE: (curses.COLOR_YELLOW, False, False, False),
+    DIM: (curses.COLOR_BLUE, False, False, False),
+    PINK: (curses.COLOR_MAGENTA, False, False, False),
+    SKY: (curses.COLOR_CYAN, False, False, False),
+    BROWN: (curses.COLOR_YELLOW, False, False, True),
+}
+
+LASER_COLORS = ("blue", "yellow", "white", "red")
+LASER_STYLES = {"blue": BLUE, "yellow": YELLOW, "white": WHITE, "red": RED}
+
+JOKES = (
+    "the red dot got away. Again. Nobody knows where it went.",
+    "the cat slept through the whole chase. Again.",
+    "the fish won hide and seek. The cat is still looking.",
+    "the mouse took the last piece of cheese. Twice.",
+    "a bird stole the show, and then politely dropped a feather.",
+    "the laser dot led everyone in a circle. It worked.",
+    "the crab refused to answer questions about the bubbles.",
+    "the cat found a box. The box won.",
+    "the snowman was not available for comment.",
+    "the mice formed a committee and adjourned for snacks.",
+)
+
+
+# ---------------------------------------------------------------------------
+# Frame buffer
+# ---------------------------------------------------------------------------
+
+
+class Frame:
+    """A grid of single-width glyphs, each with a style ID."""
+
+    __slots__ = ("w", "h", "ascii_only", "chars", "styles")
+
+    def __init__(self, w: int, h: int, ascii_only: bool = False) -> None:
+        self.w = max(1, int(w))
+        self.h = max(1, int(h))
+        self.ascii_only = bool(ascii_only)
+        size = self.w * self.h
+        self.chars: List[str] = [" "] * size
+        self.styles: List[int] = [DEFAULT] * size
+
+    def copy(self) -> "Frame":
+        other = Frame(self.w, self.h, self.ascii_only)
+        other.chars = self.chars.copy()
+        other.styles = self.styles.copy()
+        return other
+
+    def clear(self, style: int = DEFAULT) -> None:
+        self.chars[:] = [" "] * (self.w * self.h)
+        self.styles[:] = [int(style)] * (self.w * self.h)
+
+    def _glyph(self, ch: Any) -> str:
+        if ch is None:
+            return " "
+        text = str(ch)
+        if not text:
+            return " "
+        c = text[0]
+        if ord(c) >= 128:
+            if self.ascii_only:
+                return ascii_char(c)
+            return c
+        if ord(c) < 32:
+            return " "
+        return c
+
+    def put(self, x: Any, y: Any, ch: Any, style: int = DEFAULT) -> None:
+        """Put one glyph.  Positions outside the frame are ignored."""
+        xi = int(round(float(x)))
+        yi = int(round(float(y)))
+        if xi < 0 or yi < 0 or xi >= self.w or yi >= self.h:
+            return
+        glyph = self._glyph(ch)
+        idx = yi * self.w + xi
+        self.chars[idx] = glyph
+        self.styles[idx] = int(style)
+
+    def text(self, x: Any, y: Any, text: Any, style: int = DEFAULT, max_width: Optional[int] = None) -> int:
+        """Draw one line of text.  Returns the column after the last glyph."""
+        yi = int(round(float(y)))
+        xi = int(round(float(x)))
+        if yi < 0 or yi >= self.h or not text:
+            return xi
+        limit = self.w if max_width is None else min(self.w, xi + max(0, int(max_width)))
+        for ch in str(text):
+            if ch in "\r\n":
+                break
+            if xi >= limit:
+                break
+            if xi >= 0:
+                self.put(xi, yi, ch, style)
+            xi += 1
+        return xi
+
+    def text_width(self, text: Any, max_width: Optional[int] = None) -> int:
+        text = str(text)
+        if max_width is None:
+            return min(self.w, len(text))
+        return min(self.w, max(0, int(max_width)), len(text))
+
+    def text_center(self, y: Any, text: Any, style: int = DEFAULT, max_width: Optional[int] = None) -> int:
+        """Draw text centred in the frame (or in ``max_width`` columns)."""
+        avail = self.w if max_width is None else max(0, min(self.w, int(max_width)))
+        clean = str(text)[:avail]
+        if not clean:
+            return -1
+        return self.text((self.w - len(clean)) // 2, y, clean, style)
+
+    def text_right(self, x_right: Any, y: Any, text: Any, style: int = DEFAULT) -> int:
+        s = str(text)
+        return self.text(int(x_right) - len(s) + 1, y, s, style)
+
+    def hline(self, y: Any, x1: Any, x2: Any, ch: Any = "─", style: int = DEFAULT) -> None:
+        yi = int(round(float(y)))
+        if yi < 0 or yi >= self.h:
+            return
+        a = max(0, int(round(float(x1))))
+        b = min(self.w - 1, int(round(float(x2))))
+        if a > b:
+            return
+        glyph = self._glyph(ch)
+        base = yi * self.w
+        for x in range(a, b + 1):
+            self.chars[base + x] = glyph
+            self.styles[base + x] = int(style)
+
+    def vline(self, x: Any, y1: Any, y2: Any, ch: Any = "│", style: int = DEFAULT) -> None:
+        xi = int(round(float(x)))
+        if xi < 0 or xi >= self.w:
+            return
+        a = max(0, int(round(float(y1))))
+        b = min(self.h - 1, int(round(float(y2))))
+        if a > b:
+            return
+        glyph = self._glyph(ch)
+        for y in range(a, b + 1):
+            idx = y * self.w + xi
+            self.chars[idx] = glyph
+            self.styles[idx] = int(style)
+
+    def fill(self, x: Any, y: Any, width: Any, height: Any, ch: Any = " ", style: int = DEFAULT) -> None:
+        x0 = max(0, int(round(float(x))))
+        y0 = max(0, int(round(float(y))))
+        x1 = min(self.w, x0 + max(0, int(width)))
+        y1 = min(self.h, y0 + max(0, int(height)))
+        if x0 >= x1 or y0 >= y1:
+            return
+        glyph = self._glyph(ch)
+        for yy in range(y0, y1):
+            base = yy * self.w
+            for xx in range(x0, x1):
+                self.chars[base + xx] = glyph
+                self.styles[base + xx] = int(style)
+
+    def box(self, x: Any, y: Any, width: Any, height: Any, style: int = BLUE, double: bool = False) -> None:
+        """Draw a rectangle border with its top-left corner at (x, y)."""
+        x0, y0, w, h = int(x), int(y), int(width), int(height)
+        if w <= 0 or h <= 0:
+            return
+        if double:
+            tl, tr, bl, br, hz, vt = "╔", "╗", "╚", "╝", "═", "║"
+        else:
+            tl, tr, bl, br, hz, vt = "┌", "┐", "└", "┘", "─", "│"
+        if w == 1 and h == 1:
+            self.put(x0, y0, tl, style)
+            return
+        if w == 1:
+            self.vline(x0, y0, y0 + h - 1, vt, style)
+            return
+        if h == 1:
+            self.hline(y0, x0, x0 + w - 1, hz, style)
+            return
+        self.hline(y0, x0 + 1, x0 + w - 2, hz, style)
+        self.hline(y0 + h - 1, x0 + 1, x0 + w - 2, hz, style)
+        self.vline(x0, y0 + 1, y0 + h - 2, vt, style)
+        self.vline(x0 + w - 1, y0 + 1, y0 + h - 2, vt, style)
+        self.put(x0, y0, tl, style)
+        self.put(x0 + w - 1, y0, tr, style)
+        self.put(x0, y0 + h - 1, bl, style)
+        self.put(x0 + w - 1, y0 + h - 1, br, style)
+
+    def row_text(self, y: int) -> str:
+        if y < 0 or y >= self.h:
+            return ""
+        return "".join(self.chars[y * self.w:(y + 1) * self.w])
+
+    def to_text(self) -> str:
+        return "\n".join(self.row_text(y).rstrip() for y in range(self.h))
+
+    def nonblank(self) -> int:
+        return sum(1 for ch in self.chars if ch != " ")
+
+    def style_counts(self) -> Dict[int, int]:
+        counts: Dict[int, int] = {}
+        for style in self.styles:
+            if style != DEFAULT:
+                counts[style] = counts.get(style, 0) + 1
+        return counts
+
+
+# ---------------------------------------------------------------------------
+# Renderers
+# ---------------------------------------------------------------------------
+
+
+class CursesRenderer:
+    """Curses backend with an explicit frame buffer and colour-safe styles."""
+
+    def __init__(self, stdscr: Any, ascii_only: bool = False, color: bool = True) -> None:
+        self.stdscr = stdscr
+        self.ascii_only = bool(ascii_only)
+        self.colors = False
+        self.attrs: Dict[int, int] = {i: 0 for i in range(STYLE_COUNT)}
+        self.w = 0
+        self.h = 0
+        self.frame: Frame = Frame(1, 1, self.ascii_only)
+        self._need_clear = True
+        try:
+            self.stdscr.nodelay(True)
+            self.stdscr.keypad(True)
+        except curses.error:
+            pass
+        try:
+            curses.curs_set(0)
+        except curses.error:
+            pass
+        self._init_colors(bool(color))
+        h, w = self.stdscr.getmaxyx()
+        self.resize(w, h)
+
+    def _init_colors(self, color: bool) -> None:
+        self.colors = False
+        if color:
+            try:
+                if curses.has_colors():
+                    curses.start_color()
+                    self.colors = True
+            except curses.error:
+                self.colors = False
+        total_colors = 0
+        if self.colors:
+            try:
+                total_colors = int(curses.COLORS)
+            except (curses.error, AttributeError, ValueError):
+                total_colors = 8
+        for style_id in range(STYLE_COUNT):
+            base, bright, bold, dim = STYLE_SPECS.get(style_id, (curses.COLOR_WHITE, False, False, False))
+            attr = 0
+            if self.colors:
+                fg = base + 8 if bright and total_colors >= 16 else base
+                try:
+                    curses.init_pair(style_id + 1, fg, curses.COLOR_BLACK)
+                    attr = curses.color_pair(style_id + 1)
+                except curses.error:
+                    attr = 0
+            if bold:
+                attr |= curses.A_BOLD
+            if dim:
+                attr |= curses.A_DIM
+            self.attrs[style_id] = attr
+
+    def resize(self, w: int, h: int) -> None:
+        self.w = max(1, int(w))
+        self.h = max(1, int(h))
+        self.frame = Frame(self.w, self.h, self.ascii_only)
+        self._need_clear = True
+
+    def present(self, frame: Frame) -> None:
+        if (frame.w, frame.h) != (self.w, self.h):
+            self.resize(frame.w, frame.h)
+        if self._need_clear:
+            try:
+                self.stdscr.clear()
+            except curses.error:
+                pass
+            self._need_clear = False
+        fw, fh = frame.w, frame.h
+        for y in range(fh):
+            base = y * fw
+            x = 0
+            while x < fw:
+                style = frame.styles[base + x]
+                start = x
+                x += 1
+                while x < fw and frame.styles[base + x] == style:
+                    x += 1
+                text = "".join(frame.chars[base + start:base + x])
+                attr = self.attrs.get(style, 0)
+                try:
+                    self.stdscr.addnstr(y, start, text, len(text), attr)
+                except curses.error:
+                    pass
+        try:
+            self.stdscr.noutrefresh()
+            curses.doupdate()
+        except curses.error:
+            pass
+
+
+class HeadlessRenderer:
+    """Tiny in-memory renderer used by tests and diagnostics."""
+
+    def __init__(self, w: int = 100, h: int = 30, ascii_only: bool = False) -> None:
+        self.ascii_only = bool(ascii_only)
+        self.frames = 0
+        self.resize(w, h)
+
+    def resize(self, w: int, h: int) -> None:
+        self.w = max(1, int(w))
+        self.h = max(1, int(h))
+        self.frame = Frame(self.w, self.h, self.ascii_only)
+
+    def present(self, frame: Frame) -> None:
+        self.frames += 1
+        self.w, self.h = frame.w, frame.h
+        self.frame = frame.copy()
+
+    def snapshot(self) -> List[str]:
+        return [self.frame.row_text(y) for y in range(self.frame.h)]
+
+
+# ---------------------------------------------------------------------------
+# Base channel and shared layers
+# ---------------------------------------------------------------------------
+
+
+class ExtraLayer:
+    """Extra mice, bugs, or fish requested by keys B, M, and F.
+
+    These visitors work over every channel, so the keys always do something.
+    Native channels may also add extra creatures to their own scene.
+    """
+
+    LIMITS = {"mouse": 24, "bug": 36, "fish": 24}
+    MAX_TOTAL = sum(LIMITS.values())
+
+    def __init__(self, owner: "BaseChannel") -> None:
+        self.owner = owner
+        self.rng: random.Random = owner.rng
+        self.creatures: List[Dict[str, Any]] = []
+
+    def count(self, kind: Optional[str] = None) -> int:
+        if kind is None:
+            return len(self.creatures)
+        return sum(1 for c in self.creatures if c["kind"] == kind)
+
+    def _drop_oldest(self, kind: str) -> None:
+        for idx, creature in enumerate(self.creatures):
+            if creature["kind"] == kind:
+                del self.creatures[idx]
+                return
+
+    def spawn(self, kind: str, count: int = 4) -> None:
+        if kind not in self.LIMITS:
+            return
+        try:
+            count = int(count)
+        except (TypeError, ValueError):
+            return
+        if count <= 0:
+            return
+        w, h = self.owner.w, self.owner.h
+        for _ in range(min(count, self.LIMITS[kind])):
+            while self.count(kind) >= self.LIMITS[kind]:
+                self._drop_oldest(kind)
+            while len(self.creatures) >= self.MAX_TOTAL:
+                self.creatures.pop(0)
+            direction = self.rng.choice((-1, 1))
+            phase = self.rng.uniform(0.0, 20.0)
+            if kind == "mouse":
+                x = self.rng.uniform(0, max(0, w - 11))
+                y = self.rng.uniform(1, max(1, h - 5))
+                vx, vy = direction * self.rng.uniform(9.0, 15.0), self.rng.uniform(-2.0, 2.0)
+                style = self.rng.choice((YELLOW, WHITE, SKY, CYAN))
+                sub = "mouse"
+                turn = self.rng.uniform(1.0, 2.6)
+            elif kind == "fish":
+                x = -11.0 if direction > 0 else float(w)
+                y = self.rng.uniform(1, max(1, h - 6))
+                vx, vy = direction * self.rng.uniform(9.0, 15.0), 0.0
+                style = self.rng.choice((YELLOW, CYAN, WHITE, BLUE, ORANGE, PINK))
+                sub = "fish"
+                turn = 999.0
+            else:
+                x = self.rng.uniform(0, max(0, w - 12))
+                y = self.rng.uniform(1, max(1, h - 7))
+                sub = self.rng.choice(("beetle", "butterfly", "fly", "spider"))
+                style = self.rng.choice((YELLOW, CYAN, PINK, WHITE, ORANGE, GREEN))
+                if sub == "fly":
+                    vx, vy = direction * self.rng.uniform(22.0, 34.0), self.rng.uniform(-16.0, 16.0)
+                    turn = self.rng.uniform(0.25, 0.75)
+                else:
+                    vx, vy = direction * self.rng.uniform(8.0, 14.0), self.rng.uniform(-7.0, 7.0)
+                    turn = self.rng.uniform(0.5, 1.4)
+            self.creatures.append(
+                {
+                    "kind": kind, "sub": sub, "x": x, "y": y, "base_y": y,
+                    "vx": vx, "vy": vy, "style": style, "phase": phase,
+                    "age": 0.0, "turn": turn,
+                }
+            )
+
+    def resize(self) -> None:
+        w, h = self.owner.w, self.owner.h
+        for c in self.creatures:
+            c["x"] = min(max(0.0, c["x"]), float(max(0, w - 12)))
+            c["y"] = min(max(0.0, c["y"]), float(max(0, h - 6)))
+            c["base_y"] = min(max(0.0, c["base_y"]), float(max(1, h - 6)))
+
+    def update(self, dt: float) -> None:
+        if dt <= 0:
+            return
+        w, h = self.owner.w, self.owner.h
+        rng = self.rng
+        for c in self.creatures:
+            c["age"] += dt
+            c["phase"] += dt
+            kind = c["kind"]
+            if kind == "fish":
+                sw = 12
+                c["x"] += c["vx"] * dt
+                c["y"] = c["base_y"] + math.sin(c["age"] * 1.8 + c["phase"]) * 1.1
+                if c["x"] > w + 2:
+                    c["x"] = -sw - 1.0
+                    c["base_y"] = rng.uniform(1, max(1, h - 6))
+                elif c["x"] < -sw - 2:
+                    c["x"] = float(w + 1)
+                    c["base_y"] = rng.uniform(1, max(1, h - 6))
+                c["y"] = min(max(0.0, c["y"]), float(max(0, h - 4)))
+                continue
+
+            sw = 11 if kind == "mouse" else (11 if c["sub"] in ("spider", "butterfly") else 8)
+            sh = 3 if kind == "mouse" else (5 if c["sub"] in ("spider", "butterfly") else 3)
+            c["turn"] -= dt
+            if c["turn"] <= 0:
+                if kind == "mouse":
+                    c["vx"] = rng.choice((-1, 1)) * rng.uniform(9.0, 15.0)
+                    c["vy"] = rng.uniform(-2.5, 2.5)
+                    c["turn"] = rng.uniform(1.0, 2.8)
+                elif c["sub"] == "fly":
+                    c["vx"] = rng.choice((-1, 1)) * rng.uniform(22.0, 34.0)
+                    c["vy"] = rng.uniform(-18.0, 18.0)
+                    c["turn"] = rng.uniform(0.25, 0.75)
+                else:
+                    c["vx"] = rng.choice((-1, 1)) * rng.uniform(7.0, 14.0)
+                    c["vy"] = rng.uniform(-8.0, 8.0)
+                    c["turn"] = rng.uniform(0.5, 1.4)
+            c["x"] += c["vx"] * dt
+            c["y"] += c["vy"] * dt
+            max_x = float(max(0, w - sw))
+            min_y = 1.0 if h > 5 else 0.0
+            max_y = float(max(0, h - sh - 1))
+            if c["x"] < 0:
+                c["x"] = 0.0
+                c["vx"] = abs(c["vx"]) + (12.0 if c["sub"] == "fly" else 0.0)
+            elif c["x"] > max_x:
+                c["x"] = max_x
+                c["vx"] = -abs(c["vx"]) - (12.0 if c["sub"] == "fly" else 0.0)
+            if c["y"] < min_y:
+                c["y"] = min_y
+                c["vy"] = abs(c["vy"])
+            elif c["y"] > max_y:
+                c["y"] = max_y
+                c["vy"] = -abs(c["vy"])
+
+    def draw(self, frame: Frame) -> None:
+        for c in self.creatures:
+            x = int(round(c["x"]))
+            y = int(round(c["y"]))
+            kind = c["kind"]
+            style = c["style"]
+            facing = 1 if c["vx"] >= 0 else -1
+            if kind == "mouse":
+                twitch = (int(c["age"] * 2.2 + c["phase"]) % 11) == 0
+                draw_mouse(frame, x, y, facing, style, c["phase"] * 8.0, twitch=twitch)
+            elif kind == "fish":
+                draw_fish(frame, x, y, facing, style, c["phase"] * 9.0)
+            else:
+                sub = c["sub"]
+                if sub == "spider":
+                    draw_spider(frame, x, y, style, c["phase"] * 10.0)
+                elif sub == "butterfly":
+                    draw_butterfly(frame, x, y, style, c["phase"] * 14.0)
+                elif sub == "beetle":
+                    draw_beetle(frame, x, y, style, c["phase"] * 10.0, facing)
+                else:
+                    fx, fy = x + 4, y + 1
+                    frame.put(fx, fy, "•", YELLOW)
+                    frame.put(fx + 1, fy - 1, "·", SKY)
+                    frame.put(fx - 1, fy + 1, "·", DIM)
+                    frame.put(fx - 2 if c["vx"] >= 0 else fx + 2, fy, "·", DIM)
+                    frame.put(fx - 3 if c["vx"] >= 0 else fx + 3, fy + 1, "·", DIM)
+
+
+class EasterEggLayer:
+    """Occasional Nyan Cat, UFO abduction, and oversized rubber duck visits."""
+
+    KINDS = ("nyan", "ufo", "duck")
+    DURATIONS = {"nyan": 10.0, "ufo": 8.5, "duck": 9.5}
+
+    def __init__(self, owner: "ShowController") -> None:
+        self.owner = owner
+        self.rng: random.Random = owner.rng
+        self.active: Optional[Dict[str, Any]] = None
+        self.last_kind: Optional[str] = None
+        self.cooldown = self.rng.uniform(35.0, 80.0)
+
+    def resize(self) -> None:
+        if not self.active:
+            return
+        w, h = self.owner.w, self.owner.h
+        self.active["y"] = min(max(0, int(self.active.get("y", 2))), max(0, h - 10))
+
+    def update(self, dt: float) -> None:
+        if dt <= 0:
+            return
+        if self.active:
+            self.active["age"] += dt
+            if self.active["age"] >= self.active["duration"]:
+                self.active = None
+                self.cooldown = self.rng.uniform(45.0, 95.0)
+            return
+        self.cooldown -= dt
+        if self.cooldown <= 0:
+            self.trigger()
+
+    def trigger(self, kind: Optional[str] = None) -> str:
+        """Start an Easter egg now.  Returns the kind that started."""
+        if kind in (None, "random"):
+            choices = [k for k in self.KINDS if k != self.last_kind] or list(self.KINDS)
+            kind = self.rng.choice(choices)
+        if kind not in self.KINDS:
+            kind = "nyan"
+        w, h = self.owner.w, self.owner.h
+        if kind == "nyan":
+            y = int(h * 0.30 + math.sin(self.rng.uniform(0, 6.28)) * max(1, h * 0.08))
+            y = min(max(1, y), max(1, h - 6))
+        elif kind == "ufo":
+            y = 2 if h >= 20 else 0
+            y = min(y, max(0, h - 10))
+        else:
+            y = int(h * 0.52)
+            y = min(max(0, y), max(0, h - 10))
+        self.active = {
+            "kind": kind, "age": 0.0, "duration": self.DURATIONS[kind],
+            "dir": self.rng.choice((-1, 1)), "phase": self.rng.uniform(0.0, 6.28),
+            "y": y,
+        }
+        self.last_kind = kind
+        return kind
+
+    def draw(self, frame: Frame) -> None:
+        if not self.active:
+            return
+        kind = self.active["kind"]
+        if kind == "nyan":
+            self._draw_nyan(frame)
+        elif kind == "ufo":
+            self._draw_ufo(frame)
+        else:
+            self._draw_duck(frame)
+
+    def _draw_nyan(self, frame: Frame) -> None:
+        a = self.active
+        assert a is not None
+        w, h = frame.w, frame.h
+        p = min(1.0, a["age"] / a["duration"])
+        # Swim left-to-right with a long, wavy rainbow ribbon.
+        x = int(-42 + p * (w + 58))
+        y = a["y"]
+        stripes = (PINK, YELLOW, GREEN, CYAN, BLUE)
+        ribbon = 22 + int(8 * math.sin(a["age"] * 2.4))
+        far = max(0, x - ribbon)
+        for row, style in enumerate(stripes):
+            ry = y - 1 + row
+            if ry < 0 or ry >= h:
+                continue
+            wave = int(round(3 * math.sin(a["age"] * 5.0 + row * 0.7 + a["phase"])))
+            x0 = max(0, far + wave)
+            x1 = min(w - 1, x - 1)
+            for xx in range(x0, x1 + 1):
+                frame.put(xx, ry, "█", style)
+            if x0 > 0 and row in (0, 4):
+                frame.put(x0 - 1, ry, "✦", WHITE)
+                frame.put(x0 - 3, ry, "·", style)
+        if 0 <= x < w:
+            draw_nyan_cat(frame, x, y, frame.ascii_only)
+
+    def _draw_ufo(self, frame: Frame) -> None:
+        a = self.active
+        assert a is not None
+        w, h = frame.w, frame.h
+        p = min(1.0, a["age"] / a["duration"])
+        direction = a["dir"]
+        span = w + 44
+        x = int(-22 + p * span) if direction > 0 else int(w + 22 - p * span)
+        y = min(a["y"], max(0, h - 9))
+        ux = x
+        draw_ufo(frame, ux, y)
+        frame.put(ux + 7, y + 2, "o", YELLOW)
+        frame.put(ux + 10, y + 2, "o", WHITE)
+
+        beam_rows = min(12, max(0, h - (y + 6) - 4))
+        top = y + 5
+        cx = ux + 7
+        if beam_rows > 0:
+            for r in range(beam_rows):
+                ly = top + r
+                half = 1 + r // 3
+                frame.put(cx - half, ly, "\\", CYAN)
+                frame.put(cx + half, ly, "/", CYAN)
+                if r % 2 == 1:
+                    frame.put(cx, ly, "·", SKY)
+                    frame.put(cx - half // 2, ly, "·", DIM)
+                    frame.put(cx + half // 2, ly, "·", DIM)
+            sparkle_x = cx + int(round(7 * math.sin(a["age"] * 4.0)))
+            frame.put(sparkle_x, top + 2, "✦", YELLOW)
+            frame.put(cx - 8, top + 4, "✦", WHITE)
+            # The mouse floats up the beam as the UFO crosses the screen.
+            rise = min(1.0, max(0.0, (p - 0.18) / 0.72))
+            m_top = top + beam_rows - 3
+            m_bottom = top + 1
+            my = int(round(m_top + (m_bottom - m_top) * (rise ** 1.4)))
+            my = max(0, min(h - 4, my))
+            facing = 1 if direction > 0 else -1
+            draw_mouse(frame, cx - 5, my, facing, YELLOW, a["age"] * 9.0, twitch=True)
+            frame.put(cx - 6, my, "·", YELLOW)
+            frame.put(cx + 7, my, "·", YELLOW)
+
+    def _draw_duck(self, frame: Frame) -> None:
+        a = self.active
+        assert a is not None
+        w, h = frame.w, frame.h
+        p = min(1.0, a["age"] / a["duration"])
+        direction = a["dir"]
+        span = w + 34
+        x = int(-26 + p * span) if direction > 0 else int(w + 8 - p * span)
+        base_y = min(a["y"], max(0, h - 10))
+        y = base_y + int(round(math.sin(a["age"] * 2.2 + a["phase"])))
+        y = max(0, min(h - 8, y))
+        draw_duck(frame, x, y, direction)
+        # Slow water ripples under the duck.
+        if y + 8 < h:
+            for k in range(3):
+                rx = x + 3 + k * 6 + int(2 * math.sin(a["age"] * 3.0 + k))
+                frame.put(rx, y + 8, "~", SKY if k % 2 else DIM)
+                frame.put(rx + 1, y + 8, "~", SKY if k % 2 else DIM)
+        frame.put(x + 17 if direction >= 0 else x + 2, y - 1, "♪" if int(a["age"] * 2) % 2 else "♫", BLUE)
+
+
+class BaseChannel:
+    """Base class for every animation channel."""
+
+    id = ""
+    number = 0
+    name = "Channel"
+    tagline = ""
+
+    def __init__(
+        self,
+        width: int,
+        height: int,
+        ascii_only: bool = False,
+        rng: Optional[random.Random] = None,
+        ui_visible: bool = True,
+    ) -> None:
+        self.w = max(1, int(width))
+        self.h = max(1, int(height))
+        self.ascii_only = bool(ascii_only)
+        self.rng = rng or random.Random()
+        self.ui_visible = bool(ui_visible)
+        self.time = 0.0
+        self.extras = ExtraLayer(self)
+        self._init_scene()
+
+    # Subclasses override these hooks.
+    def _init_scene(self) -> None:
+        pass
+
+    def _resize_scene(self) -> None:
+        pass
+
+    def _update_scene(self, dt: float) -> None:
+        pass
+
+    def _draw_scene(self, frame: Frame) -> None:
+        pass
+
+    def resize(self, w: int, h: int) -> None:
+        self.w = max(1, int(w))
+        self.h = max(1, int(h))
+        self._resize_scene()
+        self.extras.resize()
+
+    def update(self, dt: float) -> None:
+        try:
+            dt = max(0.0, float(dt))
+        except (TypeError, ValueError):
+            return
+        if dt <= 0:
+            return
+        self.time += dt
+        self._update_scene(dt)
+        self.extras.update(dt)
+
+    def draw(self, frame: Frame) -> None:
+        self._draw_scene(frame)
+        self.extras.draw(frame)
+
+    # Control hooks.  Native channels override these to add to their scene.
+    def add_bugs(self, count: int = 4) -> None:
+        self.extras.spawn("bug", count)
+
+    def add_mice(self, count: int = 5) -> None:
+        self.extras.spawn("mouse", count)
+
+    def add_fish(self, count: int = 4) -> None:
+        self.extras.spawn("fish", count)
+
+
+# ---------------------------------------------------------------------------
+# Show controller: channel switching, shuffle, transitions, overlays
+# ---------------------------------------------------------------------------
+
+
+class ShowController:
+    """Owns the current channel, shuffle schedule, transitions, and overlays."""
+
+    TRANSITION_SECONDS = 0.55
+    SHUFFLE_MIN = 30.0
+    SHUFFLE_MAX = 90.0
+
+    def __init__(
+        self,
+        width: int,
+        height: int,
+        ascii_only: bool = False,
+        rng: Optional[random.Random] = None,
+        mode: str = "single",
+        start_channel: Optional[str] = None,
+        ui_visible: bool = True,
+        jokes: bool = True,
+        laser_color: str = "blue",
+    ) -> None:
+        self.w = max(1, int(width))
+        self.h = max(1, int(height))
+        self.ascii_only = bool(ascii_only)
+        self.rng = rng or random.Random()
+        self.jokes = bool(jokes)
+        self.ui_visible = bool(ui_visible)
+        self.laser_color = laser_color if laser_color in LASER_COLORS else "blue"
+        self.frame = Frame(self.w, self.h, self.ascii_only)
+        self.current: Optional[BaseChannel] = None
+        self.pending: Optional[BaseChannel] = None
+        self.mode = "single"  # target mode; updates when a transition finishes
+        self.transition: Optional[Dict[str, Any]] = None
+        self.joke_text: Optional[str] = None
+        self.joke_timer = 0.0
+        self.shuffle_elapsed = 0.0
+        self.shuffle_interval = 30.0
+        self._history: List[str] = []
+        self._last_frame: Optional[Frame] = None
+        self.laser_overlay = self._new_laser()
+        self.easter = EasterEggLayer(self)
+        self._start(str(mode), start_channel)
+
+    # -- construction helpers ------------------------------------------------
+
+    def _new_laser(self) -> Any:
+        # Lazy import: channels import BaseChannel from this module.
+        from channels.laser import LaserDot
+
+        return LaserDot(self.w, self.h, color=self.laser_color, rng=self.rng, enabled=False)
+
+    def _create(self, key: str) -> BaseChannel:
+        from channels import create_channel
+
+        channel = create_channel(
+            key, self.w, self.h, ascii_only=self.ascii_only, rng=self.rng, ui_visible=self.ui_visible
+        )
+        if hasattr(channel, "set_laser_color"):
+            channel.set_laser_color(self.laser_color)
+        return channel
+
+    def _start(self, mode: str, start_channel: Optional[str]) -> None:
+        from channels import SCRIPTED_KEYS
+
+        key: Optional[str] = None
+        if start_channel in SCRIPTED_KEYS:
+            key = start_channel
+        if mode == "shuffle":
+            if key is None:
+                key = self.rng.choice(SCRIPTED_KEYS)
+            self.mode = "shuffle"
+            self.current = self._create(key)
+            self._history = [key]
+            self.shuffle_elapsed = 0.0
+            self.shuffle_interval = self.rng.uniform(self.SHUFFLE_MIN, self.SHUFFLE_MAX)
+        else:
+            self.mode = "single"
+            key = key or "mice"
+            self.current = self._create(key)
+            self._history = [key]
+            self.shuffle_elapsed = 0.0
+
+    # -- properties ----------------------------------------------------------
+
+    @property
+    def channel_key(self) -> str:
+        target = self.pending or self.current
+        return target.id if target is not None else ""
+
+    @property
+    def channel_name(self) -> str:
+        target = self.pending or self.current
+        return target.name if target is not None else ""
+
+    @property
+    def in_shuffle(self) -> bool:
+        if self.transition is not None:
+            return self.transition.get("new_mode") == "shuffle"
+        return self.mode == "shuffle"
+
+    @property
+    def laser_target(self) -> Optional[BaseChannel]:
+        return self.pending or self.current
+
+    @property
+    def laser_active(self) -> bool:
+        target = self.laser_target
+        if target is not None and target.id == "laser":
+            return bool(getattr(target, "laser_enabled", False))
+        return bool(self.laser_overlay.enabled)
+
+    # -- channel selection ---------------------------------------------------
+
+    def _next_shuffle_key(self) -> str:
+        from channels import SCRIPTED_KEYS
+
+        current_key = self.channel_key
+        blocked = set(self._history[-2:])
+        blocked.add(current_key)
+        candidates = [k for k in SCRIPTED_KEYS if k not in blocked]
+        if not candidates:
+            candidates = [k for k in SCRIPTED_KEYS if k != current_key]
+        if not candidates:
+            candidates = list(SCRIPTED_KEYS)
+        return self.rng.choice(candidates)
+
+    def _complete_transition(self, announce: bool = True) -> None:
+        if self.transition is None or self.pending is None:
+            self.transition = None
+            self.pending = None
+            return
+        tr = self.transition
+        channel = self.pending
+        self.current = channel
+        self.pending = None
+        self.transition = None
+        self.mode = tr["new_mode"]
+        self._history.append(channel.id)
+        self._history = self._history[-6:]
+        if self.mode == "shuffle":
+            self.shuffle_elapsed = 0.0
+            self.shuffle_interval = self.rng.uniform(self.SHUFFLE_MIN, self.SHUFFLE_MAX)
+        if announce and tr["reason"] == "shuffle" and self.jokes and self.ui_visible:
+            self.joke_text = self.rng.choice(JOKES)
+            self.joke_timer = 2.8
+        if hasattr(channel, "set_laser_color"):
+            channel.set_laser_color(self.laser_color)
+
+    def start_transition(self, key: str, reason: str = "manual", new_mode: str = "single") -> bool:
+        from channels import SCRIPTED_KEYS
+
+        if key not in SCRIPTED_KEYS:
+            return False
+        if self.transition is not None:
+            self._complete_transition(announce=False)
+        base = self._last_frame
+        if base is None or (base.w, base.h) != (self.w, self.h):
+            base = Frame(self.w, self.h, self.ascii_only)
+        self.pending = self._create(key)
+        self.transition = {
+            "old_frame": base.copy(),
+            "elapsed": 0.0,
+            "duration": self.TRANSITION_SECONDS,
+            "reason": reason,
+            "new_mode": new_mode,
+        }
+        self.joke_text = None
+        self.joke_timer = 0.0
+        self._last_frame = None
+        return True
+
+    def switch_to(self, key: str) -> bool:
+        """Switch to a channel by key (or 'shuffle').  Starts a quick wipe."""
+        from channels import SCRIPTED_KEYS
+
+        if key == "shuffle":
+            return self.enable_shuffle()
+        if key not in SCRIPTED_KEYS:
+            return False
+        if self.transition is not None:
+            self._complete_transition(announce=False)
+        return self.start_transition(key, reason="manual", new_mode="single")
+
+    def enable_shuffle(self) -> bool:
+        """Enter shuffle mode and wipe to a fresh random scene."""
+        if self.transition is not None:
+            self._complete_transition(announce=False)
+        nxt = self._next_shuffle_key()
+        return self.start_transition(nxt, reason="shuffle", new_mode="shuffle")
+
+    # -- time and drawing ----------------------------------------------------
+
+    def update(self, dt: float) -> None:
+        try:
+            dt = max(0.0, float(dt))
+        except (TypeError, ValueError):
+            return
+        if dt <= 0:
+            return
+        if self.joke_timer > 0:
+            self.joke_timer = max(0.0, self.joke_timer - dt)
+            if self.joke_timer <= 0:
+                self.joke_text = None
+        self.easter.update(dt)
+        if self.laser_overlay.enabled:
+            self.laser_overlay.update(dt)
+        if self.transition is not None and self.pending is not None:
+            self.transition["elapsed"] += dt
+            self.pending.update(dt)
+            if self.transition["elapsed"] >= self.transition["duration"]:
+                self._complete_transition(announce=True)
+            return
+        if self.current is None:
+            return
+        self.current.update(dt)
+        if self.mode == "shuffle":
+            self.shuffle_elapsed += dt
+            if self.shuffle_elapsed >= self.shuffle_interval:
+                nxt = self._next_shuffle_key()
+                self.start_transition(nxt, reason="shuffle", new_mode="shuffle")
+
+    def _draw_scene_overlays(self, frame: Frame, channel: BaseChannel) -> None:
+        if self.laser_overlay.enabled and channel.id != "laser":
+            self.laser_overlay.draw(frame)
+        self.easter.draw(frame)
+
+    def render(self, frame: Frame) -> None:
+        if self.transition is not None and self.pending is not None:
+            new_frame = Frame(self.w, self.h, self.ascii_only)
+            self.pending.draw(new_frame)
+            if self.laser_overlay.enabled and self.pending.id != "laser":
+                self.laser_overlay.draw(new_frame)
+            p = self.transition["elapsed"] / max(0.001, self.transition["duration"])
+            self._blend(self.transition["old_frame"], new_frame, p, frame)
+            return
+        frame.clear()
+        if self.current is not None:
+            self.current.draw(frame)
+            self._draw_scene_overlays(frame, self.current)
+        self._last_frame = frame.copy()
+
+    def _blend(self, old: Frame, new: Frame, progress: float, dst: Frame) -> None:
+        """Vertical TV-static wipe.  There is never an empty frame."""
+        fw, fh = dst.w, dst.h
+        p = max(0.0, min(1.0, progress))
+        band = max(1, int(fh * 0.12))
+        edge = int(round(p * (fh + 2 * band)))
+        tick = int(self.transition["elapsed"] * 30.0) if self.transition else 0
+        static_chars = " .:-=+*#%@"
+        static_styles = (WHITE, SKY, BLUE, DIM)
+        for y in range(fh):
+            base = y * fw
+            if p >= 1.0 or y < edge - band:
+                dst.chars[base:base + fw] = new.chars[base:base + fw]
+                dst.styles[base:base + fw] = new.styles[base:base + fw]
+            elif y < edge + band:
+                for x in range(fw):
+                    ch = static_chars[(x * 7 + y * 13 + tick * 5) % len(static_chars)]
+                    style = static_styles[(x + y * 3 + tick) % len(static_styles)]
+                    dst.chars[base + x] = ch
+                    dst.styles[base + x] = style
+            else:
+                dst.chars[base:base + fw] = old.chars[base:base + fw]
+                dst.styles[base:base + fw] = old.styles[base:base + fw]
+
+    def resize(self, w: int, h: int) -> None:
+        self.w = max(1, int(w))
+        self.h = max(1, int(h))
+        self.frame = Frame(self.w, self.h, self.ascii_only)
+        if self.current is not None:
+            self.current.resize(self.w, self.h)
+        if self.pending is not None:
+            self.pending.resize(self.w, self.h)
+        if self.transition is not None:
+            self.transition["old_frame"] = Frame(self.w, self.h, self.ascii_only)
+        self._last_frame = None
+        if hasattr(self.laser_overlay, "resize"):
+            self.laser_overlay.resize(self.w, self.h)
+        self.easter.resize()
+
+    # -- controls ------------------------------------------------------------
+
+    def _control_target(self) -> Optional[BaseChannel]:
+        return self.pending or self.current
+
+    def add_bugs(self, count: int = 4) -> int:
+        target = self._control_target()
+        if target is not None:
+            target.add_bugs(count)
+        return int(count)
+
+    def add_mice(self, count: int = 5) -> int:
+        target = self._control_target()
+        if target is not None:
+            target.add_mice(count)
+        return int(count)
+
+    def add_fish(self, count: int = 4) -> int:
+        target = self._control_target()
+        if target is not None:
+            target.add_fish(count)
+        return int(count)
+
+    def toggle_laser(self) -> bool:
+        target = self._control_target()
+        if target is not None and target.id == "laser":
+            return bool(target.toggle_laser())
+        self.laser_overlay.enabled = not self.laser_overlay.enabled
+        if self.laser_overlay.enabled and hasattr(self.laser_overlay, "respawn"):
+            self.laser_overlay.respawn()
+        return self.laser_overlay.enabled
+
+    def set_laser_color(self, color: str) -> str:
+        if color in LASER_COLORS:
+            self.laser_color = color
+            if hasattr(self.laser_overlay, "set_color"):
+                self.laser_overlay.set_color(color)
+            for channel in (self.current, self.pending):
+                if channel is not None and hasattr(channel, "set_laser_color"):
+                    channel.set_laser_color(color)
+        return self.laser_color
+
+    def cycle_laser_color(self) -> str:
+        idx = LASER_COLORS.index(self.laser_color)
+        return self.set_laser_color(LASER_COLORS[(idx + 1) % len(LASER_COLORS)])
+
+    def trigger_easter_egg(self, kind: Optional[str] = None) -> str:
+        return self.easter.trigger(kind)
+
+    def set_ui_visible(self, visible: bool) -> None:
+        self.ui_visible = bool(visible)
+        for channel in (self.current, self.pending):
+            if channel is not None:
+                channel.ui_visible = self.ui_visible

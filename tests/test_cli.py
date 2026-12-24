@@ -1,0 +1,503 @@
+"""CLI, screens, controls, and real pseudo-terminal tests for CatFlix."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import pty
+import random
+import select
+import struct
+import subprocess
+import sys
+import termios
+import time
+import unittest
+import fcntl
+from typing import List, Optional, Sequence, Tuple
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+import catflix
+from channels import CHANNELS, SCRIPTED_KEYS
+from engine import (
+    Frame,
+    HeadlessRenderer,
+    ShowController,
+    YELLOW,
+)
+
+CATFLIX_PY = os.path.join(ROOT, "catflix.py")
+
+
+class FakeScreen:
+    def __init__(self, w: int = 100, h: int = 30) -> None:
+        self.w, self.h = w, h
+        self.keys: List[int] = []
+
+    def getmaxyx(self) -> Tuple[int, int]:
+        return self.h, self.w
+
+    def getch(self) -> int:
+        return self.keys.pop(0) if self.keys else -1
+
+    def timeout(self, _ms: int) -> None:
+        pass
+
+    def keypad(self, _flag: bool) -> None:
+        pass
+
+
+def _parse_bad(argv: Sequence[str]) -> int:
+    with contextlib.redirect_stderr(io.StringIO()):
+        try:
+            catflix.parse_args(list(argv))
+        except SystemExit as exc:
+            return int(exc.code or 0)
+    return 0
+
+
+class ParserTests(unittest.TestCase):
+    def test_defaults_and_channel_aliases(self) -> None:
+        args = catflix.parse_args([])
+        self.assertIsNone(args.channel_key)
+        self.assertFalse(args.cat_mode)
+        self.assertFalse(args.ascii)
+        self.assertIsNone(args.duration)
+        self.assertEqual(args.fps, 30)
+        self.assertEqual(args.laser_color, "blue")
+        self.assertEqual(catflix.parse_args(["--channel", "mouse"]).channel_key, "mice")
+        self.assertEqual(catflix.parse_args(["--channel", "snow"]).channel_key, "winter")
+        self.assertEqual(catflix.parse_args(["--channel", "fish"]).channel_key, "aquarium")
+        self.assertEqual(catflix.parse_args(["--channel", "8"]).channel_key, "shuffle")
+        self.assertEqual(catflix.parse_args(["-c", "laser", "--fps", "24", "--ascii"]).fps, 24)
+        self.assertEqual(catflix.parse_args(["--laser-color", "red"]).laser_color, "red")
+
+    def test_invalid_arguments_are_rejected(self) -> None:
+        for argv in (
+            ["--channel", "nope"],
+            ["--fps", "0"],
+            ["--fps", "61"],
+            ["--fps", "abc"],
+            ["--duration", "-1"],
+            ["--duration", "nan"],
+            ["--duration", "inf"],
+            ["--laser-color", "green"],
+        ):
+            with self.subTest(argv=argv):
+                self.assertNotEqual(_parse_bad(argv), 0)
+
+    def test_resolve_session_durations_and_modes(self) -> None:
+        self.assertEqual(catflix.resolve_session(catflix.parse_args(["--cat-mode"])), ("shuffle", None, 900.0))
+        self.assertEqual(
+            catflix.resolve_session(catflix.parse_args(["--cat-mode", "--channel", "aquarium"])),
+            ("shuffle", "aquarium", 900.0),
+        )
+        self.assertEqual(
+            catflix.resolve_session(catflix.parse_args(["--cat-mode", "--duration", "30"])),
+            ("shuffle", None, 1800.0),
+        )
+        self.assertEqual(
+            catflix.resolve_session(catflix.parse_args(["--cat-mode", "--duration", "0"])),
+            ("shuffle", None, None),
+        )
+        self.assertEqual(catflix.resolve_session(catflix.parse_args([])), ("single", None, None))
+        self.assertEqual(
+            catflix.resolve_session(catflix.parse_args(["--duration", "2.5"])),
+            ("single", None, 150.0),
+        )
+        self.assertEqual(
+            catflix.resolve_session(catflix.parse_args(["--channel", "shuffle"])),
+            ("shuffle", None, None),
+        )
+        self.assertEqual(
+            catflix.resolve_session(catflix.parse_args(["--channel", "laser", "--duration", "0"])),
+            ("single", "laser", None),
+        )
+
+    def test_list_channels_and_version(self) -> None:
+        text = catflix.list_channels_text()
+        for item in CHANNELS:
+            self.assertIn(item["name"], text)
+            self.assertIn(item["key"], text)
+        proc = subprocess.run(
+            [sys.executable, CATFLIX_PY, "--list-channels"], cwd=ROOT, capture_output=True, text=True, timeout=20
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("Mouse Hunt", proc.stdout)
+        self.assertIn("CatFlix Shuffle", proc.stdout)
+        version = subprocess.run(
+            [sys.executable, CATFLIX_PY, "--version"], cwd=ROOT, capture_output=True, text=True, timeout=20
+        )
+        self.assertEqual(version.returncode, 0)
+        self.assertIn("CatFlix", version.stdout)
+
+    def test_non_tty_refuses_cleanly(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, CATFLIX_PY, "--channel", "mice", "--no-logo"],
+            cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("interactive terminal", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
+
+class ScreenDrawingTests(unittest.TestCase):
+    def test_logo_draws_at_all_sizes_and_animates(self) -> None:
+        for ascii_only in (False, True):
+            for w, h in ((120, 40), (100, 30), (80, 24), (40, 12), (20, 7), (8, 3)):
+                early = Frame(w, h, ascii_only)
+                late = Frame(w, h, ascii_only)
+                catflix.draw_logo(early, 0.1, 2.6, ascii_only)
+                catflix.draw_logo(late, 2.5, 2.6, ascii_only)
+                self.assertGreater(early.nonblank(), 0)
+                self.assertGreater(late.nonblank(), 0)
+                self.assertNotEqual(early.to_text(), late.to_text())
+                if ascii_only:
+                    self.assertTrue(all(ord(ch) < 128 for ch in late.chars))
+        full = Frame(110, 36)
+        catflix.draw_logo(full, 2.5, 2.6)
+        text = full.to_text()
+        self.assertIn("TERMINAL ENTERTAINMENT", text)
+        self.assertIn("press any key to skip", text)
+
+    def test_retro_tv_menu_lists_every_channel_and_marks_selection(self) -> None:
+        frame = Frame(100, 30)
+        for selected, item in enumerate(CHANNELS):
+            frame = Frame(100, 30)
+            catflix.draw_channel_menu(frame, selected, 1.7)
+            text = frame.to_text()
+            for other in CHANNELS:
+                self.assertIn(other["name"].upper(), text)
+            self.assertIn("CHANNELS", text)
+            self.assertIn("Q QUIT", text)
+            self.assertIn("► " + item["number"] + " " + item["name"].upper(), text)
+        ascii_frame = Frame(100, 30, ascii_only=True)
+        catflix.draw_channel_menu(ascii_frame, 7, 2.3, ascii_only=True)
+        self.assertTrue(all(ord(ch) < 128 for ch in ascii_frame.chars))
+
+    def test_menu_compact_and_tiny_layouts(self) -> None:
+        for w, h in ((70, 21), (50, 16), (40, 12), (30, 9), (20, 7), (12, 4), (6, 2)):
+            for selected in (0, 3, 7):
+                frame = Frame(w, h)
+                catflix.draw_channel_menu(frame, selected, 0.8)
+                self.assertGreater(frame.nonblank(), 0, (w, h, selected))
+                if w >= 40 and h >= 12:
+                    self.assertIn(CHANNELS[selected]["name"].upper(), frame.to_text())
+
+    def test_hud_banner_toast_and_pause(self) -> None:
+        ctrl = ShowController(100, 30, rng=random.Random(1), mode="single", start_channel="mice")
+        frame = Frame(100, 30)
+        ctrl.update(0.1)
+        ctrl.render(frame)
+        catflix.draw_hud(frame, ctrl, False, 1.25, 754.0)
+        text = frame.to_text()
+        for expected in ("CATFLIX", "CH 1", "MOUSE HUNT", "SPEED 1.25x", "LEFT 12:34", "LASER OFF", "Q QUIT"):
+            self.assertIn(expected, text)
+
+        ctrl.joke_text = "the red dot got away. Again."
+        ctrl.joke_timer = 2.0
+        catflix.draw_hud(frame, ctrl, False, 1.25, 754.0)
+        text = frame.to_text()
+        self.assertIn("Previously on CatFlix...", text)
+        self.assertIn("the red dot got away.", text)
+
+        ctrl.joke_timer = 0.0
+        catflix.draw_hud(frame, ctrl, True, 1.25, 754.0)
+        self.assertIn("PAUSED", frame.to_text())
+        catflix.draw_toast(frame, "+4 fish!")
+        self.assertIn("+4 fish!", frame.to_text())
+
+        ascii_frame = Frame(80, 24, ascii_only=True)
+        ctrl.render(ascii_frame)
+        catflix.draw_hud(ascii_frame, ctrl, True, 1.0, None)
+        self.assertTrue(all(ord(ch) < 128 for ch in ascii_frame.chars))
+
+
+class AppControlTests(unittest.TestCase):
+    def test_key_controls_in_normal_mode(self) -> None:
+        screen = FakeScreen(100, 30)
+        renderer = HeadlessRenderer(100, 30)
+        app = catflix.CatFlixApp(
+            renderer, screen, cat_mode=False, mode="single", start_channel="mice",
+            duration_seconds=None, fps=30, seed=2,
+        )
+        ctrl = app.controller
+        frame = renderer.frame
+        ctrl.update(0.1)
+        frame.clear()
+        app.render(frame)
+        self.assertIn("CATFLIX", frame.to_text())
+
+        app.handle_key(ord("+"))
+        self.assertAlmostEqual(app.speed, 1.25)
+        app.handle_key(ord("+"))
+        self.assertAlmostEqual(app.speed, 1.5)
+        app.handle_key(ord("-"))
+        self.assertAlmostEqual(app.speed, 1.25)
+        for _ in range(20):
+            app.handle_key(ord("-"))
+        self.assertAlmostEqual(app.speed, 0.25)
+        for _ in range(30):
+            app.handle_key(ord("="))
+        self.assertAlmostEqual(app.speed, 4.0)
+
+        app.handle_key(ord(" "))
+        self.assertTrue(app.paused)
+        app.handle_key(ord(" "))
+        self.assertFalse(app.paused)
+
+        channel = ctrl.current
+        assert channel is not None
+        app.handle_key(ord("b"))
+        self.assertEqual(channel.extras.count("bug"), 4)
+        mice_before = len(channel.mice)
+        app.handle_key(ord("m"))
+        self.assertGreaterEqual(len(channel.mice), mice_before + 5)
+        app.handle_key(ord("f"))
+        self.assertEqual(channel.extras.count("fish"), 4)
+        frame.clear()
+        app.render(frame)
+        self.assertIn("+4 fish!", frame.to_text())
+
+        app.handle_key(ord("l"))
+        self.assertTrue(ctrl.laser_active)
+        app.handle_key(ord("c"))
+        self.assertEqual(ctrl.laser_color, "yellow")
+        app.handle_key(ord("l"))
+        self.assertFalse(ctrl.laser_active)
+
+        app.handle_key(ord("h"))
+        self.assertFalse(app.ui_visible)
+        self.assertFalse(ctrl.ui_visible)
+        frame.clear()
+        app.render(frame)
+        self.assertNotIn("CATFLIX", frame.to_text())
+        app.handle_key(ord("h"))
+        self.assertTrue(app.ui_visible)
+        self.assertTrue(ctrl.ui_visible)
+
+        app.handle_key(ord("e"))
+        self.assertIsNotNone(ctrl.easter.active)
+
+        app.handle_key(ord("s"))
+        self.assertTrue(ctrl.in_shuffle)
+        self.assertNotEqual(ctrl.channel_key, "mice")
+        app.handle_key(ord("1"))
+        self.assertFalse(ctrl.in_shuffle)
+        self.assertEqual(ctrl.channel_key, "mice")
+        ctrl.update(0.7)
+        self.assertEqual(ctrl.current.id, "mice")
+
+        screen.w, screen.h = 76, 22
+        self.assertTrue(app.handle_resize())
+        self.assertFalse(app.handle_resize())
+        self.assertEqual((renderer.w, renderer.h), (76, 22))
+        self.assertEqual((ctrl.w, ctrl.h), (76, 22))
+        frame = renderer.frame
+        frame.clear()
+        app.render(frame)
+        self.assertGreater(frame.nonblank(), 0)
+
+        app.handle_key(ord("q"))
+        self.assertFalse(app.running)
+
+    def test_escape_and_ctrl_c_quit(self) -> None:
+        for key in (27, 3):
+            app = catflix.CatFlixApp(
+                HeadlessRenderer(80, 24), FakeScreen(80, 24), cat_mode=False, mode="single",
+                start_channel="bugs", duration_seconds=None, fps=30, seed=1,
+            )
+            app.handle_key(key)
+            self.assertFalse(app.running)
+
+    def test_cat_mode_has_no_text_and_ignores_h(self) -> None:
+        screen = FakeScreen(100, 30)
+        renderer = HeadlessRenderer(100, 30)
+        app = catflix.CatFlixApp(
+            renderer, screen, cat_mode=True, mode="shuffle", start_channel="city",
+            duration_seconds=60.0, fps=30, seed=4,
+        )
+        self.assertFalse(app.ui_visible)
+        ctrl = app.controller
+        self.assertEqual(ctrl.current.id, "city")
+        self.assertTrue(ctrl.in_shuffle)
+        app.handle_key(ord("h"))
+        self.assertFalse(app.ui_visible)
+        self.assertFalse(ctrl.ui_visible)
+        app.handle_key(ord(" "))
+        self.assertTrue(app.paused)
+        channel = ctrl.current
+        assert channel is not None
+        channel.encounter = None
+        self.assertTrue(channel.trigger_encounter())
+        ctrl.update(0.1)
+        frame = renderer.frame
+        frame.clear()
+        app.render(frame)
+        text = frame.to_text()
+        for forbidden in ("CATFLIX", "SPEED", "PAUSED", "CH 7", "WINTER", "SHUFFLE"):
+            self.assertNotIn(forbidden, text)
+        self.assertNotIn(channel.encounter["caption"], text)
+
+        app.handle_key(ord("b"))
+        self.assertEqual(channel.extras.count("bug"), 4)
+        app.handle_key(ord("c"))
+        self.assertEqual(ctrl.laser_color, "yellow")
+        app.handle_key(ord("8"))
+        self.assertTrue(ctrl.in_shuffle)
+        app.handle_key(27)
+        self.assertFalse(app.running)
+
+
+def _restored(output: bytes) -> bool:
+    return b"\x1b[?25h" in output or b"\x1b[?1049l" in output or b"\x1b[?12l" in output
+
+
+def _run_pty(
+    args: Sequence[str], sends: Sequence[Tuple[float, bytes]], timeout: float = 12.0, rows: int = 30, cols: int = 100
+) -> Tuple[int, bytes, bool]:
+    """Run the real CLI on a pseudo-terminal, send keys on a schedule, and read ANSI output."""
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+    env = dict(os.environ)
+    env.update({"TERM": "xterm-256color", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"})
+
+    def _attach_terminal() -> None:
+        # Make the child the session leader with this pty as its controlling
+        # terminal, so a typed Ctrl+C reaches it just like in a real shell.
+        os.setsid()
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+    proc = subprocess.Popen(
+        [sys.executable, CATFLIX_PY, *args], cwd=ROOT, env=env,
+        stdin=slave, stdout=slave, stderr=slave, close_fds=True, preexec_fn=_attach_terminal,
+    )
+    os.close(slave)
+    output = bytearray()
+    queue = list(sends)
+    started = time.monotonic()
+    timed_out = False
+    next_send_at = started + queue[0][0] if queue else None
+    try:
+        while True:
+            now = time.monotonic()
+            if proc.poll() is None and now - started > timeout:
+                timed_out = True
+                proc.kill()
+            if queue and proc.poll() is None and now >= (next_send_at or now):
+                _, payload = queue.pop(0)
+                try:
+                    os.write(master, payload)
+                except OSError:
+                    pass
+                next_send_at = started + queue[0][0] if queue else None
+            ready, _, _ = select.select([master], [], [], 0.04)
+            if ready:
+                try:
+                    chunk = os.read(master, 65536)
+                except OSError:
+                    chunk = b""
+                if chunk:
+                    output.extend(chunk)
+            if proc.poll() is not None:
+                # Drain any final output after the child exits.
+                for _ in range(20):
+                    ready, _, _ = select.select([master], [], [], 0.03)
+                    if not ready:
+                        break
+                    try:
+                        chunk = os.read(master, 65536)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                break
+    finally:
+        try:
+            os.close(master)
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=3)
+        except Exception:
+            proc.kill()
+            proc.wait(timeout=3)
+    rc = proc.returncode if proc.returncode is not None else -1
+    return rc, bytes(output), timed_out
+
+
+def _can_pty() -> bool:
+    if not hasattr(os, "openpty") or not hasattr(pty, "openpty") or not sys.platform.startswith(("linux", "darwin")):
+        return False
+    try:
+        master, slave = pty.openpty()
+        os.close(master)
+        os.close(slave)
+        return True
+    except OSError:
+        return False
+
+
+@unittest.skipUnless(_can_pty(), "needs a POSIX pseudo-terminal")
+class PtyIntegrationTests(unittest.TestCase):
+    def test_channel_keys_and_graceful_quit(self) -> None:
+        rc, out, timed_out = _run_pty(
+            ["--channel", "mice", "--no-logo", "--fps", "30", "--seed", "1"],
+            [(0.8, b"bmflc+-  hhs"), (1.8, b"q")],
+        )
+        self.assertFalse(timed_out, "CatFlix did not exit")
+        self.assertEqual(rc, 0)
+        self.assertNotIn(b"Traceback", out)
+        self.assertGreater(len(out), 500)
+        self.assertTrue(_restored(out), "cursor/alternate screen was not restored")
+
+    def test_ctrl_c_restores_the_terminal(self) -> None:
+        rc, out, timed_out = _run_pty(
+            ["--channel", "aquarium", "--no-logo", "--fps", "30", "--seed", "2"],
+            [(0.8, b"\x03")],
+        )
+        self.assertFalse(timed_out)
+        self.assertIn(rc, (0, 130, -2))
+        self.assertNotIn(b"Traceback", out)
+        self.assertTrue(_restored(out), "cursor/alternate screen was not restored after Ctrl+C")
+
+    def test_cat_mode_auto_exits_silently_without_ui_text(self) -> None:
+        rc, out, timed_out = _run_pty(
+            ["--cat-mode", "--duration", "0.02", "--fps", "20", "--seed", "3"], []
+        )
+        self.assertFalse(timed_out)
+        self.assertEqual(rc, 0, out[-500:])
+        self.assertNotIn(b"Traceback", out)
+        self.assertGreater(len(out), 200)
+        for forbidden in (b"CATFLIX", b"Mouse Hunt", b"PAUSED", b"SPEED", b"Q QUIT"):
+            self.assertNotIn(forbidden, out)
+        self.assertTrue(_restored(out), "cursor/alternate screen was not restored")
+
+    def test_default_logo_then_menu_then_escape(self) -> None:
+        # Enter skips the logo, Enter selects the first channel, Esc returns to the shell.
+        rc, out, timed_out = _run_pty(["--fps", "30"], [(0.6, b"\r"), (1.0, b"\r"), (2.0, b"\x1b")], timeout=12.0)
+        self.assertFalse(timed_out)
+        self.assertEqual(rc, 0, out[-500:])
+        self.assertNotIn(b"Traceback", out)
+        self.assertIn(b"CATFLIX", out)
+        self.assertIn(b"CHANNELS", out)
+        self.assertTrue(_restored(out))
+
+    def test_ascii_laser_mode_runs(self) -> None:
+        rc, out, timed_out = _run_pty(
+            ["--channel", "laser", "--no-logo", "--ascii", "--fps", "20", "--laser-color", "red"],
+            [(0.7, b"llc"), (1.2, b"q")],
+        )
+        self.assertFalse(timed_out)
+        self.assertEqual(rc, 0, out[-500:])
+        self.assertNotIn(b"Traceback", out)
+        self.assertTrue(_restored(out))
+
+
+if __name__ == "__main__":
+    unittest.main()
