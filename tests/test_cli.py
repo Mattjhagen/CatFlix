@@ -536,7 +536,10 @@ def _run_pty(
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     env = dict(os.environ)
-    env.update({"TERM": "xterm-256color", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"})
+    env.update({
+        "TERM": "xterm-256color", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+        "CATFLIX_DISABLE_SPOTLIGHT": "1",
+    })
 
     def _attach_terminal() -> None:
         # Make the child the session leader with this pty as its controlling

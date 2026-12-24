@@ -11,8 +11,147 @@ VulnWatch branch: `feature/vulnwatch-catflix-terminal-integration`
 
 This handoff covers CatFlix v2.1: Eco/Balanced/Smooth profiles, the shared
 responsive viewport and physical-display rendering fix, display diagnostics,
-and the Kali-owned VulnWatch SSH terminal handoff. The v2.0 history is kept
+and the Kali-owned VulnWatch SSH terminal handoff. It now also includes the
+Logitech Spotlight hardware input addendum below. The v2.0 history is kept
 below as preserved context.
+
+## Addendum — Logitech Spotlight receiver (`046d:c53e`)
+
+### Hardware mapping (verified with evtest on the physical Spotlight)
+
+USB receiver ID: vendor `046d`, product `c53e`. Observed event nodes in that
+session were `/dev/input/event9` (Next/Back) and `/dev/input/event10` (Pointer);
+`event11`/`event12` produced no button events. Those paths are **not** used by
+the implementation.
+
+| Button | Raw event | MSC_SCAN | CatFlix playback | Guide |
+| --- | --- | --- | --- | --- |
+| Middle/Next | `EV_KEY KEY_RIGHT` (106), value 1 | `7004f` | Next channel | Selection down |
+| Bottom/Back | `EV_KEY KEY_LEFT` (105), value 1 | `70050` | Previous channel | Selection up |
+| Top/Pointer single click | `EV_KEY BTN_LEFT` (272), value 1 | `90001` | Open channel guide | Select highlighted channel |
+| Top/Pointer double click | Two distinct `BTN_LEFT` press/release pairs | `90001` | Pause/resume | Select highlighted channel |
+
+Integrated VulnWatch display: Top (single or double) opens the local CatFlix
+guide on Kali. Next/Back and other Spotlight events are consumed and dropped;
+they are never forwarded into VulnWatch administrative or patching controls.
+**Long-press Next/Back remains unverified and is not claimed or implemented.**
+Key repeats (`value == 2`) are ignored.
+
+### Implementation
+
+- New `/home/matt/CatFlix/spotlight.py` (standard library only):
+  - `discover_spotlight_devices()` reads `/sys/class/input/event*/device/`
+    vendor/product IDs and capability bitmaps. It selects only `046d:c53e`
+    interfaces: `buttons` (EV_KEY + KEY_LEFT + KEY_RIGHT, no EV_REL, no
+    BTN_LEFT) and `pointer` (EV_KEY + BTN_LEFT + EV_REL, no KEY_LEFT/RIGHT).
+    Consumer/system interfaces (`event11`/`event12`) are ignored. The separate
+    `046d:c534` receiver and its paired keyboard/mouse devices (currently
+    `046d:4023`/`046d:4091` on event7/event8) are never opened or grabbed.
+  - `SpotlightInput` uses a background thread blocked in `select()` plus a
+    self-pipe for prompt stop. No busy-wait; compatible with Eco 12 FPS. It
+    parses `struct input_event` records, ignores releases, repeats, pointer
+    movement and unrelated keys, and handles EOF/disconnect by closing the old
+    fd and re-discovering the new event node after USB reconnect.
+  - Exclusive `EVIOCGRAB` is attempted on both Spotlight interfaces while
+    CatFlix or the VulnWatch controller owns the display, then released on
+    stop/exit/Ctrl+C. No root is required. If CatFlix cannot grab (another
+    process holds it), it reads passively and suppresses the matching
+    terminal arrow for a short dedupe window; real keyboard Left/Right remain
+    active outside that window. The controller does not allow this fallback:
+    it fails closed.
+  - `ClickDecoder` delays a single Top click until the configurable
+    double-click window expires, so the single-click guide action never fires
+    prematurely. Two presses inside the window emit one `pointer_double`.
+  - `SpotlightAction` kinds: `next`, `back`, `pointer_single`, `pointer_double`.
+- `catflix.py`:
+  - `CatFlixApp` starts/stops Spotlight around its run loop and drains queued
+    actions every frame. Context mapping: playback next/back/guide/pause;
+    guide next/back/select. Spotlight actions clear any pending digit buffer.
+  - Keyboard Left/Right still open the guide; a duplicate terminal arrow from
+    an ungrabbed Spotlight is suppressed. `--no-spotlight` and
+    `CATFLIX_DISABLE_SPOTLIGHT=1` disable input.
+  - New options: `--spotlight-double-click-ms MS` (50–2000, default 350;
+    env `CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS`), `--no-spotlight`.
+  - `CatFlix --diagnostics` appends a Spotlight section: enabled flag, USB IDs,
+    double-click window, discovered roles/paths/names/capabilities/readability,
+    ignored `046d:c53e` interfaces, and excluded other Logitech interfaces.
+- `scripts/vulnwatch-catflix`:
+  - Adds `--spotlight-double-click-ms` and `--diagnostics` (no connection, no
+    grabs, no credentials; prints SSH/CatFlix/Spotlight diagnostics).
+  - While the remote SSH VulnWatch TUI is foreground, the controller owns a
+    grabbed `SpotlightInput`. `_run_ssh_with_spotlight()` drops Next/Back and
+    all other Spotlight events. Top interrupts SSH cleanly (SIGINT, then
+    terminate/kill fallback), restores terminal attributes via `TerminalGuard`,
+    stops the controller's Spotlight grabs, launches local CatFlix with
+    `--open-guide` (which owns its own grabs), then restarts controller grabs
+    before reconnecting SSH.
+  - Fail-closed: if a `046d:c53e` buttons/pointer interface is present but
+    cannot be opened or grabbed at startup or during the session, the controller
+    stops SSH / refuses to connect and exits **2** with a permission hint. No
+    Spotlight event can reach VulnWatch ungrabbed.
+  - Existing C/Left/Right exit-42 handoff, offline fallback, host validation,
+    SSH host-key defaults, and one-child-at-a-time behavior are preserved.
+- `tests/test_spotlight.py` (21 new tests), `tests/test_cli.py` (generic PTY
+  tests set `CATFLIX_DISABLE_SPOTLIGHT=1` so unrelated tests do not grab real
+  hardware), README and VulnWatch README updated.
+
+### Permissions and udev rule status
+
+On this Kali account, `/dev/input/event9` and `/dev/input/event10` already have
+an ACL granting `matt` read/write access. Real verification in this session:
+`discover_spotlight_devices()` selected event9 (buttons) and event10 (pointer),
+`SpotlightInput.safety_error()` returned `None`, both interfaces reported
+`grabbed=True`, and stop released both grabs. **No udev rule was installed and
+no privileged changes were made.** If another account lacks access, do not
+install a rule without approval. The proposed narrow rule (only if access is
+actually missing, after approval) is:
+
+```udev
+# /etc/udev/rules.d/70-catflix-spotlight.rules
+# Only the 046d:c53e Spotlight receiver; never the 046d:c534 receiver.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c53e", TAG+="uaccess"
+```
+
+### Verification and limits
+
+- `python3 -m unittest discover -s tests -q` → **Ran 137 tests — OK** (32.9 s).
+- `python3 -m py_compile spotlight.py catflix.py engine.py sprites.py
+  channels/*.py tests/*.py scripts/... scripts/vulnwatch-catflix` and `bash -n`
+  passed.
+- Real Kali discovery/diagnostics shows event9/event10 selected, event11/12
+  ignored, event7/event8 (other Logitech devices) excluded and never opened.
+- Real `SpotlightInput.start()`/`stop()` grabbed event9 and event10 and released
+  them cleanly (`safety_error: None`). Unit tests inject synthetic input_event
+  streams to cover press/release/repeat/movement filtering, double-click timing,
+  grab failure dedupe, permission errors, and disconnect/reconnect from event91
+  to event123. Controller tests cover Top handoff with Next/Back dropped, fail
+  closed before/during SSH, spotlight release/regrab around local CatFlix, and
+  `--diagnostics`.
+- **Physical button presses were not repeated during this coding session**; the
+  table comes from your evtest hardware mapping. Run the physical checks below
+  to confirm on the monitor. Long-press remains unverified and unsupported.
+- Local same-terminal VulnWatch TUI mode (running VulnWatch directly on the same
+  machine, not through `scripts/vulnwatch-catflix`) does not own Spotlight;
+  use the controller for the Spotlight handoff. R510 and production deployment
+  remain unverified as before. Nothing was pushed or merged.
+
+### Spotlight commands
+
+```bash
+cd /home/matt/CatFlix
+CatFlix --diagnostics
+scripts/vulnwatch-catflix --diagnostics
+CatFlix --channel fireplace --no-logo
+CatFlix --spotlight-double-click-ms 300
+CatFlix --no-spotlight
+scripts/vulnwatch-catflix
+```
+
+### Files changed for Spotlight
+
+`spotlight.py` (new), `catflix.py`, `scripts/vulnwatch-catflix`,
+`tests/test_spotlight.py` (new), `tests/test_cli.py`, `README.md`,
+`/home/matt/VulnWatch/README.md`, `CATFLIX-HANDOFF-LATEST.md`.
 
 ## CatFlix v2.1 — Completed work
 

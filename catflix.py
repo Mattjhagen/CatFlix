@@ -25,6 +25,13 @@ _ROOT = os.path.dirname(os.path.realpath(__file__))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
+from spotlight import (
+    DEFAULT_DOUBLE_CLICK_MS,
+    SPOTLIGHT_DOUBLE_CLICK_MAX_MS,
+    SPOTLIGHT_DOUBLE_CLICK_MIN_MS,
+    SpotlightInput,
+    spotlight_diagnostics_lines,
+)
 from channels import (
     ALL_KEYS,
     CHANNELS,
@@ -1187,6 +1194,9 @@ class CatFlixApp:
         hud_diagnostics: bool = False,
         state: Optional[Dict[str, str]] = None,
         state_path: Optional[str] = None,
+        spotlight: Any = None,
+        spotlight_enabled: bool = False,
+        spotlight_double_click_ms: int = DEFAULT_DOUBLE_CLICK_MS,
     ) -> None:
         self.renderer = renderer
         self.stdscr = stdscr
@@ -1228,6 +1238,10 @@ class CatFlixApp:
         self._digit_deadline = 0.0
         self.seed = seed
         self.state_path = state_path
+        self.spotlight = spotlight
+        self.spotlight_enabled = bool(spotlight_enabled)
+        self.spotlight_double_click_ms = int(spotlight_double_click_ms)
+        self._spotlight_error: Optional[str] = None
         saved = dict(state or {})
         saved_channel = saved.get("last_channel")
         self.last_channel_key = saved_channel if saved_channel in SCRIPTED_KEYS else self.controller.channel_key
@@ -1522,11 +1536,57 @@ class CatFlixApp:
                 self.notify("Interface shown")
             return
 
+    def _spotlight_suppresses(self, key: int) -> bool:
+        """Suppress a terminal arrow generated at the same time by Spotlight."""
+        spot = self.spotlight
+        if spot is None:
+            return False
+        if key == curses.KEY_RIGHT:
+            direction = "right"
+        elif key == curses.KEY_LEFT:
+            direction = "left"
+        else:
+            return False
+        checker = getattr(spot, "suppress_terminal_arrow", None)
+        if not callable(checker):
+            return False
+        try:
+            return bool(checker(direction))
+        except Exception:
+            return False
+
+    def _handle_spotlight_action(self, action: Any) -> None:
+        """Apply a verified Spotlight button action in the current context."""
+        self._digit_buffer = None
+        kind = getattr(action, "kind", "")
+        if self.guide_open:
+            items = self.guide_items()
+            if kind == "next":
+                self.guide_selected = min(len(items) - 1, self.guide_selected + 1)
+                self._remember_guide()
+            elif kind == "back":
+                self.guide_selected = max(0, self.guide_selected - 1)
+                self._remember_guide()
+            elif kind in ("pointer_single", "pointer_double"):
+                self._handle_guide_key(10)
+            return
+        if kind == "next":
+            self._step_channel(1)
+        elif kind == "back":
+            self._step_channel(-1)
+        elif kind == "pointer_single":
+            self.open_guide()
+        elif kind == "pointer_double":
+            self.paused = not self.paused
+            self.notify("Paused" if self.paused else "Resumed")
+
     def handle_key(self, key: int) -> None:
         if key in (ord("q"), ord("Q"), 3):
             self.running = False
             return
         if key in (-1, curses.KEY_RESIZE):
+            return
+        if self._spotlight_suppresses(key):
             return
         if not (ord("0") <= key <= ord("9")):
             self._digit_buffer = None
@@ -1655,6 +1715,32 @@ class CatFlixApp:
             except OSError:
                 pass
 
+    def _start_spotlight(self) -> None:
+        spot = self.spotlight
+        if spot is None and self.spotlight_enabled:
+            spot = SpotlightInput(double_click_ms=self.spotlight_double_click_ms)
+            self.spotlight = spot
+        if spot is None:
+            return
+        starter = getattr(spot, "start", None)
+        if callable(starter):
+            try:
+                starter()
+            except Exception as exc:
+                self._spotlight_error = str(exc)
+                self.spotlight = None
+
+    def _stop_spotlight(self) -> None:
+        spot = self.spotlight
+        if spot is None:
+            return
+        stopper = getattr(spot, "stop", None)
+        if callable(stopper):
+            try:
+                stopper()
+            except Exception:
+                pass
+
     def run(self) -> None:
         self.stdscr.timeout(0)
         self.stdscr.keypad(True)
@@ -1669,6 +1755,7 @@ class CatFlixApp:
         started_wall = self._cpu_last_wall
         started_cpu = self._cpu_last_cpu
         last = started_wall
+        self._start_spotlight()
         try:
             while self.running:
                 now = time.monotonic()
@@ -1689,6 +1776,21 @@ class CatFlixApp:
                     self.handle_key(key)
                     if not self.running:
                         break
+
+                spot = self.spotlight
+                if spot is not None and self.running:
+                    drainer = getattr(spot, "drain_actions", None)
+                    if callable(drainer):
+                        try:
+                            actions = drainer()
+                        except Exception:
+                            actions = []
+                        for action in actions:
+                            if key_seen_at is None:
+                                key_seen_at = float(getattr(action, "timestamp", time.monotonic()))
+                            self._handle_spotlight_action(action)
+                            if not self.running:
+                                break
 
                 if self._digit_buffer is not None and time.monotonic() >= self._digit_deadline:
                     self.resolve_pending_digit(force=True)
@@ -1726,6 +1828,7 @@ class CatFlixApp:
                 self._update_metrics()
                 self._pacer.wait()
         finally:
+            self._stop_spotlight()
             self._write_run_stats(started_wall, started_cpu)
 
 
@@ -1754,6 +1857,29 @@ def _duration_type(value: str) -> float:
     return minutes
 
 
+def _spotlight_double_click_type(value: str) -> int:
+    try:
+        milliseconds = int(value)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError(
+            f"Double-click window must be a whole number of milliseconds "
+            f"({SPOTLIGHT_DOUBLE_CLICK_MIN_MS}-{SPOTLIGHT_DOUBLE_CLICK_MAX_MS})."
+        )
+    if milliseconds < SPOTLIGHT_DOUBLE_CLICK_MIN_MS or milliseconds > SPOTLIGHT_DOUBLE_CLICK_MAX_MS:
+        raise argparse.ArgumentTypeError(
+            f"Double-click window must be between {SPOTLIGHT_DOUBLE_CLICK_MIN_MS} "
+            f"and {SPOTLIGHT_DOUBLE_CLICK_MAX_MS} milliseconds."
+        )
+    return milliseconds
+
+
+def _spotlight_enabled_for_args(args: argparse.Namespace) -> bool:
+    if bool(getattr(args, "no_spotlight", False)):
+        return False
+    disabled = os.environ.get("CATFLIX_DISABLE_SPOTLIGHT", "").strip().lower()
+    return disabled not in ("1", "true", "yes", "on")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="CatFlix",
@@ -1776,7 +1902,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--open-guide", action="store_true", help="Start with the channel guide open (used by the VulnWatch C handoff).")
     parser.add_argument("--resume-last", action="store_true", help="Start on the last watched entertainment channel from the state file (menu if none).")
     parser.add_argument("--hud-diagnostics", action="store_true", help="Show measured FPS and estimated CPU use in the HUD telemetry.")
-    parser.add_argument("--diagnostics", action="store_true", help="Print terminal, TTY, viewport, rendering and performance diagnostics, then exit.")
+    parser.add_argument("--no-spotlight", action="store_true", help="Disable Logitech Spotlight receiver input (evdev 046d:c53e).")
+    parser.add_argument("--spotlight-double-click-ms", type=_spotlight_double_click_type, default=None, metavar="MS", help=f"Spotlight Top double-click window in milliseconds ({SPOTLIGHT_DOUBLE_CLICK_MIN_MS}-{SPOTLIGHT_DOUBLE_CLICK_MAX_MS}; default {DEFAULT_DOUBLE_CLICK_MS}, env CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS).")
+    parser.add_argument("--diagnostics", action="store_true", help="Print terminal, TTY, viewport, rendering, performance and Spotlight diagnostics, then exit.")
     parser.add_argument("--list-channels", action="store_true", help="List channels and exit.")
     parser.add_argument("--version", action="version", version=f"CatFlix {VERSION}")
     return parser
@@ -1792,6 +1920,15 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
             if str(args.channel).strip() == "0":
                 parser.error("CH 00 is reserved for the remote VulnWatch dashboard. Use S or --channel shuffle for shuffle.")
             parser.error("unknown channel %r. Choose from: %s." % (args.channel, ", ".join(ALL_KEYS)))
+    if args.spotlight_double_click_ms is None:
+        raw_window = (os.environ.get("CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS") or "").strip()
+        if raw_window:
+            try:
+                args.spotlight_double_click_ms = _spotlight_double_click_type(raw_window)
+            except argparse.ArgumentTypeError as exc:
+                parser.error(str(exc))
+        else:
+            args.spotlight_double_click_ms = DEFAULT_DOUBLE_CLICK_MS
     args.channel_key = key
     return args
 
@@ -1889,6 +2026,12 @@ def _diagnostics_report(args: argparse.Namespace) -> str:
         f"run mode: {'SSH session' if ssh else 'local console'} / {'tmux' if tmux else 'no tmux'}",
         f"HUD diagnostics flag: {'on' if args.hud_diagnostics else 'off'}",
     ]
+    lines.extend(
+        spotlight_diagnostics_lines(
+            double_click_ms=int(getattr(args, "spotlight_double_click_ms", DEFAULT_DOUBLE_CLICK_MS)),
+            enabled=_spotlight_enabled_for_args(args),
+        )
+    )
     return "\n".join(lines)
 
 
@@ -1903,6 +2046,8 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
             renderer, stdscr, cat_mode=True, mode=start_mode, start_channel=start_channel,
             duration_seconds=duration, fps=fps, jokes=False,
             laser_color=args.laser_color, seed=args.seed, profile=profile,
+            spotlight_enabled=_spotlight_enabled_for_args(args),
+            spotlight_double_click_ms=int(getattr(args, "spotlight_double_click_ms", DEFAULT_DOUBLE_CLICK_MS)),
         )
         app.run()
         setattr(args, "return_to_vulnwatch", False)
@@ -1937,6 +2082,8 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
         profile=profile, open_guide=guide_startup,
         hud_diagnostics=bool(getattr(args, "hud_diagnostics", False)),
         state=ui_state, state_path=state_file(),
+        spotlight_enabled=_spotlight_enabled_for_args(args),
+        spotlight_double_click_ms=int(getattr(args, "spotlight_double_click_ms", DEFAULT_DOUBLE_CLICK_MS)),
     )
     app.run()
     setattr(args, "return_to_vulnwatch", bool(app.return_to_vulnwatch))
