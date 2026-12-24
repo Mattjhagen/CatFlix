@@ -2,15 +2,258 @@
 
 Date: 2026-12-24
 Repository: `/home/matt/CatFlix`
-Branch: `feature/catflix-v2-expanded-channels`
-Remote: `origin git@github.com:Mattjhagen/CatFlix.git`
-Version: CatFlix 2.0.0
+Branch: `feature/catflix-v2.1-eco-viewport` (base: `d4f5e3c`; previous v2.0 PR
+#1 was merged to `origin/main` at `a4baf85` and its remote branch deleted)
+Remote: `origin git@github.com:Mattjhagen/CatFlix.git` (nothing pushed)
+Version: CatFlix 2.1.0
+VulnWatch branch: `feature/vulnwatch-catflix-terminal-integration`
+(base `7607cc0`, carrying pre-existing uncommitted local changes)
 
-This handoff covers the CatFlix v2.0 expanded channel lineup, the scrollable
-animated guide, two-digit channel selection, CH 00 reservation for VulnWatch,
-tests, GIF previews, trailer update and documentation.
+This handoff covers CatFlix v2.1: Eco/Balanced/Smooth profiles, the shared
+responsive viewport and physical-display rendering fix, display diagnostics,
+and the Kali-owned VulnWatch SSH terminal handoff. The v2.0 history is kept
+below as preserved context.
 
-## Phase 0 — Safety and repository audit
+## CatFlix v2.1 — Completed work
+
+### Performance profiles and scheduling
+
+- Profiles: **Eco 12 FPS** (default, preferred for unattended sessions),
+  **Balanced 20 FPS**, **Smooth 30 FPS**.
+- CLI: `--mode eco|balanced|smooth`, `--eco`; explicit `--fps N` (1–60) takes
+  precedence and shows `CUSTOM N FPS` in the HUD.
+- Interaction: uppercase **`E`** cycles Eco → Balanced → Smooth → Eco. Lowercase
+  `e` keeps the existing Easter egg (Nyan Cat / UFO / rubber duck). No key
+  conflict remained after auditing `E`; `C` remains laser colour in CatFlix.
+- HUD always shows the performance mode/profile. `--hud-diagnostics` adds
+  measured FPS and estimated CPU use. `--diagnostics` prints a one-shot report
+  (TERM, actual rows/columns, kernel TIOCGWINSZ, curses rows/columns, renderer
+  viewport, `COLUMNS`/`LINES`, LANG/LC_ALL/LC_CTYPE, ASCII/Unicode, profile and
+  target FPS, SSH/tmux booleans, HUD diagnostics flag) and exits. It never
+  prints credentials, IP addresses, or unrelated environment values.
+- `FramePacer` uses monotonic deadlines and `time.sleep` (no busy-wait), resets
+  cleanly when a profile changes, counts dropped frames, and records maximum
+  frame gap. Optional `CATFLIX_STATS_FILE` writes a JSON stats record on exit
+  (CPU seconds/percent, RSS, rendered/dropped frames, actual FPS, max gap,
+  key-to-present latency, profile, channel).
+- Rendering avoids unnecessary full redraws: `CursesRenderer` writes only
+  changed cells/rows, skips the bottom-right cell, and resets caches on resize.
+  Fireplace and Mouse Maze cache static scenery layers. All animations remain
+  time-based; a test compares 20×0.05 s with 50×0.02 s updates.
+
+### Physical display bug (P0) — diagnosis and fix
+
+**Diagnosis on the Kali workstation:** active physical console `/dev/tty4`
+was **128×48** cells (`TERM=linux`, `LANG=en_US.UTF-8`, no `LINES`/`COLUMNS`),
+with a **1024×768** framebuffer (8×16 console font). `curses.getmaxyx()` in a
+128×48 PTY reported `(48, 128)`. A live `/dev/fb0` capture of the running Mouse
+Hunt scene showed the HUD and scene in the correct places, and fresh headless
+renders of logo, menu, Fireplace and Maze at 128×48 were centered and not
+clipped. The exact original physical offset/clipping was **not reproduced** on
+the current build in this session; the most likely causes were a stale/pre-fix
+build on the console or a disagreement between the size used at startup/resize
+and the kernel TTY size. The old code also used raw `frame.w/frame.h` offsets
+without a shared viewport, and Maze capped itself to 20×11 cells (about 82×23
+cells on screen), explaining excessive unused space on large terminals.
+
+**Fix implemented:**
+
+- `engine.Viewport` is now the single drawing bounds helper (center, fit,
+  clamp, clamp_rect, inset, Unicode display widths, ASCII-safe single-cell
+  glyphs). `Frame.viewport`, `BaseChannel.viewport`, `ShowController.viewport`
+  and `HeadlessRenderer.viewport` use it.
+- `CursesRenderer.sync_size(stdscr)` treats kernel TIOCGWINSZ as authoritative,
+  falls back to `curses.resizeterm`, updates the viewport/controller on
+  `KEY_RESIZE`, and invalidates caches. It does not trust stale `COLUMNS`/`LINES`
+  over a real kernel size.
+- Startup logo, retro TV menu, channel guide, HUD, pause/joke overlays and every
+  channel use viewport coordinates and fit/clamp logic. No negative/out-of-frame
+  drawing operations are issued; the frame still clips as a final guard.
+- Mouse Maze `_cell_dims` / `_play_area` / `_maze_origin` now scale to the
+  terminal with safe margins for the HUD/labels, center within the play area,
+  keep all walls/mice/cheese inside the viewport, and use a cached wall layer.
+  At 320×90 it fills most of the screen instead of the old ~82×23-cell cap.
+- Christmas Fireplace scales its fireplace/chimney (up to 120 cells wide),
+  window (up to 72×18), tree (half-width up to 28, more ornaments on large
+  trees), presents, stockings, cat, flames/embers/sparks, and caches static
+  wall/floor/rug/window/fireplace/stockings/tree/presents layers. Flames are
+  clipped to the firebox, stockings stay on the mantel and inside the surround,
+  presents sit on the floor, the tree and window stay in bounds, and the cat is
+  clamped inside the viewport. Tiny terminals keep the compact scene path.
+- All 17 channels, menu, guide and logo were audited at 40×12, 80×24, 100×30,
+  120×40, 160×50, 200×60, 240×67 and 320×90 with automated bounds/centering
+  assertions and rendered PNG comparisons in `/tmp/catflix-v21-shots/`
+  (42 images, including `contact-all-channels-120x40.png`).
+
+Physical acceptance on the attached Dell monitor is still **pending user
+confirmation**. No framebuffer resolution, console font, terminal mode, GRUB
+or other privileged display setting was changed.
+
+### VulnWatch terminal integration (Kali owns the terminal)
+
+- **Architecture:** VulnWatch stays on the Dell R510; CatFlix stays on Kali.
+  No VulnWatch duplication/migration to Kali and no CatFlix on R510.
+- **Kali controller:** `/home/matt/CatFlix/scripts/vulnwatch-catflix` runs one
+  foreground `ssh -t r510 env VULNWATCH_CATFLIX_HANDOFF=signal vulnwatch tui`.
+  Host and remote binary are validated against option/shell injection; no
+  `StrictHostKeyChecking=no`, credentials, or private keys are embedded; the
+  existing `~/.ssh/config` alias and host-key verification are reused.
+- **Scoped signaling:** remote TUI only checks the opt-in env var
+  `VULNWATCH_CATFLIX_HANDOFF=signal`. `C` (and `Left`/`Right`) then stop the TUI
+  and return **exit status 42**; R510 executes no command based on the key.
+  `bin/vulnwatch-tui` tmux attach/create behavior is unchanged (the controller
+  starts `vulnwatch tui` directly so exit 42 propagates; tmux docs explain how
+  to set the env in a pane if desired).
+- **Handoff behavior:** on status 42 the controller runs local
+  `catflix.py --no-logo --vulnwatch --open-guide --mode eco` with a connected
+  CH 00 status. Guide shows CH 00 VulnWatch + CH 01–CH 17. `Esc` in the startup
+  guide or during playback returns to VulnWatch; `0` during playback returns
+  directly; `Esc` in a guide opened while watching returns to the prior
+  channel. Re-entry preserves last watched channel and guide selection in
+  `~/.config/catflix/state.json` (override `CATFLIX_STATE_FILE`).
+- **Offline recovery:** if SSH fails/unavailable, the controller prints a clear
+  message and runs local CatFlix with `R510 OFFLINE - local entertainment only`
+  CH 00 status. After that offline CatFlix exits, the controller exits instead
+  of looping. R510 monitoring is never started/stopped; the controller runs one
+  SSH or CatFlix child at a time, so duplicates cannot accumulate.
+- **VulnWatch TUI changes:** prefers outer `~/CatFlix/catflix.py` (then
+  `CatFlix`/`catflix` on PATH, then nested compatibility checkout), supports
+  17 channels, `--start-channel 0..17|last` (`last` passes `--resume-last`),
+  C opens the guide, handoff env returns 42, help mentions handoff mode when
+  enabled, and local same-terminal C remains for local development only.
+- **Remaining deployment steps:** this workspace could not inspect production
+  R510 because `ssh r510` required an interactive Tailscale check
+  (`https://login.tailscale.com/a/g3e3995de75bc4501`, timed out). Before
+  production use, deploy this VulnWatch revision to the R510 installation,
+  ensure non-interactive SSH can run `vulnwatch tui` (or set
+  `VULNWATCH_REMOTE_BIN=/opt/vulnwatch/bin/vulnwatch`), verify SSH host-key
+  identity, and test the controller from Kali. No R510 service/firewall/SSH/
+  root change was made in this session.
+- **Rollback:** stop using `scripts/vulnwatch-catflix` and run `CatFlix` or
+  `bin/vulnwatch-tui` directly; revert the feature-branch commits or check out
+  the base commits. Remove `~/.config/catflix/state.json` to clear selection.
+  Recovery archives are listed below.
+
+### Files changed in v2.1 (CatFlix)
+
+- `engine.py` — Viewport, width-aware text/glyph mapping, kernel winsize query,
+  FramePacer, Frame.viewport/blit_from, authoritative CursesRenderer.sync_size
+  and diff/caching, BaseChannel/ShowController/HeadlessRenderer viewports.
+- `catflix.py` — v2.1.0; profiles/`--mode`/`--eco`/`E`; HUD diagnostics;
+  `--diagnostics`, `--hud-diagnostics`, `--open-guide`, `--resume-last`;
+  state persistence; guide/`Esc`/`0` integration; pacer/stats/CPU/FPS;
+  viewport use in logo/menu/guide/HUD; terminal restore paths.
+- `channels/maze.py` — viewport-scaled play area/cells, centered origin,
+  cached walls, label/timer layout.
+- `channels/fireplace.py` — scaled layout, contained decorations/flames,
+  cached static layers, dynamic overlays, ornament scaling.
+- `tests/test_cli.py`, `tests/test_v21.py` — profile, diagnostics, viewport,
+  resize, integration, state, PTY return tests.
+- `tests/test_vulnwatch_controller.py` — controller, SSH command validation,
+  exit-42 loop, offline, Ctrl+C, no-duplicate tests.
+- `scripts/vulnwatch-catflix`, `scripts/benchmark_profiles.py`,
+  `scripts/render_v21_screenshots.py`; `README.md`; this handoff.
+- VulnWatch repo: `server/vulnwatch/tui.py`, `server/vulnwatch/__main__.py`,
+  `tests_py/test_catflix_shortcut.py`, `README.md` (committed on the separate
+  VulnWatch feature branch). Pre-existing untracked console files
+  (`deploy/vulnwatch-console.*`, `scripts/*console.sh`,
+  `tests_py/test_console_startup.py`) and nested `/home/matt/CatFlix/CatFlix`
+  were preserved untouched and not staged.
+
+### Test results
+
+Baseline before v2.1 edits: CatFlix **88 OK** (26.5 s); VulnWatch **121 OK**
+(1.4 s).
+
+Final verification after v2.1 edits:
+
+```text
+cd /home/matt/CatFlix
+python3 -m py_compile catflix.py engine.py sprites.py channels/*.py tests/*.py \
+  scripts/record_gifs.py scripts/benchmark_profiles.py \
+  scripts/render_v21_screenshots.py scripts/vulnwatch-catflix   # OK
+bash -n run.sh scripts/generate-previews.sh                      # OK
+python3 -m unittest discover -s tests -q
+→ Ran 116 tests in 31.610s — OK
+
+cd /home/matt/VulnWatch
+PYTHONPATH=server python3 -m unittest discover -s tests_py -q
+→ Ran 125 tests in 1.268s — OK
+```
+
+Diagnostics PTY check at TERM=linux, 128×48:
+
+```text
+CatFlix 2.1.0 display diagnostics
+terminal type (TERM): linux
+actual rows/columns: 128x48
+kernel TTY dimensions (TIOCGWINSZ): 128x48
+curses rows/columns: 48 rows, 128 columns
+renderer viewport: 128x48 cells
+rendering mode: Unicode (preferred encoding: UTF-8)
+performance profile: eco (target 12 FPS; explicit --fps overrides profile)
+```
+
+Rendered screenshots at all requested sizes: `python3
+scripts/render_v21_screenshots.py --out /tmp/catflix-v21-shots --channels`
+produced 42 PNGs; manually inspected logo, menu, guide, Fireplace and Maze at
+40×12, 120×40 and 320×90. Screenshots are headless PIL renders, not a physical
+monitor photograph; physical acceptance remains with the user.
+
+### Performance measurements (real PTY, 120×40, 62 s per profile)
+
+`scripts/benchmark_profiles.py` ran the real CLI (`--channel fireplace --no-logo
+--mode <profile> --seed 5 --duration 0`) in a 120×40 PTY, sampled
+`/proc/<pid>/stat` + `/proc/<pid>/status` every 250 ms, sent two `h` keys per
+run, and asked CatFlix to exit with `q` so it wrote its own stats JSON
+(`/tmp/catflix-v21-benchmark.json`):
+
+| Profile | Elapsed | Actual FPS (target) | External CPU (% one core) | Internal CPU | Peak RSS | Dropped / rendered | Max frame gap | Max key→present | Exit |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Eco | 62.08 s | 12.00 (12) | 3.77% | 3.64% | 29,296 KB | 0 / 743 | 84.9 ms | 4.74 ms | 0 |
+| Balanced | 62.05 s | 19.99 (20) | 5.98% | 5.87% | 25,508 KB | 0 / 1,238 | 52.0 ms | 5.33 ms | 0 |
+| Smooth | 62.05 s | 29.99 (30) | 8.56% | 8.47% | 25,520 KB | 0 / 1,857 | 35.4 ms | 2.05 ms | 0 |
+
+These are actual single-run measurements on this Kali machine for the Fireplace
+channel; they are not a universal guarantee. Earlier v2.0
+measurements at 30 FPS (without static caching/viewport work) were roughly
+17–41% CPU for other channels; Eco substantially reduces idle CPU.
+
+## Exact Kali physical-monitor launch/diagnostic commands
+
+From the physical Kali console (tty4 or a local terminal):
+
+```bash
+cd /home/matt/CatFlix
+CatFlix --diagnostics                         # report TTY/curses/viewport/profile
+CatFlix --channel fireplace --no-logo         # Eco default
+CatFlix --channel maze --no-logo
+CatFlix                                       # logo -> menu -> channel
+CatFlix --mode smooth --hud-diagnostics       # optional live FPS/CPU HUD
+```
+
+From macOS over SSH into Kali, or inside tmux, run the same commands (or use
+`scripts/vulnwatch-catflix` for the integrated VulnWatch flow).
+
+## Backups, safety and limitations
+
+- Recovery backups outside both repositories:
+  - `/home/matt/CatFlix-Recovery-20261224-123859-v21-preflight.tar.gz`
+    SHA256 `3b2895b6ab7c8d90f94cfa5976870666961cc8367958d5c27635e7984640ad67`
+  - `/home/matt/VulnWatch-Recovery-20261224-123859-v21-preflight.tar.gz`
+    SHA256 `048c02897afd2ee86d070535c146908b369504236e56f1eccba6d201933542ae`
+  - Earlier v2.0 backup `/home/matt/CatFlix-Recovery-20261224-095636.tar.gz`
+    SHA256 `51bd57b496f6021905ce5df1c5979c822620ba6aa4e030322aefb7a7d50b19dd`
+- No reset/force-push/repo removal, no killed monitoring jobs, no service or
+  firewall changes, no reboot, and no privileged display/framebuffer/font/GRUB
+  changes were performed. Nothing was pushed, merged to main, or deployed.
+- Verified: automated tests, PTY runs (including `--open-guide`/`Esc`/`0`), the
+  diagnostics report at 128×48 TERM=linux, controller unit loop, rendered
+  screenshots, and 3×62 s benchmark runs.
+- Unverified: live R510 production deployment (Tailscale interactive check
+  blocked SSH), and physical Dell monitor acceptance (user will confirm).
+
+## Phase 0 — Safety and repository audit (v2.0 history, preserved)
 
 - Current branch at start and finish: `feature/catflix-v2-expanded-channels`.
   The branch already existed on commit `7c0b288` ("feat: expand CatFlix to nine

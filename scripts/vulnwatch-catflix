@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Kali-owned terminal controller for VulnWatch (R510) and local CatFlix.
+
+One foreground SSH session presents the real VulnWatch TUI on R510.  The TUI
+is started with VULNWATCH_CATFLIX_HANDOFF=signal, which turns C (and the guide
+keys) into a scoped exit status 42 instead of running anything on the server.
+This controller sees that status, runs local CatFlix on Kali with --open-guide,
+then reconnects to VulnWatch when CatFlix exits.  If R510 is unavailable, the
+controller says so and opens local CatFlix in offline entertainment mode.
+
+No credentials are stored here and no SSH host-key checking is disabled.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+from typing import Any, Callable, List, Optional, Sequence, TextIO
+
+HANDOFF_EXIT_CODE = 42
+HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]*$")
+REMOTE_BIN_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
+DEFAULT_HOST = "r510"
+DEFAULT_REMOTE_BIN = "vulnwatch"
+DEFAULT_SSH_BIN = "ssh"
+
+
+def validate_host(host: str) -> Optional[str]:
+    """Return an error message for an unsafe/invalid SSH host, else None."""
+    text = str(host or "").strip()
+    if not text:
+        return "SSH host must not be empty."
+    if text.startswith("-"):
+        return "SSH host must not start with '-'."
+    if not HOST_RE.match(text):
+        return f"Invalid SSH host {host!r}; use an ~/.ssh/config alias or hostname."
+    return None
+
+
+def validate_remote_bin(remote_bin: str) -> Optional[str]:
+    text = str(remote_bin or "").strip()
+    if not text:
+        return "Remote VulnWatch binary must not be empty."
+    if text.startswith("-") or not REMOTE_BIN_RE.match(text):
+        return f"Invalid remote VulnWatch binary {remote_bin!r}; use a plain path or command name."
+    return None
+
+
+def build_ssh_command(
+    host: str = DEFAULT_HOST,
+    remote_bin: str = DEFAULT_REMOTE_BIN,
+    ssh_bin: str = DEFAULT_SSH_BIN,
+) -> List[str]:
+    """Build the fixed, scoped SSH command.
+
+    The only remote action is starting the VulnWatch TUI with the handoff
+    signal environment variable.  No key press can supply a remote command,
+    and no SSH options weaken host-key verification.
+    """
+    host_error = validate_host(host)
+    if host_error:
+        raise ValueError(host_error)
+    bin_error = validate_remote_bin(remote_bin)
+    if bin_error:
+        raise ValueError(bin_error)
+    return [
+        ssh_bin,
+        "-t",
+        host,
+        "env",
+        "VULNWATCH_CATFLIX_HANDOFF=signal",
+        remote_bin,
+        "tui",
+    ]
+
+
+def catflix_command(
+    script_path: str,
+    host: str = DEFAULT_HOST,
+    offline: bool = False,
+    python: str = sys.executable,
+) -> List[str]:
+    """Build the local Kali CatFlix command for live handoff or offline mode."""
+    if offline:
+        status = f"R510 {host} OFFLINE - local entertainment only"
+    else:
+        status = f"R510 {host} CONNECTED - C handoff"
+    return [
+        python,
+        script_path,
+        "--no-logo",
+        "--vulnwatch",
+        "--open-guide",
+        "--mode",
+        "eco",
+        "--vulnwatch-status",
+        status,
+    ]
+
+
+def default_catflix_script() -> str:
+    override = (os.environ.get("CATFLIX_SCRIPT") or "").strip()
+    if override:
+        return override
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(repo, "catflix.py")
+
+
+def _run_process(cmd: Sequence[str]) -> int:
+    """Run a child in the foreground, forwarding Ctrl+C cleanly."""
+    process = subprocess.Popen(list(cmd))
+    try:
+        return int(process.wait())
+    except KeyboardInterrupt:
+        try:
+            process.terminate()
+            process.wait(timeout=3)
+        except Exception:
+            try:
+                process.kill()
+            except Exception:
+                pass
+        raise
+
+
+def run_controller(
+    host: str = DEFAULT_HOST,
+    ssh_bin: str = DEFAULT_SSH_BIN,
+    remote_bin: str = DEFAULT_REMOTE_BIN,
+    catflix_script: Optional[str] = None,
+    runner: Optional[Callable[[Sequence[str]], int]] = None,
+    out: Optional[TextIO] = None,
+) -> int:
+    """Run the counter loop; returns a process exit status."""
+    stream = out if out is not None else sys.stderr
+    runner = runner or _run_process
+    host_error = validate_host(host)
+    if host_error:
+        print(f"VulnWatch CatFlix controller: {host_error}", file=stream)
+        return 2
+    bin_error = validate_remote_bin(remote_bin)
+    if bin_error:
+        print(f"VulnWatch CatFlix controller: {bin_error}", file=stream)
+        return 2
+    if not shutil.which(ssh_bin):
+        print(f"VulnWatch CatFlix controller: SSH client {ssh_bin!r} was not found.", file=stream)
+        return 2
+    script_path = catflix_script or default_catflix_script()
+    if not os.path.isfile(script_path):
+        print(f"VulnWatch CatFlix controller: CatFlix was not found at {script_path}.", file=stream)
+        return 2
+    ssh_cmd = build_ssh_command(host=host, remote_bin=remote_bin, ssh_bin=ssh_bin)
+
+    offline_used = False
+    while True:
+        print(f"Connecting to VulnWatch on {host}...", file=stream)
+        try:
+            status = runner(ssh_cmd)
+        except KeyboardInterrupt:
+            return 130
+        if status == HANDOFF_EXIT_CODE:
+            print(
+                f"Opening local CatFlix guide on Kali (CH 01-17 entertainment; CH 00 returns to VulnWatch on {host}).",
+                file=stream,
+            )
+            local = catflix_command(script_path, host=host, offline=False)
+            try:
+                local_status = runner(local)
+            except KeyboardInterrupt:
+                return 130
+            if local_status != 0:
+                print(f"CatFlix exited with status {local_status}.", file=stream)
+                return local_status if local_status > 0 else 1
+            continue
+        if status == 0:
+            return 0
+        print(
+            f"VulnWatch on {host} is unavailable (SSH status {status}). "
+            "Local CatFlix entertainment still works without R510.",
+            file=stream,
+        )
+        if offline_used:
+            return 1
+        offline_used = True
+        offline_cmd = catflix_command(script_path, host=host, offline=True)
+        try:
+            offline_status = runner(offline_cmd)
+        except KeyboardInterrupt:
+            return 130
+        if offline_status != 0:
+            print(f"CatFlix exited with status {offline_status}.", file=stream)
+            return offline_status if offline_status > 0 else 1
+        print("Local CatFlix closed. Reconnect to VulnWatch when R510 is online.", file=stream)
+        return 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="vulnwatch-catflix",
+        description=(
+            "Open the real VulnWatch dashboard on R510 over SSH, with C opening "
+            "the local Kali CatFlix guide and Esc/0 returning to VulnWatch."
+        ),
+    )
+    parser.add_argument("--host", default=os.environ.get("VULNWATCH_SSH_HOST", DEFAULT_HOST),
+                        help="SSH host/alias for R510 (default: r510, env VULNWATCH_SSH_HOST).")
+    parser.add_argument("--remote-bin", default=os.environ.get("VULNWATCH_REMOTE_BIN", DEFAULT_REMOTE_BIN),
+                        help="Remote VulnWatch binary path (default: vulnwatch, env VULNWATCH_REMOTE_BIN).")
+    parser.add_argument("--ssh", dest="ssh_bin", default=os.environ.get("VULNWATCH_SSH_BIN", DEFAULT_SSH_BIN),
+                        help="SSH client binary (default: ssh).")
+    parser.add_argument("--catflix-script", default=None,
+                        help="Path to Kali's catflix.py (default: repository catflix.py or env CATFLIX_SCRIPT).")
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return run_controller(
+            host=args.host,
+            ssh_bin=args.ssh_bin,
+            remote_bin=args.remote_bin,
+            catflix_script=args.catflix_script,
+        )
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

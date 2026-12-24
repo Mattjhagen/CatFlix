@@ -69,7 +69,8 @@ class ParserTests(unittest.TestCase):
         self.assertFalse(args.cat_mode)
         self.assertFalse(args.ascii)
         self.assertIsNone(args.duration)
-        self.assertEqual(args.fps, 30)
+        self.assertIsNone(args.fps)
+        self.assertEqual(catflix.resolve_performance(args), ("eco", 12))
         self.assertEqual(args.laser_color, "blue")
         self.assertEqual(catflix.parse_args(["--channel", "mouse"]).channel_key, "mice")
         self.assertEqual(catflix.parse_args(["--channel", "snow"]).channel_key, "winter")
@@ -104,6 +105,21 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(catflix.parse_args(["--channel", "shuffle"]).channel_key, "shuffle")
         self.assertEqual(catflix.parse_args(["-c", "laser", "--fps", "24", "--ascii"]).fps, 24)
         self.assertEqual(catflix.parse_args(["--laser-color", "red"]).laser_color, "red")
+
+    def test_performance_profiles_and_fps_precedence(self) -> None:
+        self.assertEqual(catflix.resolve_performance(catflix.parse_args([])), ("eco", 12))
+        self.assertEqual(catflix.resolve_performance(catflix.parse_args(["--eco"])), ("eco", 12))
+        self.assertEqual(catflix.resolve_performance(catflix.parse_args(["--mode", "eco"])), ("eco", 12))
+        self.assertEqual(catflix.resolve_performance(catflix.parse_args(["--mode", "balanced"])), ("balanced", 20))
+        self.assertEqual(catflix.resolve_performance(catflix.parse_args(["--mode", "smooth"])), ("smooth", 30))
+        self.assertEqual(catflix.resolve_performance(catflix.parse_args(["--mode", "smooth", "--fps", "12"])), ("custom", 12))
+        self.assertEqual(catflix.resolve_performance(catflix.parse_args(["--mode", "eco", "--fps", "30"])), ("custom", 30))
+        self.assertEqual(catflix.resolve_performance(catflix.parse_args(["--eco", "--fps", "25"])), ("custom", 25))
+        self.assertEqual(catflix.next_performance("eco"), ("balanced", 20))
+        self.assertEqual(catflix.next_performance("balanced"), ("smooth", 30))
+        self.assertEqual(catflix.next_performance("smooth"), ("eco", 12))
+        self.assertEqual(catflix.next_performance("custom"), ("eco", 12))
+        self.assertEqual(_parse_bad(["--mode", "turbo"]), 2)
 
     def test_invalid_arguments_are_rejected(self) -> None:
         for argv in (

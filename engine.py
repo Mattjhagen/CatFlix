@@ -9,8 +9,14 @@ Nothing touches the physical terminal until the complete frame is ready.
 from __future__ import annotations
 
 import curses
+import fcntl
 import math
+import os
 import random
+import struct
+import termios
+import time
+import unicodedata
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sprites import (
@@ -46,8 +52,9 @@ from sprites import (
 __all__ = [
     "ASCII_FALLBACK", "BLUE", "BROWN", "CYAN", "DEFAULT", "DIM", "GREEN",
     "MAGENTA", "ORANGE", "PINK", "RED", "SKY", "STYLE_COUNT", "WHITE", "YELLOW",
-    "Frame", "CursesRenderer", "HeadlessRenderer", "BaseChannel", "ExtraLayer",
+    "Frame", "Viewport", "FramePacer", "CursesRenderer", "HeadlessRenderer", "BaseChannel", "ExtraLayer",
     "EasterEggLayer", "ShowController", "LASER_COLORS", "LASER_STYLES", "JOKES",
+    "display_width", "glyph_width", "terminal_winsize",
 ]
 
 # (base curses colour, use bright variant when available, bold, dim)
@@ -93,6 +100,193 @@ JOKES = (
 
 
 # ---------------------------------------------------------------------------
+# Viewport, text width, and terminal geometry
+# ---------------------------------------------------------------------------
+
+
+def glyph_width(ch: str) -> int:
+    """Return terminal cells used by one glyph (0, 1, or 2)."""
+    if not ch:
+        return 0
+    if unicodedata.combining(ch):
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+
+
+def display_width(text: Any) -> int:
+    """Display width of a string in terminal cells."""
+    return sum(glyph_width(ch) for ch in str(text))
+
+
+def single_cell_glyph(ch: str, ascii_only: bool = False) -> str:
+    """Map a glyph to exactly one terminal cell."""
+    if not ch:
+        return " "
+    c = ch[0]
+    if ord(c) < 32:
+        return " "
+    if ascii_only or glyph_width(c) != 1:
+        if ord(c) >= 128:
+            mapped = ascii_char(c)
+            if mapped and glyph_width(mapped) == 1:
+                return mapped
+            return "?"
+        return c if glyph_width(c) == 1 else "?"
+    return c
+
+
+class Viewport:
+    """The single authoritative drawing rectangle shared by every screen.
+
+    Width and height always describe the visible terminal cells.  All layout
+    code should use these helpers instead of fixed pixel/cell constants so the
+    logo, menu, guide, HUD and channels stay inside the same bounds at any size.
+    """
+
+    __slots__ = ("width", "height")
+
+    def __init__(self, width: int, height: int) -> None:
+        self.width = max(1, int(width))
+        self.height = max(1, int(height))
+
+    @property
+    def w(self) -> int:
+        return self.width
+
+    @property
+    def h(self) -> int:
+        return self.height
+
+    def bounds(self) -> Tuple[int, int, int, int]:
+        return (0, 0, self.width, self.height)
+
+    def contains(self, x: int, y: int) -> bool:
+        return 0 <= int(x) < self.width and 0 <= int(y) < self.height
+
+    def clamp(self, x: int, y: int) -> Tuple[int, int]:
+        return (max(0, min(self.width - 1, int(x))), max(0, min(self.height - 1, int(y))))
+
+    def center_x(self, content_width: int) -> int:
+        return max(0, (self.width - max(0, int(content_width))) // 2)
+
+    def center_y(self, content_height: int) -> int:
+        return max(0, (self.height - max(0, int(content_height))) // 2)
+
+    def fit(self, width: int, height: int, min_width: int = 1, min_height: int = 1) -> Tuple[int, int]:
+        return (
+            max(min_width, min(self.width, int(width))),
+            max(min_height, min(self.height, int(height))),
+        )
+
+    def inset(self, left: int = 0, top: int = 0, right: int = 0, bottom: int = 0) -> "Viewport":
+        return Viewport(max(1, self.width - left - right), max(1, self.height - top - bottom))
+
+    def clamp_rect(self, x: int, y: int, width: int, height: int) -> Tuple[int, int, int, int]:
+        """Clamp a rectangle so it lies fully inside this viewport."""
+        w = max(0, min(self.width, int(width)))
+        h = max(0, min(self.height, int(height)))
+        x = max(0, min(self.width - w, int(x)))
+        y = max(0, min(self.height - h, int(y)))
+        return (x, y, w, h)
+
+
+def _query_fd_winsize(fd: int) -> Optional[Tuple[int, int]]:
+    try:
+        raw = fcntl.ioctl(fd, termios.TIOCGWINSZ, b"\0" * 8)
+        rows, cols, _xpix, _ypix = struct.unpack("HHHH", raw)
+        if rows > 0 and cols > 0:
+            return (int(cols), int(rows))
+    except (OSError, ValueError, struct.error):
+        pass
+    return None
+
+
+def terminal_winsize(fds: Sequence[int] = (0, 1, 2)) -> Optional[Tuple[int, int]]:
+    """Kernel TIOCGWINSZ size as (width, height), or None for non-TTYs."""
+    for fd in fds:
+        try:
+            if not os.isatty(fd):
+                continue
+        except OSError:
+            continue
+        size = _query_fd_winsize(fd)
+        if size is not None:
+            return size
+    return None
+
+
+class FramePacer:
+    """Monotonic frame scheduler with sleep and dropped-frame accounting."""
+
+    def __init__(self, fps: float = 30.0, time_fn: Any = time.monotonic, sleep_fn: Any = time.sleep) -> None:
+        self.time_fn = time_fn
+        self.sleep_fn = sleep_fn
+        self.fps = 30.0
+        self.period = 1.0 / 30.0
+        self.frames = 0
+        self.dropped = 0
+        self.max_gap = 0.0
+        self._last_frame: Optional[float] = None
+        self._start = self.time_fn()
+        self._next_tick = self._start
+        self.set_fps(fps, reset=False)
+
+    def set_fps(self, fps: float, reset: bool = True) -> None:
+        try:
+            value = float(fps)
+        except (TypeError, ValueError):
+            value = 30.0
+        self.fps = max(1.0, min(60.0, value))
+        self.period = 1.0 / self.fps
+        if reset:
+            now = self.time_fn()
+            self._next_tick = now
+            self._last_frame = None
+
+    @property
+    def elapsed(self) -> float:
+        return max(0.0, self.time_fn() - self._start)
+
+    @property
+    def actual_fps(self) -> float:
+        elapsed = self.elapsed
+        return (self.frames / elapsed) if elapsed > 0.001 else 0.0
+
+    def wait(self) -> float:
+        """Sleep until the next deadline and return the observed frame gap."""
+        now = self.time_fn()
+        if self.frames == 0 and self._last_frame is None and self._next_tick <= now:
+            # Schedule the first interval from the end of the first frame so
+            # the first frame is not mis-counted as dropped.
+            self._next_tick = now + self.period
+        wait = self._next_tick - now
+        if wait > 0:
+            self.sleep_fn(wait)
+            now = self.time_fn()
+        else:
+            self.dropped += 1
+        gap = 0.0 if self._last_frame is None else max(0.0, now - self._last_frame)
+        if gap > self.max_gap:
+            self.max_gap = gap
+        self._last_frame = now
+        self.frames += 1
+        self._next_tick += self.period
+        if self._next_tick < now - 1e-9:
+            missed = int((now - self._next_tick) // self.period) + 1
+            self.dropped += missed
+            self._next_tick += missed * self.period
+        return gap
+
+    def reset_counters(self) -> None:
+        self.frames = 0
+        self.dropped = 0
+        self.max_gap = 0.0
+        self._start = self.time_fn()
+        self._next_tick = self._start
+        self._last_frame = None
+
+
+# ---------------------------------------------------------------------------
 # Frame buffer
 # ---------------------------------------------------------------------------
 
@@ -110,11 +304,21 @@ class Frame:
         self.chars: List[str] = [" "] * size
         self.styles: List[int] = [DEFAULT] * size
 
+    @property
+    def viewport(self) -> Viewport:
+        return Viewport(self.w, self.h)
+
     def copy(self) -> "Frame":
         other = Frame(self.w, self.h, self.ascii_only)
         other.chars = self.chars.copy()
         other.styles = self.styles.copy()
         return other
+
+    def blit_from(self, src: "Frame") -> None:
+        """Copy a cached layer with the same dimensions into this frame."""
+        if src.w == self.w and src.h == self.h:
+            self.chars[:] = src.chars
+            self.styles[:] = src.styles
 
     def clear(self, style: int = DEFAULT) -> None:
         self.chars[:] = [" "] * (self.w * self.h)
@@ -126,14 +330,7 @@ class Frame:
         text = str(ch)
         if not text:
             return " "
-        c = text[0]
-        if ord(c) >= 128:
-            if self.ascii_only:
-                return ascii_char(c)
-            return c
-        if ord(c) < 32:
-            return " "
-        return c
+        return single_cell_glyph(text[0], self.ascii_only)
 
     def put(self, x: Any, y: Any, ch: Any, style: int = DEFAULT) -> None:
         """Put one glyph.  Positions outside the frame are ignored."""
@@ -156,18 +353,26 @@ class Frame:
         for ch in str(text):
             if ch in "\r\n":
                 break
+            glyph = self._glyph(ch)
+            if not glyph or glyph == " ":
+                if xi >= limit:
+                    break
+                if xi >= 0:
+                    self.put(xi, yi, " ", style)
+                xi += 1
+                continue
             if xi >= limit:
                 break
             if xi >= 0:
-                self.put(xi, yi, ch, style)
+                self.put(xi, yi, glyph, style)
             xi += 1
         return xi
 
     def text_width(self, text: Any, max_width: Optional[int] = None) -> int:
-        text = str(text)
+        width = display_width(str(text))
         if max_width is None:
-            return min(self.w, len(text))
-        return min(self.w, max(0, int(max_width)), len(text))
+            return min(self.w, width)
+        return min(self.w, max(0, int(max_width)), width)
 
     def text_center(self, y: Any, text: Any, style: int = DEFAULT, max_width: Optional[int] = None) -> int:
         """Draw text centred in the frame (or in ``max_width`` columns)."""
@@ -175,11 +380,12 @@ class Frame:
         clean = str(text)[:avail]
         if not clean:
             return -1
-        return self.text((self.w - len(clean)) // 2, y, clean, style)
+        clean_w = display_width(clean)
+        return self.text(max(0, (self.w - clean_w) // 2), y, clean, style)
 
     def text_right(self, x_right: Any, y: Any, text: Any, style: int = DEFAULT) -> int:
         s = str(text)
-        return self.text(int(x_right) - len(s) + 1, y, s, style)
+        return self.text(int(x_right) - display_width(s) + 1, y, s, style)
 
     def hline(self, y: Any, x1: Any, x2: Any, ch: Any = "─", style: int = DEFAULT) -> None:
         yi = int(round(float(y)))
@@ -284,8 +490,15 @@ class CursesRenderer:
         self.attrs: Dict[int, int] = {i: 0 for i in range(STYLE_COUNT)}
         self.w = 0
         self.h = 0
+        self.curses_w = 0
+        self.curses_h = 0
+        self.kernel_w = 0
+        self.kernel_h = 0
+        self.viewport = Viewport(1, 1)
         self.frame: Frame = Frame(1, 1, self.ascii_only)
         self._need_clear = True
+        self._prev_chars: Optional[List[str]] = None
+        self._prev_styles: Optional[List[int]] = None
         try:
             self.stdscr.nodelay(True)
             self.stdscr.keypad(True)
@@ -296,8 +509,7 @@ class CursesRenderer:
         except curses.error:
             pass
         self._init_colors(bool(color))
-        h, w = self.stdscr.getmaxyx()
-        self.resize(w, h)
+        self.sync_size(stdscr)
 
     def _init_colors(self, color: bool) -> None:
         self.colors = False
@@ -330,11 +542,57 @@ class CursesRenderer:
                 attr |= curses.A_DIM
             self.attrs[style_id] = attr
 
+    def sync_size(self, stdscr: Any = None) -> bool:
+        """Synchronise the viewport with the real terminal (kernel winsize).
+
+        Curses can be fooled by stale LINES/COLUMNS environment variables or
+        by a missed resize notification.  The kernel TIOCGWINSZ value is the
+        physical terminal, so we ask ncurses to match it and clamp to the
+        smaller size if ncurses still disagrees.  This keeps every screen in
+        the actual visible viewport on both a Linux console and SSH/tmux.
+        """
+        win = stdscr if stdscr is not None else self.stdscr
+        try:
+            rows, cols = win.getmaxyx()
+        except (curses.error, AttributeError):
+            return False
+        cw, ch = max(1, int(cols)), max(1, int(rows))
+        self.curses_w, self.curses_h = cw, ch
+        target_w, target_h = cw, ch
+        kernel = terminal_winsize()
+        if kernel is not None:
+            kw, kh = kernel
+            self.kernel_w, self.kernel_h = kw, kh
+            if (kw, kh) != (cw, ch):
+                resized = False
+                try:
+                    resizeterm = getattr(curses, "resizeterm", None)
+                    if resizeterm is not None:
+                        resizeterm(kh, kw)
+                        rows2, cols2 = win.getmaxyx()
+                        if (int(cols2), int(rows2)) == (kw, kh):
+                            target_w, target_h = kw, kh
+                            resized = True
+                except (curses.error, AttributeError, ValueError):
+                    resized = False
+                if not resized:
+                    target_w, target_h = min(cw, kw), min(ch, kh)
+        else:
+            self.kernel_w, self.kernel_h = 0, 0
+        target_w, target_h = max(1, target_w), max(1, target_h)
+        if (target_w, target_h) != (self.w, self.h):
+            self.resize(target_w, target_h)
+            return True
+        return False
+
     def resize(self, w: int, h: int) -> None:
         self.w = max(1, int(w))
         self.h = max(1, int(h))
+        self.viewport = Viewport(self.w, self.h)
         self.frame = Frame(self.w, self.h, self.ascii_only)
         self._need_clear = True
+        self._prev_chars = None
+        self._prev_styles = None
 
     def present(self, frame: Frame) -> None:
         if (frame.w, frame.h) != (self.w, self.h):
@@ -345,22 +603,59 @@ class CursesRenderer:
             except curses.error:
                 pass
             self._need_clear = False
+            self._prev_chars = None
+            self._prev_styles = None
         fw, fh = frame.w, frame.h
+        prev_chars = self._prev_chars
+        prev_styles = self._prev_styles
+        full_redraw = (
+            prev_chars is None
+            or prev_styles is None
+            or len(prev_chars) != fw * fh
+            or len(prev_styles) != fw * fh
+        )
         for y in range(fh):
             base = y * fw
+            if not full_redraw:
+                # Skip an entirely unchanged row without touching curses.
+                if (
+                    frame.chars[base:base + fw] == prev_chars[base:base + fw]
+                    and frame.styles[base:base + fw] == prev_styles[base:base + fw]
+                ):
+                    continue
             x = 0
             while x < fw:
+                if not full_redraw and (
+                    frame.chars[base + x] == prev_chars[base + x]
+                    and frame.styles[base + x] == prev_styles[base + x]
+                ):
+                    x += 1
+                    continue
                 style = frame.styles[base + x]
                 start = x
                 x += 1
                 while x < fw and frame.styles[base + x] == style:
+                    if not full_redraw and (
+                        frame.chars[base + x] == prev_chars[base + x]
+                        and frame.styles[base + x] == prev_styles[base + x]
+                    ):
+                        break
                     x += 1
-                text = "".join(frame.chars[base + start:base + x])
+                end = x
+                # Never write the bottom-right cell: on a terminal with
+                # auto-wrap that can scroll the whole screen.
+                if y == fh - 1:
+                    end = min(end, fw - 1)
+                if end <= start:
+                    continue
+                text = "".join(frame.chars[base + start:base + end])
                 attr = self.attrs.get(style, 0)
                 try:
                     self.stdscr.addnstr(y, start, text, len(text), attr)
                 except curses.error:
                     pass
+        self._prev_chars = frame.chars.copy()
+        self._prev_styles = frame.styles.copy()
         try:
             self.stdscr.noutrefresh()
             curses.doupdate()
@@ -379,11 +674,13 @@ class HeadlessRenderer:
     def resize(self, w: int, h: int) -> None:
         self.w = max(1, int(w))
         self.h = max(1, int(h))
+        self.viewport = Viewport(self.w, self.h)
         self.frame = Frame(self.w, self.h, self.ascii_only)
 
     def present(self, frame: Frame) -> None:
         self.frames += 1
         self.w, self.h = frame.w, frame.h
+        self.viewport = Viewport(self.w, self.h)
         self.frame = frame.copy()
 
     def snapshot(self) -> List[str]:
@@ -737,6 +1034,7 @@ class BaseChannel:
     ) -> None:
         self.w = max(1, int(width))
         self.h = max(1, int(height))
+        self.viewport = Viewport(self.w, self.h)
         self.ascii_only = bool(ascii_only)
         self.rng = rng or random.Random()
         self.ui_visible = bool(ui_visible)
@@ -760,6 +1058,7 @@ class BaseChannel:
     def resize(self, w: int, h: int) -> None:
         self.w = max(1, int(w))
         self.h = max(1, int(h))
+        self.viewport = Viewport(self.w, self.h)
         self._resize_scene()
         self.extras.resize()
 
@@ -815,6 +1114,7 @@ class ShowController:
     ) -> None:
         self.w = max(1, int(width))
         self.h = max(1, int(height))
+        self.viewport = Viewport(self.w, self.h)
         self.ascii_only = bool(ascii_only)
         self.rng = rng or random.Random()
         self.jokes = bool(jokes)
@@ -1079,6 +1379,7 @@ class ShowController:
     def resize(self, w: int, h: int) -> None:
         self.w = max(1, int(w))
         self.h = max(1, int(h))
+        self.viewport = Viewport(self.w, self.h)
         self.frame = Frame(self.w, self.h, self.ascii_only)
         if self.current is not None:
             self.current.resize(self.w, self.h)

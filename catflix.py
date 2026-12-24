@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import argparse
 import curses
+import json
 import locale
 import math
 import os
 import random
+import shutil
 import sys
 import textwrap
 import time
@@ -38,9 +40,13 @@ from engine import (
     BaseChannel,
     CursesRenderer,
     Frame,
+    FramePacer,
     HeadlessRenderer,
     LASER_COLORS,
     ShowController,
+    Viewport,
+    display_width,
+    terminal_winsize,
     BLUE,
     BROWN,
     CYAN,
@@ -65,12 +71,100 @@ from sprites import (
     draw_spider,
 )
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 DEFAULT_CAT_MODE_MINUTES = 15.0
 SPEED_MIN = 0.25
 SPEED_MAX = 4.0
 SPEED_STEP = 0.25
 DIGIT_TIMEOUT = 0.75  # seconds to wait for the second digit of CH 10-17
+
+# Performance profiles.  Explicit --fps always takes precedence over a profile.
+PERFORMANCE_MODES: Dict[str, int] = {"eco": 12, "balanced": 20, "smooth": 30}
+PERFORMANCE_ORDER: Tuple[str, ...] = ("eco", "balanced", "smooth")
+DEFAULT_PERFORMANCE_MODE = "eco"
+
+
+def state_file() -> str:
+    override = os.environ.get("CATFLIX_STATE_FILE")
+    if override:
+        return override
+    return os.path.join(os.path.expanduser("~"), ".config", "catflix", "state.json")
+
+
+def load_ui_state() -> Dict[str, str]:
+    """Load the small integration state file (never credentials or secrets)."""
+    path = state_file()
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            raw = json.load(handle)
+    except (OSError, ValueError, TypeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    state: Dict[str, str] = {}
+    channel = raw.get("last_channel")
+    if isinstance(channel, str) and normalize_channel(channel) in SCRIPTED_KEYS:
+        state["last_channel"] = normalize_channel(channel) or "mice"
+    guide_key = raw.get("last_guide_key")
+    if isinstance(guide_key, str):
+        guide_key = guide_key.strip().lower()
+        if guide_key == "vulnwatch" or normalize_channel(guide_key) in SCRIPTED_KEYS:
+            state["last_guide_key"] = "vulnwatch" if guide_key == "vulnwatch" else (normalize_channel(guide_key) or guide_key)
+    return state
+
+
+def save_ui_state(state: Dict[str, str], path: Optional[str] = None) -> None:
+    """Atomically save the small state file, ignoring read-only homes."""
+    target = path or state_file()
+    clean: Dict[str, str] = {}
+    channel = state.get("last_channel")
+    if channel in SCRIPTED_KEYS:
+        clean["last_channel"] = channel
+    guide_key = state.get("last_guide_key")
+    if guide_key == "vulnwatch" or guide_key in SCRIPTED_KEYS:
+        clean["last_guide_key"] = guide_key
+    try:
+        parent = os.path.dirname(os.path.abspath(target))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        tmp = target + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(clean, handle, indent=2)
+            handle.write("\n")
+        os.replace(tmp, target)
+    except OSError:
+        pass
+
+
+def resolve_performance(args: Any) -> Tuple[str, int]:
+    """Return (profile_name, effective_fps). Explicit --fps wins."""
+    if getattr(args, "eco", False):
+        requested = "eco"
+    else:
+        requested = getattr(args, "mode", None) or DEFAULT_PERFORMANCE_MODE
+    if requested not in PERFORMANCE_MODES:
+        requested = DEFAULT_PERFORMANCE_MODE
+    explicit = getattr(args, "fps", None)
+    if explicit is not None:
+        target = max(1, min(60, int(explicit)))
+        profile = requested if target == PERFORMANCE_MODES[requested] else "custom"
+        return profile, target
+    return requested, PERFORMANCE_MODES[requested]
+
+
+def next_performance(profile: str) -> Tuple[str, int]:
+    """Cycle Eco -> Balanced -> Smooth -> Eco."""
+    if profile in PERFORMANCE_ORDER:
+        nxt = PERFORMANCE_ORDER[(PERFORMANCE_ORDER.index(profile) + 1) % len(PERFORMANCE_ORDER)]
+    else:
+        nxt = DEFAULT_PERFORMANCE_MODE
+    return nxt, PERFORMANCE_MODES[nxt]
+
+
+def performance_label(profile: str, fps: int) -> str:
+    if profile in PERFORMANCE_MODES:
+        return f"{profile.upper()} {fps}FPS"
+    return f"CUSTOM {fps}FPS"
 # Numbered channels (1-17) are followed by the non-numbered shuffle mode.
 MENU_KEYS = [c["key"] for c in MENU_ITEMS]
 SHUFFLE_INDEX = MENU_KEYS.index("shuffle")
@@ -116,14 +210,16 @@ LOGO_SPLIT = 27
 def _inner_text(frame: Frame, x_left: int, width: int, y: int, text: str, style: int) -> None:
     if width <= 0:
         return
-    clean = str(text)[:width]
-    x = x_left + max(0, (width - len(clean)) // 2)
+    clean = str(text)
+    while clean and display_width(clean) > width:
+        clean = clean[:-1]
+    x = x_left + max(0, (width - display_width(clean)) // 2)
     frame.text(x, y, clean, style, max_width=width - (x - x_left))
 
 
 def _draw_title(frame: Frame, x_left: int, width: int, y: int, reveal: float = 1.0) -> None:
     parts = (("C A T", BLUE), ("  ", DEFAULT), ("F L I X", YELLOW))
-    total = sum(len(t) for t, _ in parts)
+    total = sum(display_width(t) for t, _ in parts)
     x = x_left + max(0, (width - total) // 2)
     remaining = int(round(len("C A T  F L I X") * max(0.0, min(1.0, reveal))))
     for text, style in parts:
@@ -148,6 +244,12 @@ def _format_clock(seconds: float) -> str:
 
 
 def _sync_size(stdscr: Any, renderer: CursesRenderer) -> bool:
+    sync = getattr(renderer, "sync_size", None)
+    if callable(sync):
+        try:
+            return bool(sync(stdscr))
+        except curses.error:
+            return False
     try:
         h, w = stdscr.getmaxyx()
     except curses.error:
@@ -157,17 +259,6 @@ def _sync_size(stdscr: Any, renderer: CursesRenderer) -> bool:
         renderer.resize(w, h)
         return True
     return False
-
-
-def _pace(next_tick: float, fps: float) -> float:
-    period = 1.0 / max(1.0, float(fps))
-    next_tick += period
-    now = time.monotonic()
-    wait = next_tick - now
-    if wait > 0:
-        time.sleep(wait)
-        return next_tick
-    return now
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +293,8 @@ def _draw_mascot(frame: Frame, cx: int, y: int, t: float) -> None:
 def draw_logo(frame: Frame, t: float, total: float = 2.6, ascii_only: bool = False) -> None:
     """Draw one frame of the animated CatFlix startup logo."""
     frame.clear()
-    w, h = frame.w, frame.h
+    vp = frame.viewport
+    w, h = vp.width, vp.height
     rng_t = t
 
     # Sparse twinkling stars.
@@ -217,9 +309,9 @@ def draw_logo(frame: Frame, t: float, total: float = 2.6, ascii_only: bool = Fal
     if w >= LOGO_WIDTH + 2 and h >= 13:
         show_mascot = h >= 24 and w >= 60
         stack_h = (4 + 1 if show_mascot else 0) + len(LOGO_LINES)
-        top_y = max(1, (h - stack_h) // 2)
+        top_y = max(1, vp.center_y(stack_h))
         logo_y = top_y + 5 if show_mascot else top_y
-        lx = (w - LOGO_WIDTH) // 2
+        lx = vp.center_x(LOGO_WIDTH)
 
         if show_mascot:
             _draw_mascot(frame, w // 2, top_y, t)
@@ -263,7 +355,7 @@ def draw_logo(frame: Frame, t: float, total: float = 2.6, ascii_only: bool = Fal
                 draw_mouse(frame, mouse_x, mouse_y, 1, YELLOW, phase=t * 12.0, twitch=False)
 
         if h >= 13:
-            frame.text_center(h - 2, prompt if w >= 26 else "any key: skip", SKY)
+            frame.text_center(h - 2, prompt if w >= 26 else "any key: skip", SKY, max_width=w)
     elif w >= 16 and h >= 5:
         title = "C A T F L I X" if w >= 18 else "CATFLIX"
         shown = max(1, int(min(1.0, t / 0.65) * len(title)))
@@ -285,27 +377,32 @@ def draw_logo(frame: Frame, t: float, total: float = 2.6, ascii_only: bool = Fal
 def show_startup(stdscr: Any, renderer: CursesRenderer, fps: float = 30.0, duration: float = 2.6) -> None:
     """Play the animated logo.  Any key skips it."""
     start = time.monotonic()
-    next_tick = start
-    fps = max(5.0, min(30.0, float(fps)))
+    pacer = FramePacer(max(1.0, min(60.0, float(fps))))
     while True:
         now = time.monotonic()
         elapsed = now - start
         if elapsed >= duration:
             break
         _sync_size(stdscr, renderer)
-        key = stdscr.getch()
-        if key != -1:
+        while True:
+            key = stdscr.getch()
+            if key == -1:
+                break
             if key == curses.KEY_RESIZE:
                 _sync_size(stdscr, renderer)
-            elif key == 3:
+                continue
+            if key == 3:
                 raise KeyboardInterrupt
-            else:
-                break
+            break
+        else:
+            key = -1
+        if key not in (-1, curses.KEY_RESIZE):
+            break
         frame = renderer.frame
         frame.clear()
         draw_logo(frame, elapsed, duration, frame.ascii_only)
         renderer.present(frame)
-        next_tick = _pace(next_tick, fps)
+        pacer.wait()
 
 
 # ---------------------------------------------------------------------------
@@ -469,14 +566,14 @@ def _draw_knob(frame: Frame, x: int, y: int, marker: str, style: int = YELLOW) -
 
 
 def _draw_tv_menu(frame: Frame, selected: int, t: float) -> None:
-    w, h = frame.w, frame.h
+    vp = frame.viewport
+    w, h = vp.width, vp.height
     antenna = h >= 24
-    th = min(25, (h - 4) if antenna else (h - 2))
-    tw = min(90, w - 4)
-    x = (w - tw) // 2
-    y = (h - th) // 2 + (1 if antenna else 0)
-    if y < 0:
-        y = 0
+    th = max(1, min(25, (h - 4) if antenna else (h - 2)))
+    tw = max(10, min(90, w - 4))
+    x = vp.center_x(tw)
+    y = max(0, vp.center_y(th) + (1 if antenna and vp.center_y(th) + 1 + th < h else 0))
+    x, y, tw, th = vp.clamp_rect(x, y, tw, th)
 
     # Rabbit-ear antenna and its little red light.
     if antenna and y >= 2:
@@ -636,7 +733,8 @@ def _draw_compact_menu(frame: Frame, selected: int, t: float) -> None:
 def draw_channel_menu(frame: Frame, selected: int, t: float, ascii_only: bool = False) -> None:
     """Draw the retro TV channel selection screen."""
     frame.clear()
-    w, h = frame.w, frame.h
+    vp = frame.viewport
+    w, h = vp.width, vp.height
     selected = max(0, min(len(MENU_ITEMS) - 1, int(selected)))
 
     # Backdrop sparkle field.
@@ -659,8 +757,7 @@ def channel_select_screen(
     """Run the channel menu.  Returns a channel key, or None to quit."""
     selected = max(0, min(len(MENU_ITEMS) - 1, int(initial)))
     start = time.monotonic()
-    next_tick = start
-    fps = max(8.0, min(30.0, float(fps)))
+    pacer = FramePacer(max(1.0, min(60.0, float(fps))))
     pending: Optional[str] = None
     deadline = 0.0
 
@@ -718,7 +815,7 @@ def channel_select_screen(
         frame.clear()
         draw_channel_menu(frame, selected, time.monotonic() - start, frame.ascii_only)
         renderer.present(frame)
-        next_tick = _pace(next_tick, fps)
+        pacer.wait()
 
 
 # ---------------------------------------------------------------------------
@@ -742,10 +839,12 @@ def draw_guide(
     ascii_only: bool = False,
     vulnwatch: bool = False,
     vulnwatch_status: str = "",
+    profile_label: str = "",
 ) -> None:
     """Draw the scrollable, animated channel guide."""
     frame.clear()
-    w, h = frame.w, frame.h
+    vp = frame.viewport
+    w, h = vp.width, vp.height
     items = guide_items(vulnwatch)
     if not items:
         return
@@ -800,6 +899,8 @@ def draw_guide(
             title = f"CH {num} · {item['name']}"
             if footer_h >= 3 and w >= len(title) + 4:
                 frame.text(2, h - 3, title, title_style, max_width=w - 4)
+                if profile_label and w >= len(title) + len(profile_label) + 8:
+                    frame.text(w - len(profile_label) - 2, h - 3, profile_label, SKY, max_width=len(profile_label))
             hint = "↑↓ ENTER WATCH  ESC BACK  S SHUF  Q QUIT" if w >= 46 else ("ENTER WATCH  ESC BACK" if w >= 24 else "ENTER ESC")
             hint_y = (h - 1) if list_top == 1 else ((h - 2) if footer_h >= 3 else (h - 1))
             frame.text(2 if list_top > 1 else 0, hint_y, hint[: max(1, w - (4 if list_top > 1 else 0))], SKY, max_width=w - (4 if list_top > 1 else 0))
@@ -808,8 +909,10 @@ def draw_guide(
     # Full guide frame with golden brand, channel title, list and preview.
     frame.box(0, 0, w, h, BLUE, double=True)
     frame.text(2, 1, "▶ CATFLIX", YELLOW, max_width=12)
+    if profile_label and w >= 92:
+        frame.text(14, 1, profile_label, SKY, max_width=16)
     if w >= 62:
-        frame.text(max(12, (w - 13) // 2), 1, "CHANNEL GUIDE", SKY, max_width=13)
+        frame.text(max(12, vp.center_x(13)), 1, "CHANNEL GUIDE", SKY, max_width=13)
     title = f"CH {num} · {item['name']}"
     if w >= len(title) + 20:
         frame.text(w - len(title) - 2, 1, title, title_style, max_width=len(title))
@@ -867,7 +970,7 @@ def draw_guide(
     long_hint = "↑↓ SELECT  ENTER WATCH  1-17 JUMP  ESC BACK  S SHUF  SPACE PAUSE  H HUD  Q QUIT"
     short_hint = "↑↓ ENTER  ESC BACK  S SHUF  Q QUIT"
     hint = long_hint if len(long_hint) <= w - 4 else (short_hint if len(short_hint) <= w - 4 else "ESC BACK")
-    frame.text(max(2, (w - len(hint)) // 2), h - 2, hint, SKY, max_width=max(0, w - 4))
+    frame.text(max(2, vp.center_x(len(hint))), h - 2, hint, SKY, max_width=max(0, w - 4))
 
 
 # ---------------------------------------------------------------------------
@@ -890,14 +993,21 @@ def draw_hud(
     paused: bool,
     speed: float,
     remaining: Optional[float],
+    profile: str = DEFAULT_PERFORMANCE_MODE,
+    fps: int = 12,
+    measured_fps: Optional[float] = None,
+    cpu_percent: Optional[float] = None,
+    diagnostics: bool = False,
 ) -> None:
     """Draw the golden television chrome.
 
     Top-left: the golden CatFlix brand.  Top-right: channel number and title.
-    Bottom-left: live status.  Bottom-right: mode indicator.  A compact
-    telemetry strip and a control hint sit between them when space allows.
+    Bottom-left: live status.  Bottom-right: performance/channel mode.  A
+    compact telemetry strip and a control hint sit between them when space
+    allows.  Diagnostics adds measured FPS and estimated CPU use.
     """
-    w, h = frame.w, frame.h
+    vp = frame.viewport
+    w, h = vp.width, vp.height
     if w < 12 or h < 1:
         return
     info = channel_info(controller.channel_key)
@@ -910,6 +1020,8 @@ def draw_hud(
     if shuffle:
         live_name = f"{live_name} · NEXT {remaining_shuffle}s"
         mode_text = "SHUFFLE MODE ENABLED"
+    perf_name = profile.upper() if profile in PERFORMANCE_MODES else "CUSTOM"
+    perf_text = performance_label(profile, fps)
 
     # ---- Top row: golden brand (left), telemetry (middle), channel (right).
     frame.hline(0, 0, w - 1, " ", DEFAULT)
@@ -922,7 +1034,7 @@ def draw_hud(
         brand_right = frame.text(0, 0, brand, YELLOW, max_width=w)
 
     laser_on = controller.laser_active
-    tele_parts: List[Tuple[str, int]] = [("SPEED ", SKY), (_format_speed(speed), CYAN)]
+    tele_parts: List[Tuple[str, int]] = [(perf_text + "  ", CYAN), ("SPEED ", SKY), (_format_speed(speed), CYAN)]
     if remaining is not None:
         tele_parts.extend([("  LEFT ", SKY), (_format_clock(remaining), WHITE)])
     else:
@@ -930,9 +1042,10 @@ def draw_hud(
     tele_parts.extend([("  LASER ", SKY), ("ON" if laser_on else "OFF", YELLOW if laser_on else DIM)])
     if paused:
         tele_parts.extend([("  ", DEFAULT), ("PAUSED", RED)])
+    if diagnostics and measured_fps is not None and cpu_percent is not None:
+        tele_parts.extend([("  ", DEFAULT), (f"{measured_fps:.1f}FPS  CPU {cpu_percent:.0f}%", GREEN)])
     telemetry = "".join(text for text, _ in tele_parts)
 
-    title_style = YELLOW
     title_right = w - 1
     if w >= len(title) + 2:
         title_x = w - len(title) - 1
@@ -955,9 +1068,11 @@ def draw_hud(
         for text, style in tele_parts:
             tx = frame.text(tx, 0, text, style, max_width=title_right)
     else:
-        short_parts = [("SPEED ", SKY), (_format_speed(speed), CYAN)]
+        short_parts = [(perf_text + "  ", CYAN), ("SPEED ", SKY), (_format_speed(speed), CYAN)]
         if remaining is not None:
             short_parts.extend([("  LEFT ", SKY), (_format_clock(remaining), WHITE)])
+        if diagnostics and measured_fps is not None and cpu_percent is not None:
+            short_parts.extend([("  ", DEFAULT), (f"{measured_fps:.0f}F {cpu_percent:.0f}%", GREEN)])
         short_telemetry = "".join(text for text, _ in short_parts)
         sx = title_right - len(short_telemetry) - 1
         if sx > brand_right + 1:
@@ -980,10 +1095,15 @@ def draw_hud(
             lx = frame.text(lx, bottom, text, style, max_width=w)
         live_end = live_x + len(live_text)
 
-        # Mode indicator, right aligned.
-        mode_x = w - len(mode_text) - 1
+        # Mode indicator, right aligned.  Show the performance profile when
+        # it fits with the live caption; otherwise keep the channel mode.
+        right_text = mode_text
+        full_mode = perf_name + " · " + mode_text
+        if w - len(full_mode) - 1 >= live_end + 1:
+            right_text = full_mode
+        mode_x = w - len(right_text) - 1
         if mode_x >= live_end + 1:
-            frame.text(mode_x, bottom, mode_text, YELLOW, max_width=w)
+            frame.text(mode_x, bottom, right_text, YELLOW, max_width=w)
             mode_start = mode_x
         else:
             mode_start = w
@@ -1062,11 +1182,21 @@ class CatFlixApp:
         vulnwatch: bool = False,
         vulnwatch_status: str = "",
         seed: Optional[int] = None,
+        profile: Optional[str] = None,
+        open_guide: bool = False,
+        hud_diagnostics: bool = False,
+        state: Optional[Dict[str, str]] = None,
+        state_path: Optional[str] = None,
     ) -> None:
         self.renderer = renderer
         self.stdscr = stdscr
         self.cat_mode = bool(cat_mode)
-        self.fps = max(1, int(fps))
+        self.fps = max(1, min(60, int(fps)))
+        if profile is None:
+            inferred = next((name for name, value in PERFORMANCE_MODES.items() if value == self.fps), "custom")
+            profile = inferred
+        self.profile = profile
+        self.hud_diagnostics = bool(hud_diagnostics)
         self.duration_sec = duration_seconds
         self.session_elapsed = 0.0
         self.speed = max(SPEED_MIN, min(SPEED_MAX, float(speed)))
@@ -1092,10 +1222,26 @@ class CatFlixApp:
         self.guide_open = False
         self.guide_selected = 0
         self.guide_from_key: Optional[str] = None
+        self.guide_from_startup = False
         self.return_to_vulnwatch = False
         self._digit_buffer: Optional[str] = None
         self._digit_deadline = 0.0
         self.seed = seed
+        self.state_path = state_path
+        saved = dict(state or {})
+        saved_channel = saved.get("last_channel")
+        self.last_channel_key = saved_channel if saved_channel in SCRIPTED_KEYS else self.controller.channel_key
+        saved_guide = saved.get("last_guide_key")
+        self.last_guide_key = saved_guide if (saved_guide == "vulnwatch" or saved_guide in SCRIPTED_KEYS) else None
+        self._pacer = FramePacer(self.fps)
+        self._measured_fps = 0.0
+        self._cpu_percent = 0.0
+        self._cpu_last_wall = time.monotonic()
+        self._cpu_last_cpu = time.process_time()
+        self._max_key_latency_ms = 0.0
+        self.last_run_stats: Dict[str, Any] = {}
+        if open_guide and not self.cat_mode:
+            self.open_guide(initial=True)
 
     # -- feedback ------------------------------------------------------------
 
@@ -1117,14 +1263,34 @@ class CatFlixApp:
     def guide_items(self) -> List[Dict[str, str]]:
         return guide_items(self.vulnwatch)
 
-    def open_guide(self) -> None:
+    def _persist_state(self) -> None:
+        if self.state_path is None:
+            return
+        save_ui_state(
+            {"last_channel": self.last_channel_key or "mice", "last_guide_key": self.last_guide_key or ""},
+            self.state_path,
+        )
+
+    def _remember_guide(self) -> None:
+        items = self.guide_items()
+        if 0 <= self.guide_selected < len(items):
+            self.last_guide_key = items[self.guide_selected]["key"]
+            self._persist_state()
+
+    def open_guide(self, initial: bool = False) -> None:
         if self.cat_mode or self.guide_open:
             return
         items = self.guide_items()
-        key = self.controller.channel_key
-        idx = next((i for i, item in enumerate(items) if item["key"] == key), 0)
+        if initial:
+            target = self.last_guide_key or ("vulnwatch" if self.vulnwatch else self.controller.channel_key)
+            self.guide_from_key = None
+            self.guide_from_startup = True
+        else:
+            target = self.controller.channel_key
+            self.guide_from_key = target
+            self.guide_from_startup = False
+        idx = next((i for i, item in enumerate(items) if item["key"] == target), 0)
         self.guide_selected = max(0, min(len(items) - 1, idx))
-        self.guide_from_key = key
         self.guide_open = True
         self._digit_buffer = None
 
@@ -1132,8 +1298,16 @@ class CatFlixApp:
         if not self.guide_open:
             return False
         self.guide_open = False
+        self.guide_from_startup = False
         self._digit_buffer = None
         return True
+
+    def cycle_performance(self) -> None:
+        self.profile, new_fps = next_performance(self.profile)
+        self.fps = new_fps
+        self._pacer.reset_counters()
+        self._pacer.set_fps(new_fps)
+        self.notify(f"Performance: {self.profile.upper()} · {new_fps} FPS", seconds=2.0)
 
     def _tune(self, key: str) -> None:
         if key == "shuffle":
@@ -1141,6 +1315,8 @@ class CatFlixApp:
             self.notify("Shuffle mode ON")
         else:
             self.controller.switch_to(key)
+            self.last_channel_key = key
+            self._persist_state()
             self.notify("Tuned to " + channel_info(key)["name"])
 
     def _toggle_shuffle(self) -> None:
@@ -1165,6 +1341,7 @@ class CatFlixApp:
             for idx, item in enumerate(self.guide_items()):
                 if item["key"] == key:
                     self.guide_selected = idx
+                    self._remember_guide()
                     break
         else:
             self._tune(key)
@@ -1178,7 +1355,14 @@ class CatFlixApp:
         if digit == "0":
             # CH 00 is reserved for VulnWatch.  It never selects shuffle.
             self._digit_buffer = None
-            if self.vulnwatch and not self.guide_open:
+            if self.vulnwatch and self.guide_open:
+                items = self.guide_items()
+                for idx, item in enumerate(items):
+                    if item["key"] == "vulnwatch":
+                        self.guide_selected = idx
+                        self._remember_guide()
+                        break
+            elif self.vulnwatch:
                 self._return_to_vulnwatch()
             return
         if digit == "1":
@@ -1207,6 +1391,9 @@ class CatFlixApp:
     def _return_to_vulnwatch(self) -> None:
         self.return_to_vulnwatch = True
         self.guide_open = False
+        self.guide_from_startup = False
+        if self.state_path is not None:
+            self._persist_state()
         self.running = False
 
     def _handle_live_key(self, key: int) -> None:
@@ -1265,7 +1452,11 @@ class CatFlixApp:
         if key in (ord("s"), ord("S")):
             self._toggle_shuffle()
             return
-        if key in (ord("e"), ord("E")):
+        if key == ord("E"):
+            # Uppercase E cycles performance; lowercase e keeps the Easter egg.
+            self.cycle_performance()
+            return
+        if key == ord("e"):
             kind = self.controller.trigger_easter_egg()
             label = {"nyan": "Nyan Cat", "ufo": "UFO abduction", "duck": "Rubber duck"}.get(kind, kind)
             self.notify("Easter egg: " + label + "!", seconds=2.2)
@@ -1278,29 +1469,41 @@ class CatFlixApp:
             return
         if key in (curses.KEY_UP, ord("k"), ord("K")):
             self.guide_selected = max(0, self.guide_selected - 1)
+            self._remember_guide()
             return
         if key in (curses.KEY_DOWN, ord("j"), ord("J")):
             self.guide_selected = min(len(items) - 1, self.guide_selected + 1)
+            self._remember_guide()
             return
         if key == curses.KEY_PPAGE:
             self.guide_selected = max(0, self.guide_selected - 8)
+            self._remember_guide()
             return
         if key == curses.KEY_NPAGE:
             self.guide_selected = min(len(items) - 1, self.guide_selected + 8)
+            self._remember_guide()
             return
         if key == curses.KEY_HOME:
             self.guide_selected = 0
+            self._remember_guide()
             return
         if key == curses.KEY_END:
             self.guide_selected = len(items) - 1
+            self._remember_guide()
             return
         if key in (10, 13, curses.KEY_ENTER):
             item = items[self.guide_selected]
+            self.last_guide_key = item["key"]
             if item["key"] == "vulnwatch":
                 self._return_to_vulnwatch()
                 return
             self.guide_open = False
+            self.guide_from_startup = False
+            self._persist_state()
             self._tune(item["key"])
+            return
+        if key == ord("E"):
+            self.cycle_performance()
             return
         if key == ord(" "):
             self.paused = not self.paused
@@ -1329,7 +1532,18 @@ class CatFlixApp:
             self._digit_buffer = None
         if key == 27:
             if self.guide_open:
-                self.close_guide()
+                if self.guide_from_startup:
+                    self.guide_open = False
+                    self.guide_from_startup = False
+                    self._digit_buffer = None
+                    if self.vulnwatch:
+                        self._return_to_vulnwatch()
+                    else:
+                        self.running = False
+                else:
+                    self.close_guide()
+            elif self.vulnwatch:
+                self._return_to_vulnwatch()
             else:
                 self.running = False
             return
@@ -1339,6 +1553,16 @@ class CatFlixApp:
         self._handle_live_key(key)
 
     def handle_resize(self) -> bool:
+        sync = getattr(self.renderer, "sync_size", None)
+        if callable(sync):
+            try:
+                changed = bool(sync(self.stdscr))
+            except curses.error:
+                changed = False
+            if (self.controller.w, self.controller.h) != (self.renderer.w, self.renderer.h):
+                self.controller.resize(self.renderer.w, self.renderer.h)
+                return True
+            return changed
         try:
             h, w = self.stdscr.getmaxyx()
         except curses.error:
@@ -1358,15 +1582,78 @@ class CatFlixApp:
                 frame, self.guide_selected, self.controller.channel_key, time.monotonic(),
                 ascii_only=getattr(self.renderer, "ascii_only", False),
                 vulnwatch=self.vulnwatch, vulnwatch_status=self.vulnwatch_status,
+                profile_label=performance_label(self.profile, self.fps),
             )
             return
         self.controller.render(frame)
         if self.ui_visible and not self.cat_mode:
-            draw_hud(frame, self.controller, self.paused, self.speed, self._remaining())
+            draw_hud(
+                frame, self.controller, self.paused, self.speed, self._remaining(),
+                profile=self.profile, fps=self.fps,
+                measured_fps=self._measured_fps, cpu_percent=self._cpu_percent,
+                diagnostics=self.hud_diagnostics,
+            )
             if self.toast_text and self.toast_timer > 0 and not (self.controller.joke_text and self.controller.joke_timer > 0):
                 draw_toast(frame, self.toast_text)
 
     # -- main loop -----------------------------------------------------------
+
+    def _update_metrics(self) -> None:
+        self._measured_fps = self._pacer.actual_fps
+        now_wall = time.monotonic()
+        now_cpu = time.process_time()
+        elapsed = now_wall - self._cpu_last_wall
+        if elapsed >= 0.25:
+            sample = max(0.0, min(100.0, 100.0 * (now_cpu - self._cpu_last_cpu) / elapsed))
+            self._cpu_percent = sample if self._cpu_percent <= 0 else (self._cpu_percent * 0.6 + sample * 0.4)
+            self._cpu_last_wall = now_wall
+            self._cpu_last_cpu = now_cpu
+
+    def _write_run_stats(self, started_wall: float, started_cpu: float) -> None:
+        elapsed = max(0.0, time.monotonic() - started_wall)
+        cpu_seconds = max(0.0, time.process_time() - started_cpu)
+        rss_kb = 0
+        try:
+            with open("/proc/self/status", "r", encoding="utf-8") as handle:
+                for line in handle:
+                    if line.startswith("VmRSS:"):
+                        rss_kb = int(line.split()[1])
+                        break
+        except (OSError, ValueError, IndexError):
+            pass
+        stats = {
+            "version": VERSION,
+            "profile": self.profile,
+            "target_fps": self.fps,
+            "columns": self.controller.w,
+            "rows": self.controller.h,
+            "elapsed_seconds": round(elapsed, 3),
+            "cpu_seconds": round(cpu_seconds, 3),
+            "cpu_percent": round((100.0 * cpu_seconds / elapsed) if elapsed > 0 else 0.0, 2),
+            "rss_kb": rss_kb,
+            "rendered_frames": self._pacer.frames,
+            "dropped_frames": self._pacer.dropped,
+            "actual_fps": round(self._pacer.actual_fps, 2),
+            "max_frame_gap_seconds": round(self._pacer.max_gap, 4),
+            "max_key_latency_ms": round(self._max_key_latency_ms, 2),
+            "last_channel": self.last_channel_key,
+            "last_guide_key": self.last_guide_key or "",
+            "return_to_vulnwatch": self.return_to_vulnwatch,
+        }
+        self.last_run_stats = stats
+        path = os.environ.get("CATFLIX_STATS_FILE")
+        if path:
+            try:
+                parent = os.path.dirname(os.path.abspath(path))
+                if parent:
+                    os.makedirs(parent, exist_ok=True)
+                tmp = path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as handle:
+                    json.dump(stats, handle, indent=2)
+                    handle.write("\n")
+                os.replace(tmp, path)
+            except OSError:
+                pass
 
     def run(self) -> None:
         self.stdscr.timeout(0)
@@ -1375,65 +1662,71 @@ class CatFlixApp:
             curses.curs_set(0)
         except curses.error:
             pass
-        period = 1.0 / self.fps
-        last = time.monotonic()
-        next_tick = last
-        while self.running:
-            now = time.monotonic()
-            real_dt = max(0.0, min(0.25, now - last))
-            last = now
+        self._pacer.set_fps(self.fps)
+        self._pacer.reset_counters()
+        self._cpu_last_wall = time.monotonic()
+        self._cpu_last_cpu = time.process_time()
+        started_wall = self._cpu_last_wall
+        started_cpu = self._cpu_last_cpu
+        last = started_wall
+        try:
+            while self.running:
+                now = time.monotonic()
+                real_dt = max(0.0, min(0.25, now - last))
+                last = now
 
-            # Drain all pending keys without blocking the animation.
-            while True:
-                key = self.stdscr.getch()
-                if key == -1:
-                    break
-                if key == curses.KEY_RESIZE:
-                    self.handle_resize()
-                    continue
-                self.handle_key(key)
+                # Drain all pending keys without blocking the animation.
+                key_seen_at: Optional[float] = None
+                while True:
+                    key = self.stdscr.getch()
+                    if key == -1:
+                        break
+                    if key == curses.KEY_RESIZE:
+                        self.handle_resize()
+                        continue
+                    if key_seen_at is None:
+                        key_seen_at = time.monotonic()
+                    self.handle_key(key)
+                    if not self.running:
+                        break
+
+                if self._digit_buffer is not None and time.monotonic() >= self._digit_deadline:
+                    self.resolve_pending_digit(force=True)
+                self.handle_resize()
                 if not self.running:
                     break
 
-            if self._digit_buffer is not None and time.monotonic() >= self._digit_deadline:
-                self.resolve_pending_digit(force=True)
-            if self.handle_resize():
-                pass
-            if not self.running:
-                break
+                self.session_elapsed += real_dt
+                if self.duration_sec is not None and self.session_elapsed >= self.duration_sec:
+                    self.session_elapsed = self.duration_sec
+                    frame = self.renderer.frame
+                    frame.clear()
+                    self.render(frame)
+                    self.renderer.present(frame)
+                    self._update_metrics()
+                    self._pacer.wait()
+                    break
 
-            self.session_elapsed += real_dt
-            if self.duration_sec is not None and self.session_elapsed >= self.duration_sec:
-                self.session_elapsed = self.duration_sec
+                if not self.paused:
+                    self.controller.update(real_dt * self.speed)
+
+                if self.toast_timer > 0:
+                    self.toast_timer = max(0.0, self.toast_timer - real_dt)
+                    if self.toast_timer <= 0:
+                        self.toast_text = None
+
                 frame = self.renderer.frame
                 frame.clear()
                 self.render(frame)
                 self.renderer.present(frame)
-                break
-
-            if not self.paused:
-                self.controller.update(real_dt * self.speed)
-
-            if self.toast_timer > 0:
-                self.toast_timer = max(0.0, self.toast_timer - real_dt)
-                if self.toast_timer <= 0:
-                    self.toast_text = None
-            if self.controller.joke_timer > 0:
-                # Keep the banner readable at high animation speeds.
-                pass
-
-            frame = self.renderer.frame
-            frame.clear()
-            self.render(frame)
-            self.renderer.present(frame)
-
-            now2 = time.monotonic()
-            next_tick += period
-            wait = next_tick - now2
-            if wait > 0:
-                time.sleep(min(wait, period))
-            else:
-                next_tick = now2
+                if key_seen_at is not None:
+                    latency_ms = (time.monotonic() - key_seen_at) * 1000.0
+                    if latency_ms > self._max_key_latency_ms:
+                        self._max_key_latency_ms = latency_ms
+                self._update_metrics()
+                self._pacer.wait()
+        finally:
+            self._write_run_stats(started_wall, started_cpu)
 
 
 # ---------------------------------------------------------------------------
@@ -1470,7 +1763,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-c", "--channel", metavar="NAME", help="Start channel: mice, fish, birds, bugs, space, fireplace, laser, winter, city, rainforest, deepsea, farm, maze, haunted, dinosaur, duckpond, arcade, or shuffle (or 1-17). S selects shuffle; CH 00 is reserved for VulnWatch.")
     parser.add_argument("--cat-mode", action="store_true", help="Unattended mode: no menus or text, automatic scene rotation, 15 minutes by default.")
     parser.add_argument("--duration", type=_duration_type, default=None, metavar="MINUTES", help="Session length in minutes. 0 means continuous (cat mode default: 15).")
-    parser.add_argument("--fps", type=_fps_type, default=30, metavar="N", help="Target frames per second, 1-60 (default: 30).")
+    parser.add_argument("--fps", type=_fps_type, default=None, metavar="N", help="Target frames per second, 1-60. Explicit --fps takes precedence over --mode/--eco.")
+    parser.add_argument("--mode", choices=PERFORMANCE_ORDER, default=None, help="Performance profile: eco (12 FPS), balanced (20 FPS), smooth (30 FPS). Default: eco.")
+    parser.add_argument("--eco", action="store_true", help="Shorthand for --mode eco (12 FPS).")
     parser.add_argument("--ascii", action="store_true", help="ASCII-only graphics for basic Linux consoles.")
     parser.add_argument("--laser-color", choices=LASER_COLORS, default="blue", help="Laser dot colour (default: blue).")
     parser.add_argument("--no-logo", action="store_true", help="Skip the animated startup logo.")
@@ -1478,6 +1773,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=None, help="Random seed for repeatable scenes.")
     parser.add_argument("--vulnwatch", action="store_true", help="Integration mode: show the reserved CH 00 VulnWatch gateway row in the guide. Does not connect to R510.")
     parser.add_argument("--vulnwatch-status", default="", metavar="TEXT", help="Status text shown on the CH 00 guide row when --vulnwatch is set.")
+    parser.add_argument("--open-guide", action="store_true", help="Start with the channel guide open (used by the VulnWatch C handoff).")
+    parser.add_argument("--resume-last", action="store_true", help="Start on the last watched entertainment channel from the state file (menu if none).")
+    parser.add_argument("--hud-diagnostics", action="store_true", help="Show measured FPS and estimated CPU use in the HUD telemetry.")
+    parser.add_argument("--diagnostics", action="store_true", help="Print terminal, TTY, viewport, rendering and performance diagnostics, then exit.")
     parser.add_argument("--list-channels", action="store_true", help="List channels and exit.")
     parser.add_argument("--version", action="version", version=f"CatFlix {VERSION}")
     return parser
@@ -1523,25 +1822,103 @@ def resolve_session(args: argparse.Namespace) -> Tuple[str, Optional[str], Optio
     return "single", key, duration
 
 
+def _diagnostics_report(args: argparse.Namespace) -> str:
+    """Build a safe, one-shot display/rendering diagnostics report."""
+    kernel = terminal_winsize()
+    try:
+        size = os.get_terminal_size(0 if sys.stdin.isatty() else 1)
+        actual = f"{size.columns}x{size.lines}"
+        actual_dims = (size.columns, size.lines)
+    except OSError:
+        actual = "unavailable"
+        actual_dims = None
+    if kernel is not None:
+        kernel_text = f"{kernel[0]}x{kernel[1]}"
+    else:
+        kernel_text = "unavailable (not a TTY)"
+    try:
+        fallback = shutil.get_terminal_size(fallback=(80, 24))
+        shutil_text = f"{fallback.columns}x{fallback.lines}"
+        fallback_dims = (int(fallback.columns), int(fallback.lines))
+    except OSError:
+        shutil_text = "unavailable"
+        fallback_dims = (80, 24)
+
+    curses_rows: Any = "unavailable"
+    curses_cols: Any = "unavailable"
+    curses_note = ""
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        result: Dict[str, Any] = {}
+
+        def _probe(stdscr: Any) -> None:
+            try:
+                h, w = stdscr.getmaxyx()
+                result["rows"], result["cols"] = int(h), int(w)
+            except curses.error as exc:
+                result["error"] = str(exc)
+
+        try:
+            curses.wrapper(_probe)
+            if "rows" in result:
+                curses_rows, curses_cols = result["rows"], result["cols"]
+            else:
+                curses_note = f" (probe: {result.get('error', 'unavailable')})"
+        except (curses.error, OSError) as exc:
+            curses_note = f" (probe failed: {exc})"
+    else:
+        curses_note = " (needs a TTY)"
+
+    renderer_w, renderer_h = kernel or actual_dims or fallback_dims
+    profile, fps = resolve_performance(args)
+    ssh = bool(os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY") or os.environ.get("SSH_CLIENT"))
+    tmux = bool(os.environ.get("TMUX"))
+    locale_enc = locale.getpreferredencoding(False) or "unknown"
+    lines = [
+        f"CatFlix {VERSION} display diagnostics",
+        f"terminal type (TERM): {os.environ.get('TERM', '(unset)')}",
+        f"actual rows/columns: {actual} (os.get_terminal_size)",
+        f"kernel TTY dimensions (TIOCGWINSZ): {kernel_text}",
+        f"curses rows/columns: {curses_rows} rows, {curses_cols} columns{curses_note}",
+        f"shutil terminal size: {shutil_text}",
+        f"renderer viewport: {renderer_w}x{renderer_h} cells (authoritative kernel size, fallback to os/shutil)",
+        f"COLUMNS override: {os.environ.get('COLUMNS', '(unset)')}",
+        f"LINES override: {os.environ.get('LINES', '(unset)')}",
+        f"LANG/LC_ALL/LC_CTYPE: {os.environ.get('LANG', '(unset)')} / {os.environ.get('LC_ALL', '(unset)')} / {os.environ.get('LC_CTYPE', '(unset)')}",
+        f"rendering mode: {'ASCII' if args.ascii else 'Unicode'} (preferred encoding: {locale_enc})",
+        f"performance profile: {profile} (target {fps} FPS; explicit --fps overrides profile)",
+        f"run mode: {'SSH session' if ssh else 'local console'} / {'tmux' if tmux else 'no tmux'}",
+        f"HUD diagnostics flag: {'on' if args.hud_diagnostics else 'off'}",
+    ]
+    return "\n".join(lines)
+
+
 def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> None:
     renderer = CursesRenderer(stdscr, ascii_only=bool(args.ascii))
+    profile, fps = resolve_performance(args)
+    setattr(args, "effective_profile", profile)
+    setattr(args, "effective_fps", fps)
     if args.cat_mode:
         start_mode, start_channel, duration = resolve_session(args)
         app = CatFlixApp(
             renderer, stdscr, cat_mode=True, mode=start_mode, start_channel=start_channel,
-            duration_seconds=duration, fps=args.fps, jokes=False,
-            laser_color=args.laser_color, seed=args.seed,
+            duration_seconds=duration, fps=fps, jokes=False,
+            laser_color=args.laser_color, seed=args.seed, profile=profile,
         )
         app.run()
         setattr(args, "return_to_vulnwatch", False)
         return
 
-    if not args.no_logo:
-        show_startup(stdscr, renderer, fps=args.fps, duration=2.6)
-
+    ui_state = load_ui_state()
+    guide_startup = bool(getattr(args, "open_guide", False))
+    if not args.no_logo and not guide_startup:
+        show_startup(stdscr, renderer, fps=fps, duration=2.6)
     selected_key = key
-    if selected_key is None:
-        selected_key = channel_select_screen(stdscr, renderer, fps=max(12, min(30, args.fps)))
+    if guide_startup:
+        selected_key = key or ui_state.get("last_channel") or "mice"
+    elif selected_key is None and getattr(args, "resume_last", False) and ui_state.get("last_channel") in SCRIPTED_KEYS:
+        selected_key = ui_state["last_channel"]
+    elif selected_key is None:
+        selected_key = channel_select_screen(stdscr, renderer, fps=fps)
         if selected_key is None:
             return
 
@@ -1553,19 +1930,29 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
     duration = None if minutes == 0 else minutes * 60.0
     app = CatFlixApp(
         renderer, stdscr, cat_mode=False, mode=start_mode, start_channel=start_channel,
-        duration_seconds=duration, fps=args.fps, jokes=not args.no_jokes,
+        duration_seconds=duration, fps=fps, jokes=not args.no_jokes,
         laser_color=args.laser_color, seed=args.seed,
         vulnwatch=bool(getattr(args, "vulnwatch", False)),
         vulnwatch_status=str(getattr(args, "vulnwatch_status", "") or ""),
+        profile=profile, open_guide=guide_startup,
+        hud_diagnostics=bool(getattr(args, "hud_diagnostics", False)),
+        state=ui_state, state_path=state_file(),
     )
     app.run()
     setattr(args, "return_to_vulnwatch", bool(app.return_to_vulnwatch))
+    setattr(args, "last_run_stats", app.last_run_stats)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
     if args.list_channels:
         print(list_channels_text())
+        return 0
+    if args.diagnostics:
+        profile, fps = resolve_performance(args)
+        setattr(args, "effective_profile", profile)
+        setattr(args, "effective_fps", fps)
+        print(_diagnostics_report(args))
         return 0
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         print("CatFlix needs an interactive terminal. Run it directly in a terminal window.", file=sys.stderr)

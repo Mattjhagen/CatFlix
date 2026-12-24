@@ -14,6 +14,50 @@ CatFlix turns a terminal into a full-screen television for cats: seventeen numbe
 - Unattended **Cat Mode** for 15 minutes by default, or any length you choose.
 - ASCII-only mode for basic Linux consoles.
 - Terminal state is restored after `Q`, `Esc`, or `Ctrl+C`.
+- **v2.1:** Eco (12 FPS), Balanced (20 FPS), and Smooth (30 FPS) performance profiles; `E` cycles modes. Eco is the default.
+- **v2.1:** one responsive terminal viewport shared by the logo, menu, guide, HUD, and all 17 channels. Layouts recalculate on resize and stay inside the visible terminal.
+- **v2.1:** `CatFlix --diagnostics` reports TTY, kernel/curses sizes, viewport, encoding, profile, and SSH/tmux status; `--hud-diagnostics` shows measured FPS and estimated CPU use in the HUD.
+
+## What's new in v2.1
+
+### Performance profiles
+
+| Profile | Target | Notes |
+| --- | --- | --- |
+| **Eco** (default) | 12 FPS | Preferred default for unattended CatFlix sessions and remote SSH terminals. |
+| **Balanced** | 20 FPS | Middle setting. |
+| **Smooth** | 30 FPS | Full animation rate. |
+
+Use `--mode eco|balanced|smooth`, the `--eco` shorthand, or press uppercase `E` while CatFlix is running to cycle Eco → Balanced → Smooth → Eco. Lowercase `e` still triggers the existing Easter egg. Explicit `--fps N` (1–60) takes precedence over `--mode`/`--eco`; the HUD shows `CUSTOM N FPS` when overridden. The HUD always shows the active mode, and `--hud-diagnostics` adds measured FPS and estimated CPU percentage. Frame pacing uses a monotonic scheduler with `time.sleep` between frames (no busy-wait), skips bottom-right writes, and does not redraw unchanged cells. Scenes remain time-based, so switching FPS does not change animation speed. Fireplace and Mouse Maze cache static scenery layers.
+
+Measured with `scripts/benchmark_profiles.py` on this Kali machine (real PTY at 120×40, `fireplace`, seed 5, 62 s per profile, `/proc` sampling and CatFlix's own stats JSON; one run, not a general guarantee):
+
+| Profile | Target / actual FPS | External CPU (% one core) | Peak RSS | Dropped frames | Max frame gap | Max key→present latency |
+| --- | --- | --- | --- | --- | --- | --- |
+| Eco | 12 / 12.00 | 3.77% | 28.6 MB | 0 of 743 | 84.9 ms | 4.74 ms |
+| Balanced | 20 / 19.99 | 5.98% | 24.9 MB | 0 of 1,238 | 52.0 ms | 5.33 ms |
+| Smooth | 30 / 29.99 | 8.56% | 24.9 MB | 0 of 1,857 | 35.4 ms | 2.05 ms |
+
+CPU values are the external process-life average; CatFlix's internal run-loop CPU was 3.64% / 5.87% / 8.47%. Two `h` keys were sent during each run to exercise input handling; all processes exited 0.
+
+### Responsive viewport and physical display fix
+
+All screens use the same `Viewport` bounds derived from the authoritative kernel TTY size (TIOCGWINSZ), with a curses resizeterm fallback. `CatFlix --diagnostics` prints the terminal type, actual rows/columns, kernel TTY dimensions, curses rows/columns, renderer viewport, `COLUMNS`/`LINES` overrides, Unicode/ASCII mode, current profile/target FPS, and whether the session is SSH or tmux. It never prints credentials or unrelated environment values. The diagnostic command works without a TTY; on a TTY it briefly probes curses and restores the terminal.
+
+### VulnWatch terminal integration
+
+VulnWatch stays on the Dell R510; CatFlix stays on Kali. The preferred integrated launcher is the Kali-owned controller:
+
+```sh
+cd /home/matt/CatFlix
+scripts/vulnwatch-catflix
+```
+
+It opens one foreground `ssh -t r510` session running the real VulnWatch TUI with `VULNWATCH_CATFLIX_HANDOFF=signal`. Pressing `C` (or Left/Right for the guide) makes the remote TUI exit with status **42** instead of running any remote command. The controller then opens local CatFlix on Kali with `--vulnwatch --open-guide`; `Esc` in playback or `0` returns to the controller, which reconnects to VulnWatch. `Esc` in the startup guide also returns to VulnWatch. Last watched channel and guide selection are saved in `~/.config/catflix/state.json` (override with `CATFLIX_STATE_FILE`). If R510 is unavailable, the controller prints a clear offline status and opens local CatFlix with an `R510 OFFLINE` guide status; local entertainment works without R510. SSH host-key verification is never disabled, no credentials are stored, and the controller never starts a second SSH/CatFlix process concurrently.
+
+Prerequisites on R510 (deployment steps, not applied automatically): a working VulnWatch service and a `vulnwatch` executable reachable by SSH. `scripts/vulnwatch-catflix` starts `vulnwatch tui` directly (no tmux needed, so exit status 42 propagates cleanly). If the binary is not on the non-interactive SSH `PATH`, set `VULNWATCH_REMOTE_BIN=/opt/vulnwatch/bin/vulnwatch` (or the installed path). Existing `bin/vulnwatch-tui` tmux behavior is unchanged; if you launch that manually, its TUI can still open local CatFlix when `VULNWATCH_CATFLIX_HANDOFF` is unset. To enable handoff in a tmux-launched TUI, start that TUI process with `VULNWATCH_CATFLIX_HANDOFF=signal`.
+
+To revert the integration safely: stop using `scripts/vulnwatch-catflix` and launch `CatFlix` or `bin/vulnwatch-tui` directly. No R510 service, firewall, SSH config, or host-key setting is modified by this repository. Remove `~/.config/catflix/state.json` if you want to clear saved guide/channel selection. To roll back code, check out the previous commit on the feature branch or the base branch; no production R510 changes were made.
 
 <p align="center">
   <img src="assets/gifs/catflix-trailer.gif" alt="CatFlix trailer: startup logo, live previews across the channel lineup with TV-static transitions, and the closing message Made for cats. Enjoyed by humans." width="860">
@@ -239,9 +283,10 @@ python3 catflix.py --list-channels
 | `L` | Toggle the animated laser dot (in Laser Chase it toggles the main dot) |
 | `C` | Cycle laser colour: blue → yellow → white → red |
 | `H` | Hide or show the television overlay (normal mode only; Cat Mode never shows text) |
-| `E` | Trigger an Easter egg now: Nyan Cat, UFO abduction, or rubber duck |
+| `E` | Cycle performance profiles: Eco (12 FPS) → Balanced (20 FPS) → Smooth (30 FPS) |
+| `e` | Trigger an Easter egg now: Nyan Cat, UFO abduction, or rubber duck |
 | `Q` / `Ctrl+C` | Quit gracefully; the terminal is restored |
-| `Esc` | Close the guide (returns to the previously watched channel) or quit when no guide is open |
+| `Esc` | Close the guide (returns to the previously watched channel), or quit when no guide is open. With `--vulnwatch`, `Esc` during playback or in the startup guide returns to VulnWatch; with `--open-guide` (C handoff), `Esc` in the startup guide also returns to VulnWatch. |
 
 **Channel guide controls:** `↑`/`↓` or `j`/`k` select a channel (the list scrolls), `PageUp`/`PageDown`/`Home`/`End` jump through the list, digits jump the highlight (two-digit input supported), `Enter` watches the selected channel, `Esc` closes the guide and returns to the previously watched channel, `S` toggles shuffle and closes the guide, `Space` pauses/resumes, `H` toggles the HUD, and `Q` quits. The guide shows an animated preview for the highlighted channel and scrolls through any number of rows.
 
@@ -320,8 +365,9 @@ Dependencies for the recorder only (CatFlix itself needs none of these):
 - Black background, high-contrast objects, and a palette built around blue, yellow, and white, with cyan, green, pink, orange, and red accents.
 - Large multi-row sprites and detailed multi-line ASCII scenery, with layered backgrounds and foregrounds in every channel.
 - Smooth **double-buffered** output: every scene draws into a `Frame` grid, then `CursesRenderer` writes the finished frame to curses' virtual screen and calls `doupdate()` once.
-- Target **30 FPS** by default. `--fps` accepts 1–60. The loop sleeps between frames to keep CPU use low.
-- Adapts to the terminal size every frame and on `KEY_RESIZE`. Channels rebuild their layout, clamp moving objects, and never crash on very small terminals.
+- Target **Eco 12 FPS** by default; Balanced 20 and Smooth 30 are one key away (`E`). `--fps` accepts 1–60 and overrides the profile. A monotonic `FramePacer` sleeps between frames to keep CPU use low and tracks dropped frames and maximum frame gap; there is no busy-wait.
+- Adapts to the terminal size via one shared `Viewport` and on `KEY_RESIZE`/`SIGWINCH`. The kernel TTY size (TIOCGWINSZ) is authoritative, with a curses `resizeterm` fallback and `COLUMNS`/`LINES` ignored when the kernel reports a real size. Channels rebuild layouts, clamp moving objects, and never draw outside the visible frame; all sizes from 40×12 to 320×90 are covered by tests.
+- Fireplace and Mouse Maze scale with the viewport instead of using small hard-coded caps; Mouse Maze fills most of large screens, and Fireplace's fireplace, window, tree, presents, stockings, cat, and flames stay inside the room and viewport.
 - Slow, gentle light changes. There are no full-screen strobes or rapid flashes. Christmas Fireplace is deliberately the slowest, most relaxing channel.
 - `--ascii` maps every non-ASCII glyph to a single ASCII character before drawing, for basic Linux consoles. Every channel works in ASCII mode too.
 
@@ -338,11 +384,17 @@ TERM=xterm-256color CatFlix
 | Option | Meaning |
 | --- | --- |
 | `-c`, `--channel NAME` | Start at `mice`, `fish`/`aquarium`, `birds`, `bugs`, `space`, `fireplace`, `laser`, `winter`, `city`, `rainforest`, `deepsea`, `farm`, `maze`, `haunted`, `dinosaur`, `duckpond`, `arcade`, or `shuffle` (also accepts numbers `1`–`17` and aliases such as `mouse`, `fish tank`, `bird`, `bug`, `space cats`, `fire`, `xmas`, `snow`, `cats`, `rain`, `jungle`, `deep sea`, `ocean`, `farm life`, `mouse maze`, `haunted house`, `dino`, `dinosaur world`, `duck pond`, `pond`, `game`) |
-| `--vulnwatch` | Integration mode: show the reserved CH 00 VulnWatch gateway row in the guide. This is a UI reservation only; it does not connect to R510 or start a dashboard. |
+| `--vulnwatch` | Integration mode: show the reserved CH 00 VulnWatch gateway row in the guide and make `Esc`/`0` return to the caller. CatFlix itself does not connect to R510; use `scripts/vulnwatch-catflix` for the SSH handoff. |
 | `--vulnwatch-status TEXT` | Optional status text shown on the CH 00 guide row when `--vulnwatch` is set. |
 | `--cat-mode` | Unattended, text-free, auto-rotating mode |
 | `--duration MINUTES` | Session length; `0` is continuous; Cat Mode default is `15` |
-| `--fps N` | Target FPS, 1–60 (default `30`) |
+| `--mode eco|balanced|smooth` | Performance profile: Eco 12 FPS (default), Balanced 20 FPS, Smooth 30 FPS |
+| `--eco` | Shorthand for `--mode eco` |
+| `--fps N` | Explicit target FPS, 1–60; takes precedence over `--mode`/`--eco` |
+| `--open-guide` | Start directly in the channel guide (used by the VulnWatch C handoff); skips the startup logo unless another behavior is requested |
+| `--resume-last` | Start on the last watched entertainment channel from the state file |
+| `--hud-diagnostics` | Show measured FPS and estimated CPU use in the HUD |
+| `--diagnostics` | Print terminal/TTY/viewport/rendering/profile diagnostics and exit |
 | `--ascii` | ASCII-only glyphs |
 | `--laser-color COLOR` | `blue`, `yellow`, `white`, or `red` (default `blue`) |
 | `--no-logo` | Skip the startup logo |
@@ -357,9 +409,11 @@ CatFlix runs locally on Kali. VulnWatch runs remotely on the Dell R510 and is di
 
 - **CH 00 is reserved** for the actual remote VulnWatch dashboard. It is not in `CHANNELS`, not a shuffle slot, and never appears in automatic shuffle.
 - Automatic shuffle only rotates `CH 01`–`CH 17`. `--channel 0` is rejected, and pressing `0` standalone is ignored.
-- With `--vulnwatch`, the guide shows a `CH 00 · VulnWatch` gateway row. Selecting it in the guide (or pressing `0` during playback) exits CatFlix with the return-to-VulnWatch signal, so the caller can resume foreground ownership. This repository does **not** open SSH connections, start a monitoring instance, or launch CatFlix on the R510.
-- Standalone CatFlix has no network or VulnWatch dependency and works offline.
-- The nested v2 project at `/home/matt/CatFlix/CatFlix` contains prior VulnWatch integration work and the original Classic Mouse Hunt mode. It is preserved unchanged and is ignored by this repository's Git. Production R510 SSH display was not verified in this session.
+- With `--vulnwatch`, the guide shows a `CH 00 · VulnWatch` gateway row. Selecting it in the guide (or pressing `0` during playback) exits CatFlix with the return-to-VulnWatch signal, so the caller can resume foreground ownership. CatFlix itself never opens SSH connections, starts monitoring, or runs on R510.
+- `scripts/vulnwatch-catflix` is the Kali-owned terminal controller. It owns exactly one foreground `ssh -t` child at a time, launches local CatFlix only after the R510 TUI returns exit status 42, and reconnects after CatFlix exits. `VULNWATCH_CATFLIX_HANDOFF=signal` is the only remote-side hook; the remote TUI runs no command on a key press. Host names/binaries are validated to prevent SSH option injection; no `StrictHostKeyChecking=no`, passwords, or private keys are embedded.
+- Environment overrides: `VULNWATCH_SSH_HOST` (default `r510`), `VULNWATCH_REMOTE_BIN` (default `vulnwatch`), `VULNWATCH_SSH_BIN` (default `ssh`), `CATFLIX_SCRIPT`, `CATFLIX_STATE_FILE`. R510 needs the VulnWatch TUI available (`vulnwatch tui`); `bin/vulnwatch-tui` tmux launch is preserved unchanged for normal use.
+- Standalone CatFlix has no network or VulnWatch dependency and works offline. R510 connection details and the final production deployment were not verified from this workspace (R510 SSH required an interactive Tailscale check); the controller and TUI handoff are covered by isolated tests.
+- The nested v2 project at `/home/matt/CatFlix/CatFlix` contains prior VulnWatch integration work and the original Classic Mouse Hunt mode. It is preserved unchanged and is ignored by this repository's Git.
 - `CatFlix` on `PATH` resolves to `~/.local/bin/CatFlix → /home/matt/CatFlix/catflix.py`.
 
 ## Architecture
@@ -408,6 +462,7 @@ CatFlix/
 │       ├── catflix-arcade.gif
 │       └── catflix-trailer.gif
 ├── scripts/
+│   ├── vulnwatch-catflix        Kali-owned SSH/tmux handoff controller for VulnWatch + CatFlix
 │   ├── generate-previews.sh     Rebuild README GIFs from the real app
 │   ├── record_gifs.py           tmux + ANSI + Pillow GIF recorder
 │   └── recordings/
@@ -417,7 +472,9 @@ CatFlix/
 │   ├── test_engine.py
 │   ├── test_channels.py
 │   ├── test_cli.py
-│   └── test_v2.py               New channels, guide, two-digit input, CH 00, sizes, memory/CPU
+│   ├── test_v2.py               New channels, guide, two-digit input, CH 00, sizes, memory/CPU
+│   ├── test_v21.py              Profiles, viewport/clipping, diagnostics, VulnWatch guide handoff
+│   └── test_vulnwatch_controller.py  SSH/controller handoff, offline and Ctrl+C behavior
 ├── README.md
 ├── CATFLIX-HANDOFF-LATEST.md
 └── run.sh
@@ -429,7 +486,8 @@ Key design points:
 - `CursesRenderer` maps 13 named styles to bright curses colours when the terminal has 16 or more colours, and falls back to bold/dim attributes on basic terminals or monochrome terminals. It writes style runs with `addnstr`, `noutrefresh()`, and `doupdate()`.
 - `BaseChannel` provides time, an `ExtraLayer` for `B`/`M`/`F` visitors, resize hooks, and update/draw hooks. Each channel overrides the hooks for its own scene. Space Cats and the other new scenes use layered draw passes (background, planets/scenery, foreground objects) and time-based sine motion for smooth movement.
 - `ShowController` owns the current channel, manual switches, shuffle timing, transitions, the optional laser overlay, and Easter eggs. It never imports channels at module load time, so channels can import `engine` safely.
-- `CatFlixApp` handles keys, arrow navigation, pause/speed, Cat Mode restrictions, toast messages, session duration, frame pacing, and terminal resizes.
+- `Viewport` is the single bounds helper for logo, menu, guide, HUD, and channels; `FramePacer` provides monotonic scheduling, sleep, dropped-frame accounting, and maximum frame-gap stats. `CursesRenderer.sync_size` treats kernel TIOCGWINSZ as authoritative and resets its cell caches on resize.
+- `CatFlixApp` handles keys, arrow navigation, pause/speed, performance profile cycling, Cat Mode restrictions, toast messages, session duration, `FramePacer` scheduling, diagnostics counters, persisted guide/channel state, and terminal resizes. `--vulnwatch` mode wires `Esc`/`0`/guide selection to return to the caller.
 
 ## Tests and checks
 
@@ -439,7 +497,7 @@ Run the complete suite from the project root:
 python3 -m unittest discover -v
 ```
 
-The 88 tests cover:
+The 116 tests cover:
 
 - frame clipping, copying, boxes, fills, and strict ASCII-only output;
 - shuffle intervals (30–90 s), no immediate repeats, random ordering, transition wipes, “Previously on CatFlix...” visibility rules, and shuffle exclusion of CH 00 and the non-numbered shuffle mode;
@@ -452,11 +510,17 @@ The 88 tests cover:
 - CLI parsing, aliases (including two-digit channels and new names), invalid values (including `0`), durations, channel list, and non-TTY refusal;
 - real pseudo-terminal runs of the CLI: key controls and quit, Ctrl+C terminal restoration, Cat Mode automatic exit without UI text, the default logo → TV menu → channel → Esc flow, ASCII mode, two-digit channel tuning, guide navigation, and 40×12/80×24/120×40/160×50 terminal sizes;
 - bounded memory and CPU cost for all eight new channels, with bounded particle/ripple/bubble/ash collections after long runs.
+- v2.1 performance profiles (Eco/Balanced/Smooth), `--fps` precedence, `E` cycling versus lowercase `e` Easter egg, HUD profile/diagnostics display, monotonic `FramePacer` sleep/drop accounting, and time-based animation consistency;
+- the shared viewport and layout containment: logo, menu, guide, HUD, and all 17 channels at 40×12, 80×24, 100×30, 120×40, 160×50, 200×60, 240×67 and 320×90 in Unicode and ASCII; Mouse Maze centering/scaling/play-area bounds and Fireplace fireplace/window/tree/presents/stockings/cat coordinates, including large-terminal scaling;
+- live resizing while watching channels and while navigating the guide; diagnostics fields and no secret/IP environment leakage;
+- VulnWatch handoff behavior: `--open-guide` startup, `Esc` from guide/playback, `0` direct return, persisted last channel/guide selection, corrupt-state handling, standalone safety, and real PTY return-to-VulnWatch runs;
+- Kali controller `scripts/vulnwatch-catflix`: host/binary validation (SSH option injection rejected), fixed scoped `ssh -t` command with `VULNWATCH_CATFLIX_HANDOFF=signal`, host-key checks untouched, exit-42 handoff → local CatFlix → reconnect, one-time offline fallback, no duplicate launches, and Ctrl+C status 130.
 
 Quick syntax checks:
 
 ```sh
-python3 -m py_compile catflix.py engine.py sprites.py channels/*.py tests/*.py scripts/record_gifs.py
+python3 -m py_compile catflix.py engine.py sprites.py channels/*.py tests/*.py scripts/record_gifs.py scripts/benchmark_profiles.py scripts/render_v21_screenshots.py
+python3 -m py_compile scripts/vulnwatch-catflix
 bash -n run.sh scripts/generate-previews.sh
 ```
 
@@ -478,7 +542,8 @@ No license file is currently included in this repository. Contact the project ow
 
 ## Notes
 
-- CatFlix does not open sockets, call APIs, or write data files. It only reads the terminal and draws to it. `--vulnwatch` is a guide reservation flag only and does not connect to the R510.
+- CatFlix does not open sockets or call APIs. In normal mode it writes only a tiny state file at `~/.config/catflix/state.json` (last watched channel and last guide selection; override with `CATFLIX_STATE_FILE`) when launched through the CLI; it contains no credentials. `--vulnwatch` remains a guide/return gateway and never connects to R510; `scripts/vulnwatch-catflix` owns SSH.
+- `CatFlix --diagnostics` is safe to run from the physical Kali console, SSH, or tmux. It reports TTY sizes without printing credentials or unrelated environment values.
 - `TERM` must be set to a terminal type curses knows, such as `xterm-256color`. If curses cannot start, CatFlix prints a short hint instead of a traceback.
 - If you run CatFlix from a script, it needs an interactive terminal; when stdin or stdout is not a TTY it exits with status 2 and a message.
 - The screen is restored with `curses.wrapper` on normal exit and `Ctrl+C`, including alternate-screen exit and cursor visibility.

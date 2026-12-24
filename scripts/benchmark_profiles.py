@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Benchmark Eco, Balanced and Smooth profiles at 120x40 for >=60s each.
+
+Runs real CatFlix processes inside a 120x40 PTY, samples /proc for CPU/RSS,
+sends HUD-toggle keys to exercise input responsiveness, and exits with q so
+CatFlix writes its own frame-pacing stats JSON.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import pty
+import select
+import struct
+import subprocess
+import sys
+import termios
+import time
+from typing import Any, Dict, List, Optional
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CATFLIX_PY = os.path.join(ROOT, "catflix.py")
+COLS, ROWS = 120, 40
+DURATION = 62.0
+
+
+def read_proc(pid: int) -> Optional[Dict[str, int]]:
+    try:
+        with open(f"/proc/{pid}/stat", "r", encoding="utf-8") as handle:
+            stat = handle.read()
+        rest = stat[stat.rfind(")") + 2:].split()
+        utime, stime = int(rest[11]), int(rest[12])
+        rss = hwm = 0
+        with open(f"/proc/{pid}/status", "r", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("VmRSS:"):
+                    rss = int(line.split()[1])
+                elif line.startswith("VmHWM:"):
+                    hwm = int(line.split()[1])
+        return {"ticks": utime + stime, "rss_kb": rss, "hwm_kb": hwm}
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def drain(fd: int) -> None:
+    while True:
+        ready, _, _ = select.select([fd], [], [], 0)
+        if not ready:
+            break
+        try:
+            chunk = os.read(fd, 65536)
+        except OSError:
+            break
+        if not chunk:
+            break
+
+
+def run_profile(profile: str, channel: str, duration: float) -> Dict[str, Any]:
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+    stats_path = f"/tmp/catflix-bench-{profile}-{os.getpid()}.json"
+    try:
+        os.unlink(stats_path)
+    except OSError:
+        pass
+    env = dict(os.environ)
+    env.update({
+        "TERM": "xterm-256color",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "CATFLIX_STATS_FILE": stats_path,
+        "CATFLIX_STATE_FILE": f"/tmp/catflix-bench-state-{os.getpid()}.json",
+    })
+    cmd = [
+        sys.executable, CATFLIX_PY, "--channel", channel, "--no-logo",
+        "--mode", profile, "--seed", "5", "--duration", "0",
+    ]
+    started = time.monotonic()
+    proc = subprocess.Popen(
+        cmd, stdin=slave, stdout=slave, stderr=slave, env=env,
+        cwd=ROOT, start_new_session=True, close_fds=True,
+    )
+    os.close(slave)
+    os.set_blocking(master, False)
+    hz = os.sysconf("SC_CLK_TCK")
+    samples: List[Dict[str, int]] = []
+    key_times = (15.0, 35.0)
+    keys_sent = 0
+    sample_next = 0.0
+    last_sample_ticks = 0
+    while True:
+        now = time.monotonic()
+        elapsed = now - started
+        drain(master)
+        if proc.poll() is not None:
+            break
+        if elapsed >= duration:
+            break
+        if keys_sent < len(key_times) and elapsed >= key_times[keys_sent]:
+            try:
+                os.write(master, b"h")
+            except OSError:
+                pass
+            keys_sent += 1
+        if now >= sample_next:
+            data = read_proc(proc.pid)
+            if data is not None:
+                samples.append(data)
+            sample_next = now + 0.25
+        time.sleep(0.02)
+    # Ask CatFlix to exit cleanly and let it restore the terminal / write stats.
+    try:
+        os.write(master, b"q")
+    except OSError:
+        pass
+    deadline = time.monotonic() + 5.0
+    while proc.poll() is None and time.monotonic() < deadline:
+        drain(master)
+        time.sleep(0.02)
+    if proc.poll() is None:
+        proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5)
+    drain(master)
+    os.close(master)
+    elapsed = time.monotonic() - started
+    total_ticks = samples[-1]["ticks"] if samples else 0
+    max_rss = max((s["rss_kb"] for s in samples), default=0)
+    max_hwm = max((s["hwm_kb"] for s in samples), default=0)
+    external_cpu = (100.0 * total_ticks / hz / elapsed) if elapsed > 0 else 0.0
+    stats: Dict[str, Any] = {}
+    try:
+        with open(stats_path, "r", encoding="utf-8") as handle:
+            stats = json.load(handle)
+    except (OSError, ValueError):
+        pass
+    try:
+        os.unlink(stats_path)
+    except OSError:
+        pass
+    return {
+        "profile_requested": profile,
+        "channel": channel,
+        "terminal": f"{COLS}x{ROWS}",
+        "elapsed_seconds": round(elapsed, 2),
+        "exit_code": proc.returncode,
+        "external_cpu_percent": round(external_cpu, 2),
+        "peak_rss_kb": max_rss,
+        "peak_vmhwm_kb": max_hwm,
+        "stats": stats,
+    }
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    channel = "fireplace"
+    if "--channel" in args:
+        idx = args.index("--channel")
+        channel = args[idx + 1]
+    duration = DURATION
+    if "--duration" in args:
+        idx = args.index("--duration")
+        duration = float(args[idx + 1])
+    out_path = "/tmp/catflix-v21-benchmark.json"
+    if "--out" in args:
+        idx = args.index("--out")
+        out_path = args[idx + 1]
+    results = []
+    for profile in ("eco", "balanced", "smooth"):
+        result = run_profile(profile, channel, duration)
+        results.append(result)
+        print(json.dumps(result, sort_keys=True), flush=True)
+    with open(out_path, "w", encoding="utf-8") as handle:
+        json.dump(results, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    print(f"Wrote {out_path}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
