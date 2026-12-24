@@ -285,7 +285,7 @@ def controller_diagnostics(
         "SSH host-key checking: normal SSH defaults (not disabled)",
         f"CatFlix script: {script_path} ({'found' if os.path.isfile(script_path) else 'missing'})",
         f"Local double-click window: {double_click_ms}ms",
-        "Spotlight isolation: controller grabs 046d:c53e while VulnWatch is shown; Top opens local CatFlix guide; fail closed if grab is unavailable",
+        "Spotlight isolation: controller grabs Bluetooth 046d:b503 (preferred) or USB 046d:c53e while VulnWatch is shown; Top opens local CatFlix guide; fail closed if grab is unavailable",
     ]
     lines.extend(spotlight_diagnostics_lines(double_click_ms=double_click_ms, enabled=True))
     return "\n".join(lines)
@@ -359,7 +359,7 @@ def run_controller(
             print(
                 "VulnWatch CatFlix controller: Spotlight cannot be isolated "
                 f"({initial_error}). Refusing to forward Spotlight events to VulnWatch. "
-                "Check permissions or ask before installing a 046d:c53e-only udev rule.",
+                "Check permissions or ask before installing a Spotlight-only (046d:c53e/b503) udev rule.",
                 file=stream,
             )
             stop_spotlight()
@@ -396,7 +396,7 @@ def run_controller(
                 print(
                     "VulnWatch CatFlix controller: Spotlight isolation was lost or unavailable; "
                     "stopped the VulnWatch display to avoid forwarding Spotlight events. "
-                    "Ask before installing a 046d:c53e-only udev rule if permissions are the cause.",
+                    "Ask before installing a Spotlight-only (046d:c53e/b503) udev rule if permissions are the cause.",
                     file=stream,
                 )
                 return 2

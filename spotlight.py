@@ -1,16 +1,21 @@
-"""Logitech Spotlight receiver input for CatFlix.
+"""Logitech Spotlight receiver/Bluetooth input for CatFlix.
 
 The hardware mapping was verified on Kali with evtest:
 
-* USB receiver 046d:c53e, keyboard-like interface: KEY_RIGHT (106) = Next,
-  KEY_LEFT (105) = Back.
-* USB receiver 046d:c53e, mouse-like interface: BTN_LEFT (272) = Top/Pointer.
+* USB receiver 046d:c53e (bus 0003): keyboard-like interface has
+  KEY_RIGHT (106) = Next, KEY_LEFT (105) = Back; mouse-like interface has
+  BTN_LEFT (272) = Top/Pointer.
+* Direct Bluetooth 046d:b503 (bus 0005): SPOTLIGHT Keyboard has the same
+  KEY_RIGHT/KEY_LEFT buttons; SPOTLIGHT Mouse has BTN_LEFT = Top/Pointer.
 * The separate Logitech receiver 046d:c534 is never opened or grabbed.
 
-Devices are discovered by sysfs vendor/product IDs and interface capabilities,
-never by fixed event numbers.  A background reader uses select() (event driven,
-no busy loop), grabs the Spotlight interfaces when allowed so their keys are
-not also delivered to the terminal, and re-discovers after USB disconnect.
+Devices are discovered by sysfs bus/vendor/product IDs, device identity and
+interface capabilities, never by fixed event numbers.  Bluetooth is preferred
+when both transports are present.  A background reader uses select() (event
+driven, no busy loop), grabs the selected interfaces when allowed so their keys
+are not also delivered to the terminal, and re-discovers after USB or Bluetooth
+sleep, disconnect and reconnect (including recreated nodes with the same event
+number).
 """
 
 from __future__ import annotations
@@ -24,7 +29,7 @@ import select
 import struct
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 # Linux input event constants
@@ -36,8 +41,18 @@ KEY_RIGHT = 106
 BTN_LEFT = 272
 
 LOGITECH_VENDOR = "046d"
-SPOTLIGHT_PRODUCT = "c53e"
+SPOTLIGHT_USB_PRODUCT = "c53e"
+SPOTLIGHT_BLUETOOTH_PRODUCT = "b503"
+SPOTLIGHT_PRODUCT = SPOTLIGHT_USB_PRODUCT  # retained for existing callers/tests
+SPOTLIGHT_PRODUCTS = (SPOTLIGHT_USB_PRODUCT, SPOTLIGHT_BLUETOOTH_PRODUCT)
 OTHER_RECEIVER_PRODUCT = "c534"
+BUS_USB = "0003"
+BUS_BLUETOOTH = "0005"
+TRANSPORT_PREFERENCE = ("bluetooth", "usb")
+_TRANSPORT_BY_PRODUCT = {
+    SPOTLIGHT_USB_PRODUCT: ("usb", BUS_USB),
+    SPOTLIGHT_BLUETOOTH_PRODUCT: ("bluetooth", BUS_BLUETOOTH),
+}
 
 WORD_BITS = struct.calcsize("@L") * 8
 EVENT_STRUCT = struct.Struct("@llHHi")
@@ -89,6 +104,12 @@ class DeviceInfo:
     role: str  # "buttons", "pointer", or "ignored"
     event_types: FrozenSet[int] = field(default_factory=frozenset)
     key_codes: FrozenSet[int] = field(default_factory=frozenset)
+    bus: str = ""
+    transport: str = "unknown"
+    uniq: str = ""
+    phys: str = ""
+    identity: str = ""
+    reason: str = ""
 
     def capability_text(self) -> str:
         parts: List[str] = []
@@ -108,19 +129,40 @@ class DiscoveryResult:
     devices: List[DeviceInfo] = field(default_factory=list)
     ignored: List[DeviceInfo] = field(default_factory=list)
     excluded_other_receiver: List[DeviceInfo] = field(default_factory=list)
+    transport: str = "none"
+    transports_available: List[str] = field(default_factory=list)
+
+
+def _device_identity(device_dir: str, transport: str, vendor: str, product: str, uniq: str) -> str:
+    """Stable identity for one physical Spotlight transport/device."""
+    clean_uniq = uniq.strip()
+    if clean_uniq and clean_uniq.lower() not in ("00-00-00-00", "00:00:00:00:00:00"):
+        return f"{transport}:{vendor}:{product}:{clean_uniq}"
+    # USB receiver interfaces share the parent device directory even when they
+    # have different input/inputN children and no useful uniq value.
+    core = os.path.dirname(os.path.realpath(device_dir))
+    return f"{transport}:{vendor}:{product}:{core}"
 
 
 def discover_spotlight_devices(
     sysfs_input: str = "/sys/class/input",
     dev_input: str = "/dev/input",
 ) -> DiscoveryResult:
-    """Find the 046d:c53e Spotlight interfaces by ID and capabilities.
+    """Find Spotlight interfaces by bus/vendor/product, identity and caps.
 
-    Returns at most one interface for each role:
-    * buttons: EV_KEY with KEY_LEFT and KEY_RIGHT, without EV_REL;
+    Supported transports:
+    * USB 046d:c53e on bus 0003.
+    * Direct Bluetooth 046d:b503 on bus 0005.
+
+    Bluetooth is preferred when both transports are available.  Only one
+    transport is selected, with at most one interface for each role:
+    * buttons: EV_KEY with KEY_LEFT and KEY_RIGHT, without BTN_LEFT
+      (the Bluetooth SPOTLIGHT Keyboard also advertises EV_REL and extra keys);
     * pointer: EV_KEY with BTN_LEFT and EV_REL, without KEY_LEFT/KEY_RIGHT.
 
-    Interfaces from 046d:c534 are recorded as excluded and never selected.
+    Interfaces from 046d:c534 and other non-Spotlight Logitech devices are
+    recorded as excluded and never selected.  Bus mismatches and unsupported
+    capabilities are recorded as ignored/rejected.
     """
     result = DiscoveryResult()
     try:
@@ -132,29 +174,53 @@ def discover_spotlight_devices(
         suffix = name[5:]
         return (int(suffix), name) if suffix.isdigit() else (10**9, name)
 
-    candidates: Dict[str, List[DeviceInfo]] = {"buttons": [], "pointer": []}
+    candidates: Dict[str, Dict[str, List[DeviceInfo]]] = {
+        transport: {"buttons": [], "pointer": []} for transport in TRANSPORT_PREFERENCE
+    }
     for node in sorted((n for n in names if n.startswith("event")), key=_event_sort_key):
         device_dir = os.path.join(sysfs_input, node, "device")
         vendor = _read_text(os.path.join(device_dir, "id", "vendor")).lower()
-        product = _read_text(os.path.join(device_dir, "id", "product")).lower()
         if vendor != LOGITECH_VENDOR:
+            # Includes unrelated keyboards, mice and Bluetooth devices: never
+            # opened, grabbed or even listed as Spotlight candidates.
             continue
+        product = _read_text(os.path.join(device_dir, "id", "product")).lower()
+        bus = _read_text(os.path.join(device_dir, "id", "bustype")).lower()
         name = _read_text(os.path.join(device_dir, "name"))
+        uniq = _read_text(os.path.join(device_dir, "uniq"))
+        phys = _read_text(os.path.join(device_dir, "phys"))
         path = os.path.join(dev_input, node)
-        if product != SPOTLIGHT_PRODUCT:
+        if product not in SPOTLIGHT_PRODUCTS:
             # Includes the separate 046d:c534 receiver and its paired
             # keyboard/mouse interfaces (for example 4023/4091): never opened.
             result.excluded_other_receiver.append(
-                DeviceInfo(path=path, sysfs=device_dir, name=name, vendor=vendor, product=product, role="excluded")
+                DeviceInfo(
+                    path=path, sysfs=device_dir, name=name, vendor=vendor,
+                    product=product, role="excluded", bus=bus,
+                    transport="excluded", uniq=uniq, phys=phys,
+                    reason="non-Spotlight Logitech device (excluded)",
+                )
+            )
+            continue
+        transport, expected_bus = _TRANSPORT_BY_PRODUCT[product]
+        if bus != expected_bus:
+            result.ignored.append(
+                DeviceInfo(
+                    path=path, sysfs=device_dir, name=name, vendor=vendor,
+                    product=product, role="ignored", bus=bus,
+                    transport="unknown", uniq=uniq, phys=phys,
+                    reason=f"bus mismatch: {product} requires bus {expected_bus}",
+                )
             )
             continue
         event_types = parse_bitmap_words(_read_text(os.path.join(device_dir, "capabilities", "ev")))
         key_codes = parse_bitmap_words(_read_text(os.path.join(device_dir, "capabilities", "key")))
         role = "ignored"
+        reason = "unsupported capabilities for Spotlight interface"
         if EV_KEY in event_types:
             buttons_caps = KEY_LEFT in key_codes and KEY_RIGHT in key_codes
             pointer_caps = BTN_LEFT in key_codes
-            if buttons_caps and EV_REL not in event_types and not pointer_caps:
+            if buttons_caps and not pointer_caps:
                 role = "buttons"
             elif pointer_caps and EV_REL in event_types and not buttons_caps:
                 role = "pointer"
@@ -167,18 +233,57 @@ def discover_spotlight_devices(
             role=role,
             event_types=event_types,
             key_codes=key_codes,
+            bus=bus,
+            transport=transport,
+            uniq=uniq,
+            phys=phys,
+            identity=_device_identity(device_dir, transport, vendor, product, uniq),
+            reason="" if role in ("buttons", "pointer") else reason,
         )
-        if role in candidates:
-            candidates[role].append(info)
+        if role in ("buttons", "pointer"):
+            candidates[transport][role].append(info)
         else:
             result.ignored.append(info)
 
-    for role in ("buttons", "pointer"):
-        choices = candidates[role]
-        if choices:
-            result.devices.append(choices[0])
-            result.ignored.extend(choices[1:])
-    result.devices.sort(key=lambda item: (item.role != "buttons", item.path))
+    result.transports_available = [
+        transport
+        for transport in TRANSPORT_PREFERENCE
+        if candidates[transport]["buttons"] or candidates[transport]["pointer"]
+    ]
+    if result.transports_available:
+        selected = result.transports_available[0]
+        result.transport = selected
+        selected_roles = candidates[selected]
+        chosen: List[DeviceInfo] = []
+        if selected_roles["buttons"] and selected_roles["pointer"]:
+            # Prefer a keyboard/mouse pair from the same physical identity.
+            pointer_by_identity = {item.identity: item for item in selected_roles["pointer"]}
+            matched = next(
+                (item for item in selected_roles["buttons"] if item.identity in pointer_by_identity),
+                None,
+            )
+            if matched is not None:
+                chosen = [matched, pointer_by_identity[matched.identity]]
+            else:
+                chosen = [selected_roles["buttons"][0], selected_roles["pointer"][0]]
+        else:
+            for role in ("buttons", "pointer"):
+                if selected_roles[role]:
+                    chosen.append(selected_roles[role][0])
+        result.devices = sorted(chosen, key=lambda item: (item.role != "buttons", item.path))
+        for transport, roles in candidates.items():
+            for _role, items in roles.items():
+                for item in items:
+                    if item in chosen:
+                        continue
+                    why = (
+                        "bluetooth preferred over usb"
+                        if transport != selected
+                        else "duplicate role or device not selected"
+                    )
+                    result.ignored.append(replace(item, role="ignored", reason=why))
+    result.ignored.sort(key=lambda item: item.path)
+    result.excluded_other_receiver.sort(key=lambda item: item.path)
     return result
 
 
@@ -187,7 +292,16 @@ def _normalize_discovery(value: Any) -> DiscoveryResult:
         return value
     if isinstance(value, (list, tuple)):
         devices = [item for item in value if isinstance(item, DeviceInfo)]
-        return DiscoveryResult(devices=devices)
+        transports = [
+            transport
+            for transport in TRANSPORT_PREFERENCE
+            if any(info.transport == transport for info in devices)
+        ]
+        return DiscoveryResult(
+            devices=devices,
+            transport=transports[0] if transports else "none",
+            transports_available=transports,
+        )
     return DiscoveryResult()
 
 
@@ -270,6 +384,16 @@ class _Handle:
     fd: int
     grabbed: bool
     buffer: bytes = b""
+    node_key: Any = None
+
+
+def _default_node_key(path: str) -> Any:
+    """Return a live device-node key, or None when the path cannot be stat'ed."""
+    try:
+        st = os.stat(path)
+        return (st.st_rdev, st.st_ino, st.st_ctime_ns)
+    except OSError:
+        return None
 
 
 class SpotlightInput:
@@ -288,6 +412,7 @@ class SpotlightInput:
         select_fn: Optional[Callable[..., Any]] = None,
         sysfs_root: Optional[str] = None,
         dev_root: Optional[str] = None,
+        stat_fn: Optional[Callable[[str], Any]] = None,
     ) -> None:
         self.double_click_ms = max(
             SPOTLIGHT_DOUBLE_CLICK_MIN_MS,
@@ -306,6 +431,7 @@ class SpotlightInput:
         self._grabber = grabber or grab_evdev
         self._clock = clock
         self._select = select_fn or select.select
+        self._stat_fn = stat_fn or _default_node_key
 
         self._lock = threading.Lock()
         self._handles: Dict[str, _Handle] = {}
@@ -316,6 +442,14 @@ class SpotlightInput:
         self._excluded: List[DeviceInfo] = []
         self._discovery_error: Optional[str] = None
         self._last_direction: Dict[str, float] = {}
+        self._selected_transport = "none"
+        self._transports_available: List[str] = []
+        self._connection_state = "not_started"
+        self._was_disconnected = False
+        self._ever_connected = False
+        self._reconnect_count = 0
+        self._last_disconnect: Optional[float] = None
+        self._last_disconnect_reason: Optional[str] = None
 
         self._actions: "queue.Queue[SpotlightAction]" = queue.Queue()
         self._click = ClickDecoder(self.double_click_ms / 1000.0)
@@ -335,6 +469,16 @@ class SpotlightInput:
         self._actions = queue.Queue()
         self._click = ClickDecoder(self.double_click_ms / 1000.0)
         self._last_direction = {}
+        self._open_errors = {}
+        self._grab_errors = {}
+        self._was_disconnected = False
+        self._ever_connected = False
+        self._reconnect_count = 0
+        self._last_disconnect = None
+        self._last_disconnect_reason = None
+        self._connection_state = "scanning"
+        self._selected_transport = "none"
+        self._transports_available = []
         self._stop_event.clear()
         try:
             self._stop_r, self._stop_w = os.pipe()
@@ -393,6 +537,41 @@ class SpotlightInput:
 
     # -- discovery and reading ----------------------------------------------
 
+    def _select_identity_transport_locked(self, result: DiscoveryResult) -> None:
+        if result.transports_available:
+            self._transports_available = list(result.transports_available)
+        if result.transport in ("usb", "bluetooth"):
+            self._selected_transport = result.transport
+        elif not self._was_disconnected:
+            self._selected_transport = "none"
+
+    def _update_connection_state_locked(self) -> None:
+        if not self._discovered:
+            if self._was_disconnected:
+                self._connection_state = "reconnecting"
+            elif self._ever_connected:
+                self._connection_state = "disconnected"
+            else:
+                self._connection_state = "no_devices"
+            return
+        paths = {info.path for info in self._discovered}
+        open_errors = [
+            self._open_errors.get(info.path, "") for info in self._discovered if info.path in self._open_errors
+        ]
+        if all(path in self._handles for path in paths):
+            if all(self._handles[path].grabbed for path in paths) or not self.grab:
+                self._connection_state = "connected"
+            else:
+                self._connection_state = "connected_ungrabbed"
+        elif any(path in self._handles for path in paths):
+            self._connection_state = "reconnecting" if self._was_disconnected else "partial"
+        elif any("permission" in error.lower() or "denied" in error.lower() for error in open_errors):
+            self._connection_state = "permission_denied"
+        elif self._was_disconnected:
+            self._connection_state = "reconnecting"
+        else:
+            self._connection_state = "unavailable"
+
     def _scan_once(self) -> None:
         try:
             raw = self._discovery()
@@ -400,18 +579,105 @@ class SpotlightInput:
         except Exception as exc:  # never let a broken sysfs/device stop CatFlix
             with self._lock:
                 self._discovery_error = str(exc)
+                self._connection_state = "discovery_error"
             return
         with self._lock:
             self._discovery_error = None
             self._discovered = list(result.devices)
             self._ignored = list(result.ignored)
             self._excluded = list(result.excluded_other_receiver)
-            wanted = {info.path: info for info in self._discovered}
+            self._select_identity_transport_locked(result)
+            wanted: Dict[str, DeviceInfo] = {}
+            for info in self._discovered:
+                if info.role not in ("buttons", "pointer") or not info.path:
+                    continue
+                expected = _TRANSPORT_BY_PRODUCT.get(info.product)
+                valid_identity = (
+                    info.vendor == LOGITECH_VENDOR
+                    and expected is not None
+                    and info.bus == expected[1]
+                    and (info.transport in (expected[0], "", "unknown"))
+                )
+                if not valid_identity or info.path in wanted:
+                    if not valid_identity:
+                        # Never open or grab a discovery entry whose
+                        # bus/vendor/product/transport identity is not valid.
+                        self._ignored.append(
+                            replace(info, role="ignored", reason="vendor/product/bus validation failed")
+                        )
+                    # Duplicate discovery entry for the same node: never open
+                    # or grab it twice.
+                    continue
+                wanted[info.path] = info
+            # Only validated, de-duplicated interfaces participate in
+            # connection state and opening/grab decisions.
+            self._discovered = list(wanted.values())
+
+            disconnect_reasons: List[str] = []
             for path in list(self._handles):
-                if path not in wanted:
-                    self._close_handle_locked(self._handles.pop(path))
-            for path, info in wanted.items():
+                handle = self._handles[path]
+                info = wanted.get(path)
+                reason = ""
+                if info is None:
+                    reason = f"{path} removed"
+                elif handle.info.identity and info.identity and handle.info.identity != info.identity:
+                    reason = f"{path} recreated with a new device identity"
+                elif (
+                    handle.info.role != info.role
+                    or handle.info.transport != info.transport
+                    or handle.info.product != info.product
+                    or handle.info.bus != info.bus
+                ):
+                    reason = f"{path} replaced by a different interface"
+                else:
+                    try:
+                        os.fstat(handle.fd)
+                    except OSError:
+                        reason = f"{path} stale file descriptor"
+                    else:
+                        current_key = self._stat_fn(path)
+                        if current_key is None and handle.node_key is not None:
+                            reason = f"{path} device node disappeared"
+                        elif (
+                            current_key is not None
+                            and handle.node_key is not None
+                            and current_key != handle.node_key
+                        ):
+                            reason = f"{path} recreated in place"
+                        elif current_key is not None and handle.node_key is None:
+                            handle.node_key = current_key
+                if reason:
+                    self._handles.pop(path, None)
+                    self._close_handle_locked(handle)
+                    disconnect_reasons.append(reason)
+                    continue
+                # Same identity: refresh metadata (name/caps may be re-read).
+                handle.info = info
+
+            # Enforce one active handle per role even if a custom discovery
+            # returns duplicate interfaces.
+            role_paths: Dict[str, str] = {}
+            for path in sorted(self._handles):
+                handle = self._handles[path]
+                role = handle.info.role
+                if role in role_paths:
+                    self._handles.pop(path, None)
+                    self._close_handle_locked(handle)
+                    disconnect_reasons.append(f"{path} duplicate {role} ownership")
+                else:
+                    role_paths[role] = path
+
+            opened_any = False
+            for path in sorted(wanted):
+                info = wanted[path]
                 if path in self._handles:
+                    continue
+                if info.role in role_paths:
+                    # Another interface already owns this role; never open two
+                    # devices that could emit duplicate events.
+                    self._ignored.append(
+                        replace(info, role="ignored", reason="duplicate role already owned")
+                    )
                     continue
                 try:
                     fd = self._opener(path)
@@ -431,7 +697,12 @@ class SpotlightInput:
                 else:
                     self._grab_errors.pop(path, None)
                 self._open_errors.pop(path, None)
-                self._handles[path] = _Handle(info=info, fd=fd, grabbed=grabbed)
+                node_key = self._stat_fn(path)
+                self._handles[path] = _Handle(
+                    info=info, fd=fd, grabbed=grabbed, buffer=b"", node_key=node_key
+                )
+                role_paths[info.role] = path
+                opened_any = True
             for path in list(self._open_errors):
                 if path not in wanted:
                     self._open_errors.pop(path, None)
@@ -439,8 +710,28 @@ class SpotlightInput:
                 if path not in wanted or path not in self._handles:
                     self._grab_errors.pop(path, None)
 
+            if disconnect_reasons:
+                self._last_disconnect = self._clock()
+                self._last_disconnect_reason = "; ".join(disconnect_reasons)
+                if opened_any:
+                    self._reconnect_count += 1
+                    self._was_disconnected = False
+                else:
+                    self._was_disconnected = True
+            elif opened_any and self._was_disconnected:
+                self._reconnect_count += 1
+                self._was_disconnected = False
+            if self._handles:
+                self._ever_connected = True
+            self._update_connection_state_locked()
+
     def _timeout(self, now: float) -> float:
         timeout = max(0.0, self.rescan_seconds - (now - self._last_scan))
+        with self._lock:
+            no_handles = not self._handles
+        if no_handles:
+            # Recover quickly after sleep/disconnect or initial absence.
+            timeout = min(timeout, 0.25)
         deadline = self._click.deadline()
         if deadline is not None:
             timeout = min(timeout, max(0.0, deadline - now))
@@ -458,7 +749,11 @@ class SpotlightInput:
             try:
                 readable, _, _ = self._select(fds, [], [], timeout)
             except (OSError, ValueError):
+                # A stale/closed descriptor or interrupted select: force a
+                # fresh identity/stat check on the next opportunity.
                 readable = []
+                with self._lock:
+                    self._last_scan = now - self.rescan_seconds
             if self._stop_r is not None and self._stop_r in readable:
                 try:
                     os.read(self._stop_r, 64)
@@ -516,8 +811,12 @@ class SpotlightInput:
             if current is not None and current.fd == fd:
                 self._handles.pop(handle.info.path, None)
                 self._close_handle_locked(current)
+                self._was_disconnected = True
+                self._last_disconnect = self._clock()
+                self._last_disconnect_reason = f"{handle.info.path} disconnected"
                 # Force an immediate re-discovery on the next loop.
                 self._last_scan = self._clock() - self.rescan_seconds
+                self._update_connection_state_locked()
 
     def _record_direction(self, direction: str, now: float) -> None:
         with self._lock:
@@ -606,6 +905,39 @@ class SpotlightInput:
         with self._lock:
             return dict(self._open_errors)
 
+    def connection_state(self) -> str:
+        with self._lock:
+            return self._connection_state
+
+    def selected_transport(self) -> str:
+        with self._lock:
+            return self._selected_transport
+
+    def reconnect_count(self) -> int:
+        with self._lock:
+            return self._reconnect_count
+
+    def diagnostics_lines(self) -> List[str]:
+        """Runtime transport/connection state for diagnostics and tests."""
+        with self._lock:
+            roles = ", ".join(
+                f"{handle.info.role}:{handle.info.path}({handle.info.transport},{'grabbed' if handle.grabbed else 'ungrabbed'})"
+                for handle in sorted(self._handles.values(), key=lambda h: h.info.path)
+            ) or "none"
+            lines = [
+                f"  runtime_selected_transport={self._selected_transport}",
+                f"  connection_state={self._connection_state}",
+                f"  active_devices={roles}",
+                f"  reconnects={self._reconnect_count}",
+            ]
+            if self._last_disconnect_reason:
+                lines.append(f"  last_disconnect={self._last_disconnect_reason}")
+            for path, error in sorted(self._open_errors.items()):
+                lines.append(f"  open_error={path}: {error}")
+            for path, error in sorted(self._grab_errors.items()):
+                lines.append(f"  grab_error={path}: {error}")
+            return lines
+
 
 def spotlight_diagnostics_lines(
     sysfs_root: Optional[str] = None,
@@ -613,32 +945,95 @@ def spotlight_diagnostics_lines(
     double_click_ms: int = DEFAULT_DOUBLE_CLICK_MS,
     enabled: bool = True,
 ) -> List[str]:
-    """Safe diagnostics for CatFlix --diagnostics and controller --diagnostics."""
+    """Safe diagnostics for CatFlix --diagnostics and controller --diagnostics.
+
+    Performs a read-only openability probe to verify unprivileged access.  It
+    never grabs devices or changes permissions.
+    """
     result = discover_spotlight_devices(
         sysfs_input=sysfs_root or "/sys/class/input",
         dev_input=dev_root or "/dev/input",
     )
     lines = [
         f"Spotlight input: enabled={'yes' if enabled else 'no'}, "
-        f"receiver={LOGITECH_VENDOR}:{SPOTLIGHT_PRODUCT}, "
+        f"receiver={LOGITECH_VENDOR}:{SPOTLIGHT_USB_PRODUCT}, "
+        f"bluetooth={LOGITECH_VENDOR}:{SPOTLIGHT_BLUETOOTH_PRODUCT}, "
+        f"transport_preference=bluetooth>usb, "
         f"excluded_receiver={LOGITECH_VENDOR}:{OTHER_RECEIVER_PRODUCT}, "
         f"double_click={double_click_ms}ms"
     ]
+    available = result.transports_available or []
+    if "bluetooth" in available and "usb" in available:
+        policy = "bluetooth preferred over usb"
+    elif "bluetooth" in available:
+        policy = "bluetooth (usb fallback available when Bluetooth is absent)"
+    elif "usb" in available:
+        policy = "usb fallback (no Bluetooth Spotlight found)"
+    else:
+        policy = "none"
+    selection = ", ".join(f"{info.role}={info.path}" for info in result.devices) or "none"
+    readable_by_path: Dict[str, bool] = {}
+    openable_by_path: Dict[str, bool] = {}
+    open_errors: Dict[str, str] = {}
+    for info in result.devices:
+        readable = os.access(info.path, os.R_OK)
+        readable_by_path[info.path] = readable
+        openable = False
+        if readable:
+            try:
+                probe_fd = open_evdev(info.path)
+            except OSError as exc:
+                open_errors[info.path] = exc.strerror or str(exc)
+            else:
+                openable = True
+                try:
+                    os.close(probe_fd)
+                except OSError:
+                    pass
+        openable_by_path[info.path] = openable
+    if not result.devices:
+        connection_state = "no_devices"
+    elif any(not readable_by_path.get(info.path, False) for info in result.devices):
+        connection_state = "permission_denied"
+    elif any(not openable_by_path.get(info.path, False) for info in result.devices):
+        connection_state = "open_failed"
+    else:
+        connection_state = "available"
+    lines.extend(
+        [
+            f"  available_transports={','.join(available) or 'none'}",
+            f"  selected_transport={result.transport}",
+            f"  selection_policy={policy}",
+            f"  device_selection={selection}",
+            f"  connection_state={connection_state} (discovery probe; no device grabbed)",
+        ]
+    )
     if result.devices:
         for info in result.devices:
-            readable = os.access(info.path, os.R_OK)
+            readable = readable_by_path.get(info.path, False)
+            openable = openable_by_path.get(info.path, False)
+            identity = info.identity or "unknown"
             lines.append(
-                f"  role={info.role} path={info.path} name={info.name!r} "
-                f"vendor={info.vendor} product={info.product} caps={info.capability_text()} "
+                f"  selected role={info.role} path={info.path} name={info.name!r} "
+                f"vendor={info.vendor} product={info.product} bus={info.bus or 'unknown'} "
+                f"transport={info.transport} caps={info.capability_text()} "
                 f"readable={'yes' if readable else 'no'} "
+                f"writable={'yes' if os.access(info.path, os.W_OK) else 'no'} "
+                f"openable={'yes' if openable else 'no'} "
+                f"identity={identity} "
                 f"device={_ROLE_LABELS.get(info.role, info.role)}"
             )
+            if info.path in open_errors:
+                lines.append(f"    open_error={open_errors[info.path]}")
     else:
-        lines.append("  no 046d:c53e Spotlight buttons/pointer interfaces found")
+        lines.append("  no 046d:c53e USB or 046d:b503 Bluetooth Spotlight buttons/pointer interfaces found")
     if result.ignored:
         lines.append(
-            "  ignored 046d:c53e interfaces: "
-            + ", ".join(f"{item.path}({item.name})" for item in result.ignored)
+            "  ignored Spotlight interfaces: "
+            + ", ".join(
+                f"{item.path}({item.name}; {item.vendor}:{item.product}; {item.reason or 'not selected'})"
+                for item in result.ignored
+            )
         )
     if result.excluded_other_receiver:
         lines.append(
@@ -648,6 +1043,6 @@ def spotlight_diagnostics_lines(
                 for item in result.excluded_other_receiver
             )
         )
-    if any(not os.access(info.path, os.R_OK) for info in result.devices):
+    if any(not readable_by_path.get(info.path, False) for info in result.devices):
         lines.append("  permission hint: do not install udev rules without approval; see README")
     return lines

@@ -48,8 +48,17 @@ def _make_sysfs(root: str, nodes):
             handle.write(data["vendor"] + "\n")
         with open(os.path.join(device, "id", "product"), "w", encoding="utf-8") as handle:
             handle.write(data["product"] + "\n")
+        default_bus = "0005" if data["product"].lower() == "b503" else "0003"
+        with open(os.path.join(device, "id", "bustype"), "w", encoding="utf-8") as handle:
+            handle.write(str(data.get("bus", default_bus)) + "\n")
         with open(os.path.join(device, "name"), "w", encoding="utf-8") as handle:
             handle.write(data.get("name", event_name) + "\n")
+        if "uniq" in data:
+            with open(os.path.join(device, "uniq"), "w", encoding="utf-8") as handle:
+                handle.write(str(data["uniq"]) + "\n")
+        if "phys" in data:
+            with open(os.path.join(device, "phys"), "w", encoding="utf-8") as handle:
+                handle.write(str(data["phys"]) + "\n")
         with open(os.path.join(device, "capabilities", "ev"), "w", encoding="utf-8") as handle:
             handle.write(_bitmap_text(set(data.get("ev", []))) + "\n")
         with open(os.path.join(device, "capabilities", "key"), "w", encoding="utf-8") as handle:
@@ -160,6 +169,239 @@ class DiscoveryTests(unittest.TestCase):
             self.assertIn("event53", text)
 
 
+class BluetoothDiscoveryTests(unittest.TestCase):
+    def test_bluetooth_b503_discovery_roles_and_bus_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sysfs = os.path.join(tmp, "sys")
+            os.makedirs(sysfs)
+            mac = "f1:37:2f:5c:39:d2"
+            _make_sysfs(
+                sysfs,
+                {
+                    "event21": {
+                        "vendor": "046d", "product": "b503", "bus": "0005",
+                        "name": "SPOTLIGHT Keyboard", "uniq": mac,
+                        "ev": {spotlight.EV_KEY, spotlight.EV_REL, 4},
+                        "key": {spotlight.KEY_LEFT, spotlight.KEY_RIGHT, 1, 30, 31},
+                    },
+                    "event22": {
+                        "vendor": "046d", "product": "b503", "bus": "0005",
+                        "name": "SPOTLIGHT Mouse", "uniq": mac,
+                        "ev": {spotlight.EV_KEY, spotlight.EV_REL},
+                        "key": {spotlight.BTN_LEFT},
+                    },
+                    # Same product but wrong bus: must be rejected, not opened.
+                    "event23": {
+                        "vendor": "046d", "product": "b503", "bus": "0003",
+                        "name": "SPOTLIGHT Keyboard wrong bus", "uniq": mac,
+                        "ev": {spotlight.EV_KEY}, "key": {spotlight.KEY_LEFT, spotlight.KEY_RIGHT},
+                    },
+                    # USB product on Bluetooth bus: also rejected.
+                    "event24": {
+                        "vendor": "046d", "product": "c53e", "bus": "0005",
+                        "name": "Spotlight wrong bus", "uniq": mac,
+                        "ev": {spotlight.EV_KEY}, "key": {spotlight.KEY_LEFT, spotlight.KEY_RIGHT},
+                    },
+                    # Unrelated Bluetooth keyboard: never listed as a candidate.
+                    "event25": {
+                        "vendor": "1234", "product": "b503", "bus": "0005",
+                        "name": "Unrelated Bluetooth keyboard", "uniq": "aa:bb:cc:dd:ee:ff",
+                        "ev": {spotlight.EV_KEY}, "key": {spotlight.KEY_LEFT, spotlight.KEY_RIGHT},
+                    },
+                    # c534 receiver remains excluded.
+                    "event26": {
+                        "vendor": "046d", "product": "c534", "bus": "0003",
+                        "name": "Other Logitech receiver",
+                        "ev": {spotlight.EV_KEY}, "key": {spotlight.KEY_LEFT, spotlight.KEY_RIGHT},
+                    },
+                    # Valid b503 but unsupported capabilities.
+                    "event27": {
+                        "vendor": "046d", "product": "b503", "bus": "0005",
+                        "name": "SPOTLIGHT extra", "uniq": mac,
+                        "ev": {spotlight.EV_KEY}, "key": {spotlight.KEY_LEFT},
+                    },
+                },
+            )
+            result = spotlight.discover_spotlight_devices(sysfs_input=sysfs, dev_input="/dev/input")
+            self.assertEqual(result.transport, "bluetooth")
+            self.assertEqual(result.transports_available, ["bluetooth"])
+            selected = {item.role: item for item in result.devices}
+            self.assertEqual(set(selected), {"buttons", "pointer"})
+            self.assertEqual(selected["buttons"].path, "/dev/input/event21")
+            self.assertEqual(selected["pointer"].path, "/dev/input/event22")
+            for item in selected.values():
+                self.assertEqual(item.product, "b503")
+                self.assertEqual(item.bus, "0005")
+                self.assertEqual(item.transport, "bluetooth")
+                self.assertEqual(item.identity, f"bluetooth:046d:b503:{mac}")
+            ignored = {item.path: item for item in result.ignored}
+            self.assertIn("/dev/input/event23", ignored)
+            self.assertIn("bus mismatch", ignored["/dev/input/event23"].reason)
+            self.assertIn("/dev/input/event24", ignored)
+            self.assertIn("bus mismatch", ignored["/dev/input/event24"].reason)
+            self.assertIn("/dev/input/event27", ignored)
+            self.assertNotIn("/dev/input/event25", ignored)
+            all_paths = {item.path for item in result.devices + result.ignored + result.excluded_other_receiver}
+            self.assertNotIn("/dev/input/event25", all_paths)
+            self.assertIn("/dev/input/event26", {item.path for item in result.excluded_other_receiver})
+
+    def test_bluetooth_preferred_over_usb_without_opening_both(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sysfs = os.path.join(tmp, "sys")
+            os.makedirs(sysfs)
+            _make_sysfs(
+                sysfs,
+                {
+                    "event31": {
+                        "vendor": "046d", "product": "c53e", "bus": "0003",
+                        "name": "Spotlight USB Keyboard", "phys": "usb-1:1",
+                        "ev": {spotlight.EV_KEY}, "key": {spotlight.KEY_LEFT, spotlight.KEY_RIGHT},
+                    },
+                    "event32": {
+                        "vendor": "046d", "product": "c53e", "bus": "0003",
+                        "name": "Spotlight USB Mouse", "phys": "usb-1:2",
+                        "ev": {spotlight.EV_KEY, spotlight.EV_REL}, "key": {spotlight.BTN_LEFT},
+                    },
+                    "event41": {
+                        "vendor": "046d", "product": "b503", "bus": "0005",
+                        "name": "SPOTLIGHT Keyboard", "uniq": "f1:37:2f:5c:39:d2",
+                        "ev": {spotlight.EV_KEY, spotlight.EV_REL},
+                        "key": {spotlight.KEY_LEFT, spotlight.KEY_RIGHT, 30},
+                    },
+                    "event42": {
+                        "vendor": "046d", "product": "b503", "bus": "0005",
+                        "name": "SPOTLIGHT Mouse", "uniq": "f1:37:2f:5c:39:d2",
+                        "ev": {spotlight.EV_KEY, spotlight.EV_REL}, "key": {spotlight.BTN_LEFT},
+                    },
+                },
+            )
+            result = spotlight.discover_spotlight_devices(sysfs_input=sysfs, dev_input="/dev/input")
+            self.assertEqual(result.transport, "bluetooth")
+            self.assertEqual(result.transports_available, ["bluetooth", "usb"])
+            self.assertEqual({item.path for item in result.devices}, {"/dev/input/event41", "/dev/input/event42"})
+            ignored = {item.path: item for item in result.ignored}
+            self.assertIn("/dev/input/event31", ignored)
+            self.assertIn("/dev/input/event32", ignored)
+            self.assertIn("bluetooth preferred", ignored["/dev/input/event31"].reason)
+            self.assertIn("bluetooth preferred", ignored["/dev/input/event32"].reason)
+
+    def test_usb_fallback_and_identity_pairing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sysfs = os.path.join(tmp, "sys")
+            os.makedirs(sysfs)
+            _make_sysfs(
+                sysfs,
+                {
+                    "event51": {
+                        "vendor": "046d", "product": "c53e", "bus": "0003",
+                        "name": "Spotlight USB Keyboard", "phys": "usb-2:1",
+                        "ev": {spotlight.EV_KEY}, "key": {spotlight.KEY_LEFT, spotlight.KEY_RIGHT},
+                    },
+                    "event52": {
+                        "vendor": "046d", "product": "c53e", "bus": "0003",
+                        "name": "Spotlight USB Mouse", "phys": "usb-2:2",
+                        "ev": {spotlight.EV_KEY, spotlight.EV_REL}, "key": {spotlight.BTN_LEFT},
+                    },
+                },
+            )
+            result = spotlight.discover_spotlight_devices(sysfs_input=sysfs, dev_input="/dev/input")
+            self.assertEqual(result.transport, "usb")
+            self.assertEqual(result.transports_available, ["usb"])
+            self.assertEqual({item.path for item in result.devices}, {"/dev/input/event51", "/dev/input/event52"})
+            for item in result.devices:
+                self.assertEqual(item.bus, "0003")
+                self.assertEqual(item.transport, "usb")
+
+        # With two Bluetooth identities, pair the keyboard and mouse by uniq.
+        with tempfile.TemporaryDirectory() as tmp:
+            sysfs = os.path.join(tmp, "sys")
+            os.makedirs(sysfs)
+            _make_sysfs(
+                sysfs,
+                {
+                    "event61": {
+                        "vendor": "046d", "product": "b503", "bus": "0005",
+                        "name": "SPOTLIGHT Keyboard", "uniq": "aa:aa:aa:aa:aa:aa",
+                        "ev": {spotlight.EV_KEY, spotlight.EV_REL},
+                        "key": {spotlight.KEY_LEFT, spotlight.KEY_RIGHT},
+                    },
+                    "event62": {
+                        "vendor": "046d", "product": "b503", "bus": "0005",
+                        "name": "SPOTLIGHT Mouse other", "uniq": "bb:bb:bb:bb:bb:bb",
+                        "ev": {spotlight.EV_KEY, spotlight.EV_REL}, "key": {spotlight.BTN_LEFT},
+                    },
+                    "event63": {
+                        "vendor": "046d", "product": "b503", "bus": "0005",
+                        "name": "SPOTLIGHT Mouse", "uniq": "aa:aa:aa:aa:aa:aa",
+                        "ev": {spotlight.EV_KEY, spotlight.EV_REL}, "key": {spotlight.BTN_LEFT},
+                    },
+                },
+            )
+            result = spotlight.discover_spotlight_devices(sysfs_input=sysfs, dev_input="/dev/input")
+            selected = {item.role: item for item in result.devices}
+            self.assertEqual(selected["buttons"].path, "/dev/input/event61")
+            self.assertEqual(selected["pointer"].path, "/dev/input/event63")
+            self.assertEqual(selected["buttons"].identity, selected["pointer"].identity)
+            self.assertIn("/dev/input/event62", {item.path for item in result.ignored})
+
+    def test_diagnostics_reports_transport_connection_state_and_access(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sysfs = os.path.join(tmp, "sys")
+            dev = os.path.join(tmp, "dev")
+            os.makedirs(sysfs)
+            os.makedirs(dev)
+            mac = "f1:37:2f:5c:39:d2"
+            _make_sysfs(
+                sysfs,
+                {
+                    "event71": {
+                        "vendor": "046d", "product": "b503", "bus": "0005",
+                        "name": "SPOTLIGHT Keyboard", "uniq": mac,
+                        "ev": {spotlight.EV_KEY, spotlight.EV_REL},
+                        "key": {spotlight.KEY_LEFT, spotlight.KEY_RIGHT},
+                    },
+                    "event72": {
+                        "vendor": "046d", "product": "b503", "bus": "0005",
+                        "name": "SPOTLIGHT Mouse", "uniq": mac,
+                        "ev": {spotlight.EV_KEY, spotlight.EV_REL}, "key": {spotlight.BTN_LEFT},
+                    },
+                },
+            )
+            for node in ("event71", "event72"):
+                open(os.path.join(dev, node), "w").close()
+            text = "\n".join(
+                spotlight.spotlight_diagnostics_lines(
+                    sysfs_root=sysfs, dev_root=dev, double_click_ms=350
+                )
+            )
+            self.assertIn("receiver=046d:c53e", text)
+            self.assertIn("bluetooth=046d:b503", text)
+            self.assertIn("transport_preference=bluetooth>usb", text)
+            self.assertIn("selected_transport=bluetooth", text)
+            self.assertIn("selection_policy=bluetooth (usb fallback", text)
+            self.assertIn("device_selection=buttons=", text)
+            self.assertIn("connection_state=available", text)
+            self.assertIn("bus=0005 transport=bluetooth", text)
+            self.assertIn("readable=yes", text)
+            self.assertIn("openable=yes", text)
+            self.assertIn("selected role=buttons path=", text)
+            self.assertIn("selected role=pointer path=", text)
+
+            # Unprivileged permission failure is reported honestly, not hidden.
+            os.chmod(os.path.join(dev, "event71"), 0)
+            os.chmod(os.path.join(dev, "event72"), 0)
+            try:
+                denied = "\n".join(
+                    spotlight.spotlight_diagnostics_lines(sysfs_root=sysfs, dev_root=dev)
+                )
+            finally:
+                os.chmod(os.path.join(dev, "event71"), 0o600)
+                os.chmod(os.path.join(dev, "event72"), 0o600)
+            self.assertIn("connection_state=permission_denied", denied)
+            self.assertIn("readable=no", denied)
+            self.assertIn("permission hint", denied)
+
+
 class EventAndClickTests(unittest.TestCase):
     def test_parse_input_events_handles_partial_records_and_ignores_non_keys(self) -> None:
         data = (
@@ -223,20 +465,41 @@ class FakeSpec:
 
     def __init__(self) -> None:
         self.paths = []  # list of (path, role)
-        self.pipes = {}  # path -> (read_fd, write_fd)
+        self.pipes = {}  # path -> latest (read_fd, write_fd)
+        self.all_pipes = []  # every (read_fd, write_fd) for safe cleanup
+        self.open_count = {}  # path -> number of opens
         self.grab_calls = []
         self.grab_ok = True
         self.open_errors = set()
+        self.transport_by_path = {}
+        self.bus_by_path = {}
+        self.identity_by_path = {}
+        self.stat_keys = {}  # path -> fake device-node stat key, None if absent
         self.lock = threading.Lock()
 
     def discovery(self):
         with self.lock:
-            return [
-                spotlight.DeviceInfo(
-                    path=path, sysfs=path, name=path, vendor="046d", product="c53e", role=role
+            out = []
+            for path, role in self.paths:
+                transport = self.transport_by_path.get(path, "unknown")
+                out.append(
+                    spotlight.DeviceInfo(
+                        path=path,
+                        sysfs=path,
+                        name=path,
+                        vendor="046d",
+                        product=spotlight.SPOTLIGHT_BLUETOOTH_PRODUCT if transport == "bluetooth" else "c53e",
+                        role=role,
+                        bus=self.bus_by_path.get(path, "0005" if transport == "bluetooth" else "0003"),
+                        transport=transport,
+                        identity=self.identity_by_path.get(path, path),
+                    )
                 )
-                for path, role in self.paths
-            ]
+            return out
+
+    def stat(self, path: str):
+        with self.lock:
+            return self.stat_keys.get(path)
 
     def opener(self, path: str) -> int:
         if path in self.open_errors:
@@ -245,6 +508,8 @@ class FakeSpec:
         os.set_blocking(read_fd, False)
         with self.lock:
             self.pipes[path] = (read_fd, write_fd)
+            self.all_pipes.append((read_fd, write_fd))
+            self.open_count[path] = self.open_count.get(path, 0) + 1
         return read_fd
 
     def grabber(self, fd: int, enable: bool) -> bool:
@@ -264,6 +529,19 @@ class FakeSpec:
                 os.close(item[1])
             except OSError:
                 pass
+        with self.lock:
+            self.pipes.pop(path, None)
+
+    def cleanup(self) -> None:
+        with self.lock:
+            pipes = list(self.all_pipes)
+            self.all_pipes = []
+        for read_fd, write_fd in pipes:
+            for fd in (read_fd, write_fd):
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
 
 
 def _wait_action(instance, timeout=1.5):
@@ -284,13 +562,14 @@ class SpotlightInputTests(unittest.TestCase):
 
     def _make(self, **kwargs):
         spec = FakeSpec()
-        self.cleanups.append(lambda: [os.close(fd) for pair in spec.pipes.values() for fd in pair if fd is not None])
+        self.cleanups.append(spec.cleanup)
         instance = spotlight.SpotlightInput(
             double_click_ms=120,
             rescan_seconds=0.03,
             discovery=spec.discovery,
             opener=spec.opener,
             grabber=spec.grabber,
+            stat_fn=spec.stat,
             **kwargs,
         )
         self.cleanups.append(instance.stop)
@@ -392,6 +671,126 @@ class SpotlightInputTests(unittest.TestCase):
         spec.write("/dev/input/event123", _event(spotlight.EV_KEY, spotlight.KEY_LEFT, 1))
         self.assertEqual(_wait_action(instance).kind, "back")
 
+    def test_bluetooth_buttons_pointer_mappings_and_duplicate_prevention(self) -> None:
+        spec, instance = self._make()
+        spec.paths = [
+            ("/dev/input/event9", "buttons"),
+            ("/dev/input/event9", "buttons"),  # duplicate discovery entry
+            ("/dev/input/event10", "pointer"),
+        ]
+        for path in ("/dev/input/event9", "/dev/input/event10"):
+            spec.transport_by_path[path] = "bluetooth"
+            spec.identity_by_path[path] = "bluetooth:046d:b503:f1:37:2f:5c:39:d2"
+        instance.start()
+        self.assertEqual(instance.selected_transport(), "bluetooth")
+        self.assertEqual(instance.connection_state(), "connected")
+        self.assertEqual(len(instance.active_handles()), 2)
+        self.assertEqual(spec.open_count.get("/dev/input/event9"), 1)
+        self.assertEqual(spec.open_count.get("/dev/input/event10"), 1)
+        self.assertIn("runtime_selected_transport=bluetooth", "\n".join(instance.diagnostics_lines()))
+        self.assertIn("connection_state=connected", "\n".join(instance.diagnostics_lines()))
+        spec.write("/dev/input/event9", _event(spotlight.EV_KEY, spotlight.KEY_RIGHT, 1))
+        self.assertEqual(_wait_action(instance).kind, "next")
+        self.assertIsNone(instance.pop_action(timeout=0.12))
+        spec.write("/dev/input/event9", _event(spotlight.EV_KEY, spotlight.KEY_LEFT, 1))
+        self.assertEqual(_wait_action(instance).kind, "back")
+        spec.write(
+            "/dev/input/event10",
+            _event(spotlight.EV_KEY, spotlight.BTN_LEFT, 1)
+            + _event(spotlight.EV_KEY, spotlight.BTN_LEFT, 0)
+            + _event(spotlight.EV_KEY, spotlight.BTN_LEFT, 1)
+            + _event(spotlight.EV_KEY, spotlight.BTN_LEFT, 0),
+        )
+        self.assertEqual(_wait_action(instance).kind, "pointer_double")
+
+    def test_invalid_transport_identity_is_never_opened_or_grabbed(self) -> None:
+        spec, instance = self._make()
+        spec.paths = [("/dev/input/event99", "buttons")]
+        spec.transport_by_path["/dev/input/event99"] = "bluetooth"
+        spec.bus_by_path["/dev/input/event99"] = "0003"  # wrong bus for b503
+        instance.start()
+        self.assertEqual(instance.active_handles(), [])
+        self.assertNotIn("/dev/input/event99", spec.open_count)
+        self.assertEqual(spec.grab_calls, [])
+        self.assertEqual(instance.connection_state(), "no_devices")
+        self.assertIn(
+            "vendor/product/bus validation failed",
+            " ".join(item.reason for item in instance.ignored_devices()),
+        )
+
+    def test_bluetooth_recreated_same_event_number_reopens_stale_fds(self) -> None:
+        spec, instance = self._make()
+        paths = ["/dev/input/event9", "/dev/input/event10"]
+        spec.paths = [(paths[0], "buttons"), (paths[1], "pointer")]
+        for index, path in enumerate(paths):
+            spec.transport_by_path[path] = "bluetooth"
+            spec.identity_by_path[path] = "bluetooth:046d:b503:old-mac"
+            spec.stat_keys[path] = (13, 73 + index, 1000)
+        instance.start()
+        self.assertEqual(instance.connection_state(), "connected")
+        self.assertEqual(len(instance.active_handles()), 2)
+        spec.write(paths[0], _event(spotlight.EV_KEY, spotlight.KEY_RIGHT, 1))
+        self.assertEqual(_wait_action(instance).kind, "next")
+
+        # Bluetooth sleep/reconnect recreated both nodes with the same event
+        # numbers but new sysfs identity and device-node metadata.  Old fds are
+        # still open, so identity/stat checks (not EOF) must detect the change.
+        for index, path in enumerate(paths):
+            spec.identity_by_path[path] = "bluetooth:046d:b503:new-mac"
+            spec.stat_keys[path] = (13, 73 + index, 2000)
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if (
+                spec.open_count.get(paths[0]) == 2
+                and spec.open_count.get(paths[1]) == 2
+                and instance.connection_state() == "connected"
+            ):
+                break
+            time.sleep(0.02)
+        self.assertEqual(spec.open_count.get(paths[0]), 2)
+        self.assertEqual(spec.open_count.get(paths[1]), 2)
+        self.assertGreaterEqual(instance.reconnect_count(), 1)
+        self.assertEqual(len(instance.active_handles()), 2)
+        self.assertIsNone(instance.safety_error())
+        self.assertFalse(instance.suppress_terminal_arrow("right"))
+        spec.write(paths[0], _event(spotlight.EV_KEY, spotlight.KEY_RIGHT, 1))
+        self.assertEqual(_wait_action(instance).kind, "next")
+        spec.write(paths[1], _event(spotlight.EV_KEY, spotlight.BTN_LEFT, 1))
+        self.assertEqual(_wait_action(instance).kind, "pointer_single")
+
+    def test_bluetooth_sleep_disappear_and_reconnect_same_event_node(self) -> None:
+        spec, instance = self._make()
+        paths = ["/dev/input/event9", "/dev/input/event10"]
+        spec.paths = [(paths[0], "buttons"), (paths[1], "pointer")]
+        for path in paths:
+            spec.transport_by_path[path] = "bluetooth"
+            spec.identity_by_path[path] = "bluetooth:046d:b503:f1:37:2f:5c:39:d2"
+        instance.start()
+        self.assertEqual(instance.connection_state(), "connected")
+
+        # Bluetooth sleeps: sysfs disappears and the old streams close.
+        spec.paths = []
+        for path in paths:
+            spec.close_writer(path)
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and instance.active_handles():
+            time.sleep(0.02)
+        self.assertEqual(instance.active_handles(), [])
+        self.assertIn(instance.connection_state(), ("reconnecting", "disconnected", "no_devices"))
+
+        # Bluetooth wakes and reuses the same event numbers.
+        spec.paths = [(paths[0], "buttons"), (paths[1], "pointer")]
+        deadline = time.monotonic() + 2.5
+        while time.monotonic() < deadline and len(instance.active_handles()) < 2:
+            time.sleep(0.02)
+        self.assertEqual(len(instance.active_handles()), 2)
+        self.assertEqual(instance.connection_state(), "connected")
+        self.assertGreaterEqual(instance.reconnect_count(), 1)
+        self.assertEqual(instance.selected_transport(), "bluetooth")
+        self.assertIsNone(instance.safety_error())
+        spec.write(paths[1], _event(spotlight.EV_KEY, spotlight.BTN_LEFT, 1))
+        self.assertEqual(_wait_action(instance).kind, "pointer_single")
+
     def test_permission_error_reports_safety_error_without_crashing(self) -> None:
         spec, instance = self._make()
         spec.paths = [("/dev/input/no-access", "buttons")]
@@ -403,6 +802,10 @@ class SpotlightInputTests(unittest.TestCase):
         self.assertIn("Permission denied", error)
         self.assertIn("/dev/input/no-access", error)
         self.assertIn("/dev/input/no-access", instance.open_errors())
+        self.assertEqual(instance.connection_state(), "permission_denied")
+        runtime = "\n".join(instance.diagnostics_lines())
+        self.assertIn("connection_state=permission_denied", runtime)
+        self.assertIn("open_error=/dev/input/no-access: Permission denied", runtime)
 
 
 class FakeSpotlightAppInput:
@@ -530,6 +933,10 @@ class CatFlixSpotlightMappingTests(unittest.TestCase):
         report = catflix._diagnostics_report(args)
         self.assertIn("Spotlight input: enabled=no", report)
         self.assertIn("046d:c53e", report)
+        self.assertIn("046d:b503", report)
+        self.assertIn("transport_preference=bluetooth>usb", report)
+        self.assertIn("selected_transport=", report)
+        self.assertIn("connection_state=", report)
         self.assertIn("excluded_receiver=046d:c534", report)
         self.assertIn("double_click=400ms", report)
         with mock.patch.object(
@@ -736,6 +1143,9 @@ class ControllerSpotlightTests(unittest.TestCase):
         self.assertIn("not disabled", text)
         self.assertIn("Spotlight input:", text)
         self.assertIn("046d:c53e", text)
+        self.assertIn("046d:b503", text)
+        self.assertIn("selected_transport=", text)
+        self.assertIn("connection_state=", text)
         self.assertIn("double_click=500ms", text)
         self.assertIn("fail closed", text)
         args = controller.build_parser().parse_args(["--diagnostics", "--spotlight-double-click-ms", "500"])

@@ -2491,7 +2491,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--hud-diagnostics", action="store_true", help="Show measured FPS and estimated CPU use in the HUD telemetry.")
     parser.add_argument("--news-in-shuffle", action=argparse.BooleanOptionalAction, default=True, help="Include CH 18 CatFlix News Network in automatic shuffle (default: on). Use --no-news-in-shuffle to keep shuffle to CH 01-CH 17. CH 00 is never included.")
     parser.add_argument("--news-offline", action="store_true", help="Use only the local news cache; never fetch RSS/Atom feeds from the network (also CATFLIX_NEWS_OFFLINE=1).")
-    parser.add_argument("--no-spotlight", action="store_true", help="Disable Logitech Spotlight receiver input (evdev 046d:c53e).")
+    parser.add_argument("--no-spotlight", action="store_true", help="Disable Logitech Spotlight input (USB 046d:c53e or Bluetooth 046d:b503).")
     parser.add_argument("--spotlight-double-click-ms", type=_spotlight_double_click_type, default=None, metavar="MS", help=f"Spotlight Top double-click window in milliseconds ({SPOTLIGHT_DOUBLE_CLICK_MIN_MS}-{SPOTLIGHT_DOUBLE_CLICK_MAX_MS}; default {DEFAULT_DOUBLE_CLICK_MS}, env CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS).")
     parser.add_argument("--diagnostics", action="store_true", help="Print terminal, TTY, viewport, rendering, performance and Spotlight diagnostics, then exit.")
     parser.add_argument("--list-channels", action="store_true", help="List channels and exit.")

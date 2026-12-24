@@ -19,7 +19,7 @@ CatFlix turns a terminal into a full-screen television for cats: eighteen number
 - **v2.2:** CH 18 CatFlix News Network uses real headlines from verified public feeds, fictional cat anchors Walter Catkite and Katie Purric, animated speech bubbles, lower thirds, ticker, world map, and honest stale/offline labels.
 - **v2.2:** guide previews render in-process and are clipped to their own viewport; CH 00 shows a safe informational preview only (never a monitoring session).
 - **v2.1:** `CatFlix --diagnostics` reports TTY, kernel/curses sizes, viewport, encoding, profile, Spotlight devices, and SSH/tmux status; `--hud-diagnostics` shows measured FPS and estimated CPU use in the HUD.
-- **v2.1 Spotlight input:** the Logitech Spotlight receiver (`046d:c53e`) works as Next/Back/Top buttons during playback and in the guide, with configurable double-click pause/resume. Devices are detected by USB ID and capabilities, not fixed event numbers. No root is needed.
+- **v2.1 / v2.2 Spotlight input:** the Logitech Spotlight works over the USB receiver (`046d:c53e`, bus `0003`) or direct Bluetooth (`046d:b503`, bus `0005`) as Next/Back/Top buttons during playback and in the guide, with configurable double-click pause/resume. Bluetooth is preferred when both transports are present. Devices are detected by bus/ID, identity and capabilities, never by fixed event numbers, and recover automatically after USB/Bluetooth disconnect or sleep/reconnect. No root is needed.
 
 ## What's new in v2.2 — The Broadcast Update
 
@@ -124,13 +124,20 @@ It opens one foreground `ssh -t r510` session running the real VulnWatch TUI wit
 
 Prerequisites on R510 (deployment steps, not applied automatically): a working VulnWatch service and a `vulnwatch` executable reachable by SSH. `scripts/vulnwatch-catflix` starts `vulnwatch tui` directly (no tmux needed, so exit status 42 propagates cleanly). If the binary is not on the non-interactive SSH `PATH`, set `VULNWATCH_REMOTE_BIN=/opt/vulnwatch/bin/vulnwatch` (or the installed path). Existing `bin/vulnwatch-tui` tmux behavior is unchanged; if you launch that manually, its TUI can still open local CatFlix when `VULNWATCH_CATFLIX_HANDOFF` is unset. To enable handoff in a tmux-launched TUI, start that TUI process with `VULNWATCH_CATFLIX_HANDOFF=signal`.
 
-While the remote VulnWatch TUI is displayed, the controller exclusively grabs the Spotlight interfaces (`046d:c53e`) so Spotlight button presses cannot reach VulnWatch administrative or patching controls. Spotlight **Top** opens the local CatFlix guide on Kali (the controller stops the SSH display first); Next/Back and other Spotlight events are consumed and dropped. If the Spotlight interfaces are present but cannot be opened or grabbed, the controller fails closed with exit status 2 instead of forwarding ungrabbed Spotlight keys.
+While the remote VulnWatch TUI is displayed, the controller exclusively grabs the Spotlight interfaces (Bluetooth `046d:b503` preferred, or USB `046d:c53e`) so Spotlight button presses cannot reach VulnWatch administrative or patching controls. Spotlight **Top** opens the local CatFlix guide on Kali (the controller stops the SSH display first); Next/Back and other Spotlight events are consumed and dropped. If the Spotlight interfaces are present but cannot be opened or grabbed, the controller fails closed with exit status 2 instead of forwarding ungrabbed Spotlight keys.
 
 To revert the integration safely: stop using `scripts/vulnwatch-catflix` and launch `CatFlix` or `bin/vulnwatch-tui` directly. No R510 service, firewall, SSH config, or host-key setting is modified by this repository. Remove `~/.config/catflix/state.json` if you want to clear saved guide/channel selection. To roll back code, check out the previous commit on the feature branch or the base branch; no production R510 changes were made.
 
-### Logitech Spotlight receiver (`046d:c53e`)
+### Logitech Spotlight: USB receiver (`046d:c53e`) and Bluetooth (`046d:b503`)
 
-Verified on the Kali workstation with `evtest` and the physical Spotlight:
+Verified hardware identities on the Kali workstation:
+
+| Transport | sysfs bus | Vendor | Product | Interfaces | Notes |
+| --- | --- | --- | --- | --- | --- |
+| USB receiver | `0003` | `046d` | `c53e` | keyboard-like buttons, mouse-like pointer | Original receiver; experienced repeated USB protocol errors (-71) and unexpected disconnects, including when connected directly to the computer. |
+| Direct Bluetooth | `0005` | `046d` | `b503` | `SPOTLIGHT Keyboard`, `SPOTLIGHT Mouse` | Pairing and all three raw button press/release events verified with `evtest` by the user. |
+
+Both transports use the same verified button mapping and existing playback/guide/controller actions:
 
 | Spotlight button | Hardware event | During CatFlix playback | Inside the channel guide | While `scripts/vulnwatch-catflix` shows VulnWatch |
 | --- | --- | --- | --- | --- |
@@ -139,22 +146,36 @@ Verified on the Kali workstation with `evtest` and the physical Spotlight:
 | Top/Pointer, single click | `EV_KEY`, `BTN_LEFT` (272), MSC_SCAN `90001` | Open channel guide | Select highlighted channel | Open local CatFlix guide on Kali |
 | Top/Pointer, double click | Two distinct `BTN_LEFT` press/release pairs | Pause/resume | Select highlighted channel | Open local CatFlix guide on Kali |
 
-- `spotlight.py` discovers the receiver from `/sys/class/input/event*/device/id/{vendor,product}` and interface capabilities. The buttons interface needs `KEY_LEFT` + `KEY_RIGHT` without relative axes; the pointer interface needs `BTN_LEFT` + relative axes. Interfaces are never selected by `event9`/`event10` name. On this machine they currently resolve to `/dev/input/event9` (buttons) and `/dev/input/event10` (pointer), while consumer/system interfaces (`event11`/`event12`) are ignored.
-- The separate Logitech receiver `046d:c534` and its paired keyboard/mouse interfaces (for example `046d:4023`/`046d:4091`) are never opened or grabbed. Only `046d:c53e` interfaces are considered.
-- A background `select()` reader is event-driven (it sleeps until a key event, a click deadline, or a USB rescan). It reads raw `input_event` records, ignores releases, key repeats, pointer movement, and unrelated keys, and handles USB disconnect/reconnect by re-discovering the new event node. It needs no root, never forwards Spotlight events, and releases its grabs on exit or `Ctrl+C`.
-- While CatFlix runs, the reader tries `EVIOCGRAB` on both Spotlight interfaces so their keys are not also delivered to the terminal. If a grab is refused (for example another program holds the device), CatFlix still reads the events and suppresses the matching duplicate terminal arrow for a short dedupe window; real keyboard Left/Right keep working normally.
+- `spotlight.py` validates `/sys/class/input/event*/device/id/{bustype,vendor,product}`, device identity (`uniq` or shared sysfs device path) and capabilities before opening or grabbing anything. Supported pairs are USB `046d:c53e` on bus `0003` and Bluetooth `046d:b503` on bus `0005`; bus mismatches are rejected and never opened. Interfaces are never selected by fixed event numbers.
+- **Bluetooth is preferred when both transports are available.** Only one transport is selected at a time (no USB + Bluetooth duplication). At most one interface per role is opened; the keyboard/mouse pair is matched by device identity where possible. The Bluetooth `SPOTLIGHT Keyboard` reports `EV_REL` and extra keys, so the buttons role requires `KEY_LEFT` + `KEY_RIGHT` without `BTN_LEFT`; the pointer role requires `BTN_LEFT` + `EV_REL` without `KEY_LEFT`/`KEY_RIGHT`. On the current Kali check the Bluetooth interfaces resolved dynamically to `/dev/input/event9` (`SPOTLIGHT Keyboard`) and `/dev/input/event10` (`SPOTLIGHT Mouse`).
+- The separate Logitech receiver `046d:c534` and its paired keyboard/mouse interfaces (for example `046d:4023`/`046d:4091`), and unrelated keys/mice/Bluetooth devices (different vendor/product or unsupported capabilities), are never opened or grabbed. `046d:c534` remains recorded as excluded in diagnostics.
+- A background `select()` reader is event-driven (sleeps until a key event, click deadline or rescan). It reads raw `input_event` records, ignores releases, key repeats, pointer movement and unrelated keys, and auto-recovers from USB/Bluetooth sleep, disconnect and reconnect. It detects recreated device nodes even when the event number stays the same (sysfs device identity plus `stat`/`fstat` node metadata), disconnects stale descriptors, clears old buffers, and reopens/regrabs the new interfaces. Duplicate discovery entries and duplicate role ownership are prevented. It needs no root, never forwards Spotlight events, and releases grabs on exit or `Ctrl+C`.
+- While CatFlix runs, the reader tries `EVIOCGRAB` on the selected interfaces so their keys are not also delivered to the terminal. If a grab is refused (for example another CatFlix process already owns the device), CatFlix still reads events and suppresses the matching duplicate terminal arrow for a short dedupe window; real keyboard Left/Right keep working normally. Only one CatFlix instance should run at a time.
 - Double-click detection is configurable with `--spotlight-double-click-ms` (50–2000 ms, default 350) or `CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS`. A single Top click is delayed until the double-click window closes, so the single-click guide action is not triggered before a double-click can be recognized. Use the same option on `scripts/vulnwatch-catflix` so its Top handoff uses the same window.
 - **Long-press Next/Back is not verified and is not claimed.** Key repeats (`value == 2`) are ignored; only distinct press/release clicks are handled. Do not expect long-press actions.
-- **Permissions:** on this Kali account, `/dev/input/event9` and `/dev/input/event10` already have an ACL granting `matt` read/write access and `EVIOCGRAB` succeeds without root, so no udev rule was installed. If another account or fresh Kali install lacks access, the controller fails closed and CatFlix reports the device as unreadable. Do not install a rule without approval. The proposed narrow rule (only if access is actually missing, and only after approval) is:
+- **Permissions:** on this Kali account, `matt` has read/write ACL access to the current Bluetooth `/dev/input/event9` and `/dev/input/event10`; no system permissions, udev rules, Bluetooth pairing or systemd configuration were modified. Unprivileged `open()` succeeded for both interfaces and `EVIOCGRAB` succeeded and released on the keyboard interface; the pointer grab returned `EBUSY` during the check because an already-running CatFlix process owned it (not a permission error). If another account or fresh install lacks access, CatFlix reports `permission_denied` and the controller fails closed. Do not assume a successful `sudo evtest` proves unprivileged access; check `Diagnostics` as the normal user. Do not install a udev rule without approval. A proposed narrow rule (only if access is actually missing, and only after approval) is:
 
 ```udev
 # /etc/udev/rules.d/70-catflix-spotlight.rules
-# Only the 046d:c53e Spotlight receiver; never the 046d:c534 receiver.
+# Only the 046d:c53e USB receiver and 046d:b503 Bluetooth Spotlight; never 046d:c534.
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c53e", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="b503", TAG+="uaccess"
 ```
 
-- Diagnostics: `CatFlix --diagnostics` lists discovered Spotlight roles, dynamic paths, names, USB IDs, capabilities, and readability. `scripts/vulnwatch-catflix --diagnostics` prints SSH/CatFlix settings plus the same Spotlight report without connecting. Neither command grabs devices or prints credentials.
+- Diagnostics: `CatFlix --diagnostics` and `scripts/vulnwatch-catflix --diagnostics` report available transports, selected transport (Bluetooth preferred / USB fallback), selection policy, selected roles and paths, bus/product/identity, capabilities, readability, writability, openability (read-only probe), connection state (`available`, `permission_denied`, `open_failed`, `no_devices`), and excluded/ignored devices. Neither command grabs devices or prints credentials. Runtime `SpotlightInput.diagnostics_lines()` reports `runtime_selected_transport`, `connection_state`, active devices/grabs, reconnect count, last disconnect and open/grab errors.
 - In local same-terminal VulnWatch development mode (running the VulnWatch TUI directly on the same machine instead of through `scripts/vulnwatch-catflix`), Spotlight handling is not active; use the controller for the verified Spotlight handoff.
+
+**Bluetooth Spotlight acceptance commands** (close any other CatFlix instance first; run on the physical console or the active terminal):
+
+```sh
+cd /home/matt/CatFlix
+./catflix.py --diagnostics                  # check selected_transport=bluetooth, readable/openable=yes
+scripts/vulnwatch-catflix --diagnostics     # check controller sees the same Spotlight selection
+python3 -m unittest tests.test_spotlight tests.test_vulnwatch_controller -q
+./catflix.py --no-logo --mode eco --channel fireplace   # test Top/Next/Back/double-click; let it sleep/reconnect
+```
+
+Expected: Bluetooth is selected when present; USB is used when Bluetooth is absent; one button press produces one action; sleep/disconnect/reconnect recovers without restarting CatFlix. Full physical acceptance steps are in `CHATGPT-HANDOFF-LATEST.md`.
 
 <p align="center">
   <img src="assets/gifs/catflix-trailer.gif" alt="CatFlix trailer: startup logo, live previews across the channel lineup with TV-static transitions, and the closing message Made for cats. Enjoyed by humans." width="860">
@@ -391,7 +412,7 @@ python3 catflix.py --list-channels
 
 **Channel guide controls:** `↑`/`↓` or `j`/`k` select a channel (the list scrolls smoothly), `PageUp`/`PageDown`/`Home`/`End` jump through the list, digits jump the highlight (two-digit input supported, including `18`), `Enter` watches the selected channel, `Esc` closes the guide and returns to the previously watched channel, `S` toggles shuffle and closes the guide, `Space` pauses/resumes, `H` toggles the HUD, and `Q` quits. The guide shows a clipped animated preview and selected-channel information for the highlighted channel and scrolls through any number of rows; CH 00 is a safe informational preview only.
 
-**Logitech Spotlight (`046d:c53e`) controls:** Middle/Next = next channel; Bottom/Back = previous channel; Top single click = open guide (in playback) or select (in the guide); Top double-click = pause/resume in playback. Inside the guide, Middle moves the selection down, Bottom moves it up, and Top selects the highlighted channel. In the integrated VulnWatch display, Top opens the local CatFlix guide. Keyboard Left/Right still open the guide; Spotlight events never become VulnWatch admin/patch commands. Long-press is unverified and unsupported.
+**Logitech Spotlight (USB `046d:c53e` or Bluetooth `046d:b503`) controls:** Middle/Next = next channel; Bottom/Back = previous channel; Top single click = open guide (in playback) or select (in the guide); Top double-click = pause/resume in playback. Inside the guide, Middle moves the selection down, Bottom moves it up, and Top selects the highlighted channel. In the integrated VulnWatch display, Top opens the local CatFlix guide. Keyboard Left/Right still open the guide; Spotlight events never become VulnWatch admin/patch commands. Long-press is unverified and unsupported.
 
 **Retro TV menu:** `↑`/`↓` or `j`/`k` browse, `←`/`→` also move through the list, `1`–`9` tune directly, two-digit `10`–`18` tune directly with the short timeout, `S` selects shuffle, `Enter` watches the selected row, and `Q`/`Esc` quits.
 
@@ -505,7 +526,7 @@ TERM=xterm-256color CatFlix
 | `--resume-last` | Start on the last watched entertainment channel from the state file |
 | `--hud-diagnostics` | Show measured FPS and estimated CPU use in the HUD |
 | `--diagnostics` | Print terminal/TTY/viewport/rendering/profile/Spotlight diagnostics and exit |
-| `--no-spotlight` | Disable Logitech Spotlight `046d:c53e` input (also `CATFLIX_DISABLE_SPOTLIGHT=1`) |
+| `--no-spotlight` | Disable Logitech Spotlight input (USB `046d:c53e` or Bluetooth `046d:b503`; also `CATFLIX_DISABLE_SPOTLIGHT=1`) |
 | `--spotlight-double-click-ms MS` | Top double-click window, 50–2000 ms (default 350; env `CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS`) |
 | `--ascii` | ASCII-only glyphs |
 | `--laser-color COLOR` | `blue`, `yellow`, `white`, or `red` (default `blue`) |
@@ -522,7 +543,7 @@ CatFlix runs locally on Kali. VulnWatch runs remotely on the Dell R510 and is di
 - **CH 00 is reserved** for the actual remote VulnWatch dashboard. It is not in `CHANNELS`, not a shuffle slot, and never appears in automatic shuffle.
 - Automatic shuffle rotates `CH 01`–`CH 18` (CH 18 optional with `--no-news-in-shuffle`). `CH 00` is always excluded. `--channel 0` is rejected, and pressing `0` standalone is ignored.
 - With `--vulnwatch`, the guide shows a `CH 00 · VulnWatch` gateway row. Selecting it in the guide (or pressing `0` during playback) exits CatFlix with the return-to-VulnWatch signal, so the caller can resume foreground ownership. CatFlix itself never opens SSH connections, starts monitoring, or runs on R510.
-- `scripts/vulnwatch-catflix` is the Kali-owned terminal controller. It owns exactly one foreground `ssh -t` child at a time, launches local CatFlix only after the R510 TUI returns exit status 42, and reconnects after CatFlix exits. While VulnWatch is displayed it exclusively grabs the Spotlight `046d:c53e` interfaces, drops Spotlight Next/Back events, and treats Spotlight Top as a local guide handoff (it interrupts SSH first and restores terminal attributes). If the Spotlight devices are present but cannot be grabbed, it exits with status 2 instead of running ungrabbed. `VULNWATCH_CATFLIX_HANDOFF=signal` is the only remote-side hook; the remote TUI runs no command on a key press. Host names/binaries are validated to prevent SSH option injection; no `StrictHostKeyChecking=no`, passwords, or private keys are embedded.
+- `scripts/vulnwatch-catflix` is the Kali-owned terminal controller. It owns exactly one foreground `ssh -t` child at a time, launches local CatFlix only after the R510 TUI returns exit status 42, and reconnects after CatFlix exits. While VulnWatch is displayed it exclusively grabs the Spotlight Bluetooth `046d:b503` (preferred) or USB `046d:c53e` interfaces, drops Spotlight Next/Back events, and treats Spotlight Top as a local guide handoff (it interrupts SSH first and restores terminal attributes). If the Spotlight devices are present but cannot be grabbed, it exits with status 2 instead of running ungrabbed. `VULNWATCH_CATFLIX_HANDOFF=signal` is the only remote-side hook; the remote TUI runs no command on a key press. Host names/binaries are validated to prevent SSH option injection; no `StrictHostKeyChecking=no`, passwords, or private keys are embedded.
 - Environment overrides: `VULNWATCH_SSH_HOST` (default `r510`), `VULNWATCH_REMOTE_BIN` (default `vulnwatch`), `VULNWATCH_SSH_BIN` (default `ssh`), `CATFLIX_SCRIPT`, `CATFLIX_STATE_FILE`, `CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS`. R510 needs the VulnWatch TUI available (`vulnwatch tui`); `bin/vulnwatch-tui` tmux launch is preserved unchanged for normal use. `scripts/vulnwatch-catflix --diagnostics` prints SSH/CatFlix/Spotlight diagnostics without connecting.
 - Standalone entertainment channels have no network or VulnWatch dependency and work offline. CH 18 optionally reads public RSS/Atom feeds only while active or previewed, and `--news-offline` disables all network access. R510 connection details and the final production deployment were not verified from this workspace (R510 SSH required an interactive Tailscale check); the controller and TUI handoff are covered by isolated tests.
 - The nested v2 project at `/home/matt/CatFlix/CatFlix` contains prior VulnWatch integration work and the original Classic Mouse Hunt mode. It is preserved unchanged and is ignored by this repository's Git.
@@ -535,7 +556,7 @@ CatFlix/
 ├── catflix.py                   CLI, startup logo, retro TV menu, full-screen v2.2 guide, TV overlay, controls, main loop
 ├── engine.py                    Frame buffer, curses/headless renderers, BaseChannel, extras, Easter eggs, shuffle controller
 ├── news.py                      Optional async RSS/Atom fetch, sanitisation, dedupe, atomic cache, stale/offline snapshots
-├── spotlight.py                 Logitech Spotlight 046d:c53e discovery, event reader, grab/dedupe, double-click decoder
+├── spotlight.py                 Logitech Spotlight USB 046d:c53e / Bluetooth 046d:b503 discovery, reconnect, grab/dedupe, diagnostics
 ├── sprites.py                   Sprite art, ASCII fallbacks, mirroring, drawing helpers
 ├── channels/
 │   ├── __init__.py              Channel registry (CH 01–18, non-numbered shuffle, CH 00 reservation), aliases, factory
@@ -600,7 +621,7 @@ CatFlix/
 │   ├── test_v2.py               New channels, guide, two-digit input, CH 00, sizes, memory/CPU
 │   ├── test_v21.py              Profiles, viewport/clipping, diagnostics, VulnWatch guide handoff
 │   ├── test_v22.py              v2.2 guide, clipping, CH 18, RSS/Atom, malicious feeds, cache/stale/offline, workers, TERM=linux 80×30
-│   ├── test_spotlight.py        Spotlight discovery/capabilities, events, clicks, reconnect, mappings, controller isolation
+│   ├── test_spotlight.py        Spotlight USB/Bluetooth discovery, transport preference, reconnect, stale FDs, mappings, permissions, controller isolation
 │   └── test_vulnwatch_controller.py  SSH/controller handoff, offline and Ctrl+C behavior
 ├── README.md
 ├── CATFLIX-HANDOFF-LATEST.md
@@ -616,7 +637,7 @@ Key design points:
 - `ShowController` owns the current channel, manual switches, shuffle timing, transitions, the optional laser overlay, and Easter eggs. It never imports channels at module load time, so channels can import `engine` safely.
 - `Viewport` is the single bounds helper for logo, menu, guide, HUD, and channels; `FramePacer` provides monotonic scheduling, sleep, dropped-frame accounting, and maximum frame-gap stats. `CursesRenderer.sync_size` treats kernel TIOCGWINSZ as authoritative and resets its cell caches on resize.
 - `CatFlixApp` handles keys, arrow navigation, pause/speed, performance profile cycling, Cat Mode restrictions, toast messages, session duration, `FramePacer` scheduling, diagnostics counters, persisted guide/channel state, and terminal resizes. `--vulnwatch` mode wires `Esc`/`0`/guide selection to return to the caller. It also drains Spotlight actions from `spotlight.py` and suppresses duplicate terminal arrows when a grab is unavailable.
-- `spotlight.py` uses only the Python standard library (`/sys` discovery, `fcntl.ioctl` grab, `select` reader thread, `struct` input_event parsing). It never runs as root, never opens `046d:c534`, and never writes to evdev or VulnWatch stdin.
+- `spotlight.py` uses only the Python standard library (`/sys` discovery, `fcntl.ioctl` grab, `select` reader thread, `struct` input_event parsing, `stat`/`fstat` node identity). It validates bus/vendor/product/identity/capabilities, prefers Bluetooth `046d:b503` over USB `046d:c53e`, uses one transport/role at a time, recovers from Bluetooth sleep/disconnect and recreated nodes (including same event number), and reports transport/connection state. It never runs as root, never opens `046d:c534` or unrelated devices, and never writes to evdev or VulnWatch stdin.
 - v2.2 `CatFlixApp` owns news activation: `NewsService.activate()` runs only when CH 18 is playing/pending or the guide preview selects CH 18, and `deactivate()`/`stop()` runs otherwise. `NewsChannel` only reads immutable snapshots, draws deterministic dialogue templates, and never performs blocking I/O inside update/draw. The guide renders previews into an inner `Frame` and clips every cell; CH 00 uses a static safe information preview.
 
 ## Tests and checks
@@ -627,7 +648,7 @@ Run the complete suite from the project root:
 python3 -m unittest discover -v
 ```
 
-The 157 tests cover:
+The 165 tests cover:
 
 - frame clipping, copying, boxes, fills, and strict ASCII-only output;
 - shuffle intervals (30–90 s), no immediate repeats, random ordering, transition wipes, “Previously on CatFlix...” visibility rules, and shuffle exclusion of CH 00 and the non-numbered shuffle mode;
@@ -646,7 +667,7 @@ The 157 tests cover:
 - live resizing while watching channels and while navigating the guide; diagnostics fields and no secret/IP environment leakage;
 - VulnWatch handoff behavior: `--open-guide` startup, `Esc` from guide/playback, `0` direct return, persisted last channel/guide selection, corrupt-state handling, standalone safety, and real PTY return-to-VulnWatch runs;
 - Kali controller `scripts/vulnwatch-catflix`: host/binary validation (SSH option injection rejected), fixed scoped `ssh -t` command with `VULNWATCH_CATFLIX_HANDOFF=signal`, host-key checks untouched, exit-42 handoff → local CatFlix → reconnect, one-time offline fallback, no duplicate launches, and Ctrl+C status 130;
-- Spotlight (`tests/test_spotlight.py`): sysfs discovery by USB ID/capability with non-hardcoded event numbers, `046d:c534`/paired keyboard exclusion, consumer/system interface rejection, event parsing and partial records, pointer-motion/release/repeat ignoring, configurable double-click detection without early single-click, grab/release and ungrabbed dedupe fallback, permission error reporting, USB disconnect/reconnect to a new event node, playback/guide mappings, keyboard Left/Right preservation, duplicate-arrow suppression, lifecycle start/stop, CLI/env diagnostics, controller Top handoff with Next/Back dropped, fail-closed behavior, and controller `--diagnostics`.
+- Spotlight (`tests/test_spotlight.py`): sysfs discovery by USB/Bluetooth bus/vendor/product/identity/capability with non-hardcoded event numbers, Bluetooth `046d:b503` keyboard+mouse discovery, USB `046d:c53e` fallback, Bluetooth-over-USB preference with no duplicate handles/events, bus-mismatch rejection, `046d:c534`/paired keyboard/unrelated device exclusion, identity pairing, event parsing and partial records, pointer-motion/release/repeat ignoring, configurable double-click detection without early single-click, grab/release and ungrabbed dedupe fallback, unprivileged permission error and diagnostics connection-state reporting, USB disconnect/reconnect to a new event node, Bluetooth sleep/disappear/reconnect and recreated same-event-number nodes with stale FDs, duplicate discovery/role prevention, playback/guide mappings, keyboard Left/Right preservation, duplicate-arrow suppression, lifecycle start/stop, CLI/env diagnostics, controller Top handoff with Next/Back dropped, fail-closed behavior, and controller `--diagnostics` Bluetooth/transport reporting.
 
 Quick syntax checks:
 
@@ -675,7 +696,7 @@ No license file is currently included in this repository. Contact the project ow
 ## Notes
 
 - Entertainment channels do not open sockets or call APIs. CH 18 optionally fetches public RSS/Atom feeds only while it is active or previewed, caches results atomically at `~/.config/catflix/news_cache.json` (override with `CATFLIX_NEWS_CACHE`), and can be forced offline with `--news-offline` or `CATFLIX_NEWS_OFFLINE=1`. No API keys or credentials are used or stored. The CLI also writes a tiny state file at `~/.config/catflix/state.json` (last watched channel and last guide selection; override with `CATFLIX_STATE_FILE`); it contains no credentials. `--vulnwatch` remains a guide/return gateway and never connects to R510; `scripts/vulnwatch-catflix` owns SSH.
-- `CatFlix --diagnostics` is safe to run from the physical Kali console, SSH, or tmux. It reports TTY sizes and Spotlight interfaces without printing credentials or unrelated environment values. Spotlight input reads `/dev/input/event*` for `046d:c53e` only; it does not run as root, does not modify the devices, and releases exclusive grabs on exit. No udev rule was installed; if permissions are missing on another account, ask before installing the narrow rule shown above.
+- `CatFlix --diagnostics` is safe to run from the physical Kali console, SSH, or tmux. It reports TTY sizes and Spotlight interfaces without printing credentials or unrelated environment values. Spotlight input reads `/dev/input/event*` for USB `046d:c53e` or Bluetooth `046d:b503` only (Bluetooth preferred, validated by bus/vendor/product/identity/capabilities); it does not run as root, does not modify devices, and releases exclusive grabs on exit. No udev rule or system permission change was made; if permissions are missing on another account, ask before installing the narrow rule shown above.
 - `TERM` must be set to a terminal type curses knows, such as `xterm-256color`. If curses cannot start, CatFlix prints a short hint instead of a traceback.
 - If you run CatFlix from a script, it needs an interactive terminal; when stdin or stdout is not a TTY it exits with status 2 and a message.
 - The screen is restored with `curses.wrapper` on normal exit and `Ctrl+C`, including alternate-screen exit and cursor visibility.
