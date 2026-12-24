@@ -55,6 +55,70 @@
       "duration": 9.0,
       "title": "CH 06 - Christmas Fireplace",
       "note": "Seed 14 sends a mouse across the floor around 4.5 seconds."
+    },
+    {
+      "name": "rainforest",
+      "channel": "10",
+      "channel_key": "rainforest",
+      "seed": 7,
+      "duration": 9.0,
+      "title": "CH 10 - Rainforest"
+    },
+    {
+      "name": "deep-sea",
+      "channel": "11",
+      "channel_key": "deepsea",
+      "seed": 9,
+      "duration": 9.0,
+      "title": "CH 11 - Deep Sea"
+    },
+    {
+      "name": "farm-life",
+      "channel": "12",
+      "channel_key": "farm",
+      "seed": 7,
+      "duration": 9.0,
+      "title": "CH 12 - Farm Life"
+    },
+    {
+      "name": "mouse-maze",
+      "channel": "13",
+      "channel_key": "maze",
+      "seed": 13,
+      "duration": 9.0,
+      "title": "CH 13 - Mouse Maze"
+    },
+    {
+      "name": "haunted-house",
+      "channel": "14",
+      "channel_key": "haunted",
+      "seed": 11,
+      "duration": 9.0,
+      "title": "CH 14 - Haunted House"
+    },
+    {
+      "name": "dinosaur-world",
+      "channel": "15",
+      "channel_key": "dinosaur",
+      "seed": 15,
+      "duration": 9.0,
+      "title": "CH 15 - Dinosaur World"
+    },
+    {
+      "name": "duck-pond",
+      "channel": "16",
+      "channel_key": "duckpond",
+      "seed": 16,
+      "duration": 9.0,
+      "title": "CH 16 - Duck Pond"
+    },
+    {
+      "name": "catflix-arcade",
+      "channel": "17",
+      "channel_key": "arcade",
+      "seed": 17,
+      "duration": 9.0,
+      "title": "CH 17 - CatFlix Arcade"
     }
   ],
   "trailer": {
@@ -65,12 +129,17 @@
     "tagline": "All the entertainment. None of the subscription fees. Just paws.",
     "closing": "Made for cats. Enjoyed by humans.",
     "segments": [
-      {"channel": "1", "seconds": 1.3},
-      {"channel": "2", "seconds": 1.15},
-      {"channel": "3", "seconds": 1.15},
-      {"channel": "4", "seconds": 1.15},
-      {"channel": "5", "seconds": 1.15},
-      {"channel": "6", "seconds": 1.9}
+      {"channel": "1", "seconds": 0.9},
+      {"channel": "2", "seconds": 0.9},
+      {"channel": "6", "seconds": 1.1},
+      {"channel": "10", "seconds": 1.1},
+      {"channel": "11", "seconds": 1.1},
+      {"channel": "12", "seconds": 1.0},
+      {"channel": "13", "seconds": 1.1},
+      {"channel": "14", "seconds": 1.0},
+      {"channel": "15", "seconds": 1.1},
+      {"channel": "16", "seconds": 1.0},
+      {"channel": "17", "seconds": 1.2}
     ]
   }
 }

@@ -1,4 +1,10 @@
-"""Channel registry for CatFlix."""
+"""Channel registry for CatFlix.
+
+Seventeen numbered channels (CH 01-CH 17).  Shuffle is a mode, not a numbered
+channel, and CH 00 is reserved for the remote VulnWatch dashboard.  The
+registry is data-driven so a guide can scroll through ninety-nine or more
+channels in the future without changing the navigation code.
+"""
 
 from __future__ import annotations
 
@@ -16,10 +22,40 @@ CHANNELS: List[Dict[str, str]] = [
     {"key": "laser", "number": "7", "name": "Laser Chase", "tagline": "Bonus channel: one bright dot. Smooth moves. Total cat focus."},
     {"key": "winter", "number": "8", "name": "Winter Wonderland", "tagline": "Bonus channel: snow, trees, birds, running mice, and a Santa hat."},
     {"key": "city", "number": "9", "name": "Cat City", "tagline": "Bonus channel: cats on patrol, chasing, napping, stretching, and plotting."},
-    {"key": "shuffle", "number": "10", "name": "CatFlix Shuffle", "tagline": "A new random scene every 30 to 90 seconds. Never the same show twice."},
+    {"key": "rainforest", "number": "10", "name": "Rainforest", "tagline": "Layered jungle scenery, parrots, butterflies, frogs, rain, and animated waterfalls."},
+    {"key": "deepsea", "number": "11", "name": "Deep Sea", "tagline": "Bioluminescent jellyfish, squid, anglerfish, bubbles, and underwater currents."},
+    {"key": "farm", "number": "12", "name": "Farm Life", "tagline": "Barn, chickens, rabbits, butterflies, swaying crops, and moving tractors."},
+    {"key": "maze", "number": "13", "name": "Mouse Maze", "tagline": "Procedurally generated solvable mazes, autonomous mice, and cheese collection."},
+    {"key": "haunted", "number": "14", "name": "Haunted House", "tagline": "Haunted mansion, bats, friendly ghosts, spiders, drifting fog, and moonlight."},
+    {"key": "dinosaur", "number": "15", "name": "Dinosaur World", "tagline": "Prehistoric vegetation, walking dinosaurs, flying reptiles, and animated volcanoes."},
+    {"key": "duckpond", "number": "16", "name": "Duck Pond", "tagline": "Ducks, ducklings, frogs, lily pads, dragonflies, fish, and water ripples."},
+    {"key": "arcade", "number": "17", "name": "CatFlix Arcade", "tagline": "Original retro arcade action: moving sprites, collectibles, and colorful effects."},
 ]
 
-SCRIPTED_KEYS: List[str] = ["mice", "aquarium", "birds", "bugs", "space", "fireplace", "laser", "winter", "city"]
+# Shuffle is a non-numbered mode.  It never occupies a channel number and is
+# never part of automatic shuffle itself.
+SHUFFLE_INFO: Dict[str, str] = {
+    "key": "shuffle",
+    "number": "",
+    "name": "CatFlix Shuffle",
+    "tagline": "A new random scene every 30 to 90 seconds. Never the same show twice.",
+}
+
+# CH 00 is reserved for the actual remote VulnWatch dashboard.  It is shown
+# only in VulnWatch integration mode, never assigned to shuffle, and never
+# included in automatic shuffle.
+VULNWATCH_INFO: Dict[str, str] = {
+    "key": "vulnwatch",
+    "number": "0",
+    "name": "VulnWatch",
+    "tagline": "Reserved for the remote VulnWatch dashboard. Shown only in integration mode.",
+}
+
+# Menu and guide entries: numbered channels followed by the non-numbered
+# shuffle mode.  Guides can scroll through any number of channels.
+MENU_ITEMS: List[Dict[str, str]] = CHANNELS + [SHUFFLE_INFO]
+
+SCRIPTED_KEYS: List[str] = [item["key"] for item in CHANNELS]
 ALL_KEYS: List[str] = SCRIPTED_KEYS + ["shuffle"]
 
 _MODULES: Dict[str, str] = {
@@ -32,10 +68,18 @@ _MODULES: Dict[str, str] = {
     "laser": "channels.laser",
     "winter": "channels.winter",
     "city": "channels.city",
+    "rainforest": "channels.rainforest",
+    "deepsea": "channels.deepsea",
+    "farm": "channels.farm",
+    "maze": "channels.maze",
+    "haunted": "channels.haunted",
+    "dinosaur": "channels.dinosaur",
+    "duckpond": "channels.duckpond",
+    "arcade": "channels.arcade",
 }
 
 _ALIASES: Dict[str, str] = {
-    "1": "mice", "mouse": "mice", "mice": "mice", "mouse hunt": "mice", "mouse_hunt": "mice",
+    "1": "mice", "mouse": "mice", "mice": "mice", "mouse hunt": "mice", "mouse_hunt": "mice", "mouse-hunt": "mice",
     "2": "aquarium", "fish": "aquarium", "tank": "aquarium", "aquarium": "aquarium",
     "fish tank": "aquarium", "fish_tank": "aquarium", "fish-tank": "aquarium", "fishtank": "aquarium",
     "3": "birds", "bird": "birds", "birds": "birds", "bird watch": "birds", "bird_watch": "birds",
@@ -47,15 +91,32 @@ _ALIASES: Dict[str, str] = {
     "6": "fireplace", "fire": "fireplace", "fireplace": "fireplace",
     "xmas": "fireplace", "christmas": "fireplace", "santa": "fireplace",
     "christmas fireplace": "fireplace", "christmas_fireplace": "fireplace", "christmas-fireplace": "fireplace",
-    "7": "laser", "dot": "laser", "laser": "laser", **{"laser chase": "laser", "laser_chase": "laser"},
-    "8": "winter", "snow": "winter", "winter": "winter", "winter wonderland": "winter",
-    "9": "city", "cats": "city", "cat": "city", "city": "city", "cat city": "city", "cat_city": "city",
-    "0": "shuffle", "10": "shuffle", "shuffle": "shuffle", "random": "shuffle", "mix": "shuffle",
+    "7": "laser", "dot": "laser", "laser": "laser", "laser chase": "laser", "laser_chase": "laser", "laser-chase": "laser",
+    "8": "winter", "snow": "winter", "winter": "winter", "winter wonderland": "winter", "winter_wonderland": "winter",
+    "9": "city", "cats": "city", "cat": "city", "city": "city", "cat city": "city", "cat_city": "city", "cat-city": "city",
+    "10": "rainforest", "rain": "rainforest", "rain forest": "rainforest", "rainforest": "rainforest", "jungle": "rainforest",
+    "11": "deepsea", "deep sea": "deepsea", "deep_sea": "deepsea", "deep-sea": "deepsea", "deepsea": "deepsea", "ocean": "deepsea",
+    "12": "farm", "farm": "farm", "farm life": "farm", "farm_life": "farm", "farm-life": "farm", "tractor": "farm",
+    "13": "maze", "maze": "maze", "mouse maze": "maze", "mouse_maze": "maze", "mouse-maze": "maze",
+    "14": "haunted", "haunted": "haunted", "haunted house": "haunted", "haunted_house": "haunted",
+    "haunted-house": "haunted", "ghost": "haunted", "spooky": "haunted",
+    "15": "dinosaur", "dino": "dinosaur", "dinosaur": "dinosaur", "dinosaur world": "dinosaur",
+    "dinosaur_world": "dinosaur", "dinosaur-world": "dinosaur", "dinosaurs": "dinosaur",
+    "16": "duckpond", "duck": "duckpond", "ducks": "duckpond", "duck pond": "duckpond",
+    "duck_pond": "duckpond", "duck-pond": "duckpond", "duckpond": "duckpond", "pond": "duckpond",
+    "17": "arcade", "arcade": "arcade", "catflix arcade": "arcade", "catflix_arcade": "arcade",
+    "catflix-arcade": "arcade", "game": "arcade",
+    # Shuffle is selected by name or by the S key, never by a channel number.
+    "shuffle": "shuffle", "random": "shuffle", "mix": "shuffle",
 }
 
 
 def normalize_channel(value: Optional[str]) -> Optional[str]:
-    """Return the canonical channel key for a CLI name or alias."""
+    """Return the canonical channel key for a CLI name or alias.
+
+    ``0`` is intentionally not an alias: CH 00 is reserved for the remote
+    VulnWatch dashboard and must never select shuffle.
+    """
     if value is None:
         return None
     return _ALIASES.get(str(value).strip().lower())
@@ -63,10 +124,23 @@ def normalize_channel(value: Optional[str]) -> Optional[str]:
 
 def channel_info(key: str) -> Dict[str, str]:
     canonical = normalize_channel(key) or key
+    if canonical == "shuffle":
+        return SHUFFLE_INFO
+    if canonical == "vulnwatch":
+        return VULNWATCH_INFO
     for info in CHANNELS:
         if info["key"] == canonical:
             return info
     raise KeyError(key)
+
+
+def guide_items(vulnwatch: bool = False) -> List[Dict[str, str]]:
+    """Return guide rows: numbered channels plus CH 00 only in integration."""
+    items: List[Dict[str, str]] = []
+    if vulnwatch:
+        items.append(VULNWATCH_INFO)
+    items.extend(CHANNELS)
+    return items
 
 
 def create_channel(

@@ -588,8 +588,9 @@ def record_trailer(
         time.sleep(0.10)
         _tmux("kill-session", "-t", session)
 
-    # 2. Real previews of all six channels, with real TV-static transitions
-    #    triggered by tuning keys in the live app.
+    # 2. Real previews of the configured channels (all 17 in the default
+    #    lineup is optional), with real TV-static transitions triggered by
+    #    tuning keys in the live app.
     segments = trailer_cfg.get("segments") or [
         {"channel": str(i), "seconds": 1.15} for i in range(1, 7)
     ]
@@ -749,7 +750,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if trailer_cfg and trailer_cfg.get("name", "catflix-trailer") in selected:
             name = trailer_cfg.get("name", "catflix-trailer")
             out_path = output_dir / f"{name}.gif"
-            print(f"[{name}] recording startup logo, six live previews, and closing card...", flush=True)
+            print(f"[{name}] recording startup logo, live channel previews, and closing card...", flush=True)
             started = time.monotonic()
             frames = record_trailer(trailer_cfg, renderer, cols, rows, fps, args.seed)
             print(f"[{name}] captured {len(frames)} frames in {time.monotonic() - started:.1f}s; encoding...", flush=True)

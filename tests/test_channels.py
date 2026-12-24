@@ -53,9 +53,14 @@ class ChannelRegistryTests(unittest.TestCase):
         self.assertEqual(normalize_channel("fish tank"), "aquarium")
         self.assertEqual(normalize_channel("5"), "space")
         self.assertEqual(normalize_channel("space cats"), "space")
-        self.assertEqual(normalize_channel("0"), "shuffle")
-        self.assertEqual(normalize_channel("10"), "shuffle")
+        # Shuffle is a non-numbered mode; CH 00 is reserved for VulnWatch.
+        self.assertIsNone(normalize_channel("0"))
+        self.assertEqual(normalize_channel("shuffle"), "shuffle")
+        self.assertEqual(normalize_channel("10"), "rainforest")
+        self.assertEqual(normalize_channel("17"), "arcade")
         self.assertEqual(create_channel("fish", 80, 24).name, "Fish Tank")
+        self.assertEqual(create_channel("10", 80, 24).name, "Rainforest")
+        self.assertEqual(create_channel("arcade", 80, 24).name, "CatFlix Arcade")
 
 
 class ChannelRenderingTests(unittest.TestCase):
