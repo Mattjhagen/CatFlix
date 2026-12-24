@@ -20,6 +20,7 @@ CatFlix turns a terminal into a full-screen television for cats: eighteen number
 - **v2.2:** guide previews render in-process and are clipped to their own viewport; CH 00 shows a safe informational preview only (never a monitoring session).
 - **v2.1:** `CatFlix --diagnostics` reports TTY, kernel/curses sizes, viewport, encoding, profile, Spotlight devices, and SSH/tmux status; `--hud-diagnostics` shows measured FPS and estimated CPU use in the HUD.
 - **v2.1 / v2.2 Spotlight input:** the Logitech Spotlight works over the USB receiver (`046d:c53e`, bus `0003`) or direct Bluetooth (`046d:b503`, bus `0005`) as Next/Back/Top buttons during playback and in the guide, with configurable double-click pause/resume. Bluetooth is preferred when both transports are present. Devices are detected by bus/ID, identity and capabilities, never by fixed event numbers, and recover automatically after USB/Bluetooth disconnect or sleep/reconnect. No root is needed.
+- **v2.2 Spotlight battery:** read-only BlueZ D-Bus battery percentage, compact Roku-style upper-right notifications (connection, disconnection, percentage, low, critical, verified charging) that dismiss after 5 seconds, and a guide battery indicator. Event-driven, non-blocking, ASCII fallback, and honest charging state only when explicitly exposed by hardware/OS.
 - **v2.2 QuickLaunch (physical `tty4`):** at an idle zsh prompt, triple-clicking the Spotlight Top button within 1000 ms launches CatFlix in Eco mode in that terminal; exiting returns to the original shell and listening resumes. Single/double/slow clicks, movement, repeats, busy terminals, SSH/tmux/Freebuff, and existing CatFlix instances never launch. Explicit enable/disable and diagnostics; no root, startup files, udev, systemd or permissions are changed by the repository.
 
 ## What's new in v2.2 — The Broadcast Update
@@ -177,6 +178,39 @@ python3 -m unittest tests.test_spotlight tests.test_vulnwatch_controller -q
 ```
 
 Expected: Bluetooth is selected when present; USB is used when Bluetooth is absent; one button press produces one action; sleep/disconnect/reconnect recovers without restarting CatFlix. Full physical acceptance steps are in `CHATGPT-HANDOFF-LATEST.md`.
+
+## Spotlight battery notifications (BlueZ D-Bus)
+
+CatFlix reads the Bluetooth Spotlight battery from BlueZ through read-only D-Bus calls (`busctl --system` one-shot snapshot plus `gdbus monitor --system --dest org.bluez` event stream). There is no periodic polling loop. `org.bluez.Battery1.Percentage` and `Source` and `org.bluez.Device1.Connected` are read from the connected Spotlight; the current hardware exposes `Percentage = 100` and `Source = "GATT Battery Service"`, but does **not** expose `Charging` or `Status`. Charging is therefore reported as `unknown (not exposed by BlueZ Battery1)`. CatFlix never infers charging from a rising percentage; it shows charging only when hardware/OS explicitly exposes `org.bluez.Battery1.Charging = true` or a charging `Status` string.
+
+### Notifications and guide indicator
+
+- Compact upper-right Roku-style cards appear over the current screen and dismiss automatically after **5 seconds**. The queue shows one card at a time (active plus up to 3 pending, de-duplicated).
+- Events: connection (`Connected - 100%`), disconnection, battery percentage change, low battery (`<= 20%`), critical battery (`<= 10%`), and verified charging only from an explicit property. Thresholds fire once per crossing and reset after the battery rises; duplicate snapshots and transient D-Bus failures produce no repeated or fake events.
+- The guide header shows `BAT [####] 100%` (ASCII) or `BAT ▰▰▰▰ 100%` (Unicode), `CHG ...` only for verified charging, `BAT OFF` when disconnected, and `BAT --` when unavailable. Low/critical use warning colours. The full indicator fits at 80×30 before the guide clock; narrower layouts use a compact form.
+- `--ascii` and ASCII frames use `[####]` bars and ASCII card borders for the physical Linux console. Battery drawing is an overlay: it does not clear playback or guide state, and the background monitor thread never blocks animation or input. Cat Mode skips battery monitoring and suppresses notifications. Eco mode, Spotlight remote controls, QuickLaunch and existing guide/news behaviour are preserved.
+- `--no-spotlight` (or `CATFLIX_DISABLE_SPOTLIGHT=1`) disables battery monitoring along with Spotlight input. Missing/unavailable battery data is handled gracefully: the guide shows `BAT --`, no notification is fabricated, and diagnostics shows the reason.
+
+### Diagnostics and live read-only verification
+
+`./catflix.py --diagnostics` adds a read-only `Spotlight battery (BlueZ D-Bus)` section: enabled state, `org.bluez.Battery1` interface, event monitor/`busctl` availability, `battery_available`, percentage, connected state, charging and its source, `Source`, `device_path`, `address`, and `error` if any. `BatteryMonitor.diagnostics_lines()` also reports runtime monitor state, refreshes, restarts, events, last event, percentage/connection/charging and device path. Diagnostics never write Bluetooth properties, change pairing, or alter system/R510 services.
+
+Live read-only check on 2026-12-24: `/org/bluez/hci0/dev_F1_37_2F_5C_39_D2` (`F1:37:2F:5C:39:D2`), `Connected = true`, `org.bluez.Battery1.Percentage = 100`, `Source = "GATT Battery Service"`; `charging` is `unknown (not exposed by BlueZ Battery1)`. A stale bonded `dev_F1_37_2F_5C_39_D0` is disconnected and has no `Battery1`; CatFlix selects the connected Spotlight and accepts BlueZ device property signals globally so a reconnect under another object path is not missed. Live diagnostics output was verified unprivileged; no Bluetooth settings, pairing, R510 services or controller files were changed.
+
+### Battery checks and physical acceptance
+
+`tests/test_battery.py` (24 tests) covers BlueZ property parsing and read-only calls, stale Spotlight object selection/fallback, optional explicit charging only, state-machine dedupe/transitions/low/critical/reconnect/unavailable, event-monitor signal parsing and refresh count, monitor start/stop/missing-command/unavailable handling, 5-second notification queue/dismissal, Cat Mode suppression, ASCII/Unicode cards and guide indicator layout at 80×30 and narrow sizes, app wiring, and diagnostics. The full suite is **202 tests**.
+
+```sh
+cd /home/matt/CatFlix
+./catflix.py --diagnostics                         # check Spotlight battery section
+python3 -m unittest tests.test_battery tests.test_v22 tests.test_quicklaunch tests.test_spotlight -q
+./catflix.py --channel fireplace --no-logo --mode eco
+./catflix.py --channel fireplace --no-logo --mode eco --open-guide
+./catflix.py --ascii --channel fireplace --no-logo --mode eco --open-guide
+```
+
+Manual physical checks: at startup the upper-right `SPOTLIGHT Connected - ...%` card appears and auto-dismisses after 5 seconds; opening the guide shows the battery indicator in the header without clipping at 80×30; letting the Spotlight sleep/power off shows `Disconnected` and `BAT OFF`, and reconnecting shows a fresh connection event; existing remote controls still work and Eco remains 12 FPS; quitting with `q` restores the console. Current hardware does not expose charging and the battery was at 100%, so physical charging, low, critical and drain-to-low transitions still need hardware that reports those states; they are covered by automated tests. No system Bluetooth setting or production R510 service was modified.
 
 ## CatFlix QuickLaunch — Spotlight Top triple-click
 
@@ -638,6 +672,7 @@ CatFlix/
 ├── catflix.py                   CLI, startup logo, retro TV menu, full-screen v2.2 guide, TV overlay, controls, main loop
 ├── engine.py                    Frame buffer, curses/headless renderers, BaseChannel, extras, Easter eggs, shuffle controller
 ├── news.py                      Optional async RSS/Atom fetch, sanitisation, dedupe, atomic cache, stale/offline snapshots
+├── battery.py                   Read-only BlueZ D-Bus Spotlight battery backend, state machine, event monitor, indicator/diagnostics
 ├── spotlight.py                 Logitech Spotlight USB 046d:c53e / Bluetooth 046d:b503 discovery, reconnect, grab/dedupe, diagnostics
 ├── sprites.py                   Sprite art, ASCII fallbacks, mirroring, drawing helpers
 ├── channels/
@@ -706,6 +741,7 @@ CatFlix/
 │   ├── test_v2.py               New channels, guide, two-digit input, CH 00, sizes, memory/CPU
 │   ├── test_v21.py              Profiles, viewport/clipping, diagnostics, VulnWatch guide handoff
 │   ├── test_v22.py              v2.2 guide, clipping, CH 18, RSS/Atom, malicious feeds, cache/stale/offline, workers, TERM=linux 80×30
+│   ├── test_battery.py          BlueZ battery backend, explicit charging, state machine, event monitor, notifications, guide indicator, app/diagnostics
 │   ├── test_spotlight.py        Spotlight USB/Bluetooth discovery, transport preference, reconnect, stale FDs, mappings, permissions, controller isolation
 │   ├── test_quicklaunch.py      QuickLaunch gestures, PTY idle/foreground checks, handoff/reconnect, locks, CLI, zsh integration
 │   └── test_vulnwatch_controller.py  SSH/controller handoff, offline and Ctrl+C behavior
@@ -725,6 +761,7 @@ Key design points:
 - `CatFlixApp` handles keys, arrow navigation, pause/speed, performance profile cycling, Cat Mode restrictions, toast messages, session duration, `FramePacer` scheduling, diagnostics counters, persisted guide/channel state, and terminal resizes. `--vulnwatch` mode wires `Esc`/`0`/guide selection to return to the caller. It also drains Spotlight actions from `spotlight.py` and suppresses duplicate terminal arrows when a grab is unavailable.
 - `spotlight.py` uses only the Python standard library (`/sys` discovery, `fcntl.ioctl` grab, `select` reader thread, `struct` input_event parsing, `stat`/`fstat` node identity). It validates bus/vendor/product/identity/capabilities, prefers Bluetooth `046d:b503` over USB `046d:c53e`, uses one transport/role at a time, recovers from Bluetooth sleep/disconnect and recreated nodes (including same event number), and reports transport/connection state. It never runs as root, never opens `046d:c534` or unrelated devices, and never writes to evdev or VulnWatch stdin. Optional `roles`, `press_observer` and `emit_actions` hooks let QuickLaunch observe pointer Top presses without emitting duplicate actions.
 - `quicklaunch.py` and `scripts/catflix-quicklaunch.zsh` keep launch logic in the user's shell: only the pointer role is grabbed while zsh is idle; the grab is released before `LAUNCH` is written to an internal pipe; the shell runs CatFlix directly in the foreground. The listener lock, state file, environment/TTY/foreground checks, existing-instance scan and monotonic triple-click gesture are all standard-library Python; no terminal command injection, privileged daemon or system change is used.
+- `battery.py` uses only the Python standard library and read-only BlueZ D-Bus tools (`busctl --system` + `gdbus monitor --system --dest org.bluez`). A background thread reads one initial snapshot, refreshes only on relevant BlueZ property/interface signals, and restarts the monitor with bounded exponential backoff (no polling loop). `BatteryStateMachine` emits deduplicated events; explicit charging requires `Charging = true` or a charging `Status`, never a percentage increase. The app drains events non-blockingly, overlays queued 5-second cards, and draws the guide indicator; Cat Mode skips the monitor and suppresses notifications.
 - v2.2 `CatFlixApp` owns news activation: `NewsService.activate()` runs only when CH 18 is playing/pending or the guide preview selects CH 18, and `deactivate()`/`stop()` runs otherwise. `NewsChannel` only reads immutable snapshots, draws deterministic dialogue templates, and never performs blocking I/O inside update/draw. The guide renders previews into an inner `Frame` and clips every cell; CH 00 uses a static safe information preview.
 
 ## Tests and checks
@@ -735,7 +772,7 @@ Run the complete suite from the project root:
 python3 -m unittest discover -v
 ```
 
-The 178 tests cover:
+The 202 tests cover:
 
 - frame clipping, copying, boxes, fills, and strict ASCII-only output;
 - shuffle intervals (30–90 s), no immediate repeats, random ordering, transition wipes, “Previously on CatFlix...” visibility rules, and shuffle exclusion of CH 00 and the non-numbered shuffle mode;
@@ -756,11 +793,12 @@ The 178 tests cover:
 - Kali controller `scripts/vulnwatch-catflix`: host/binary validation (SSH option injection rejected), fixed scoped `ssh -t` command with `VULNWATCH_CATFLIX_HANDOFF=signal`, host-key checks untouched, exit-42 handoff → local CatFlix → reconnect, one-time offline fallback, no duplicate launches, and Ctrl+C status 130;
 - Spotlight (`tests/test_spotlight.py`): sysfs discovery by USB/Bluetooth bus/vendor/product/identity/capability with non-hardcoded event numbers, Bluetooth `046d:b503` keyboard+mouse discovery, USB `046d:c53e` fallback, Bluetooth-over-USB preference with no duplicate handles/events, bus-mismatch rejection, `046d:c534`/paired keyboard/unrelated device exclusion, identity pairing, event parsing and partial records, pointer-motion/release/repeat ignoring, configurable double-click detection without early single-click, grab/release and ungrabbed dedupe fallback, unprivileged permission error and diagnostics connection-state reporting, USB disconnect/reconnect to a new event node, Bluetooth sleep/disappear/reconnect and recreated same-event-number nodes with stale FDs, duplicate discovery/role prevention, playback/guide mappings, keyboard Left/Right preservation, duplicate-arrow suppression, lifecycle start/stop, CLI/env diagnostics, controller Top handoff with Next/Back dropped, fail-closed behavior, and controller `--diagnostics` Bluetooth/transport reporting.
 - QuickLaunch (`tests/test_quicklaunch.py`): verified 520 ms/632 ms triple-click timings, single/double/slow/incomplete clicks, duplicate events, ignored movement/roles/codes, environment/target-TTY checks, real PTY idle vs busy foreground detection, pointer-only device ownership (buttons role never opened), Bluetooth disconnect/reconnect with real `SpotlightInput` and fake devices, grab release before `LAUNCH`, duplicate listener lock and existing-instance launch blocking, disabled/environment-blocked listener start, CLI enable/status/diagnostics/disable, `disable` stopping an active listener, and zsh PTY lifecycle (listener start, `preexec` stop, direct `--eco` launch, restart after exit, partial-buffer preservation via the ZLE widget, unload, tmux block).
+- Battery (`tests/test_battery.py`): BlueZ `Battery1` percentage/source and `Device1` connection parsing, read-only `busctl` calls only (no writes/connect), live-object selection over stale bonded Spotlight objects, explicit `Charging`/`Status` handling only and no charging inference from rising percentage, connection/disconnection/percentage/low/critical/charging dedupe and threshold resets, unavailable/transient handling, `gdbus monitor` signal filtering and event-only refresh count, monitor lifecycle/missing command/backoff, 5-second sequential queue/dismissal and duplicate suppression, guide indicator full/compact ASCII/Unicode layouts and 80×30 containment, upper-right card rendering/ASCII borders/wrapping, app monitor start/poll/Cat Mode suppression, and diagnostics output.
 
 Quick syntax checks:
 
 ```sh
-python3 -m py_compile catflix.py engine.py news.py quicklaunch.py spotlight.py sprites.py channels/*.py tests/*.py scripts/record_gifs.py scripts/benchmark_profiles.py scripts/render_v21_screenshots.py scripts/capture_v22_screens.py
+python3 -m py_compile battery.py catflix.py engine.py news.py quicklaunch.py spotlight.py sprites.py channels/*.py tests/*.py scripts/record_gifs.py scripts/benchmark_profiles.py scripts/render_v21_screenshots.py scripts/capture_v22_screens.py
 python3 -m py_compile scripts/vulnwatch-catflix scripts/catflix-quicklaunch
 zsh -n scripts/catflix-quicklaunch.zsh
 bash -n run.sh scripts/generate-previews.sh
@@ -787,6 +825,7 @@ No license file is currently included in this repository. Contact the project ow
 - Entertainment channels do not open sockets or call APIs. CH 18 optionally fetches public RSS/Atom feeds only while it is active or previewed, caches results atomically at `~/.config/catflix/news_cache.json` (override with `CATFLIX_NEWS_CACHE`), and can be forced offline with `--news-offline` or `CATFLIX_NEWS_OFFLINE=1`. No API keys or credentials are used or stored. The CLI also writes a tiny state file at `~/.config/catflix/state.json` (last watched channel and last guide selection; override with `CATFLIX_STATE_FILE`); it contains no credentials. `--vulnwatch` remains a guide/return gateway and never connects to R510; `scripts/vulnwatch-catflix` owns SSH.
 - `CatFlix --diagnostics` is safe to run from the physical Kali console, SSH, or tmux. It reports TTY sizes and Spotlight interfaces without printing credentials or unrelated environment values. Spotlight input reads `/dev/input/event*` for USB `046d:c53e` or Bluetooth `046d:b503` only (Bluetooth preferred, validated by bus/vendor/product/identity/capabilities); it does not run as root, does not modify devices, and releases exclusive grabs on exit. No udev rule or system permission change was made; if permissions are missing on another account, ask before installing the narrow rule shown above.
 - QuickLaunch is optional and disabled unless `~/.config/catflix/quicklaunch.enabled` exists (`scripts/catflix-quicklaunch enable`). It is tied to the physical `tty4` zsh prompt and does not modify `~/.zshrc` automatically; add `source /home/matt/CatFlix/scripts/catflix-quicklaunch.zsh` only after approval. It never launches from SSH, tmux, Freebuff, VulnWatch, a busy terminal or while another CatFlix instance is running, and never injects terminal commands. Its listener releases the Spotlight pointer grab before CatFlix starts and restarts only after CatFlix exits.
+- Spotlight battery status is read-only over BlueZ D-Bus (`org.bluez.Battery1` / `org.bluez.Device1`), event-driven via `gdbus monitor`, and requires no root, pairing changes, udev rules or extra packages. Charging is shown only when explicitly exposed; current hardware does not expose it, so the guide and diagnostics show charging as unknown. Cat Mode and `--no-spotlight` skip monitoring. The battery monitor uses bounded subprocess timeouts and a background thread and does not change Eco mode, remote controls, QuickLaunch, Bluetooth settings or R510 services.
 - `TERM` must be set to a terminal type curses knows, such as `xterm-256color`. If curses cannot start, CatFlix prints a short hint instead of a traceback.
 - If you run CatFlix from a script, it needs an interactive terminal; when stdin or stdout is not a TTY it exits with status 2 and a message.
 - The screen is restored with `curses.wrapper` on normal exit and `Ctrl+C`, including alternate-screen exit and cursor visibility.

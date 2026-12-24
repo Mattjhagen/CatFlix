@@ -18,13 +18,21 @@ import shutil
 import sys
 import textwrap
 import time
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from collections import deque
+from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 
 # Make imports work when this file is started through a symlink on PATH.
 _ROOT = os.path.dirname(os.path.realpath(__file__))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
+from battery import (
+    BatteryMonitor,
+    BatteryNotification,
+    BatterySnapshot,
+    battery_diagnostics_lines,
+    battery_indicator_texts,
+)
 from news import NewsService, format_published, sanitize_text
 from spotlight import (
     DEFAULT_DOUBLE_CLICK_MS,
@@ -1323,6 +1331,7 @@ def draw_guide(
     now: Optional[float] = None,
     scroll_offset: Optional[float] = None,
     news_snapshot: Optional[Dict[str, Any]] = None,
+    battery_snapshot: Optional[BatterySnapshot] = None,
 ) -> None:
     """Draw the v2.2 full-screen retro television program guide."""
     ascii_only = bool(ascii_only or frame.ascii_only)
@@ -1378,12 +1387,39 @@ def draw_guide(
     # ---- header: gold CATFLIX brand, guide title, local date/time -------
     brand = "▶ CATFLIX" if not ascii_only else "> CATFLIX"
     frame.text(1, 0, brand, NAVY_GOLD, max_width=max(0, w - 2))
-    if w >= 50:
-        guide_title = "CHANNEL GUIDE"
-        gx = max(16, (w - len(guide_title)) // 2)
+    header_left = 1 + display_width(brand) + 1
+    guide_title = "CHANNEL GUIDE"
+    gx = max(16, (w - len(guide_title)) // 2)
+    title_drawn = w >= 50
+    if title_drawn:
         frame.text(gx, 0, guide_title, NAVY_CYAN, max_width=len(guide_title))
-    if w >= len(clock) + 12:
-        frame.text(w - len(clock) - 1, 0, clock, NAVY_CYAN, max_width=len(clock))
+        header_left = max(header_left, gx + display_width(guide_title) + 1)
+    clock_drawn = w >= len(clock) + 12
+    clock_x = w - len(clock) - 1
+    if clock_drawn:
+        frame.text(clock_x, 0, clock, NAVY_CYAN, max_width=len(clock))
+    if battery_snapshot is not None:
+        full_text, compact_text, battery_status = battery_indicator_texts(
+            battery_snapshot, ascii_only=ascii_only
+        )
+        battery_style = {
+            "charging": NAVY_CYAN,
+            "critical": NAVY_RED,
+            "low": NAVY_GOLD,
+            "normal": NAVY_CYAN,
+            "disconnected": NAVY_DIM,
+            "unavailable": NAVY_DIM,
+        }.get(battery_status, NAVY_CYAN)
+        right_exclusive = (clock_x - 1) if clock_drawn else (w - 1)
+        available = right_exclusive - header_left
+        battery_text = ""
+        if display_width(full_text) <= available:
+            battery_text = full_text
+        elif display_width(compact_text) <= available:
+            battery_text = compact_text
+        if battery_text:
+            bx = right_exclusive - display_width(battery_text)
+            frame.text(bx, 0, battery_text, battery_style, max_width=right_exclusive - bx)
 
     # ---- playback status / mode row -------------------------------------
     frame.fill(0, 1, w, 1, " ", NAVY)
@@ -1700,6 +1736,67 @@ def draw_toast(frame: Frame, text: str) -> None:
     frame.text(x, y, clean, YELLOW)
 
 
+def draw_battery_notification(
+    frame: Frame,
+    notification: Optional[BatteryNotification],
+    ascii_only: bool = False,
+) -> None:
+    """Draw a compact Roku-style battery notification in the upper-right corner."""
+    if notification is None:
+        return
+    w, h = frame.w, frame.h
+    if w < 16 or h < 4:
+        return
+    ascii_only = bool(ascii_only or frame.ascii_only)
+    kind = str(getattr(notification, "kind", ""))
+    title = sanitize_text(str(getattr(notification, "title", "SPOTLIGHT")), 24).strip().upper() or "SPOTLIGHT"
+    body = sanitize_text(str(getattr(notification, "body", "")), 120).strip() or "Battery update"
+    accent = {
+        "connection": GREEN,
+        "disconnection": YELLOW,
+        "charging": CYAN,
+        "low": YELLOW,
+        "critical": RED,
+        "percentage": CYAN,
+    }.get(kind, YELLOW)
+    if kind == "critical":
+        body_style = RED
+    elif kind == "low" or kind == "disconnection":
+        body_style = YELLOW
+    elif kind == "charging":
+        body_style = CYAN
+    else:
+        body_style = WHITE
+
+    panel_max = min(30, max(18, w - 2))
+    content_w = max(8, panel_max - 4)
+    body_lines = textwrap.wrap(body, width=content_w) or [body]
+    body_lines = body_lines[:2]
+    if len(body_lines) == 1:
+        content_len = max(len(title), len(body_lines[0]))
+    else:
+        content_len = max([len(title)] + [len(line) for line in body_lines])
+    pw = min(panel_max, max(20, content_len + 4), w - 2)
+    if pw < 12:
+        return
+    ph = 3 + len(body_lines)
+    y = 2 if h >= 10 else 1
+    if y + ph > h:
+        y = max(0, h - ph)
+    if y + ph > h:
+        return
+    x = w - pw - 1
+    if x < 0:
+        return
+    _blit_black(frame, x, y, pw, ph)
+    frame.box(x, y, pw, ph, accent, double=False)
+    inner_x = x + 2
+    inner_w = max(1, pw - 4)
+    frame.text(inner_x, y + 1, title, accent, max_width=inner_w)
+    for i, line in enumerate(body_lines):
+        frame.text(inner_x, y + 2 + i, line[:inner_w], body_style, max_width=inner_w)
+
+
 # ---------------------------------------------------------------------------
 # Interactive application
 # ---------------------------------------------------------------------------
@@ -1735,6 +1832,8 @@ class CatFlixApp:
         news_service: Optional[NewsService] = None,
         news_in_shuffle: bool = True,
         news_offline: bool = False,
+        battery_monitor: Any = None,
+        battery_enabled: Optional[bool] = None,
     ) -> None:
         self.renderer = renderer
         self.stdscr = stdscr
@@ -1786,6 +1885,16 @@ class CatFlixApp:
         self.spotlight_enabled = bool(spotlight_enabled)
         self.spotlight_double_click_ms = int(spotlight_double_click_ms)
         self._spotlight_error: Optional[str] = None
+        if battery_enabled is None:
+            battery_enabled = bool(spotlight_enabled or battery_monitor is not None)
+        self.battery_enabled = bool(battery_enabled)
+        self.battery = battery_monitor
+        self._battery_started = False
+        self._battery_error: Optional[str] = None
+        self.battery_snapshot = BatterySnapshot.unavailable("BlueZ battery state not read yet")
+        self._battery_active: Optional[BatteryNotification] = None
+        self._battery_pending: Deque[BatteryNotification] = deque()
+        self._battery_timer = 0.0
         saved = dict(state or {})
         saved_channel = saved.get("last_channel")
         self.last_channel_key = saved_channel if saved_channel in SCRIPTED_KEYS else self.controller.channel_key
@@ -1808,6 +1917,90 @@ class CatFlixApp:
             return
         self.toast_text = text
         self.toast_timer = float(seconds)
+
+    def _start_battery(self) -> None:
+        if not self.battery_enabled or self.cat_mode:
+            return
+        if self.battery is None:
+            self.battery = BatteryMonitor()
+        starter = getattr(self.battery, "start", None)
+        if callable(starter):
+            try:
+                starter()
+                self._battery_started = True
+            except Exception as exc:
+                self._battery_error = str(exc)
+                self.battery = None
+
+    def _stop_battery(self) -> None:
+        monitor = self.battery
+        if monitor is None or not self._battery_started:
+            return
+        stopper = getattr(monitor, "stop", None)
+        if callable(stopper):
+            try:
+                stopper()
+            except Exception:
+                pass
+        self._battery_started = False
+
+    def _poll_battery(self) -> None:
+        monitor = self.battery
+        if not self.battery_enabled or self.cat_mode or monitor is None:
+            return
+        getter = getattr(monitor, "snapshot", None)
+        if callable(getter):
+            try:
+                snapshot = getter()
+            except Exception:
+                snapshot = None
+            if isinstance(snapshot, BatterySnapshot):
+                self.battery_snapshot = snapshot
+        drainer = getattr(monitor, "drain_notifications", None)
+        if callable(drainer):
+            try:
+                events = drainer() or []
+            except Exception:
+                events = []
+            for event in events:
+                if isinstance(event, BatteryNotification):
+                    self._queue_battery_notification(event)
+
+    def _queue_battery_notification(self, event: BatteryNotification) -> None:
+        if self.cat_mode or not self.ui_visible or event is None:
+            return
+        key = lambda item: (item.kind, item.body)
+        if self._battery_active is not None and key(self._battery_active) == key(event):
+            return
+        if any(key(item) == key(event) for item in self._battery_pending):
+            return
+        if self._battery_active is None:
+            self._battery_active = event
+            self._battery_timer = float(event.duration)
+            return
+        if len(self._battery_pending) >= 3:
+            self._battery_pending.popleft()
+        self._battery_pending.append(event)
+
+    def _tick_battery_notification(self, real_dt: float) -> None:
+        if self._battery_active is None:
+            if self._battery_pending:
+                self._battery_active = self._battery_pending.popleft()
+                self._battery_timer = float(self._battery_active.duration)
+            return
+        self._battery_timer = max(0.0, self._battery_timer - max(0.0, float(real_dt)))
+        if self._battery_timer <= 0:
+            if self._battery_pending:
+                self._battery_active = self._battery_pending.popleft()
+                self._battery_timer = float(self._battery_active.duration)
+            else:
+                self._battery_active = None
+                self._battery_timer = 0.0
+
+    def current_battery_notification(self) -> Optional[BatteryNotification]:
+        if self._battery_active is not None and self._battery_timer > 0:
+            return self._battery_active
+        return None
 
     def _remaining(self) -> Optional[float]:
         if self.duration_sec is None:
@@ -2217,7 +2410,13 @@ class CatFlixApp:
                 paused=self.paused, in_shuffle=self.controller.in_shuffle,
                 scroll_offset=self._guide_scroll,
                 news_snapshot=self.news.snapshot(),
+                battery_snapshot=self.battery_snapshot,
             )
+            notification = self.current_battery_notification()
+            if notification is not None and self.ui_visible and not self.cat_mode:
+                draw_battery_notification(
+                    frame, notification, ascii_only=getattr(self.renderer, "ascii_only", False)
+                )
             return
         self.controller.render(frame)
         if self.ui_visible and not self.cat_mode:
@@ -2229,6 +2428,11 @@ class CatFlixApp:
             )
             if self.toast_text and self.toast_timer > 0 and not (self.controller.joke_text and self.controller.joke_timer > 0):
                 draw_toast(frame, self.toast_text)
+            notification = self.current_battery_notification()
+            if notification is not None:
+                draw_battery_notification(
+                    frame, notification, ascii_only=getattr(self.renderer, "ascii_only", False)
+                )
 
     # -- main loop -----------------------------------------------------------
 
@@ -2330,12 +2534,16 @@ class CatFlixApp:
         started_cpu = self._cpu_last_cpu
         last = started_wall
         self._start_spotlight()
+        self._start_battery()
         try:
             while self.running:
                 now = time.monotonic()
-                real_dt = max(0.0, min(0.25, now - last))
+                raw_dt = max(0.0, now - last)
+                real_dt = min(0.25, raw_dt)
                 last = now
 
+                self._poll_battery()
+                self._tick_battery_notification(raw_dt)
                 if self._news_active():
                     self.news.activate()
                 else:
@@ -2409,6 +2617,7 @@ class CatFlixApp:
                 self._pacer.wait()
         finally:
             self._stop_spotlight()
+            self._stop_battery()
             self.news.deactivate()
             stopper = getattr(self.news, "stop", None)
             if callable(stopper):
@@ -2629,6 +2838,7 @@ def _diagnostics_report(args: argparse.Namespace) -> str:
             enabled=_spotlight_enabled_for_args(args),
         )
     )
+    lines.extend(battery_diagnostics_lines(enabled=_spotlight_enabled_for_args(args)))
     return "\n".join(lines)
 
 
