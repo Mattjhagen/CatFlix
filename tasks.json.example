@@ -34,5 +34,23 @@
         {
             "title": "Spectrum decision may arrive"
         }
+    ],
+    "news": [
+        {
+            "id": "2026-12-25-example-outage",
+            "headline": "Example: county systems restoring after outage",
+            "detail": "Online payments resumed; some services still limited",
+            "source": "Omaha outage watch",
+            "ts": "2026-12-25T07:00:00-06:00",
+            "priority": "high",
+            "expires": "2026-12-29"
+        },
+        {
+            "id": "2026-12-25-example-note",
+            "headline": "Example: Spectrum decision may arrive after the holidays",
+            "source": "Lyra",
+            "ts": "2026-12-25T07:00:00-06:00",
+            "priority": "normal"
+        }
     ]
 }

@@ -264,8 +264,15 @@ customer-service presenter. Both are in the guide, tune directly with `98` /
 segments: welcome, the three-button Logitech Spotlight remote (each button
 highlights in turn), the program guide, channel changing, pause/shuffle/
 speed modes, a read-only summary of today's tasks, troubleshooting, channel
-previews, and a clearly-labelled coming-soon segment (Bluetooth pairing,
+previews, a CatFlix News segment, and a clearly-labelled coming-soon segment (Bluetooth pairing,
 remote battery, and QuickLaunch triple-click are not available yet).
+
+**News:** `tasks.json` may carry an optional `news` array (outages,
+deadlines, anything Matty asked Lyra to watch). Headlines scroll in the
+CH 98 ticker (high priority first), appear in a CATFLIX NEWS panel under the
+tasks when the screen allows (80x30 included), rotate through a Mr.
+Whiskers lower-third when high priority, and get their own segment on
+CH 99. Expired items hide automatically; absent `news` changes nothing.
 
 **CH 98 · Daily Tasks** shows the day's list from Lyra. `↑`/`↓` or `j`/`k`
 move the highlight, `Enter`/`Space` checks an item off (paw stamp included),

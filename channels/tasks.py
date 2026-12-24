@@ -161,15 +161,87 @@ def _normalise_task(raw: Any, index: int) -> Optional[Dict[str, Any]]:
     }
 
 
+def _parse_iso(value: str) -> Optional[datetime]:
+    """Parse an ISO date/datetime; return None when unparseable."""
+    text = value.strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _normalise_news(raw: Any, index: int) -> Optional[Dict[str, Any]]:
+    """Normalise one news entry; malformed entries are skipped, never fatal."""
+    if not isinstance(raw, dict):
+        return None
+    headline = str(raw.get("headline", "")).strip()
+    if not headline:
+        return None
+    priority = str(raw.get("priority", "normal")).strip().lower()
+    if priority not in ("high", "normal"):
+        priority = "normal"
+    return {
+        "id": str(raw.get("id", "")).strip() or f"news-{index + 1}",
+        "headline": headline,
+        "detail": str(raw.get("detail", "")).strip(),
+        "source": str(raw.get("source", "")).strip(),
+        "ts": str(raw.get("ts", "")).strip(),
+        "priority": priority,
+        "expires": str(raw.get("expires", "")).strip(),
+    }
+
+
+def active_news(news: List[Dict[str, Any]], now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    """Unexpired news, high priority first, then newest first.
+
+    An ``expires`` date (YYYY-MM-DD) keeps the item through the end of that
+    day; a full ISO datetime expires at that moment.  Unparseable expiry
+    values are ignored (item stays).  Items without a parseable ``ts`` sort
+    after dated items within their priority band.
+    """
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    kept = []
+    for item in news:
+        expires_raw = item.get("expires", "")
+        expires = _parse_iso(expires_raw)
+        if expires is not None:
+            # Date-only expiry: visible through that whole day.
+            if len(expires_raw.strip()) == 10:
+                if now.date() > expires.date():
+                    continue
+            elif now >= expires:
+                continue
+        kept.append(item)
+
+    def sort_key(item: Dict[str, Any]):
+        ts = _parse_iso(item.get("ts", ""))
+        return (
+            0 if item.get("priority") == "high" else 1,
+            0 if ts is not None else 1,
+            -(ts.timestamp() if ts is not None else 0.0),
+        )
+
+    return sorted(kept, key=sort_key)
+
+
 def load_tasks(tasks_path: str) -> Dict[str, Any]:
     """Load and normalise tasks.json.  Never raises.
 
     Returns a dict with ``status`` in {ok, empty, missing, malformed},
-    ``tasks``, ``date``, ``generated_at`` and ``tomorrow`` (preview titles).
+    ``tasks``, ``date``, ``generated_at``, ``tomorrow`` (preview titles) and
+    ``news`` (normalised, unexpired, high-priority-first headlines; the
+    optional ``news`` array may be absent for backward compatibility).
     """
     result: Dict[str, Any] = {
         "status": "missing", "tasks": [], "date": "", "generated_at": "",
-        "tomorrow": [], "error": "",
+        "tomorrow": [], "news": [], "error": "",
     }
     try:
         with open(tasks_path, "r", encoding="utf-8") as fh:
@@ -199,12 +271,20 @@ def load_tasks(tasks_path: str) -> Dict[str, Any]:
             title = str(raw).strip()
         if title:
             tomorrow.append(title)
+    news = []
+    raw_news = data.get("news")
+    if isinstance(raw_news, list):
+        for i, raw in enumerate(raw_news):
+            item = _normalise_news(raw, i)
+            if item is not None:
+                news.append(item)
     result.update(
         status="ok" if tasks else "empty",
         tasks=tasks,
         date=str(data.get("date", "")).strip(),
         generated_at=str(data.get("generated_at", "")).strip(),
         tomorrow=tomorrow,
+        news=active_news(news),
     )
     return result
 
@@ -372,7 +452,7 @@ class DailyTasksChannel(BaseChannel):
         self.tasks_path = resolve_tasks_path()
         self.state_path = state_path_for(self.tasks_path)
         self.sync = GitSync(self.tasks_path)
-        self.data: Dict[str, Any] = {"status": "missing", "tasks": [], "tomorrow": []}
+        self.data: Dict[str, Any] = {"status": "missing", "tasks": [], "tomorrow": [], "news": []}
         self.state = load_state(self.state_path)
         self.selected = 0
         self.scroll = 0
@@ -399,6 +479,10 @@ class DailyTasksChannel(BaseChannel):
     @property
     def tasks(self) -> List[Dict[str, Any]]:
         return self.data.get("tasks", [])
+
+    @property
+    def news(self) -> List[Dict[str, Any]]:
+        return self.data.get("news", [])
 
     def done_count(self) -> int:
         return sum(1 for task in self.tasks if task["done"])
@@ -466,6 +550,13 @@ class DailyTasksChannel(BaseChannel):
         bits.append(date)
         if self.tasks:
             bits.append(f"{self.done_count()} of {len(self.tasks)} tasks done")
+        # News interleaved after the task count, high priority first (the
+        # loader already sorted); cap so the ticker stays readable.
+        for item in self.news[:5]:
+            label = "NEWS" if item["priority"] == "high" else "News"
+            bits.append(f"{label}: {item['headline']}")
+        if len(self.news) > 5:
+            bits.append(f"+{len(self.news) - 5} more headlines on CH 99")
         tomorrow = self.data.get("tomorrow") or []
         if tomorrow:
             bits.append("Tomorrow: " + "; ".join(tomorrow[:4]))
@@ -513,6 +604,27 @@ class DailyTasksChannel(BaseChannel):
             frame.text_center(y, text[: max(0, w - 4)], style)
             y += 1
 
+    def _draw_news_panel(self, frame: Frame, x: int, y: int, height: int) -> None:
+        """Headline panel under the tasks (only when the screen allows)."""
+        w = frame.w
+        panel_w = max(10, w - x - 2)
+        frame.hline(y, x, panel_w, "-", INFO_DIM)
+        heading = "CATFLIX NEWS"
+        if len(self.news) > 3:
+            heading += f"  ({len(self.news)} HEADLINES - MORE ON CH 99)"
+        frame.text(x, y + 1, heading, INFO_GOLD, max_width=panel_w)
+        for i, item in enumerate(self.news[: height - 2]):
+            row_y = y + 2 + i
+            if row_y >= frame.h - 3:
+                break
+            marker = "!" if item["priority"] == "high" else "-"
+            style = INFO_WHITE if item["priority"] == "high" else INFO_DIM
+            text = item["headline"]
+            if item["source"]:
+                text += f"  ({item['source']})"
+            frame.text(x, row_y, f"{marker} ", INFO_GOLD)
+            frame.text(x + 2, row_y, text, style, max_width=max(0, panel_w - 2))
+
     def _draw_scene(self, frame: Frame) -> None:
         w, h = frame.w, frame.h
         t = self.time
@@ -524,6 +636,8 @@ class DailyTasksChannel(BaseChannel):
         sub = date
         if self.tasks:
             sub += f"    {self.done_count()}/{len(self.tasks)} DONE"
+        if self.news:
+            sub += f"    {len(self.news)} NEWS"
         frame.text_center(2, sub[: max(0, w - 2)], INFO_WHITE)
         frame.hline(3, 1, w - 2, "=", INFO_GOLD)
 
@@ -542,12 +656,24 @@ class DailyTasksChannel(BaseChannel):
             if self.sync.pending_push:
                 frame.text(2, 20, "SYNC PENDING", INFO_GOLD, max_width=17)
 
+        # News panel: below the tasks when the screen is tall enough
+        # (80x30 included); on short screens news is ticker-only and the
+        # header carries the headline count.
+        news_panel_h = 0
+        if self.news and h >= 22:
+            news_panel_h = 2 + min(3, len(self.news))  # heading + up to 3 rows
+        high_news = [n for n in self.news if n["priority"] == "high"]
+
         if not self.tasks:
             self._draw_setup(frame)
+            if news_panel_h:
+                self._draw_news_panel(frame, list_x, h - 4 - news_panel_h, news_panel_h)
         else:
             list_w = max(10, w - list_x - 2)
             top = 5
-            bottom = h - 4  # ticker + footer below
+            # Reserve rows for news panel, lower-third (high news), ticker,
+            # footer; the task list scrolls in what remains.
+            bottom = h - 5 - news_panel_h - (1 if high_news else 0)
             rows_visible = max(1, (bottom - top + 1) // 2)
             if self.selected < self.scroll:
                 self.scroll = self.selected
@@ -585,8 +711,17 @@ class DailyTasksChannel(BaseChannel):
                 frame.put(w - 2, top, "^", INFO_GOLD)
             if self.scroll + rows_visible < len(self.tasks):
                 frame.put(w - 2, bottom, "v", INFO_GOLD)
-            if self.done_count() == len(self.tasks):
+            if self.done_count() == len(self.tasks) and not high_news:
                 frame.text_center(bottom + 1, "ALL DONE - FINE WORK. THE CATS ARE IMPRESSED.", INFO_GOLD)
+            if news_panel_h:
+                self._draw_news_panel(frame, list_x, bottom + 2, news_panel_h)
+
+        # Mr. Whiskers lower-third: high-priority headlines rotate ~12s.
+        if high_news and h >= 14:
+            item = high_news[int(t // 12.0) % len(high_news)]
+            frame.fill(0, h - 4, w, 1, " ", INFO_HIGHLIGHT)
+            frame.text_center(h - 4, f"MR. WHISKERS: {item['headline']}"[: max(0, w - 4)],
+                              INFO_HIGHLIGHT)
 
         draw_ticker(frame, h - 3, self._ticker_text(), t)
         footer = "UP/DN SELECT   ENTER CHECK OFF   R REFRESH   <- GUIDE   99 INFO   Q QUIT"

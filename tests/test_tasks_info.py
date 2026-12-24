@@ -22,6 +22,7 @@ from channels import (
 )
 from channels.info import SEGMENTS, TOTAL_DURATION, segment_at
 from channels.tasks import (
+    active_news,
     apply_state,
     load_state,
     load_tasks,
@@ -257,6 +258,99 @@ class InfoChannelTests(TasksEnvMixin, unittest.TestCase):
         frame = Frame(80, 30, ascii_only=True)
         ch_ascii.draw(frame)
         self.assertTrue(all(ord(c) < 128 for c in frame.to_text()))
+
+
+NEWS_SAMPLE = dict(SAMPLE, news=[
+    {"id": "n-old", "headline": "Old normal headline", "priority": "normal",
+     "ts": "2026-12-20T07:00:00-06:00"},
+    {"id": "n-high", "headline": "County outage update", "detail": "Tax payments resumed",
+     "source": "Omaha outage watch", "priority": "high",
+     "ts": "2026-12-24T15:00:00-06:00", "expires": "2999-01-01"},
+    {"id": "n-expired", "headline": "Expired headline", "priority": "high",
+     "ts": "2026-12-24T16:00:00-06:00", "expires": "2020-01-01"},
+    {"headline": ""},
+    "not-an-object",
+    {"id": "n-badprio", "headline": "Odd priority headline", "priority": "banana"},
+])
+
+
+class NewsTests(TasksEnvMixin, unittest.TestCase):
+    def test_news_parsing_sort_expiry_malformed(self) -> None:
+        self.write_tasks(NEWS_SAMPLE)
+        news = load_tasks(self.tasks_path)["news"]
+        ids = [n["id"] for n in news]
+        self.assertEqual(ids[0], "n-high")            # high first
+        self.assertNotIn("n-expired", ids)            # expired hidden
+        self.assertEqual(len(news), 3)                # malformed skipped
+        bad = [n for n in news if n["id"] == "n-badprio"][0]
+        self.assertEqual(bad["priority"], "normal")   # unknown -> normal
+        # Absent news = backward compatible empty list.
+        self.write_tasks(SAMPLE)
+        self.assertEqual(load_tasks(self.tasks_path)["news"], [])
+        self.write_tasks(dict(SAMPLE, news="junk"))
+        self.assertEqual(load_tasks(self.tasks_path)["news"], [])
+
+    def test_active_news_expiry_semantics(self) -> None:
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 24, 23, 0, tzinfo=timezone.utc)
+        items = [
+            {"id": "a", "headline": "A", "priority": "normal", "ts": "", "expires": "2026-12-24"},
+            {"id": "b", "headline": "B", "priority": "normal", "ts": "", "expires": "2026-12-23"},
+            {"id": "c", "headline": "C", "priority": "normal", "ts": "",
+             "expires": "2026-12-24T22:00:00+00:00"},
+            {"id": "d", "headline": "D", "priority": "normal", "ts": "", "expires": "garbage"},
+        ]
+        self.assertEqual([n["id"] for n in active_news(items, now)], ["a", "d"])
+
+    def test_ticker_and_render_80x30_with_news(self) -> None:
+        self.write_tasks(NEWS_SAMPLE)
+        ch = create_channel("tasks", 80, 30)
+        ticker = ch._ticker_text()
+        self.assertIn("NEWS: County outage update", ticker)
+        self.assertIn("News: Old normal headline", ticker)
+        self.assertLess(ticker.index("County outage"), ticker.index("Old normal"))
+        self.assertNotIn("Expired headline", ticker)
+        ch.time = 1.0
+        frame = Frame(80, 30)
+        ch.draw(frame)
+        text = frame.to_text()
+        self.assertIn("CATFLIX NEWS", text)           # panel at 80x30
+        self.assertIn("County outage update", text)
+        self.assertIn("MR. WHISKERS:", text)          # high-priority lower-third
+        self.assertIn("3 NEWS", text)                 # header count
+        # Short screen: ticker-only, no panel, still renders.
+        ch_small = create_channel("tasks", 80, 18)
+        ch_small.time = 1.0
+        frame = Frame(80, 18)
+        ch_small.draw(frame)
+        self.assertNotIn("CATFLIX NEWS", frame.to_text())
+        # ASCII fallback stays pure ASCII with news present.
+        ch_ascii = create_channel("tasks", 80, 30, ascii_only=True)
+        ch_ascii.time = 1.0
+        frame = Frame(80, 30, ascii_only=True)
+        ch_ascii.draw(frame)
+        self.assertTrue(all(ord(c) < 128 for c in frame.to_text()))
+
+    def test_info_news_segment(self) -> None:
+        self.assertIn("news", [s["id"] for s in SEGMENTS])
+        self.write_tasks(NEWS_SAMPLE)
+        ch = create_channel("info", 80, 30)
+        summary = "\n".join(ch._news_summary())
+        self.assertIn("County outage update", summary)
+        self.assertIn("Omaha outage watch", summary)
+        self.assertNotIn("Expired headline", summary)
+        # Empty news segment copy.
+        self.write_tasks(SAMPLE)
+        self.assertIn("No news is good news", "\n".join(ch._news_summary()))
+        # Segment renders at its loop position (after tasks segment).
+        self.write_tasks(NEWS_SAMPLE)
+        news_seg = [s for s in SEGMENTS if s["id"] == "news"][0]
+        start = sum(float(s["duration"]) for s in SEGMENTS[:SEGMENTS.index(news_seg)])
+        ch.time = start + 5.0  # past title card
+        frame = Frame(80, 30)
+        ch.draw(frame)
+        self.assertIn("CATFLIX NEWS", frame.to_text())
+        self.assertIn("County outage update", frame.to_text())
 
 
 if __name__ == "__main__":

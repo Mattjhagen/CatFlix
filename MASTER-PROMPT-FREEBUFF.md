@@ -171,3 +171,19 @@ right path, (b) seed `tasks.json`, (c) run CH 98/CH 99, (d) verify
 push-back; GIF paths or why not; any spec item unverified or unimplemented
 and why; and confirmation that nothing was pushed, merged, or changed on
 the R510.
+
+
+## Update (Dec 24, 2026): CatFlix News
+
+Matty asked for news (outages, and anything he gives Lyra) on the channel.
+Implemented on this branch: optional `news` array in tasks.json
+({id, headline, detail, source, ts, priority high/normal, expires});
+CH 98 ticker interleaves headlines high-first, CATFLIX NEWS panel under the
+tasks at 80x30 (ticker-only + header count on short screens), rotating
+high-priority Mr. Whiskers lower-third (~12s), CH 99 CatFlix News segment.
+Expired/malformed entries are hidden/skipped; absent news = old behaviour.
+Verify: seed tasks.json with high+normal+expired+malformed news, confirm
+ticker order, panel, lower-third rotation, CH 99 segment, expiry hiding,
+and that removing `news` restores prior behaviour exactly. Schema contract:
+TASKS-CHANNEL-SPEC.md. Lyra writes news via morning write, outage watch,
+and ad-hoc chat items; Freebuff must not write real news/tasks data.

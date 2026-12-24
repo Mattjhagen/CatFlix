@@ -51,7 +51,7 @@ SEGMENTS: List[Dict[str, Any]] = [
     {
         "id": "welcome",
         "title": "WELCOME TO CATFLIX",
-        "duration": 30.0,
+        "duration": 25.0,
         "kind": "text",
         "lines": [
             "Welcome to the CatFlix Customer Information Network.",
@@ -69,7 +69,7 @@ SEGMENTS: List[Dict[str, Any]] = [
     {
         "id": "remote",
         "title": "YOUR SPOTLIGHT REMOTE",
-        "duration": 45.0,
+        "duration": 40.0,
         "kind": "remote",
         "lines": [
             "Your Spotlight has three buttons.",
@@ -122,7 +122,7 @@ SEGMENTS: List[Dict[str, Any]] = [
     {
         "id": "modes",
         "title": "PAUSE, SHUFFLE, AND SPEED",
-        "duration": 40.0,
+        "duration": 35.0,
         "kind": "text",
         "lines": [
             "SPACE pauses and resumes the picture.",
@@ -149,9 +149,20 @@ SEGMENTS: List[Dict[str, Any]] = [
         "caption": "TUNE TO CH 98 TO CHECK ITEMS OFF",
     },
     {
+        "id": "news",
+        "title": "CATFLIX NEWS",
+        "duration": 35.0,
+        "kind": "news",
+        "lines": [
+            "The latest from Lyra: outages, deadlines, and",
+            "anything you asked to be kept posted on.",
+        ],
+        "caption": "NEWS ALSO SCROLLS ON CH 98",
+    },
+    {
         "id": "troubleshooting",
         "title": "TROUBLESHOOTING",
-        "duration": 40.0,
+        "duration": 35.0,
         "kind": "text",
         "lines": [
             "Picture frozen? Press SPACE - you may be paused.",
@@ -286,6 +297,29 @@ class CustomerInfoChannel(BaseChannel):
             lines.append(f"...and {len(tasks) - 7} more on CH 98.")
         return lines
 
+    def _news_summary(self) -> List[str]:
+        data = load_tasks(resolve_tasks_path())
+        news = data.get("news", [])
+        if not news:
+            return [
+                "No news is good news.",
+                "",
+                "When Lyra posts an outage update, a deadline,",
+                "or anything you asked her to watch, it will",
+                "appear here and scroll on CH 98.",
+            ]
+        lines: List[str] = []
+        for item in news[:5]:
+            marker = "! " if item["priority"] == "high" else "- "
+            lines.append(marker + item["headline"])
+            detail_bits = [b for b in (item["detail"], item["source"]) if b]
+            if detail_bits:
+                lines.append("    " + " - ".join(detail_bits))
+            lines.append("")
+        if len(news) > 5:
+            lines.append(f"...and {len(news) - 5} more in the CH 98 ticker.")
+        return lines
+
     def _draw_scene(self, frame: Frame) -> None:
         w, h = frame.w, frame.h
         t = self.time
@@ -324,6 +358,9 @@ class CustomerInfoChannel(BaseChannel):
             text_w = max(10, w - text_x - 22)
         elif kind == "tasks":
             lines = list(seg["lines"]) + [""] + self._task_summary()
+            text_w = max(10, w - text_x - 2)
+        elif kind == "news":
+            lines = list(seg["lines"]) + [""] + self._news_summary()
             text_w = max(10, w - text_x - 2)
         elif kind == "previews":
             # Rotating window over the lineup, six at a time.

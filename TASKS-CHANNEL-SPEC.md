@@ -32,6 +32,17 @@ repository** that carries the data both ways.
   ],
   "tomorrow": [
     { "title": "Fly.io payment deadline" }
+  ],
+  "news": [
+    {
+      "id": "2026-12-24-dotcomm-outage",
+      "headline": "Douglas County systems still restoring after ransomware",
+      "detail": "Online tax payments resumed; new vehicle registration still unavailable",
+      "source": "Omaha outage watch",
+      "ts": "2026-12-24T15:00:00-06:00",
+      "priority": "high",
+      "expires": "2026-12-29"
+    }
   ]
 }
 ```
@@ -47,6 +58,25 @@ repository** that carries the data both ways.
 | `tasks[].priority` | no | `high`/`urgent` gets a `!` marker; anything else is plain. |
 | `tasks[].done` | no | Lyra may pre-mark items already known done. Local check-off state overrides this both ways. |
 | `tomorrow[]` | no | Preview titles for the ticker (`{"title": ...}` or plain strings). |
+| `news[]` | no | Headlines (outages, deadlines, anything Matty asked Lyra to watch). Absent = no news, exactly the old behaviour. |
+| `news[].id` | yes | Stable string, date-prefixed slug recommended. |
+| `news[].headline` | yes | One line. Entries without a headline (or non-objects) are skipped, never fatal. |
+| `news[].detail` | no | Second line shown in the CH 99 news segment. |
+| `news[].source` | no | Attribution shown after the headline (`Omaha outage watch`). |
+| `news[].ts` | no | ISO 8601 timestamp; newer sorts first within a priority band. |
+| `news[].priority` | no | `high` or `normal` (default). High sorts first, gets `!`, ticker `NEWS:` label, and the rotating Mr. Whiskers lower-third on CH 98. |
+| `news[].expires` | no | ISO date (visible through that whole day) or datetime (hidden from that moment). Expired items never display. |
+
+**Who writes news:** Lyra, in the same `tasks.json`. Sources: the morning
+write, the Omaha outage watch (material changes), and ad-hoc items Matty
+gives Lyra in chat ("put that on the channel"). Lyra may rewrite
+`tasks.json` intraday to add/update/expire news; ids stay stable so updates
+replace rather than duplicate. Display: CH 98 ticker (interleaved after the
+task count, high first, max 5 + "+N more"), a CATFLIX NEWS panel under the
+tasks when the screen is tall enough (80x30 included; short screens are
+ticker-only with a headline count in the header), a rotating high-priority
+lower-third (~12s each), and a CatFlix News segment in the CH 99 loop
+("No news is good news" when empty).
 
 Order tasks as they should be read top to bottom (most important first).
 Keep the list honest: only real, current items — never invent tasks.
@@ -101,7 +131,7 @@ Keep the list honest: only real, current items — never invent tasks.
 
 The Customer Information Network loops ~5 minutes of original help segments
 (welcome, Spotlight remote with per-button highlight, guide, channel
-changing, pause/shuffle/speed, today's-tasks summary read from the same
+changing, pause/shuffle/speed, today's-tasks summary and CatFlix News segment read from the same
 `tasks.json`, troubleshooting, channel previews, coming-soon). Segments are
 data-driven in `channels/info.py` (`SEGMENTS`). Only implemented features are
 presented as available; Bluetooth pairing, remote battery, and QuickLaunch

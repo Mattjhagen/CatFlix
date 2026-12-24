@@ -49,3 +49,19 @@ Branch: `feature/ch98-ch99-tasks-info` on github.com/Mattjhagen/CatFlix, pushed 
 ## Your job, ChatGPT
 
 Turn the above into one clean, paste-ready prompt I can hand to Freebuff as-is. Keep every fact, path, command, and constraint. Do not add features, do not remove the honesty rule about unimplemented features, do not soften the no-merge/no-R510/no-credentials constraints. If anything in this brief is ambiguous, list your questions separately after the prompt instead of guessing inside it.
+
+
+## Update (Dec 24, 2026): CatFlix News
+
+Matty asked for news (outages, and anything he gives Lyra) on the channel.
+Implemented on this branch: optional `news` array in tasks.json
+({id, headline, detail, source, ts, priority high/normal, expires});
+CH 98 ticker interleaves headlines high-first, CATFLIX NEWS panel under the
+tasks at 80x30 (ticker-only + header count on short screens), rotating
+high-priority Mr. Whiskers lower-third (~12s), CH 99 CatFlix News segment.
+Expired/malformed entries are hidden/skipped; absent news = old behaviour.
+Verify: seed tasks.json with high+normal+expired+malformed news, confirm
+ticker order, panel, lower-third rotation, CH 99 segment, expiry hiding,
+and that removing `news` restores prior behaviour exactly. Schema contract:
+TASKS-CHANNEL-SPEC.md. Lyra writes news via morning write, outage watch,
+and ad-hoc chat items; Freebuff must not write real news/tasks data.
