@@ -13,6 +13,7 @@ Version: **CatFlix 2.2.0**
 - Bluetooth Spotlight implementation commit: **`4a54ec9 Add Bluetooth Spotlight support and transport diagnostics`** (5 files changed, 899 insertions, 73 deletions).
 - QuickLaunch implementation commit: **`204fda6 Add CatFlix QuickLaunch for Spotlight Top triple-click`** (6 files changed, 1952 insertions, 6 deletions).
 - Spotlight battery implementation commit: **`e641ac1 Add Roku-style Spotlight battery notifications via BlueZ D-Bus`** (4 files changed, 1854 insertions, 9 deletions).
+- Classic satellite guide implementation commit: **`6b5cafd Add classic satellite guide with extensible half-hour schedule`** (17 files changed, 1346 insertions).
 - This handoff update is added in the follow-up commit on the same feature branch; after that commit the working tree is clean.
 - **Not merged into `main`, not pushed, not released/published.** Merge and release wait for Matty's physical monitor acceptance.
 - No destructive Git operations were performed; existing v2.1 work was preserved.
@@ -23,7 +24,57 @@ Version: **CatFlix 2.2.0**
 SHA256: aba780419aec5594970ac5fb8fa320e5e7d80a26dafc3cd84d7b915bf1711db7
 ```
 
-The existing `CATFLIX-HANDOFF-LATEST.md` (v2.1) is preserved as historical handoff material. This file is the current v2.2 + Bluetooth Spotlight + QuickLaunch + Spotlight battery notifications handoff.
+The existing `CATFLIX-HANDOFF-LATEST.md` (v2.1) is preserved as historical handoff material. This file is the current v2.2 + Bluetooth Spotlight + QuickLaunch + Spotlight battery notifications + classic satellite guide handoff.
+
+## Latest update: Classic satellite-receiver program guide
+
+Implementation commit: **`6b5cafd Add classic satellite guide with extensible half-hour schedule`** (17 files changed, 1346 insertions).
+
+### Design and behavior
+
+- **Late-1990s / early-2000s satellite receiver look:** deep navy/royal-blue backgrounds (`NAVY`, `NAVY_PANEL`), gold branding and selected cells (`NAVY_GOLD`, `SELECT_BAR` black-on-yellow), white/pale-cyan text, single rectangular box borders, tight rows, no rounded cards. Original CatFlix branding only.
+- **Header:** `▶ CATFLIX` brand and `CHANNEL GUIDE` across the top; local date/time, Eco/profile status, playback state, and Spotlight battery indicator (`BAT ...`) when available. Legend `~ PLACEHOLDER  * ACTUAL` fits where space permits.
+- **Upper-left preview:** clipped live/animated preview in its own inner `Frame`, blitted cell-by-cell. CH 00 remains a safe information preview only (`SAFE PREVIEW - NO SESSION`); CH 18 keeps its real-news/fictional-anchor preview.
+- **Upper-right selected program panel:** channel title, selected program title, description, `30 MIN` duration, and status (`NOW`/`UPCOMING`, `PLACEHOLDER PROGRAMMING` or `ACTUAL SCHEDULE`, optional provider status). Selected channel/program follows guide row and half-hour column navigation.
+- **Full-width channel/program grid:** left column shows channel number and abbreviated station ID (`01 MICE`, `02 FISH`, ..., `18 NEWS`, `00 VULN`); remaining columns are current and upcoming half-hour slots (`6:30 AM NOW`, `7:00 AM`, ...). Channel/program cells are tightly arranged; selected program cell and selected channel cell use gold `SELECT_BAR`; selected column and time header are gold; current time header includes `NOW`. `~` marks placeholder programming and `*` marks actual scheduled entries. Larger terminals use 4/6/8/10 half-hour columns and adaptive 2/3-line grid rows; 80×30 keeps 4 columns, 15 visible rows, 1-line rows, and preserves the verified console metrics.
+- **Navigation:** `↑`/`↓`/`j`/`k` select channel rows with automatic smooth scrolling; `←`/`→` move the selected half-hour program column inside the guide; `PageUp`/`PageDown`/`Home`/`End`, digits including two-digit `18`, `Enter`, `Esc`, `S`, `Space`, `H`, `Q` keep their existing behavior. Spotlight Next/Back/Top mappings are preserved. In playback, `←`/`→` still open the guide; Left/Right now select guide time columns while the guide is open.
+- **Classic channel banner:** `draw_channel_banner()` shows a compact receiver banner for 4 seconds after manual channel changes (`CatFlixApp._tune()`, including digit entry, guide `Enter`, Spotlight Next/Back): gold channel-number/station badge, channel name, local time, and current program title/duration/placeholder-or-actual status. Existing `toast_text` behavior is preserved for compatibility; Cat Mode suppresses the banner with the rest of the UI. Banner timer uses raw monotonic elapsed time and is independent of frame rate.
+- **Extensible schedule (`schedule.py`, standard library only):** `Program` dataclass (`actual`, `marker`, `kind_label`, duration/status/source), `ScheduleProvider.programs_for(items, slot_starts, now_ts)` interface returning `Program` objects or dicts per channel/slot, `build_guide_schedule()`, `current_program()`, `half_hour_slots()`, `slot_start()`, `format_slot_time()`, `station_id()`, and `program_status_text()`. Only explicit `actual=True` entries display as `ACTUAL SCHEDULE`/`*`; missing, malformed, or raising provider entries fall back to deterministic placeholder programming. Default placeholders are cached with `lru_cache`; default grid builds are cached per channel set/column count/half-hour base.
+- **Preserved behavior:** all 18 channels, CH 00 reservation, CH 18 news, Spotlight input/QuickLaunch/Bluetooth/battery, Eco/Balanced/Smooth profiles, Cat Mode, terminal restore, VulnWatch guide return, and existing tests. No display/framebuffer/kernel console settings, R510 production services, Bluetooth settings, or shell startup files were changed.
+
+### Guide files and assets
+
+- New: `schedule.py`, `tests/test_guide_satellite.py` (15 tests covering schedule boundaries, station IDs, deterministic placeholders, actual provider + fallback, 80×30 layout, selected style/navigation, responsive sizes/ASCII, horizontal guide navigation, Spotlight, auto scrolling, channel banner show/dismiss/ASCII/Cat Mode/guide-Enter).
+- Modified: `catflix.py` (guide rewrite, grid/time navigation, channel banner, schedule provider plumbing, app state/timer), `channels/__init__.py` (station IDs), `tests/test_v22.py` (updated selected-cell assertion), `scripts/record_gifs.py` (timed `key_events`), `scripts/recordings/channels.json` (`retro-guide` navigation timeline), `scripts/capture_v22_screens.py` (key support + banner capture), `scripts/recordings/README.md`, `README.md`.
+- Regenerated live assets: `assets/v22/guide-80x30.png`, `assets/v22/guide-120x40.png`, `assets/v22/guide-news-80x30.png`, `assets/v22/news-80x30.png`, `assets/v22/news-120x40.png`; added `assets/v22/banner-80x30.png`; regenerated `assets/gifs/retro-guide.gif` (9.0 s, 135 captured frames, 0.37 MB, real Down/Right/Left key events). Visual inspection of the PNGs and a guide GIF frame confirmed the classic grid, gold selection cells, banners, CH 18 preview and larger-screen row layout.
+
+### Guide checks and results
+
+- `python3 -m py_compile ... schedule.py ...` and script checks passed; `git diff --check` clean.
+- Full suite: `python3 -m unittest discover -s tests -q` → **Ran 217 tests in 48.457s — OK** (exit 0).
+- Real PTY Eco 80×30 guide benchmark (`scripts/benchmark_profiles.py`, 15 s, `--open-guide`): **12 / 11.99 FPS, 0 of 179 dropped, external CPU 10.31%, internal CPU 9.70%, peak RSS 39.1 MB, max frame gap 84.8 ms, max key→present 15.4 ms**, exit 0. This includes the Right-arrow open action and full grid/preview rendering; no frame drops.
+- Live PNG/GIF captures were generated through real tmux/PTY runs; screenshots are not physical-monitor photographs.
+
+### Guide limitations and unverified physical items
+
+- **No physical 80×30 console acceptance was performed in this session.** The classic grid, 80×30 geometry, gold selection, banner (Unicode and ASCII), CH 18 preview and scrolling were verified by unit tests, headless row inspection, live tmux PNGs and a GIF frame, not by viewing the physical monitor. Final spacing/readability on the physical console remains for Matty to confirm.
+- **No real schedule/AI feed exists yet.** Actual scheduled programming (`actual=True`, `*`, gold/cyan status) is proven with fake providers and unit tests only; the shipped guide shows clearly marked placeholder programming. Future CatFlix Studio AI can implement `ScheduleProvider.programs_for()` and pass `CatFlixApp(..., schedule_provider=...)`; no network or AI service is contacted by the current guide.
+- The 15 s guide run measured higher CPU than the earlier 202-test handoff's old guide because the new grid draws many tightly arranged channel/program cells; it still holds Eco 12 FPS with zero drops and placeholder/grid caching. Single-run measurements are not a universal guarantee.
+- Existing tty4 CatFlix PID `3416699` from the earlier handoff was not killed; no system display, Bluetooth, shell startup or R510 changes were made.
+
+### Guide physical acceptance commands
+
+```sh
+cd /home/matt/CatFlix
+git branch --show-current     # feature/catflix-v2.2-broadcast-update
+git log --oneline -3          # 6b5cafd guide implementation + handoff commit
+./catflix.py --channel fireplace --no-logo --mode eco --open-guide
+./catflix.py --ascii --channel fireplace --no-logo --mode eco --open-guide
+./catflix.py --channel fireplace --no-logo --mode eco   # press Down/Up to see banner
+python3 -m unittest tests.test_guide_satellite tests.test_v22 tests.test_battery -q
+```
+
+Manual checks: header brand/date/time/battery; gold selected program cell and selected channel cell; clipped preview upper-left; selected title/description/duration/status upper-right; channel number + station ID column and half-hour columns; `↑/↓` row scrolling and `←/→` half-hour selection; Enter watches; Esc returns; `~ PLACEHOLDER * ACTUAL` legend; CH 00 safe preview and CH 18 live preview; `Down/Up` channel changes show the classic banner for 4 seconds; ASCII borders/markers at 80×30; no clipping; terminal restores on exit. Do not edit display/framebuffer/service settings or R510 during acceptance.
 
 ## Latest update: Roku-style Spotlight battery notifications (BlueZ D-Bus)
 
@@ -374,19 +425,19 @@ Environment: same Kali machine, real PTY at **80×30**, 15 s per run, seed 5, `s
 | CH 18 News | Eco | 12 / 11.99 | 5.76% | 4.92% | 36.9 MB | 179 / 0 | 83.6 ms | 0.0 ms (no keys) |
 | CH 18 News | Balanced | 20 / 19.99 | 8.62% | 7.82% | 36.9 MB | 298 / 0 | 50.3 ms | 0.0 ms (no keys) |
 | CH 18 News | Smooth | 30 / 29.98 | 12.22% | 11.50% | 36.9 MB | 446 / 0 | 33.8 ms | 0.0 ms (no keys) |
-| Retro guide (CH 06 preview) | Eco | 12 / 11.99 | 5.95% | 5.10% | 37.0 MB | 179 / 0 | 83.6 ms | 9.7 ms (Right opens guide) |
+| Classic satellite guide (CH 06 preview) | Eco | 12 / 11.99 | 10.31% | 9.70% | 39.1 MB | 179 / 0 | 84.8 ms | 15.4 ms (Right opens guide) |
 
-All runs exited 0. Before optimization, CH 18 Eco measured 13.82% external CPU and the guide 7.67%; caching snapshot/text/bubble work and adding the ASCII fast path reduced them to the final figures above (about 1.03 ms/frame for a headless 80×30 CH 18 draw loop). The guide run passes `--news-offline` and previews CH 06; CH 18 preview activation is covered by tests.
+All runs exited 0. The earlier pre-guide CH 18 optimization reduced Eco from 13.82% external CPU to 5.76%; the classic satellite guide adds tight grid rendering and measures 10.31% external CPU with zero dropped frames. The guide run passes `--news-offline` and previews CH 06; CH 18 preview activation is covered by tests.
 
 ## Known limitations
 
-- **Physical monitor acceptance of v2.2 is pending.** The physical Kali console findings from the user are: `/dev/tty4`, `TERM=linux`, framebuffer 1024×768, monitor signal 640×480, font 8×16, corrected 80×30; Fireplace, Spotlight and Eco 12 FPS passed on the physical display in v2.1, and `catflix-viewport.service` is installed. Post-reboot verification of that service and physical v2.2 guide/CH 18/Spotlight acceptance have not been performed here and must not be claimed.
+- **Physical monitor acceptance of v2.2 and the classic satellite guide is pending.** The physical Kali console findings from the user are: `/dev/tty4`, `TERM=linux`, framebuffer 1024×768, monitor signal 640×480, font 8×16, corrected 80×30; Fireplace, Spotlight and Eco 12 FPS passed on the physical display in v2.1, and `catflix-viewport.service` is installed. Post-reboot verification of that service and physical v2.2 guide/classic-grid/CH 18/Spotlight acceptance have not been performed here and must not be claimed. The guide's 80×30 layout, gold cells, channel banner and ASCII fallback were verified only in tests/headless captures/tmux PNGs/GIF frames.
 - **Physical Spotlight battery acceptance is pending.** The live BlueZ snapshot (100%, `GATT Battery Service`, connected, device `.D2`) and event monitor startup were verified read-only, but no physical battery change, disconnect/reconnect cycle, low/critical drain, or explicit charging event was observed and the physical console UI was not viewed. Current hardware exposes no charging property; `charging=unknown` is the honest state and no charging notification is expected. 80×30 clipping, 5-second dismissal, card appearance and guide indicator remain for physical acceptance.
 - **Physical QuickLaunch acceptance is pending.** Automated and private-PTY tests pass, but no physical triple-click launch was performed in this session. `~/.zshrc` was not edited, QuickLaunch is disabled, and the existing tty4 CatFlix PID `3416699` was left running at handoff; exit it normally (`q`) before acceptance. The idle measurement was taken without a pointer grab because existing CatFlix owned the pointer; grab-held idle usage and physical Bluetooth sleep/reconnect while idle await acceptance.
 - No changes were made to `catflix-viewport.service`, systemd, graphics drivers, framebuffer, GRUB, display configuration, udev, Bluetooth pairing, system permissions, or R510 production services. No physical Spotlight button press or Bluetooth sleep/reconnect cycle was performed during the Bluetooth implementation session; raw button events were verified separately by the user with `evtest`. Bluetooth CatFlix integration/auto-reconnect await physical acceptance, and the existing CatFlix process owning `event10` must be closed before checking both grabs.
 - News depends on third-party public feeds. Availability, XML format, rate limits and headline content can change. One feed per category is enabled; there is no full-article view, search or real-time push. Local Omaha/Nebraska news is optional and may be disabled. Long headlines are truncated in narrow lower thirds and bubble text wraps within the bubble limits.
 - Offline mode can still show fresh cached headlines labelled `LIVE NEWS` until the 15-minute cache window ages; older cache is labelled `STALE CACHED NEWS`; no cache/network shows an honest offline label.
-- The v2.2 screenshots/GIFs were captured with live network data at capture time; regenerating `catflix-news.gif` later may show different headlines. The full 17-channel GIF gallery was not regenerated in this update.
+- The v2.2/guide screenshots and GIFs were captured with live network data at capture time; regenerating `catflix-news.gif` or the news guide capture later may show different headlines. The classic `retro-guide.gif` now uses real timed key events and the new 0.37 MB recording; the other 17-channel GIF gallery was not regenerated in this update. The guide's real scheduled-program mode is tested with fake providers only; there is no live AI schedule feed yet.
 - CPU measurements are single-run PTY results on this machine; Smooth CH 18 (30 FPS) uses more CPU than Eco and may vary on other hardware. Physical 80×30 rendering appearance was verified only from captured PNG/GIF frames and prior physical console findings, not by viewing the physical monitor in this session.
 - R510/VulnWatch deployment and SSH connection details remain outside this workspace and were not verified here. CH 00 remains a safe guide/return gateway with no monitoring session started by CatFlix.
 
@@ -400,7 +451,7 @@ cd /home/matt/CatFlix
 # 1. Confirm branch, clean tree, version and diagnostics
 git branch --show-current          # feature/catflix-v2.2-broadcast-update
 git status --short                 # expected: no output
-git log --oneline -3               # 93b39e6 implementation + handoff commit
+git log --oneline -4               # classic guide, battery, handoff commits
 ./catflix.py --version             # CatFlix 2.2.0
 ./catflix.py --diagnostics         # TERM, kernel/curses size, profile, Spotlight, SSH/tmux
 
@@ -411,7 +462,7 @@ git log --oneline -3               # 93b39e6 implementation + handoff commit
 CATFLIX_NEWS_OFFLINE=1 CATFLIX_NEWS_CACHE=/tmp/catflix-accept-empty-cache.json \
   ./catflix.py --channel news --no-logo --mode eco
 
-# 4. Retro guide acceptance (CH 06 preview, then open the guide)
+# 4. Classic satellite guide acceptance (open the guide on CH 06)
 ./catflix.py --channel fireplace --no-logo --mode eco --open-guide
 
 # 5. CH 00 safe preview check in the guide (standalone safe row, no session)
@@ -429,10 +480,10 @@ Manual checks while running the commands:
 
 1. **CH 18 live:** blue studio fills 80×30; `ON AIR`; Walter Catkite and Katie Purric anchors/nameplates and desk/map; speech bubble wraps with no overlap of anchors, ticker or HUD; lower third shows real headline, source, category and UTC timestamp; ticker scrolls; `H` toggles HUD; `Space` pauses/resumes; `E` cycles Eco → Balanced → Smooth; `Right` opens guide with CH 18 selected/live preview; `Esc` returns; `q` exits and restores the console.
 2. **Offline check:** with the empty cache path, CH 18 shows `NEWS OFFLINE - NO HEADLINES AVAILABLE` and fictional anchor labels; no traceback, no fabricated current events. If using the normal cache instead, a cache older than 15 minutes must show `STALE CACHED NEWS`.
-3. **Guide:** full-screen dark-blue retro guide, gold `CATFLIX`, yellow selection bar, clipped animated preview upper-left, selected info upper-right, local date/time, profile/status, full-width scrolling list; `↑/↓/j/k`, `PageUp/PageDown/Home/End`, digits including `18`, `Enter`, `Esc` (returns to previous channel), `S`, `Space`, `H`, `q`; CH 00 preview shows only safe informational text (`SAFE PREVIEW - NO SESSION`), and selecting CH 00 with `--vulnwatch` exits as the gateway rather than starting a monitoring session.
+3. **Classic satellite guide:** full-screen navy/royal-blue guide, gold `CATFLIX` brand, gold selected program and channel cells, clipped animated preview upper-left, selected program title/description/duration/status upper-right, local date/time and battery indicator, channel number + station ID column, current/upcoming half-hour columns, `~ PLACEHOLDER * ACTUAL` legend, automatic row scrolling and half-hour column selection; `↑/↓/j/k`, `←/→`, `PageUp/PageDown/Home/End`, digits including `18`, `Enter`, `Esc` (returns to previous channel), `S`, `Space`, `H`, `q`; check the 4-second classic channel banner after channel changes; CH 00 preview shows only safe informational text (`SAFE PREVIEW - NO SESSION`), and selecting CH 00 with `--vulnwatch` exits as the gateway rather than starting a monitoring session.
 4. **Spotlight on physical display:** Top opens guide (and selects in guide), Next/Back move channels/selection, Top double-click pauses/resumes during playback; verify no duplicate arrow movement. (Physical Spotlight was accepted on v2.1 per user; confirm v2.2 specifically.)
 5. **Post-reboot display:** confirm `catflix-viewport.service` is active (read-only) and the console remains 80×30 with `TERM=linux`, with no clipping.
 
 ## Approval gate
 
-Do **not** merge `feature/catflix-v2.2-broadcast-update` into `main`, push it to a shared remote, or publish a release until Matty explicitly approves physical monitor acceptance of v2.2, physical Bluetooth Spotlight integration/acceptance, physical QuickLaunch acceptance, and physical Spotlight battery notification acceptance. Do not add the QuickLaunch source line to `~/.zshrc` without approval. After approval, review `git status`, commit/merge intentionally, and only then publish or deploy.
+Do **not** merge `feature/catflix-v2.2-broadcast-update` into `main`, push it to a shared remote, or publish a release until Matty explicitly approves physical monitor acceptance of v2.2/classic satellite guide (80×30 layout, gold cells, channel banner, ASCII), physical Bluetooth Spotlight integration/acceptance, physical QuickLaunch acceptance, and physical Spotlight battery notification acceptance. Do not add the QuickLaunch source line to `~/.zshrc` without approval. After approval, review `git status`, commit/merge intentionally, and only then publish or deploy.
