@@ -12,6 +12,7 @@ Version: **CatFlix 2.2.0**
 - V2.2 handoff commit: **`79a1bca Add CatFlix v2.2 broadcast update handoff`**.
 - Bluetooth Spotlight implementation commit: **`4a54ec9 Add Bluetooth Spotlight support and transport diagnostics`** (5 files changed, 899 insertions, 73 deletions).
 - QuickLaunch implementation commit: **`204fda6 Add CatFlix QuickLaunch for Spotlight Top triple-click`** (6 files changed, 1952 insertions, 6 deletions).
+- Spotlight battery implementation commit: **`e641ac1 Add Roku-style Spotlight battery notifications via BlueZ D-Bus`** (4 files changed, 1854 insertions, 9 deletions).
 - This handoff update is added in the follow-up commit on the same feature branch; after that commit the working tree is clean.
 - **Not merged into `main`, not pushed, not released/published.** Merge and release wait for Matty's physical monitor acceptance.
 - No destructive Git operations were performed; existing v2.1 work was preserved.
@@ -22,7 +23,61 @@ Version: **CatFlix 2.2.0**
 SHA256: aba780419aec5594970ac5fb8fa320e5e7d80a26dafc3cd84d7b915bf1711db7
 ```
 
-The existing `CATFLIX-HANDOFF-LATEST.md` (v2.1) is preserved as historical handoff material. This file is the current v2.2 + Bluetooth Spotlight + QuickLaunch handoff.
+The existing `CATFLIX-HANDOFF-LATEST.md` (v2.1) is preserved as historical handoff material. This file is the current v2.2 + Bluetooth Spotlight + QuickLaunch + Spotlight battery notifications handoff.
+
+## Latest update: Roku-style Spotlight battery notifications (BlueZ D-Bus)
+
+Implementation commit: **`e641ac1 Add Roku-style Spotlight battery notifications via BlueZ D-Bus`** (4 files changed, 1854 insertions, 9 deletions).
+
+### Live read-only BlueZ findings
+
+- Selected connected Spotlight object: `/org/bluez/hci0/dev_F1_37_2F_5C_39_D2` (`F1:37:2F:5C:39:D2`), `org.bluez.Device1.Connected = true`, `org.bluez.Battery1.Percentage = 100`, `org.bluez.Battery1.Source = "GATT Battery Service"`.
+- No `org.bluez.Battery1.Charging` or `Status` property is exposed on this hardware/profile, so the feature reports `charging=unknown (not exposed by BlueZ Battery1)` and never infers charging from percentage. `Charging`/`Status` are read only if an OS/hardware profile exposes them explicitly.
+- Stale bonded `dev_F1_37_2F_5C_39_D0` is disconnected and has no `Battery1` interface; `busctl --system tree --list org.bluez` also lists unrelated devices. The backend selects the sysfs-discovered/connected Bluetooth Spotlight (`.D2`) and refreshes from BlueZ device property signals globally so a reconnect under another object path is not missed; snapshot matching keeps notifications Spotlight-only.
+- `busctl --system get-property` works unprivileged; `busctl monitor` was access-denied (`BecomeMonitor failed: Access denied`), while `gdbus monitor --system --dest org.bluez` works read-only. The feature uses one-shot `busctl --system tree --list`/`get-property` plus one `gdbus monitor` event stream with no periodic polling.
+- No system Bluetooth settings, pairing, udev, permissions, services, controller files or R510 production services were modified. No existing process was killed.
+
+### Implementation decisions
+
+- **Read-only event-driven backend:** `battery.py` (`BlueZBatteryBackend`, `BatteryMonitor`) reads `org.bluez.Device1.Connected`, `org.bluez.Battery1.Percentage`, `Source`, and optional explicit `Charging`/`Status` through `busctl --system get-property` with bounded timeouts. The initial snapshot runs on a background `catflix-battery` thread; updates come from `gdbus monitor --system --dest org.bluez` lines for BlueZ `Battery1`/`Device1` `PropertiesChanged`, `InterfacesAdded` or `InterfacesRemoved` signals. On monitor exit it refreshes once and reconnects with bounded exponential backoff (no polling loop).
+- **Explicit charging only:** charging is `True`/`False` only from an exposed `org.bluez.Battery1.Charging` boolean or a charging `org.bluez.Battery1.Status`; absent properties mean `None`/unknown. Increasing percentage alone never sets charging. Charging memory resets on disconnection.
+- **Event state machine:** `BatteryStateMachine` emits connection (`Connected - N%`), disconnection, percentage change, low (`<= 20%`), critical (`<= 10%`), and verified charging events. Thresholds emit once per crossing and reset after rising; duplicate/identical snapshots and transient unavailable/D-Bus failure states do not fake disconnects or spam events. The first connected sample emits the connection event with percentage and updates thresholds without duplicating them.
+- **Roku-style notifications:** compact upper-right bordered cards (`draw_battery_notification` in `catflix.py`), max width 30, wrapped body, ASCII-safe text and `+---+` borders under ASCII frames. `CatFlixApp` queues notifications (active + up to 3 pending, duplicate-suppressed) and displays each for **5.0 seconds** using raw monotonic elapsed time; notifications overlay playback and the guide without clearing state. Cat Mode skips the battery monitor and suppresses notifications; `--no-spotlight` / `CATFLIX_DISABLE_SPOTLIGHT=1` disables battery monitoring with Spotlight input.
+- **Guide indicator:** the guide header includes `BAT [####] 100%` in ASCII or `BAT ▰▰▰▰ 100%` in Unicode, `CHG ...` only for verified charging, `BAT OFF` when disconnected and `BAT --` when unavailable, with low/critical warning styling; compact fallback on narrow layouts. It fits before the clock at the physical 80×30 viewport.
+- **Diagnostics:** `./catflix.py --diagnostics` adds the read-only `Spotlight battery (BlueZ D-Bus)` section (enabled, interface, event monitor/`busctl` availability, `battery_available`, percentage, connected, charging/source, `Source`, `device_path`, `address`, error). `BatteryMonitor.diagnostics_lines()` reports runtime monitor state, refreshes, restarts, events, last event, percentage/connected/charging and device path. Diagnostics never writes Bluetooth properties.
+- **Preserved behaviour:** Eco/Balanced/Smooth profiles, Spotlight input/QuickLaunch, v2.2 guide/CH 18/CH 00, Cat Mode, terminal restore and VulnWatch handoff are unchanged. Bluetooth work runs off the UI thread; no Bluetooth settings or R510 controller code were changed.
+
+### Battery files
+
+- New: `battery.py` (787 lines: BlueZ backend, snapshot/notification types, state machine, event monitor, indicator/diagnostic helpers), `tests/test_battery.py` (809 lines, 24 tests).
+- Modified: `catflix.py` (guide battery indicator, upper-right notification drawing, app monitor/queue/5-second timer/lifecycle, diagnostics), `README.md` (battery docs, tests, live verification and physical acceptance), `CHATGPT-HANDOFF-LATEST.md` (this update, follow-up commit).
+
+### Battery tests and checks
+
+- Full suite: `python3 -m unittest discover -s tests -q` → **Ran 202 tests in 48.091s — OK** (exit 0).
+- Battery suite: `python3 -m unittest tests.test_battery -q` → **Ran 24 tests in 0.232s — OK** (exit 0).
+- `python3 -m py_compile battery.py catflix.py engine.py news.py quicklaunch.py spotlight.py sprites.py channels/*.py tests/*.py scripts/record_gifs.py scripts/benchmark_profiles.py scripts/render_v21_screenshots.py scripts/capture_v22_screens.py` passed; entry-point scripts compiled; `git diff --check` clean; `./catflix.py --diagnostics` live section verified (`battery_available=yes percentage=100%`, `connected=yes`, `charging=unknown (not exposed by BlueZ Battery1)`, `source=GATT Battery Service`, `device_path=/org/bluez/hci0/dev_F1_37_2F_5C_39_D2`, `address=F1:37:2F:5C:39:D2`).
+- `tests/test_battery.py` covers: BlueZ `Battery1` percentage/source and `Device1` connection parsing; read-only `busctl` calls only (no writes/connect); live Spotlight object selection over stale/dev-disconnected objects and modalias/connected fallback; explicit `Charging`/`Status` only and no charging inference from rising percentage; charging reset across disconnect; connection/disconnection/percentage/low/critical/charging dedupe and threshold reset; transient unknown/unavailable handling; `gdbus monitor` signal filtering and refresh count; monitor lifecycle/start-stop/missing command/restart backoff; 5-second sequential queue/dismissal and duplicate suppression; guide indicator full/compact Unicode/ASCII layouts at 80×30 and narrow sizes; upper-right card rendering/border/wrapping/ASCII; app monitor start/poll/Cat Mode suppression; guide rendering with battery snapshot; diagnostics.
+
+### Battery limitations and unverified physical items
+
+- **No physical battery-change event was observed in this session.** The live hardware was at 100% and exposed no charging property. Disconnect/reconnect, percentage-drop, low, critical and verified-charging notifications are covered by automated tests with fake snapshots/backend/monitor only. Charging cannot be physically verified until hardware/BlueZ exposes an explicit charging property; it must remain `unknown` otherwise and never be inferred.
+- **Physical console UI was not viewed.** 80×30 and narrow layouts, ASCII fallback, card sizing and guide header placement were verified headlessly/unit tests and via rendered row text, not on the physical monitor. Physical acceptance should confirm the card, 5-second dismissal, guide indicator and no clipping at 80×30.
+- Live event monitor startup/state (`monitoring`) and one-shot snapshot were verified read-only; a real BlueZ `PropertiesChanged` cycle was not triggered. No Bluetooth setting, pairing, R510 service, udev, systemd or shell file was modified.
+
+### Battery physical acceptance commands
+
+```sh
+cd /home/matt/CatFlix
+git branch --show-current     # feature/catflix-v2.2-broadcast-update
+./catflix.py --diagnostics    # check Spotlight battery section: 100%, connected=yes, charging unknown
+python3 -m unittest tests.test_battery tests.test_v22 tests.test_quicklaunch tests.test_spotlight -q
+./catflix.py --channel fireplace --no-logo --mode eco
+./catflix.py --channel fireplace --no-logo --mode eco --open-guide
+./catflix.py --ascii --channel fireplace --no-logo --mode eco --open-guide
+```
+
+Manual checks: startup shows `SPOTLIGHT Connected - ...%` upper-right and dismisses after 5 seconds; guide header shows `BAT [####] 100%` (ASCII) or `BAT ▰▰▰▰ 100%` (Unicode) without clipping at 80×30; letting the Spotlight sleep/power off shows `Disconnected`/`BAT OFF`, reconnecting shows a new connection event; existing remote controls work and Eco stays 12 FPS; quitting restores the console. Do not expect a charging card on current hardware because BlueZ does not expose charging. No Bluetooth or R510 settings should be changed.
 
 ## Latest update: CatFlix QuickLaunch — Spotlight Top triple-click
 
@@ -219,6 +274,11 @@ Manual Bluetooth acceptance checks:
 
 ## Files changed
 
+### Battery files (commit `e641ac1`)
+
+- New: `battery.py`, `tests/test_battery.py`.
+- Modified: `catflix.py` (guide header indicator, notification overlay/queue/lifecycle, diagnostics), `README.md` (battery docs/tests/acceptance), `CHATGPT-HANDOFF-LATEST.md` (this follow-up handoff commit).
+
 ### QuickLaunch files (commit `204fda6`)
 
 - New: `quicklaunch.py`, `scripts/catflix-quicklaunch`, `scripts/catflix-quicklaunch.zsh`, `tests/test_quicklaunch.py`.
@@ -321,6 +381,7 @@ All runs exited 0. Before optimization, CH 18 Eco measured 13.82% external CPU a
 ## Known limitations
 
 - **Physical monitor acceptance of v2.2 is pending.** The physical Kali console findings from the user are: `/dev/tty4`, `TERM=linux`, framebuffer 1024×768, monitor signal 640×480, font 8×16, corrected 80×30; Fireplace, Spotlight and Eco 12 FPS passed on the physical display in v2.1, and `catflix-viewport.service` is installed. Post-reboot verification of that service and physical v2.2 guide/CH 18/Spotlight acceptance have not been performed here and must not be claimed.
+- **Physical Spotlight battery acceptance is pending.** The live BlueZ snapshot (100%, `GATT Battery Service`, connected, device `.D2`) and event monitor startup were verified read-only, but no physical battery change, disconnect/reconnect cycle, low/critical drain, or explicit charging event was observed and the physical console UI was not viewed. Current hardware exposes no charging property; `charging=unknown` is the honest state and no charging notification is expected. 80×30 clipping, 5-second dismissal, card appearance and guide indicator remain for physical acceptance.
 - **Physical QuickLaunch acceptance is pending.** Automated and private-PTY tests pass, but no physical triple-click launch was performed in this session. `~/.zshrc` was not edited, QuickLaunch is disabled, and the existing tty4 CatFlix PID `3416699` was left running at handoff; exit it normally (`q`) before acceptance. The idle measurement was taken without a pointer grab because existing CatFlix owned the pointer; grab-held idle usage and physical Bluetooth sleep/reconnect while idle await acceptance.
 - No changes were made to `catflix-viewport.service`, systemd, graphics drivers, framebuffer, GRUB, display configuration, udev, Bluetooth pairing, system permissions, or R510 production services. No physical Spotlight button press or Bluetooth sleep/reconnect cycle was performed during the Bluetooth implementation session; raw button events were verified separately by the user with `evtest`. Bluetooth CatFlix integration/auto-reconnect await physical acceptance, and the existing CatFlix process owning `event10` must be closed before checking both grabs.
 - News depends on third-party public feeds. Availability, XML format, rate limits and headline content can change. One feed per category is enabled; there is no full-article view, search or real-time push. Local Omaha/Nebraska news is optional and may be disabled. Long headlines are truncated in narrow lower thirds and bubble text wraps within the bubble limits.
@@ -374,4 +435,4 @@ Manual checks while running the commands:
 
 ## Approval gate
 
-Do **not** merge `feature/catflix-v2.2-broadcast-update` into `main`, push it to a shared remote, or publish a release until Matty explicitly approves physical monitor acceptance of v2.2, physical Bluetooth Spotlight integration/acceptance, and physical QuickLaunch acceptance. Do not add the QuickLaunch source line to `~/.zshrc` without approval. After approval, review `git status`, commit/merge intentionally, and only then publish or deploy.
+Do **not** merge `feature/catflix-v2.2-broadcast-update` into `main`, push it to a shared remote, or publish a release until Matty explicitly approves physical monitor acceptance of v2.2, physical Bluetooth Spotlight integration/acceptance, physical QuickLaunch acceptance, and physical Spotlight battery notification acceptance. Do not add the QuickLaunch source line to `~/.zshrc` without approval. After approval, review `git status`, commit/merge intentionally, and only then publish or deploy.
