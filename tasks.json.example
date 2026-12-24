@@ -1,0 +1,56 @@
+{
+    "_comment": "Sample tasks.json for CH 98. Copy to tasks.json in the PRIVATE catflix-tasks repo (never the public CatFlix repo). Lyra rewrites this file each morning; CatFlix only reads it. Check-offs go to tasks-state.json.",
+    "date": "Thursday, December 25, 2026",
+    "generated_at": "2026-12-25T07:00:00-06:00",
+    "tasks": [
+        {
+            "detail": "Card declined; service on hold after today",
+            "done": false,
+            "due": "by Dec 25",
+            "id": "2026-12-25-fi-payment",
+            "priority": "high",
+            "title": "Fix Google Fi payment"
+        },
+        {
+            "detail": "Call to confirm today's slot",
+            "done": false,
+            "due": "10:00 AM",
+            "id": "2026-12-25-clinic-confirm",
+            "priority": "normal",
+            "title": "Confirm clinic appointment"
+        },
+        {
+            "detail": "Highlight this line and press Enter",
+            "done": false,
+            "id": "2026-12-25-catflix-ch98",
+            "priority": "low",
+            "title": "Try the CH 98 check-off"
+        }
+    ],
+    "tomorrow": [
+        {
+            "title": "Fly.io payment deadline"
+        },
+        {
+            "title": "Spectrum decision may arrive"
+        }
+    ],
+    "news": [
+        {
+            "id": "2026-12-25-example-outage",
+            "headline": "Example: county systems restoring after outage",
+            "detail": "Online payments resumed; some services still limited",
+            "source": "Omaha outage watch",
+            "ts": "2026-12-25T07:00:00-06:00",
+            "priority": "high",
+            "expires": "2026-12-29"
+        },
+        {
+            "id": "2026-12-25-example-note",
+            "headline": "Example: Spectrum decision may arrive after the holidays",
+            "source": "Lyra",
+            "ts": "2026-12-25T07:00:00-06:00",
+            "priority": "normal"
+        }
+    ]
+}

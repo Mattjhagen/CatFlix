@@ -75,7 +75,7 @@ OUTER_BG = (9, 10, 13)
 TERMINAL_BG = (0, 0, 0)
 BORDER = (45, 48, 56)
 
-Cell = Tuple[str, Tuple[int, int, int], bool, bool]
+Cell = Tuple[str, Tuple[int, int, int], bool, bool, Tuple[int, int, int]]
 
 FONT_CANDIDATES = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
@@ -129,13 +129,14 @@ def _apply_sgr(
     fg: Tuple[int, int, int],
     bold: bool,
     dim: bool,
-) -> Tuple[Tuple[int, int, int], bool, bool]:
+    bg: Tuple[int, int, int] = TERMINAL_BG,
+) -> Tuple[Tuple[int, int, int], bool, bool, Tuple[int, int, int]]:
     parts = [int(p) if p else 0 for p in params.split(";")] if params else [0]
     j = 0
     while j < len(parts):
         p = parts[j]
         if p == 0:
-            fg, bold, dim = DEFAULT_FG, False, False
+            fg, bold, dim, bg = DEFAULT_FG, False, False, TERMINAL_BG
         elif p == 1:
             bold = True
         elif p == 2:
@@ -145,41 +146,60 @@ def _apply_sgr(
             dim = False
         elif p == 39:
             fg = DEFAULT_FG
+        elif p == 49:
+            bg = TERMINAL_BG
         elif 30 <= p <= 37:
             fg = NORMAL[p - 30]
+        elif 40 <= p <= 47:
+            bg = NORMAL[p - 40]
         elif 90 <= p <= 97:
             fg = BRIGHT[p - 90]
+        elif 100 <= p <= 107:
+            bg = BRIGHT[p - 100]
         elif p in (38, 48) and j + 1 < len(parts):
             mode = parts[j + 1]
             if mode == 5 and j + 2 < len(parts):
                 idx = parts[j + 2]
+                color = None
+                if idx < 8:
+                    color = NORMAL[idx]
+                elif idx < 16:
+                    color = BRIGHT[idx - 8]
+                elif idx >= 232:
+                    v = 8 + (idx - 232) * 10
+                    color = (v, v, v)
+                else:
+                    n = idx - 16
+                    r, g, b = n // 36, (n // 6) % 6, n % 6
+                    color = tuple(0 if c == 0 else 55 + c * 40 for c in (r, g, b))
                 if p == 38:
-                    if idx < 8:
-                        fg = NORMAL[idx]
-                    elif idx < 16:
-                        fg = BRIGHT[idx - 8]
-                    elif idx >= 232:
-                        v = 8 + (idx - 232) * 10
-                        fg = (v, v, v)
-                    else:
-                        n = idx - 16
-                        r, g, b = n // 36, (n // 6) % 6, n % 6
-                        fg = tuple(0 if c == 0 else 55 + c * 40 for c in (r, g, b))
+                    fg = color
+                else:
+                    bg = color
                 j += 2
             elif mode == 2 and j + 4 < len(parts):
                 if p == 38:
                     fg = (parts[j + 2], parts[j + 3], parts[j + 4])
+                else:
+                    bg = (parts[j + 2], parts[j + 3], parts[j + 4])
                 j += 4
         j += 1
-    return fg, bold, dim
+    return fg, bold, dim, bg
 
 
-def parse_ansi_line(raw: str, cols: int) -> List[Cell]:
-    """Parse one captured terminal row into exactly ``cols`` styled cells."""
+def parse_ansi_line(raw: str, cols: int, state=None):
+    """Parse one captured terminal row into exactly ``cols`` styled cells.
+
+    ``state`` carries (fg, bold, dim, bg) across rows: tmux emits a
+    background colour once and lets it run over following lines (CH 98/99's
+    deep-blue field), so resetting per line would lose it.  Returns
+    (cells, state).
+    """
     cells: List[Cell] = []
-    fg: Tuple[int, int, int] = DEFAULT_FG
-    bold = False
-    dim = False
+    if state is None:
+        fg, bold, dim, bg = DEFAULT_FG, False, False, TERMINAL_BG
+    else:
+        fg, bold, dim, bg = state
     i = 0
     n = len(raw)
     while i < n:
@@ -189,7 +209,7 @@ def parse_ansi_line(raw: str, cols: int) -> List[Cell]:
             if m:
                 params, final = m.group(1), m.group(2)
                 if final == "m":
-                    fg, bold, dim = _apply_sgr(params, fg, bold, dim)
+                    fg, bold, dim, bg = _apply_sgr(params, fg, bold, dim, bg)
                 i = m.end()
                 continue
             # Charset selection (ESC ( B) or other two-byte escapes.
@@ -203,27 +223,31 @@ def parse_ansi_line(raw: str, cols: int) -> List[Cell]:
             continue
         if ch == "\t":
             while len(cells) < cols and len(cells) % 8:
-                cells.append((" ", fg, bold, dim))
+                cells.append((" ", fg, bold, dim, bg))
             i += 1
             continue
         if len(cells) < cols:
-            cells.append((ch, fg, bold, dim))
+            cells.append((ch, fg, bold, dim, bg))
         i += 1
     while len(cells) < cols:
-        cells.append((" ", DEFAULT_FG, False, False))
-    return cells
+        cells.append((" ", fg, bold, dim, bg))
+    return cells, (fg, bold, dim, bg)
 
 
 def parse_capture(raw: str, cols: int, rows: int) -> List[List[Cell]]:
     lines = raw.split("\n")
-    screen = [parse_ansi_line(line, cols) for line in lines[:rows]]
+    screen: List[List[Cell]] = []
+    state = None
+    for line in lines[:rows]:
+        cells, state = parse_ansi_line(line, cols, state)
+        screen.append(cells)
     while len(screen) < rows:
-        screen.append([(" ", DEFAULT_FG, False, False)] * cols)
+        screen.append([(" ", DEFAULT_FG, False, False, TERMINAL_BG)] * cols)
     return screen
 
 
 def blank_screen(cols: int, rows: int) -> List[List[Cell]]:
-    return [[(" ", DEFAULT_FG, False, False) for _ in range(cols)] for _ in range(rows)]
+    return [[(" ", DEFAULT_FG, False, False, TERMINAL_BG) for _ in range(cols)] for _ in range(rows)]
 
 
 # ---------------------------------------------------------------------------
@@ -315,10 +339,12 @@ class TerminalRenderer:
             for c in range(self.cols):
                 if c >= len(row):
                     break
-                glyph, fg, bold, dim = row[c]
+                glyph, fg, bold, dim, bg = row[c]
+                x = pad + c * cw
+                if bg != TERMINAL_BG:
+                    draw.rectangle([x, top, x + cw - 1, top + ch - 1], fill=bg)
                 if not glyph or glyph == " ":
                     continue
-                x = pad + c * cw
                 color = tuple(int(v * 0.72) for v in fg) if dim else fg
                 rect = BLOCK_RECTS.get(glyph)
                 if rect is not None:
@@ -376,12 +402,20 @@ def _session_name(base: str) -> str:
 def start_app_session(name: str, argv: Sequence[str], cols: int, rows: int) -> str:
     session = _session_name(name)
     _tmux("kill-session", "-t", session)
+    # Forward CatFlix tasks-channel settings so CH 98 can be recorded with
+    # sample data (and git sync disabled) instead of a real private list.
+    passthrough = [
+        f"{name}={os.environ[name]}"
+        for name in ("CATFLIX_TASKS_FILE", "CATFLIX_TASKS_REPO", "CATFLIX_TASKS_NO_GIT")
+        if os.environ.get(name)
+    ]
     command = shlex.join(
         [
             "env",
             "TERM=xterm-256color",
             "LANG=C.UTF-8",
             "LC_ALL=C.UTF-8",
+            *passthrough,
             *argv,
         ]
     )
@@ -515,7 +549,7 @@ def build_closing_screen(
         for i, ch in enumerate(text):
             x = cx + i
             if 0 <= x < cols and ch != " ":
-                screen[y][x] = (ch, fg, bold, False)
+                screen[y][x] = (ch, fg, bold, False, TERMINAL_BG)
 
     # Golden/blue CatFlix logo built from the app's own startup art.
     for li, line in enumerate(logo):
@@ -526,7 +560,7 @@ def build_closing_screen(
                 continue
             x = x0 + ci
             if 0 <= x < cols and 0 <= y < rows:
-                screen[y][x] = (ch, BRIGHT[3] if ci >= logo_mid_col else BRIGHT[4], True, False)
+                screen[y][x] = (ch, BRIGHT[3] if ci >= logo_mid_col else BRIGHT[4], True, False, TERMINAL_BG)
 
     # Decorative sparkles.
     for sx, sy, ch, color in (
@@ -535,7 +569,7 @@ def build_closing_screen(
         (cols // 2 - 12, start_y - 2, "·", BRIGHT[6]), (cols // 2 + 12, start_y - 2, "·", BRIGHT[6]),
     ):
         if 0 <= sx < cols and 0 <= sy < rows:
-            screen[sy][sx] = (ch, color, False, False)
+            screen[sy][sx] = (ch, color, False, False, TERMINAL_BG)
 
     tag_y = min(rows - 6, start_y + len(logo) + 2)
     put(max(0, (cols - len(tagline)) // 2), tag_y, tagline, NORMAL[6], bold=False)
@@ -552,7 +586,7 @@ def build_closing_screen(
                 ch = "·"
             x = rule_x + k
             if 0 <= x < cols:
-                screen[rule_y][x] = (ch, BRIGHT[3], True, False)
+                screen[rule_y][x] = (ch, BRIGHT[3], True, False, TERMINAL_BG)
     closing_y = rule_y + 2
     put(max(0, (cols - len(closing)) // 2), closing_y, closing, BRIGHT[3], bold=True)
     return screen

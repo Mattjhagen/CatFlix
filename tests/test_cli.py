@@ -416,7 +416,8 @@ class AppControlTests(unittest.TestCase):
         self.assertEqual(ctrl.channel_key, "mice")
         app.handle_key(curses.KEY_UP)
         ctrl.update(0.7)
-        self.assertEqual(ctrl.channel_key, "arcade")
+        # Wraps past CH 01 to the end of the guide: CH 99 Customer Info.
+        self.assertEqual(ctrl.channel_key, "info")
         # Left/Right open the guide instead of switching channels.
         app.handle_key(curses.KEY_LEFT)
         self.assertTrue(app.guide_open)
@@ -427,7 +428,7 @@ class AppControlTests(unittest.TestCase):
         app.handle_key(27)
         self.assertFalse(app.guide_open)
         self.assertTrue(app.running)
-        self.assertEqual(ctrl.channel_key, "arcade")
+        self.assertEqual(ctrl.channel_key, "info")
         app.handle_key(curses.KEY_RIGHT)
         self.assertTrue(app.guide_open)
         app.handle_key(27)

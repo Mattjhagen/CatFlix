@@ -29,6 +29,8 @@ from channels import (
     MENU_ITEMS,
     SCRIPTED_KEYS,
     SHUFFLE_INFO,
+    UTILITY_CHANNELS,
+    UTILITY_KEYS,
     VULNWATCH_INFO,
     channel_info,
     guide_items,
@@ -70,7 +72,7 @@ DEFAULT_CAT_MODE_MINUTES = 15.0
 SPEED_MIN = 0.25
 SPEED_MAX = 4.0
 SPEED_STEP = 0.25
-DIGIT_TIMEOUT = 0.75  # seconds to wait for the second digit of CH 10-17
+DIGIT_TIMEOUT = 0.75  # seconds to wait for the second digit of CH 10-17 / 98 / 99
 # Numbered channels (1-17) are followed by the non-numbered shuffle mode.
 MENU_KEYS = [c["key"] for c in MENU_ITEMS]
 SHUFFLE_INDEX = MENU_KEYS.index("shuffle")
@@ -92,6 +94,8 @@ MODE_LABELS: Dict[str, str] = {
     "dinosaur": "ROAR MODE ENABLED",
     "duckpond": "POND MODE ENABLED",
     "arcade": "ARCADE MODE ENABLED",
+    "tasks": "TASK MODE ENABLED",
+    "info": "INFO MODE ENABLED",
     "shuffle": "SHUFFLE MODE ENABLED",
 }
 LIVE_LABELS: Dict[str, str] = {"fireplace": "Christmas Special"}
@@ -460,6 +464,19 @@ def _draw_preview(frame: Frame, key: str, px: int, py: int, t: float) -> None:
         frame.put(px + 2 + int((t * 5) % 16), py + 1, "◆", PINK)
         frame.put(px + 20, py + 1, "·", SKY)
         frame.put(px + 22, py + 3, "+", MAGENTA)
+    elif key in ("tasks", "info"):
+        frame.text(px + 1, py, " /\\_/\\", YELLOW)
+        frame.text(px + 1, py + 1, "( o.o )" if int(t * 2) % 4 else "( -.- )", WHITE)
+        frame.text(px + 1, py + 2, " > ^ <", YELLOW)
+        if key == "tasks":
+            frame.text(px + 11, py, "[x] DONE", GREEN)
+            frame.text(px + 11, py + 1, "[ ] NEXT", WHITE)
+            frame.text(px + 11, py + 2, "[ ] LATER", SKY)
+        else:
+            frame.text(px + 11, py, "CH 99", YELLOW)
+            frame.text(px + 11, py + 1, "HELP + INFO", WHITE)
+            frame.text(px + 11, py + 2, "MR. WHISKERS", SKY)
+        frame.put(px + 24, py + 4, "·", SKY)
 
 
 def _draw_knob(frame: Frame, x: int, y: int, marker: str, style: int = YELLOW) -> None:
@@ -559,7 +576,7 @@ def _draw_tv_menu(frame: Frame, selected: int, t: float) -> None:
     if start + list_rows < total:
         frame.put(rx + rw - 1, list_top + list_rows - 1, "▼", YELLOW)
 
-    hint = "↑↓ BROWSE  1-17 CH  S SHUF  ENTER WATCH  Q QUIT"
+    hint = "↑↓ BROWSE  1-17/98/99 CH  S SHUF  ENTER WATCH  Q QUIT"
     _inner_text(frame, ix, iw, iy + ih - 1, hint, SKY)
 
     # Right control panel: knobs, VU meter, and power light.
@@ -612,7 +629,7 @@ def _draw_compact_menu(frame: Frame, selected: int, t: float) -> None:
         if h >= 10:
             desc = MENU_ITEMS[selected]["tagline"]
             frame.text(2, h - 3, desc, SKY, max_width=w - 4)
-            _inner_text(frame, 1, w - 2, h - 2, "1-17 START  S SHUF  ↑↓ BROWSE  ENTER  Q QUIT", CYAN)
+            _inner_text(frame, 1, w - 2, h - 2, "1-17/98/99  S SHUF  ↑↓ BROWSE  ENTER  Q QUIT", CYAN)
         return
 
     # Very small terminal: keep the menu usable with just the essentials.
@@ -702,11 +719,26 @@ def channel_select_screen(
                     chosen = choose("1" + digit)
                     if chosen is not None:
                         return chosen
-                elif digit == "1":
-                    pending = "1"
+                elif pending == "9" and digit in "89":
+                    pending = None
+                    chosen = choose("9" + digit)
+                    if chosen is not None:
+                        return chosen
+                elif digit in "19":
+                    # 1 may become 10-17; 9 may become 98/99.  Both wait
+                    # briefly, then resolve to CH 01 / CH 09 on timeout.
+                    if pending is not None:
+                        chosen = choose(pending)
+                        if chosen is not None:
+                            return chosen
+                    pending = digit
                     deadline = time.monotonic() + DIGIT_TIMEOUT
                 elif digit != "0":
-                    pending = None
+                    if pending is not None:
+                        chosen = choose(pending)
+                        pending = None
+                        if chosen is not None:
+                            return chosen
                     chosen = choose(digit)
                     if chosen is not None:
                         return chosen
@@ -860,11 +892,11 @@ def draw_guide(
             frame.text(rx, py + 4, status, WHITE if vulnwatch_status.strip() else SKY, max_width=rw)
         else:
             _draw_preview(frame, item["key"], rx + 2, py, t)
-        if current_key in SCRIPTED_KEYS and h >= 10:
+        if current_key in SCRIPTED_KEYS + UTILITY_KEYS and h >= 10:
             now = channel_info(current_key)["name"]
             frame.text(rx, h - 3, "● NOW PLAYING · " + now, SKY, max_width=rw)
 
-    long_hint = "↑↓ SELECT  ENTER WATCH  1-17 JUMP  ESC BACK  S SHUF  SPACE PAUSE  H HUD  Q QUIT"
+    long_hint = "↑↓ SELECT  ENTER WATCH  1-17/98/99 JUMP  ESC BACK  S SHUF  SPACE PAUSE  H HUD  Q QUIT"
     short_hint = "↑↓ ENTER  ESC BACK  S SHUF  Q QUIT"
     hint = long_hint if len(long_hint) <= w - 4 else (short_hint if len(short_hint) <= w - 4 else "ESC BACK")
     frame.text(max(2, (w - len(hint)) // 2), h - 2, hint, SKY, max_width=max(0, w - 4))
@@ -1152,7 +1184,7 @@ class CatFlixApp:
             self.notify("Shuffle mode ON")
 
     def _step_channel(self, step: int) -> None:
-        keys = SCRIPTED_KEYS
+        keys = SCRIPTED_KEYS + UTILITY_KEYS
         current = self.controller.channel_key
         idx = keys.index(current) if current in keys else 0
         self._tune(keys[(idx + step) % len(keys)])
@@ -1175,16 +1207,27 @@ class CatFlixApp:
             self._digit_buffer = None
             self._resolve_number(number)
             return
+        if self._digit_buffer == "9" and digit in "89":
+            number = "9" + digit  # CH 98 Daily Tasks / CH 99 Customer Info
+            self._digit_buffer = None
+            self._resolve_number(number)
+            return
         if digit == "0":
             # CH 00 is reserved for VulnWatch.  It never selects shuffle.
-            self._digit_buffer = None
+            if self._digit_buffer is not None:
+                previous = self._digit_buffer
+                self._digit_buffer = None
+                self._resolve_number(previous)
+                return
             if self.vulnwatch and not self.guide_open:
                 self._return_to_vulnwatch()
             return
-        if digit == "1":
+        if digit in "19":
+            # 1 may become 10-17; 9 may become 98/99.  Wait briefly, then
+            # resolve to CH 01 / CH 09 if no second digit arrives.
             if self._digit_buffer is not None:
                 self._resolve_number(self._digit_buffer)
-            self._digit_buffer = "1"
+            self._digit_buffer = digit
             self._digit_deadline = time.monotonic() + DIGIT_TIMEOUT
             return
         if self._digit_buffer is not None:
@@ -1212,6 +1255,11 @@ class CatFlixApp:
     def _handle_live_key(self, key: int) -> None:
         if ord("0") <= key <= ord("9"):
             self._digit_press(chr(key))
+            return
+        # CH 98 uses arrows/Enter/Space/R for its task list; other channels
+        # decline and fall through to the global bindings below.
+        channel = self.controller.pending or self.controller.current
+        if channel is not None and channel.handle_key(key):
             return
         if key in (curses.KEY_UP, ord("k"), ord("K")):
             self._step_channel(-1)
@@ -1464,10 +1512,10 @@ def _duration_type(value: str) -> float:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="CatFlix",
-        description="CatFlix: terminal entertainment for cats. Bright moving objects, seventeen numbered scenes plus shuffle, zero network.",
+        description="CatFlix: terminal entertainment for cats. Bright moving objects, seventeen entertainment scenes, CH 98 Daily Tasks, CH 99 Customer Information, plus shuffle.",
         epilog="Examples: CatFlix | CatFlix --channel mice | CatFlix --channel 10 | CatFlix --channel rainforest | CatFlix --cat-mode --duration 30 | CatFlix --cat-mode --duration 0",
     )
-    parser.add_argument("-c", "--channel", metavar="NAME", help="Start channel: mice, fish, birds, bugs, space, fireplace, laser, winter, city, rainforest, deepsea, farm, maze, haunted, dinosaur, duckpond, arcade, or shuffle (or 1-17). S selects shuffle; CH 00 is reserved for VulnWatch.")
+    parser.add_argument("-c", "--channel", metavar="NAME", help="Start channel: mice, fish, birds, bugs, space, fireplace, laser, winter, city, rainforest, deepsea, farm, maze, haunted, dinosaur, duckpond, arcade, tasks, info, or shuffle (or 1-17, 98, 99). S selects shuffle; CH 00 is reserved for VulnWatch.")
     parser.add_argument("--cat-mode", action="store_true", help="Unattended mode: no menus or text, automatic scene rotation, 15 minutes by default.")
     parser.add_argument("--duration", type=_duration_type, default=None, metavar="MINUTES", help="Session length in minutes. 0 means continuous (cat mode default: 15).")
     parser.add_argument("--fps", type=_fps_type, default=30, metavar="N", help="Target frames per second, 1-60 (default: 30).")
@@ -1499,12 +1547,13 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 def list_channels_text() -> str:
     lines = ["CatFlix channels:", "", "   #  NAME                 KEY        TAGLINE"]
-    for item in CHANNELS:
+    for item in CHANNELS + UTILITY_CHANNELS:
         lines.append(f"  {int(item['number']):02d}  {item['name']:<20} {item['key']:<10} {item['tagline']}")
     lines.append(f"   S  {SHUFFLE_INFO['name']:<20} {'shuffle':<10} {SHUFFLE_INFO['tagline']}")
     lines.append("")
     lines.append("  CH 00 is reserved for the remote VulnWatch dashboard (not part of shuffle or standalone).")
     lines.append("  Shuffle is a mode, not a numbered channel: automatic shuffle rotates CH 01-CH 17 only.")
+    lines.append("  CH 98 reads tasks.json from the private catflix-tasks repo (~/.local/share/catflix-tasks).")
     return "\n".join(lines)
 
 

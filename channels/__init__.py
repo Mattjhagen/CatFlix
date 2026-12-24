@@ -1,9 +1,10 @@
 """Channel registry for CatFlix.
 
-Seventeen numbered channels (CH 01-CH 17).  Shuffle is a mode, not a numbered
-channel, and CH 00 is reserved for the remote VulnWatch dashboard.  The
-registry is data-driven so a guide can scroll through ninety-nine or more
-channels in the future without changing the navigation code.
+Seventeen entertainment channels (CH 01-CH 17) plus two utility channels:
+CH 98 Daily Tasks and CH 99 Customer Information.  Shuffle is a mode, not a
+numbered channel, rotates CH 01-CH 17 only, and CH 00 is reserved for the
+remote VulnWatch dashboard.  The registry is data-driven so a guide can
+scroll through ninety-nine or more channels without changing navigation code.
 """
 
 from __future__ import annotations
@@ -51,12 +52,22 @@ VULNWATCH_INFO: Dict[str, str] = {
     "tagline": "Reserved for the remote VulnWatch dashboard. Shown only in integration mode.",
 }
 
-# Menu and guide entries: numbered channels followed by the non-numbered
-# shuffle mode.  Guides can scroll through any number of channels.
-MENU_ITEMS: List[Dict[str, str]] = CHANNELS + [SHUFFLE_INFO]
+# Utility channels: in the guide and directly tunable (98/99), but never in
+# automatic shuffle.  CHANNELS stays the CH 01-CH 17 entertainment lineup.
+UTILITY_CHANNELS: List[Dict[str, str]] = [
+    {"key": "tasks", "number": "98", "name": "Daily Tasks", "tagline": "Mr. Whiskers presents today's tasks from Lyra. Check them off with the remote."},
+    {"key": "info", "number": "99", "name": "Customer Information", "tagline": "The looping help channel: remote, guide, tasks, and troubleshooting with Mr. Whiskers."},
+]
 
+# Menu and guide entries: entertainment channels, utility channels, then the
+# non-numbered shuffle mode.  Guides can scroll through any number of channels.
+MENU_ITEMS: List[Dict[str, str]] = CHANNELS + UTILITY_CHANNELS + [SHUFFLE_INFO]
+
+# SCRIPTED_KEYS is the shuffle rotation: entertainment only, never CH 98/99,
+# never CH 00, never shuffle itself.
 SCRIPTED_KEYS: List[str] = [item["key"] for item in CHANNELS]
-ALL_KEYS: List[str] = SCRIPTED_KEYS + ["shuffle"]
+UTILITY_KEYS: List[str] = [item["key"] for item in UTILITY_CHANNELS]
+ALL_KEYS: List[str] = SCRIPTED_KEYS + UTILITY_KEYS + ["shuffle"]
 
 _MODULES: Dict[str, str] = {
     "mice": "channels.mice",
@@ -76,6 +87,8 @@ _MODULES: Dict[str, str] = {
     "dinosaur": "channels.dinosaur",
     "duckpond": "channels.duckpond",
     "arcade": "channels.arcade",
+    "tasks": "channels.tasks",
+    "info": "channels.info",
 }
 
 _ALIASES: Dict[str, str] = {
@@ -106,6 +119,11 @@ _ALIASES: Dict[str, str] = {
     "duck_pond": "duckpond", "duck-pond": "duckpond", "duckpond": "duckpond", "pond": "duckpond",
     "17": "arcade", "arcade": "arcade", "catflix arcade": "arcade", "catflix_arcade": "arcade",
     "catflix-arcade": "arcade", "game": "arcade",
+    "98": "tasks", "tasks": "tasks", "task": "tasks", "daily tasks": "tasks",
+    "daily_tasks": "tasks", "daily-tasks": "tasks", "todo": "tasks", "to-do": "tasks",
+    "99": "info", "info": "info", "customer-info": "info", "customer_info": "info",
+    "customer info": "info", "customer information": "info",
+    "customer-information": "info", "help": "info", "whiskers": "info",
     # Shuffle is selected by name or by the S key, never by a channel number.
     "shuffle": "shuffle", "random": "shuffle", "mix": "shuffle",
 }
@@ -128,18 +146,19 @@ def channel_info(key: str) -> Dict[str, str]:
         return SHUFFLE_INFO
     if canonical == "vulnwatch":
         return VULNWATCH_INFO
-    for info in CHANNELS:
+    for info in CHANNELS + UTILITY_CHANNELS:
         if info["key"] == canonical:
             return info
     raise KeyError(key)
 
 
 def guide_items(vulnwatch: bool = False) -> List[Dict[str, str]]:
-    """Return guide rows: numbered channels plus CH 00 only in integration."""
+    """Return guide rows: CH 01-17, CH 98/99, plus CH 00 only in integration."""
     items: List[Dict[str, str]] = []
     if vulnwatch:
         items.append(VULNWATCH_INFO)
     items.extend(CHANNELS)
+    items.extend(UTILITY_CHANNELS)
     return items
 
 
