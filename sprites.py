@@ -24,15 +24,25 @@ DIM = 9
 PINK = 10
 SKY = 11
 BROWN = 12
-# Customer-information styles (CH 98/99): foreground on a deep-blue field,
-# plus a gold highlight bar.  engine.py maps these to colour pairs with a
-# blue/yellow background instead of black.
-INFO_BG = 13
-INFO_GOLD = 14
-INFO_WHITE = 15
-INFO_DIM = 16
-INFO_HIGHLIGHT = 17
-STYLE_COUNT = 18
+# v2.2 retro-guide and news-studio styles: foreground on a dark blue (or
+# high-contrast yellow selection) background.  The renderer maps these to
+# curses colour pairs; basic 8-colour consoles still get blue/yellow.
+NAVY = 13
+NAVY_GOLD = 14
+NAVY_CYAN = 15
+NAVY_DIM = 16
+NAVY_RED = 17
+SELECT_BAR = 18
+
+# Customer-information and daily-dashboard styles (CH 97-99): foreground on a
+# deep-blue field, plus a gold highlight bar.  They have distinct style IDs so
+# the broadcast, news-studio and dashboard palettes coexist.
+INFO_BG = 19
+INFO_GOLD = 20
+INFO_WHITE = 21
+INFO_DIM = 22
+INFO_HIGHLIGHT = 23
+STYLE_COUNT = 24
 
 # Every non-ASCII glyph that can reach the screen should have a safe ASCII
 # replacement.  Unknown non-ASCII characters are replaced with "o".

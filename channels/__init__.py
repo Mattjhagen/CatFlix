@@ -1,10 +1,12 @@
 """Channel registry for CatFlix.
 
-Seventeen entertainment channels (CH 01-CH 17) plus two utility channels:
-CH 98 Daily Tasks and CH 99 Customer Information.  Shuffle is a mode, not a
-numbered channel, rotates CH 01-CH 17 only, and CH 00 is reserved for the
-remote VulnWatch dashboard.  The registry is data-driven so a guide can
-scroll through ninety-nine or more channels without changing navigation code.
+Numbered channels are CH 01-CH 18 (entertainment and news), plus the utility
+channels CH 97 Daily Briefing Broadcast, CH 98 Interactive Daily Dashboard
+and CH 99 Customer Information Network.  Shuffle is a mode,
+not a numbered channel, and CH 00 is reserved for the remote VulnWatch
+dashboard.  Utility channels are excluded from entertainment shuffle.  The
+registry is data-driven so a guide can scroll through ninety-nine or more
+channels in the future without changing the navigation code.
 """
 
 from __future__ import annotations
@@ -14,23 +16,24 @@ import random
 from typing import Any, Dict, List, Optional
 
 CHANNELS: List[Dict[str, str]] = [
-    {"key": "mice", "number": "1", "name": "Mouse Hunt", "tagline": "Scurrying mice, cheese, twitching whiskers, and very good hiding spots."},
-    {"key": "aquarium", "number": "2", "name": "Fish Tank", "tagline": "A sandy floor, rocks, coral, swaying seaweed, fish schools, crabs, and bubbles."},
-    {"key": "birds", "number": "3", "name": "Bird Watch", "tagline": "A woodland watch with trees, branches, clouds, nests, flying birds, and falling feathers."},
-    {"key": "bugs", "number": "4", "name": "Bug Invasion", "tagline": "A miniature garden of flowers, grass, spiderwebs, butterflies, ants, and fireflies."},
-    {"key": "space", "number": "5", "name": "Space Cats", "tagline": "Planets, Saturn-like rings, starfields, comets, spaceships, UFOs, and astronaut cats."},
-    {"key": "fireplace", "number": "6", "name": "Christmas Fireplace", "tagline": "A fully furnished living room: brick fireplace, flames, embers, stockings, tree, presents, snow, a sleeping cat, and occasional mice."},
-    {"key": "laser", "number": "7", "name": "Laser Chase", "tagline": "Bonus channel: one bright dot. Smooth moves. Total cat focus."},
-    {"key": "winter", "number": "8", "name": "Winter Wonderland", "tagline": "Bonus channel: snow, trees, birds, running mice, and a Santa hat."},
-    {"key": "city", "number": "9", "name": "Cat City", "tagline": "Bonus channel: cats on patrol, chasing, napping, stretching, and plotting."},
-    {"key": "rainforest", "number": "10", "name": "Rainforest", "tagline": "Layered jungle scenery, parrots, butterflies, frogs, rain, and animated waterfalls."},
-    {"key": "deepsea", "number": "11", "name": "Deep Sea", "tagline": "Bioluminescent jellyfish, squid, anglerfish, bubbles, and underwater currents."},
-    {"key": "farm", "number": "12", "name": "Farm Life", "tagline": "Barn, chickens, rabbits, butterflies, swaying crops, and moving tractors."},
-    {"key": "maze", "number": "13", "name": "Mouse Maze", "tagline": "Procedurally generated solvable mazes, autonomous mice, and cheese collection."},
-    {"key": "haunted", "number": "14", "name": "Haunted House", "tagline": "Haunted mansion, bats, friendly ghosts, spiders, drifting fog, and moonlight."},
-    {"key": "dinosaur", "number": "15", "name": "Dinosaur World", "tagline": "Prehistoric vegetation, walking dinosaurs, flying reptiles, and animated volcanoes."},
-    {"key": "duckpond", "number": "16", "name": "Duck Pond", "tagline": "Ducks, ducklings, frogs, lily pads, dragonflies, fish, and water ripples."},
-    {"key": "arcade", "number": "17", "name": "CatFlix Arcade", "tagline": "Original retro arcade action: moving sprites, collectibles, and colorful effects."},
+    {"key": "mice", "number": "1", "name": "Mouse Hunt", "station": "MICE", "tagline": "Scurrying mice, cheese, twitching whiskers, and very good hiding spots."},
+    {"key": "aquarium", "number": "2", "name": "Fish Tank", "station": "FISH", "tagline": "A sandy floor, rocks, coral, swaying seaweed, fish schools, crabs, and bubbles."},
+    {"key": "birds", "number": "3", "name": "Bird Watch", "station": "BIRD", "tagline": "A woodland watch with trees, branches, clouds, nests, flying birds, and falling feathers."},
+    {"key": "bugs", "number": "4", "name": "Bug Invasion", "station": "BUGS", "tagline": "A miniature garden of flowers, grass, spiderwebs, butterflies, ants, and fireflies."},
+    {"key": "space", "number": "5", "name": "Space Cats", "station": "SPACE", "tagline": "Planets, Saturn-like rings, starfields, comets, spaceships, UFOs, and astronaut cats."},
+    {"key": "fireplace", "number": "6", "name": "Christmas Fireplace", "station": "FIRE", "tagline": "A fully furnished living room: brick fireplace, flames, embers, stockings, tree, presents, snow, a sleeping cat, and occasional mice."},
+    {"key": "laser", "number": "7", "name": "Laser Chase", "station": "LASR", "tagline": "Bonus channel: one bright dot. Smooth moves. Total cat focus."},
+    {"key": "winter", "number": "8", "name": "Winter Wonderland", "station": "WINT", "tagline": "Bonus channel: snow, trees, birds, running mice, and a Santa hat."},
+    {"key": "city", "number": "9", "name": "Cat City", "station": "CITY", "tagline": "Bonus channel: cats on patrol, chasing, napping, stretching, and plotting."},
+    {"key": "rainforest", "number": "10", "name": "Rainforest", "station": "RAIN", "tagline": "Layered jungle scenery, parrots, butterflies, frogs, rain, and animated waterfalls."},
+    {"key": "deepsea", "number": "11", "name": "Deep Sea", "station": "DEEP", "tagline": "Bioluminescent jellyfish, squid, anglerfish, bubbles, and underwater currents."},
+    {"key": "farm", "number": "12", "name": "Farm Life", "station": "FARM", "tagline": "Barn, chickens, rabbits, butterflies, swaying crops, and moving tractors."},
+    {"key": "maze", "number": "13", "name": "Mouse Maze", "station": "MAZE", "tagline": "Procedurally generated solvable mazes, autonomous mice, and cheese collection."},
+    {"key": "haunted", "number": "14", "name": "Haunted House", "station": "HAUN", "tagline": "Haunted mansion, bats, friendly ghosts, spiders, drifting fog, and moonlight."},
+    {"key": "dinosaur", "number": "15", "name": "Dinosaur World", "station": "DINO", "tagline": "Prehistoric vegetation, walking dinosaurs, flying reptiles, and animated volcanoes."},
+    {"key": "duckpond", "number": "16", "name": "Duck Pond", "station": "DUCK", "tagline": "Ducks, ducklings, frogs, lily pads, dragonflies, fish, and water ripples."},
+    {"key": "arcade", "number": "17", "name": "CatFlix Arcade", "station": "ARCD", "tagline": "Original retro arcade action: moving sprites, collectibles, and colorful effects."},
+    {"key": "news", "number": "18", "name": "CatFlix News Network", "station": "NEWS", "tagline": "Real headlines from verified public feeds, read by fictional cat anchors Walter Catkite and Katie Purric."},
 ]
 
 # Shuffle is a non-numbered mode.  It never occupies a channel number and is
@@ -38,6 +41,7 @@ CHANNELS: List[Dict[str, str]] = [
 SHUFFLE_INFO: Dict[str, str] = {
     "key": "shuffle",
     "number": "",
+    "station": "SHUF",
     "name": "CatFlix Shuffle",
     "tagline": "A new random scene every 30 to 90 seconds. Never the same show twice.",
 }
@@ -48,24 +52,28 @@ SHUFFLE_INFO: Dict[str, str] = {
 VULNWATCH_INFO: Dict[str, str] = {
     "key": "vulnwatch",
     "number": "0",
+    "station": "VULN",
     "name": "VulnWatch",
     "tagline": "Reserved for the remote VulnWatch dashboard. Shown only in integration mode.",
 }
 
-# Utility channels: in the guide and directly tunable (98/99), but never in
-# automatic shuffle.  CHANNELS stays the CH 01-CH 17 entertainment lineup.
+# Utility channels: in the guide and directly tunable, but never in automatic
+# shuffle.  CHANNELS stays the CH 01-CH 18 entertainment and news lineup.
 UTILITY_CHANNELS: List[Dict[str, str]] = [
-    {"key": "tasks", "number": "98", "name": "Daily Tasks", "tagline": "Mr. Whiskers presents today's tasks from Lyra. Check them off with the remote."},
-    {"key": "info", "number": "99", "name": "Customer Information", "tagline": "The looping help channel: remote, guide, tasks, and troubleshooting with Mr. Whiskers."},
+    {"key": "dailybrief", "number": "97", "name": "Daily Briefing Broadcast", "station": "BRF", "tagline": "Mittens and Barometer Bea present today's priorities, appointments, five-day weather and headlines."},
+    {"key": "tasks", "number": "98", "name": "Interactive Daily Dashboard", "station": "TASK", "tagline": "Tasks, appointments, verified travel, weather and news in one interactive dashboard."},
+    {"key": "customerinfo", "number": "99", "name": "Customer Information Network", "station": "INFO", "tagline": "Mr. Whiskers explains the Spotlight remote, classic guide, modes, battery, QuickLaunch and more in a five-minute offline loop."},
 ]
 
-# Menu and guide entries: entertainment channels, utility channels, then the
-# non-numbered shuffle mode.  Guides can scroll through any number of channels.
+# Menu and guide entries: entertainment/news channels, utility channels, then
+# the non-numbered shuffle mode.  Guides can scroll through any number of
+# channels.
 MENU_ITEMS: List[Dict[str, str]] = CHANNELS + UTILITY_CHANNELS + [SHUFFLE_INFO]
 
-# SCRIPTED_KEYS is the shuffle rotation: entertainment only, never CH 98/99,
-# never CH 00, never shuffle itself.
+# SCRIPTED_KEYS is the shuffle rotation: entertainment/news only, never
+# CH 97-99, never CH 00, never shuffle itself.
 SCRIPTED_KEYS: List[str] = [item["key"] for item in CHANNELS]
+SHUFFLE_KEYS: List[str] = [item["key"] for item in CHANNELS]
 UTILITY_KEYS: List[str] = [item["key"] for item in UTILITY_CHANNELS]
 ALL_KEYS: List[str] = SCRIPTED_KEYS + UTILITY_KEYS + ["shuffle"]
 
@@ -87,8 +95,10 @@ _MODULES: Dict[str, str] = {
     "dinosaur": "channels.dinosaur",
     "duckpond": "channels.duckpond",
     "arcade": "channels.arcade",
+    "news": "channels.news",
+    "dailybrief": "channels.dailybrief",
     "tasks": "channels.tasks",
-    "info": "channels.info",
+    "customerinfo": "channels.customer_info",
 }
 
 _ALIASES: Dict[str, str] = {
@@ -119,11 +129,21 @@ _ALIASES: Dict[str, str] = {
     "duck_pond": "duckpond", "duck-pond": "duckpond", "duckpond": "duckpond", "pond": "duckpond",
     "17": "arcade", "arcade": "arcade", "catflix arcade": "arcade", "catflix_arcade": "arcade",
     "catflix-arcade": "arcade", "game": "arcade",
-    "98": "tasks", "tasks": "tasks", "task": "tasks", "daily tasks": "tasks",
+    "18": "news", "news": "news", "catflix news": "news", "catflix_news": "news",
+    "catflix-news": "news", "catflix news network": "news", "news network": "news", "cfnn": "news",
+    "97": "dailybrief", "ch97": "dailybrief", "channel97": "dailybrief",
+    "dailybrief": "dailybrief", "daily briefing": "dailybrief", "daily_briefing": "dailybrief",
+    "daily-briefing": "dailybrief", "daily briefing broadcast": "dailybrief", "briefing": "dailybrief",
+    "brief": "dailybrief", "morning briefing": "dailybrief",
+    "98": "tasks", "tasks": "tasks", "task": "tasks", "daily tasks": "tasks", "dashboard": "tasks",
     "daily_tasks": "tasks", "daily-tasks": "tasks", "todo": "tasks", "to-do": "tasks",
-    "99": "info", "info": "info", "customer-info": "info", "customer_info": "info",
-    "customer info": "info", "customer information": "info",
-    "customer-information": "info", "help": "info", "whiskers": "info",
+    "daily dashboard": "tasks", "daily_dashboard": "tasks", "daily-dashboard": "tasks",
+    "99": "customerinfo", "ch99": "customerinfo", "channel99": "customerinfo",
+    "customerinfo": "customerinfo", "customer info": "customerinfo", "customer_info": "customerinfo",
+    "customer-info": "customerinfo", "customer information": "customerinfo",
+    "customer information network": "customerinfo", "customer_information_network": "customerinfo",
+    "customer-information-network": "customerinfo", "ci": "customerinfo", "cin": "customerinfo",
+    "info": "customerinfo", "help": "customerinfo", "whiskers": "customerinfo",
     # Shuffle is selected by name or by the S key, never by a channel number.
     "shuffle": "shuffle", "random": "shuffle", "mix": "shuffle",
 }
@@ -153,7 +173,7 @@ def channel_info(key: str) -> Dict[str, str]:
 
 
 def guide_items(vulnwatch: bool = False) -> List[Dict[str, str]]:
-    """Return guide rows: CH 01-17, CH 98/99, plus CH 00 only in integration."""
+    ""    "Return guide rows: CH 01-18, CH 97-99, plus CH 00 only in integration."""
     items: List[Dict[str, str]] = []
     if vulnwatch:
         items.append(VULNWATCH_INFO)
@@ -169,10 +189,16 @@ def create_channel(
     ascii_only: bool = False,
     rng: Optional[random.Random] = None,
     ui_visible: bool = True,
+    news_service: Any = None,
 ) -> Any:
     """Create one of the scripted scene channels (accepts names and aliases)."""
     key = normalize_channel(key) or key
     if key not in _MODULES:
         raise KeyError(f"Unknown scene channel: {key!r}")
     module = importlib.import_module(_MODULES[key])
+    if key == "news":
+        return module.create(
+            width, height, ascii_only=ascii_only, rng=rng, ui_visible=ui_visible,
+            news_service=news_service,
+        )
     return module.create(width, height, ascii_only=ascii_only, rng=rng, ui_visible=ui_visible)

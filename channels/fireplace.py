@@ -138,11 +138,15 @@ class FireplaceChannel(BaseChannel):
         self.sleigh_timer = self.rng.uniform(35.0, 70.0)
         self.santa_seen = 0
         self.sleigh_seen = 0
+        self._static_cache: Optional[Frame] = None
+        self._static_key: Optional[Tuple[int, int, bool]] = None
         self._rebuild_layout()
 
     def _rebuild_layout(self) -> None:
         w, h = self.w, self.h
         rng = self.rng
+        self._static_cache = None
+        self._static_key = None
         self.top = 2 if h >= 10 else (1 if h >= 6 else 0)
         self.floor_y = max(0, min(h - 1, h - 2))
         self.tiny = not (w >= 48 and h >= 14 and self.floor_y - self.top >= 6)
@@ -170,8 +174,8 @@ class FireplaceChannel(BaseChannel):
 
         top, floor_y = self.top, self.floor_y
         fx = max(2, int(w * 0.04))
-        fw = max(20, min(42, int(w * 0.40)))
-        fw = min(fw, max(12, w - 2 - fx))
+        fw = max(20, min(120, int(w * 0.40)))
+        fw = min(fw, max(12, int(w * 0.48)))
         mantel_y = top + max(5, int((floor_y - top) * 0.34))
         mantel_y = min(max(top + 5, mantel_y), max(top + 5, floor_y - 5))
         opening_top = mantel_y + 5
@@ -208,10 +212,10 @@ class FireplaceChannel(BaseChannel):
 
         # Snowy window in the upper right.
         if w >= 64 and h >= 18:
-            win_w = min(24, max(16, int(w * 0.22)))
+            win_w = min(72, max(16, int(w * 0.22)))
             win_x = w - win_w - 2
             win_y = 2
-            win_h = 7 if h >= 24 else 5
+            win_h = max(5, min(18, int(h * 0.22))) if h >= 24 else 5
             if win_x > fx + fw + 4:
                 self.window = {"x": win_x, "y": win_y, "w": win_w, "h": win_h}
 
@@ -226,7 +230,7 @@ class FireplaceChannel(BaseChannel):
         tree_area_left = fx + fw + 2
         tree_cx = tree_area_left + max(0, (w - tree_area_left) // 2)
         tree_cx = min(w - 4, max(tree_area_left + 3, tree_cx))
-        half_max = max(3, min(9, int(w * 0.085)))
+        half_max = max(3, min(28, int(w * 0.085)))
         height = max(1, foliage_bottom - tree_top + 1)
         self.tree = {
             "cx": tree_cx,
@@ -238,7 +242,7 @@ class FireplaceChannel(BaseChannel):
 
         # Ornaments sit inside the triangle.  Their colour changes slowly.
         if height >= 3 and half_max >= 3:
-            count = max(5, min(16, half_max * 2))
+            count = max(5, min(64, half_max * 2))
             for _ in range(count):
                 row = rng.randint(1, height - 1)
                 frac = (row + 1) / max(1, height)
@@ -321,6 +325,8 @@ class FireplaceChannel(BaseChannel):
 
     def _resize_scene(self) -> None:
         self._rebuild_layout()
+        self._static_cache = None
+        self._static_key = None
         for mouse in self.mice:
             mouse.x = max(-float(MOUSE_W) - 2, min(float(self.w + 2), mouse.x))
         self.sparks = []
@@ -576,6 +582,19 @@ class FireplaceChannel(BaseChannel):
         if mx >= ix0 and my + 1 < iy0 + ih:
             self._win_put(frame, mx, my, "☾", YELLOW)
             self._win_put(frame, mx + 1, my + 2, "·", SKY)
+        sill_y = y + h
+        if sill_y < frame.h - 1:
+            frame.hline(sill_y, x, x + w - 1, "▄", BROWN)
+
+    def _draw_window_dynamic(self, frame: Frame) -> None:
+        win = self.window
+        if not win:
+            return
+        x, y, w, h = win["x"], win["y"], win["w"], win["h"]
+        ix0, iy0 = x + 1, y + 1
+        iw, ih = w - 2, h - 2
+        if iw <= 0 or ih <= 0:
+            return
         # Slow-twinkling stars.
         for star in self.window_stars:
             if math.sin(self.time * 0.5 + star["phase"]) > -0.3:
@@ -597,9 +616,6 @@ class FireplaceChannel(BaseChannel):
             )
         if self.sleigh is not None:
             self._draw_sleigh(frame, ix0, iy0, iw, ih)
-        sill_y = y + h
-        if sill_y < frame.h - 1:
-            frame.hline(sill_y, x, x + w - 1, "▄", BROWN)
 
     def _win_put(self, frame: Frame, x: int, y: int, ch: str, style: int) -> None:
         win = self.window
@@ -687,12 +703,6 @@ class FireplaceChannel(BaseChannel):
                 frame.put(cx - 1, mantel - 1, "─", YELLOW)
                 frame.put(cx + 1, mantel - 1, "─", YELLOW)
                 frame.put(cx, mantel - 2, "│", WHITE)
-                if mantel - 3 > top:
-                    flutter = math.sin(self.time * 1.9 + ci * 2.2) > 0.0
-                    frame.put(cx, mantel - 3, "▲" if flutter else "'", YELLOW if flutter else ORANGE)
-                    if math.sin(self.time * 1.1 + ci * 1.7) > 0.55:
-                        frame.put(cx, mantel - 4, "·", YELLOW)
-                        frame.put(cx + 1, mantel - 3, "·", ORANGE)
 
         # A wreath hangs on the brick chimney above the mantel.
         if mantel - top >= 6 and chim_x1 - chim_x0 >= 8:
@@ -708,8 +718,6 @@ class FireplaceChannel(BaseChannel):
                     for col_i, ch in enumerate(line):
                         if ch != " ":
                             style = wreath_styles.get(ch, GREEN)
-                            if ch == "o" and int(self.time * 0.8) % 2:
-                                style = RED
                             frame.put(wx + col_i, wy + row_i, ch, style)
                 # A red bow below the wreath.
                 if wy + 5 < mantel:
@@ -729,6 +737,46 @@ class FireplaceChannel(BaseChannel):
         log_y = oy1
         for x in range(ox0 + 1, ox1):
             frame.put(x, log_y, "▄", BROWN if (x - ox0) % 5 else ORANGE)
+
+    def _draw_fire_dynamic(self, frame: Frame) -> None:
+        fp = self.fireplace
+        if fp.get("mantel_y") is None:
+            return
+        fx, fw, top = fp["x"], fp["w"], fp["y"]
+        mantel = fp["mantel_y"]
+        shelf_l, shelf_r = max(0, fx - 2), min(frame.w - 1, fx + fw + 1)
+        side = max(4, fw // 5)
+        chim_x0 = fx + side
+        chim_x1 = fx + fw - 1 - side
+
+        # Candle flames.
+        if mantel - top >= 4:
+            for ci, cx in enumerate((fx + 3, fx + fw - 4)):
+                if cx <= shelf_l or cx >= shelf_r:
+                    continue
+                if mantel - 3 > top:
+                    flutter = math.sin(self.time * 1.9 + ci * 2.2) > 0.0
+                    frame.put(cx, mantel - 3, "▲" if flutter else "'", YELLOW if flutter else ORANGE)
+                    if math.sin(self.time * 1.1 + ci * 1.7) > 0.55:
+                        frame.put(cx, mantel - 4, "·", YELLOW)
+                        frame.put(cx + 1, mantel - 3, "·", ORANGE)
+
+        # Wreath bauble blink (positions match the static wreath).
+        if mantel - top >= 6 and chim_x1 - chim_x0 >= 8:
+            wy = top + 1 + max(0, (mantel - top - 6) // 2)
+            wx = (chim_x0 + chim_x1) // 2 - 3
+            if wy + 4 < mantel and wx >= chim_x0 and wx + 7 <= chim_x1 + 1:
+                if int(self.time * 0.8) % 2:
+                    for row_i, line in enumerate(WREATH_ART):
+                        for col_i, ch in enumerate(line):
+                            if ch == "o":
+                                frame.put(wx + col_i, wy + row_i, ch, RED)
+
+        ox0, ox1 = fp["open_x0"], fp["open_x1"]
+        oy0, oy1 = fp["open_y0"], fp["open_y1"]
+        if ox1 < ox0 or oy1 < oy0:
+            return
+        log_y = oy1
         for ember in self.embers:
             pulse = math.sin(self.time * 0.8 + ember["phase"])
             style = ember["style"] if pulse > -0.25 else DIM
@@ -748,7 +796,6 @@ class FireplaceChannel(BaseChannel):
             base = max(1.0, max_h * 0.62)
             for x in range(fx0, fx1 + 1):
                 n = (x - center) / half_span
-                # Several slow-moving tongues keep the top edge irregular.
                 tongue = 0.5 + 0.5 * math.sin(x * 0.95 + 0.7 + 0.6 * math.sin(self.time * 0.75 + x * 0.17))
                 envelope = max(0.0, 1.0 - n * n * 0.85) * (0.62 + 0.38 * tongue)
                 if envelope <= 0.02:
@@ -803,7 +850,7 @@ class FireplaceChannel(BaseChannel):
             return
         for i, frac in enumerate(fractions):
             sx = fx + int(fw * frac) - 2
-            sx = max(fx + 1, min(fx + fw - 6, sx))
+            sx = max(fx + 1, min(fx + fw - 7, sx))
             body = STOCKING_BODIES[i % len(STOCKING_BODIES)]
             frame.text(sx, y, "▄▄▄▄▄", WHITE)
             for row in (1, 2):
@@ -837,6 +884,13 @@ class FireplaceChannel(BaseChannel):
                 frame.put(right, y, "\\", GREEN)
             for x in range(max(0, left + 1), min(frame.w - 1, right - 1) + 1):
                 frame.put(x, y, "▒" if (x + y) % 4 == 0 else "░", GREEN)
+
+    def _draw_tree_dynamic(self, frame: Frame) -> None:
+        tree = self.tree
+        if not tree:
+            return
+        cx, top = tree["cx"], tree["top"]
+        height, half_max = tree["height"], tree["half"]
         # A golden star on top, pulsing slowly.
         if top - 1 > self.top:
             glow = math.sin(self.time * 0.9) > -0.35
@@ -883,7 +937,10 @@ class FireplaceChannel(BaseChannel):
             hump = "  " + "▄" * max(1, width - 4)
             art = (hump,) + tuple(CAT_SLEEP)
         width = max(len(row) for row in art)
-        x = cx - width // 2
+        half = width // 2
+        cx = max(half, min(max(half, frame.w - 1 - half), cx))
+        bottom = max(len(art) - 1, min(frame.h - 1, bottom))
+        x = cx - half
         y = bottom - len(art) + 1
         draw_art(frame, art, x, y, WHITE, 1)
         # Floating Z characters drift up and fade gently.
@@ -919,14 +976,24 @@ class FireplaceChannel(BaseChannel):
         if self.tiny:
             self._draw_tiny(frame)
             return
-        self._draw_wall(frame)
-        self._draw_floor(frame)
-        self._draw_rug(frame)
-        self._draw_window(frame)
-        self._draw_fireplace(frame)
-        self._draw_stockings(frame)
-        self._draw_tree(frame)
-        self._draw_presents(frame)
+        key = (frame.w, frame.h, bool(frame.ascii_only))
+        if self._static_cache is None or self._static_key != key:
+            cache = Frame(frame.w, frame.h, ascii_only=frame.ascii_only)
+            cache.clear()
+            self._draw_wall(cache)
+            self._draw_floor(cache)
+            self._draw_rug(cache)
+            self._draw_window(cache)
+            self._draw_fireplace(cache)
+            self._draw_stockings(cache)
+            self._draw_tree(cache)
+            self._draw_presents(cache)
+            self._static_cache = cache
+            self._static_key = key
+        frame.blit_from(self._static_cache)
+        self._draw_window_dynamic(frame)
+        self._draw_fire_dynamic(frame)
+        self._draw_tree_dynamic(frame)
         self._draw_cat(frame)
         self._draw_mice(frame)
 

@@ -213,19 +213,37 @@ class MazeChannel(BaseChannel):
         self.collected = 0
         self.layouts_generated = 0
         self.layout_timer = self.rng.uniform(38.0, 60.0)
+        self._maze_cache: Optional[Frame] = None
+        self._maze_cache_key: Optional[Tuple[int, int, bool]] = None
         self._build_maze(initial=True)
 
     # -- maze construction ---------------------------------------------------
 
+    def _play_area(self) -> Tuple[int, int, int, int]:
+        """Return (left, top, avail_w, avail_h) inside the shared viewport."""
+        vp = self.viewport
+        w, h = vp.width, vp.height
+        left = 2 if w >= 8 else 0
+        right = left
+        if h >= 12:
+            top, bottom = 3, 2
+        elif h >= 10:
+            top, bottom = 2, 2
+        else:
+            top = 1 if h >= 6 else 0
+            bottom = 1 if h >= 2 else 0
+        avail_w = max(1, w - left - right)
+        avail_h = max(1, h - top - bottom)
+        return left, top, avail_w, avail_h
+
     def _cell_dims(self) -> Tuple[int, int]:
         w, h = self.w, self.h
-        # Each logical grid column takes 2 screen columns; each row 1.
-        max_grid_cols = max(5, (w - 4) // 2)
-        max_rows = max(5, h - 7)
-        cw = max(1, min(20, (max_grid_cols - 1) // 2))
-        ch = max(1, min(11, (max_rows - 1) // 2))
         if w < 12 or h < 8:
-            cw, ch = 1, 1
+            return 1, 1
+        _left, _top, avail_w, avail_h = self._play_area()
+        # One logical cell takes 4 screen columns and 2 rows (including walls).
+        cw = max(1, min(120, (avail_w - 2) // 4))
+        ch = max(1, min(60, (avail_h - 1) // 2))
         return cw, ch
 
     def maze_rows(self) -> List[str]:
@@ -247,6 +265,8 @@ class MazeChannel(BaseChannel):
     def _build_maze(self, initial: bool) -> None:
         cw, ch = self._cell_dims()
         self.cells_w, self.cells_h = cw, ch
+        self._maze_cache = None
+        self._maze_cache_key = None
         self.grid = generate_maze(cw, ch, self.rng)
         self.layouts_generated += 1
         cells = _passage_cells(self.grid)
@@ -295,6 +315,8 @@ class MazeChannel(BaseChannel):
     # -- hooks ---------------------------------------------------------------
 
     def _resize_scene(self) -> None:
+        self._maze_cache = None
+        self._maze_cache_key = None
         cw, ch = self._cell_dims()
         if cw != self.cells_w or ch != self.cells_h or not self.grid:
             self._build_maze(initial=False)
@@ -315,14 +337,24 @@ class MazeChannel(BaseChannel):
         gw = len(self.grid[0]) if self.grid else 0
         gh = len(self.grid)
         pixel_w = gw * 2
-        ox = max(1, (self.w - pixel_w) // 2)
-        oy = max(3 if self.h >= 12 else 1, (self.h - gh) // 2 + (1 if self.h >= 12 else 0))
-        oy = min(oy, max(0, self.h - gh - (2 if self.h >= 8 else 0)))
+        left, top, avail_w, avail_h = self._play_area()
+        ox = left + max(0, (avail_w - pixel_w) // 2)
+        oy = top + max(0, (avail_h - gh) // 2)
+        ox = max(0, min(ox, self.w - pixel_w)) if self.w >= pixel_w else 0
+        oy = max(0, min(oy, self.h - gh)) if self.h >= gh else 0
         return ox, oy
 
     def _draw_maze(self, frame: Frame) -> None:
+        key = (frame.w, frame.h, bool(frame.ascii_only))
+        if self._maze_cache is None or self._maze_cache_key != key:
+            cache = Frame(frame.w, frame.h, ascii_only=frame.ascii_only)
+            self._draw_maze_walls(cache)
+            self._maze_cache = cache
+            self._maze_cache_key = key
+        frame.blit_from(self._maze_cache)
+
+    def _draw_maze_walls(self, frame: Frame) -> None:
         ox, oy = self._maze_origin()
-        rng = self.rng
         for r, row in enumerate(self.grid):
             y = oy + r
             for c, wall in enumerate(row):
@@ -370,11 +402,16 @@ class MazeChannel(BaseChannel):
             if age < 0.25:
                 frame.put(x, y, "*", WHITE)
         if self.ui_visible and self.w >= 34 and self.h >= 10:
+            vp = frame.viewport
             label = f" CHEESE {self.score:02d}  MAZE {self.layouts_generated:02d} "
-            frame.text(2, 2 if self.h >= 12 else 0, label, YELLOW, max_width=min(30, self.w - 4))
-            if self.h >= 12:
+            label_y = 2 if self.h >= 12 else 1
+            show_timer = self.h >= 12 and self.w >= 52
+            label_w = min(30, self.w - 4 - (18 if show_timer else 0))
+            frame.text(2, label_y, label, YELLOW, max_width=max(1, label_w))
+            if show_timer:
                 timer = max(0, int(round(self.layout_timer)))
-                frame.text(max(2, self.w - 16), 2, f"NEW MAZE {timer:02d}s", SKY, max_width=14)
+                timer_text = f"NEW MAZE {timer:02d}s"
+                frame.text(vp.width - len(timer_text) - 2, label_y, timer_text, SKY, max_width=len(timer_text))
 
 
 def create(

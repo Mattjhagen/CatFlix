@@ -1,0 +1,158 @@
+# CatFlix Consolidation Handoff — v2.2 Broadcast Update + CH 97/98/99 + Private Insights
+
+Date: December 24, 2026
+Worktree: `/home/matt/CatFlix-consolidation`
+Branch: `feature/catflix-consolidation` (based on `origin/main` + `origin/feature/ch98-ch99-tasks-info`)
+Original checkout: `/home/matt/CatFlix` — **not modified**. Its untracked WIP `story.py` was copied unchanged into this branch.
+Deployment state: **not deployed, not merged into `main`, no physical console/R510/display-service changes.** Push target is only `origin feature/catflix-consolidation`.
+
+## Milestone commits
+
+| Milestone | Commit | Summary |
+| --- | --- | --- |
+| Starting base | `d0e72a5` | `origin/main` base commit |
+| Phase 1 — consolidation | `9696ef1` | Merged `origin/main`; resolved all 9 conflicts preserving both feature sets |
+| Phase 1 — Muse docs | `cb42b6c` | Merged Muse branch docs/contract updates |
+| Phase 2 — briefing/dashboard | `9c32012` | CH 97 Daily Briefing Broadcast, CH 98 interactive dashboard, shared `briefing.py` readers/tests |
+| Phase 3 — personalized news | `0b345d4` | Local read-only `insights.py` reader + strict controls + CH 97/98 integration/tests |
+| Phase 4 — validation/previews | `226378e` | Phase 4 tests, fresh fictional CH 97/98/99 GIFs, README/contract updates |
+| Storytelling preparation | `bdb0428` | Shared `story.py` copied + synthetic tests + `STORYTELLING-HANDOFF.md` |
+| Handoff update | this commit | Final consolidated handoff (see `git log -1 --oneline`) |
+
+No destructive Git operations were used. No force-push, reset, deploy or main merge was performed.
+
+## Approved channel map (preserved)
+
+- **CH 00** — reserved for remote VulnWatch; never in standalone shuffle; guide shown only with `--vulnwatch`.
+- **CH 01–CH 18** — original entertainment/news lineup preserved (CH 18 CatFlix News Network remains).
+- **CH 97** — Daily Briefing Broadcast (`dailybrief`, station `BRF`), new.
+- **CH 98** — Interactive Daily Dashboard (`tasks`, station `TASK`), Muse CH 98 preserved and expanded.
+- **CH 99** — Customer Information Network (`customerinfo`, station `INFO`), Freebuff `channels/customer_info.py` registered; Muse `channels/info.py` remains in repo as legacy/unregistered for direct tests.
+- `CHANNELS` remains CH 01–18 only. `UTILITY_CHANNELS` is 97/98/99. `SCRIPTED_KEYS`/`SHUFFLE_KEYS` are CH 01–18 only; CH 97/98 never enter shuffle; CH 99 remains excluded by default with the existing `--ci-in-shuffle` legacy opt-in path.
+- Combined style IDs: NAVY 13–18, INFO 19–23, `STYLE_COUNT=24`.
+
+## Phase 1 — consolidation details
+
+All nine merge conflicts were resolved by keeping both branches' functionality, including engine palette/style/background support, `catflix.py` CLI/guide/preview/input paths, channel registry ordering, `schedule.py` station IDs/placeholders, combined tests and docs. The consolidated baseline passed before Phase 2 work began.
+
+## Phase 2 — CH 97 Daily Briefing Broadcast and CH 98 dashboard
+
+### CH 97 (`channels/dailybrief.py`)
+
+- Four time-based TV-style segments: **priorities**, **appointments**, **weather**, **headlines**.
+- Animated ASCII presenters **Mittens** (morning host) and **Barometer Bea** (weather desk), readable anchored speech bubbles, ticker, reminder/weather-alert lower-third, and segment dots.
+- Today's priorities with checkbox state; upcoming appointments with verified travel only; five-day forecast (up to five days; missing days explicitly unavailable) with current conditions, precip, stale label and unexpired alerts; sourced headlines with source, published time and detail.
+- Handles `R` reload and an animated guide preview. Works at 80×30 ASCII and larger SSH sizes (120×40, 160×50 tested), plus compact 80×24.
+
+### CH 98 (`channels/tasks.py`)
+
+- Task checkboxes and persistent `tasks-state.json` state preserved; toggles write state atomically and push privately in the background.
+- Added `UP NEXT`, departure reminders, travel line + route timestamp, weather line, appointments panel on taller screens, sourced news panel, `DAILY DASHBOARD` title, and ticker content. Existing CH 98 behavior and tests preserved.
+
+### Shared `briefing.py`
+
+- Reads optional `appointments[]` from private `tasks.json` and separate private `weather.json`; no network I/O.
+- Validated appointment fields, timezone-aware ISO, past filtering, Muse-vs-CalDAV dedup (Muse wins; CalDAV IDs `caldav-<12 hex SHA-256>`), privacy mode, travel no-fabrication rules, 30/15/5 departure reminders, optional bell (off by default), weather stale >3h and expired-alert filtering.
+- Never invents travel times, traffic, weather values, forecasts or alerts. Basic routes are labelled `OSRM basic estimate, no live traffic`; traffic-aware routing requires real `traffic` data and is labelled `live traffic`. Missing/malformed private data shows `WEATHER UNAVAILABLE`, `travel estimate unavailable`, `address unverified - no travel estimate`, `no travel needed`, or equivalent explicit states.
+- Fictional examples: `tasks.json.example` and `weather.json.example` (no real personal data).
+
+### Known Phase 2 limits
+
+- **No live CalDAV network fetch or live NWS fetch is implemented.** The reader consumes verified appointments/weather already written to private files and fails closed when absent/malformed. Credentials and personal data stay outside the public repo; live fetches need separate approval.
+- Physical console deployment was not performed.
+
+## Phase 3 — local read-only personalized news (`insights.py`)
+
+- Reads private `editorial/preferences.json`, `sources/chatgpt.json`, `sources/muse.json` from `CATFLIX_INSIGHTS_DIR` (default `~/.local/share/catflix-insights`; `CATFLIX_INSIGHTS_DISABLED=1` disables).
+- Strict stdlib validation (no network, no writes, no arbitrary code/commands/paths/URLs from insight records):
+  - exact keys, schema version, expected source filename/source ID, valid ISO dates, duplicate IDs rejected, safe text, keyword limits, approval shape/range.
+  - preferences: `approved_only`, `require_expiration`, fraction `0..0.5`, allowed sources, excluded topics, all 11 mandatory privacy exclusions, all allow flags false, news max age `1..168` hours, URL/published/timestamp controls, `fallback: unpersonalized`, weather location source.
+- Selection-time checks: enabled, allowed source, approved status, owner approval, UTC window `approved_on <= today < expires_on`, explicit excluded topics, revocation in either source overrides approval, sensitive-topic defense-in-depth exclusion. Topic dedup across sources prevents multiplied ranking weight; keyword union is capped.
+- Local ranking of already-retrieved public stories: dedupe by URL/normalized headline, prefer primary/corroborated reporting, require public http(s) source URL + provenance + offset-aware published timestamp (`published_at`, legacy `ts` accepted) + age within `max_age_hours`, reject future timestamps beyond 5 minutes.
+- Personalization ceiling: `floor(total_stories * max_personalized_fraction)` and never more than half even for one story; at least half of results remain unpersonalized. No private topic or selection reason is placed in result items for display, logs, GIFs or docs.
+- Missing/malformed/disabled controls fail closed: if preferences are unavailable, legacy unpersonalized order is returned unchanged; if preferences validate but sources fail, strict public-news controls still apply with personalization disabled.
+- Integrated into CH 97/CH 98 on reload with atomic snapshot replacement in channel state. Existing tests and backward-compatible legacy news remain intact.
+- The temporary private inspection clone `/home/matt/.local/share/catflix-insights-audit` was removed after validation; no private repository contents were copied into this public repository.
+
+### Known Phase 3 limits
+
+- No background private-checkout refresh/fetch is implemented in this milestone; channels re-read the local validated files on reload/`R`/pull callback and re-check expiry at selection time. Malformed/current policy changes disable personalization on the next read.
+- No external AI/search calls and no conversation export exist by design.
+- No auto-generated watch list or news feed is added; existing public news sources / private `tasks.json` supply stories.
+
+## Phase 4 — validation results
+
+### Automated tests (run in `/home/matt/CatFlix-consolidation`)
+
+- Full suite: `python3 -m unittest discover -s tests -q` → **Ran 289 tests in 49.211s — OK** (exit 0).
+- Phase 4 focused (`tests.test_phase4`): 6 tests OK — every guide preview at 80×30 and 120×40 Unicode/ASCII, utility guide rows, numeric selection `9` then `7`/`8`/`9`, offline utility playback with socket blocked, missing/malformed private data, Eco profile/frame stability.
+- Briefing/dashboard (`tests.test_briefing`): 17 tests OK.
+- Insights (`tests.test_insights`): 12 tests OK; private schema validation was also checked against the private checkout schemas before removing the audit clone; only synthetic fixtures are committed.
+- Story prep (`tests.test_story`): 5 tests OK.
+- Spotlight + battery + QuickLaunch + VulnWatch controller: `tests.test_spotlight tests.test_battery tests.test_quicklaunch tests.test_vulnwatch_controller` → **77 tests OK**.
+- Guide/v2.2/v2.1: `tests.test_guide_satellite tests.test_v22 tests.test_v21` → **51 tests OK**.
+- Syntax: `python3 -m py_compile` all top-level modules, channels, tests and listed scripts → OK.
+
+### Eco mode CPU and memory (real 80×30 tmux PTY, fictional sample data, 6 s sample, one run each — not a general guarantee)
+
+| Channel | Sample | CPU (% of one core) | Peak RSS |
+| --- | --- | --- | --- |
+| CH 97 Daily Briefing | 6.0 s | 6.16% (0.370 s CPU) | 39.9 MB |
+| CH 98 Interactive Dashboard | 6.0 s | 7.33% (0.440 s CPU) | 39.9 MB |
+| CH 99 Customer Information | 6.0 s | 6.33% (0.380 s CPU) | 39.6 MB |
+
+### Physical/manual checks not possible in this workspace
+
+- No physical tty4 console interaction, Bluetooth hardware grab, battery hardware event, QuickLaunch physical triple-click or R510/VulnWatch SSH run was performed here. These rely on existing automated suites and prior hardware verification; re-check on the physical Kali console after approval.
+- Existing Spotlight/Bluetooth, battery and QuickLaunch implementation was preserved; no system settings, udev, shell startup, display service or R510 were modified.
+
+### Fresh GIF previews (fictional sample data only)
+
+Generated with:
+
+```sh
+CATFLIX_TASKS_FILE="$PWD/tasks.json.example" \
+CATFLIX_WEATHER_FILE="$PWD/weather.json.example" \
+CATFLIX_TASKS_NO_GIT=1 \
+CATFLIX_INSIGHTS_DIR=/nonexistent/catflix-insights-preview \
+CATFLIX_INSIGHTS_DISABLED=1 \
+CATFLIX_NEWS_OFFLINE=1 \
+scripts/generate-previews.sh --only daily-briefing,daily-tasks,customer-info
+```
+
+- `assets/gifs/daily-briefing.gif` — 26.0 s, 390 captured / 182 optimized, 0.91 MB
+- `assets/gifs/daily-tasks.gif` — 9.0 s, 135 captured / 80 optimized, 0.40 MB
+- `assets/gifs/customer-info.gif` — 26.0 s, 390 captured / 375 optimized, 1.50 MB
+
+Frames were visually spot-checked (CH 97 appointments/weather; CH 98 dashboard) and contain only fictional sample data. No private data appears in GIFs, README, tests, logs or public docs.
+
+## Storytelling preparation
+
+- `story.py` copied unchanged from `/home/matt/CatFlix/story.py`; original checkout untouched (still has `story.py` untracked).
+- Shared engine has `DialogueEngine`, typed beats/pagination/150 WPM/2 s hold, collision-aware bubbles, ASCII backdrops for Bible/Classics scenes, `StoryChannel`, and `draw_story_preview` keys `bible`/`classics`.
+- Added synthetic `tests/test_story.py` (5 tests OK) and `STORYTELLING-HANDOFF.md`.
+- **CH 25 Bible Stories TV and CH 26 The Classics are preparation targets only and remain unregistered** pending approval of the extended channel map. No guide rows/aliases/schedule entries were added, preserving the approved 97/98/99 map.
+
+## Deployment and rollback (requires approval)
+
+Do not deploy, merge into `main`, change physical console service, or touch R510 without explicit approval. When approved:
+
+1. Verify the only branch to integrate is `feature/catflix-consolidation` (or a reviewed merge commit from it). Confirm clean tests `python3 -m unittest discover -s tests -q`.
+2. Review `git diff main...feature/catflix-consolidation --stat` and confirm no private files (`tasks.json`, `weather.json`, calendar credentials, private insights contents) are tracked: `git grep -nE 'CATFLIX_CALDAV|calendar.env|api[_-]?key|password'` etc. Only fictional examples belong here.
+3. Merge/cherry-pick through normal reviewed Git flow or deploy the existing working tree as approved by the owner; keep `/home/matt/CatFlix` untouched until deployment is authorized.
+4. On Kali, private data setup remains outside the public repo: `~/.local/share/catflix-tasks/tasks.json`, optional `weather.json`, and `~/.local/share/catflix-insights` with restricted permissions; configure credentials only outside Git.
+5. Physical smoke after approval: 80×30 CH 97/98/99, numeric `97`/`98`/`99`, `R`, guide previews, Spotlight buttons/battery, QuickLaunch tty4, offline mode, malformed/missing data states, and VulnWatch CH 00 handoff.
+
+Rollback: revert or reset the deployment to the previous approved commit/branch before this consolidation (or `git revert` the milestone commits); no database migrations or external service changes are involved. Restore physical service only through the existing approved process.
+
+## Quick file map
+
+- New: `briefing.py`, `insights.py`, `channels/dailybrief.py`, `weather.json.example`, `story.py`, `STORYTELLING-HANDOFF.md`, `tests/test_briefing.py`, `tests/test_insights.py`, `tests/test_phase4.py`, `tests/test_story.py`, `assets/gifs/daily-briefing.gif`, `assets/gifs/daily-tasks.gif`.
+- Modified: `channels/tasks.py` (CH 98 dashboard), `channels/__init__.py` (CH 97/98/99 registry), `catflix.py` (previews, modes, digits), `schedule.py`, `README.md`, `TASKS-CHANNEL-SPEC.md`, `BRIEFING-SCHEMA-PROPOSAL.md`, `tasks.json.example`, `scripts/recordings/channels.json`, `assets/gifs/customer-info.gif`, tests.
+- Preserved legacy/unregistered: `channels/info.py` (Muse CH 99 history), original CH 00/01–18 behavior, existing Spotlight/battery/QuickLaunch/VulnWatch services.
+
+## Private-data safety notes
+
+- No credentials, calendar secrets, addresses, real appointments, raw conversations or real insight profiles are in this public repository.
+- The reader never logs private content or sends it to external services.
+- Private audit clone removed; tests set `CATFLIX_INSIGHTS_DIR` to a nonexistent path by default in `tests/__init__.py` so running the public suite cannot read a real private checkout unless explicitly configured.

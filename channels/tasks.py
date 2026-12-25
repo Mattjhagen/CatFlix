@@ -24,6 +24,8 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+import briefing
+import insights
 from engine import (
     BaseChannel,
     Frame,
@@ -34,9 +36,9 @@ from engine import (
     INFO_WHITE,
 )
 
-NAME = "Daily Tasks"
+NAME = "Interactive Daily Dashboard"
 NUMBER = 98
-TAGLINE = "Mr. Whiskers presents today's tasks. Check them off with the remote."
+TAGLINE = "Tasks, appointments, travel, weather and news in one interactive dashboard."
 
 DEFAULT_REPO_DIR = os.path.join("~", ".local", "share", "catflix-tasks")
 GIT_TIMEOUT = 20.0
@@ -193,6 +195,12 @@ def _normalise_news(raw: Any, index: int) -> Optional[Dict[str, Any]]:
         "ts": str(raw.get("ts", "")).strip(),
         "priority": priority,
         "expires": str(raw.get("expires", "")).strip(),
+        # Public provenance fields used by the local insights reader when the
+        # private editorial controls are present. Legacy entries may omit them.
+        "url": str(raw.get("url", "")).strip(),
+        "published_at": str(raw.get("published_at", "")).strip(),
+        "primary": raw.get("primary") is True,
+        "corroborated": raw.get("corroborated") is True,
     }
 
 
@@ -449,10 +457,15 @@ class DailyTasksChannel(BaseChannel):
     tagline = TAGLINE
 
     def _init_scene(self) -> None:
+        self.now_override: Optional[datetime] = None
         self.tasks_path = resolve_tasks_path()
         self.state_path = state_path_for(self.tasks_path)
         self.sync = GitSync(self.tasks_path)
         self.data: Dict[str, Any] = {"status": "missing", "tasks": [], "tomorrow": [], "news": []}
+        self.insights: insights.InsightsSnapshot = insights.load_insights()
+        self.appointments: List[Dict[str, Any]] = []
+        self.weather: Dict[str, Any] = briefing.load_weather("/nonexistent/weather.json")
+        self.privacy = False
         self.state = load_state(self.state_path)
         self.selected = 0
         self.scroll = 0
@@ -466,10 +479,29 @@ class DailyTasksChannel(BaseChannel):
 
     # -- data ---------------------------------------------------------------
 
+    def _now(self) -> datetime:
+        if self.now_override is None:
+            return datetime.now(timezone.utc)
+        if self.now_override.tzinfo is None:
+            return self.now_override.replace(tzinfo=timezone.utc)
+        return self.now_override
+
     def _reload(self) -> None:
         self.data = load_tasks(self.tasks_path)
         self.state = load_state(self.state_path)
         apply_state(self.data["tasks"], self.state)
+        now = self._now()
+        snapshot = insights.load_insights(now=now)
+        self.insights = snapshot
+        if self.data.get("news"):
+            self.data["news"] = insights.select_news(
+                list(self.data["news"]), snapshot=snapshot, now=now,
+            )
+        self.appointments = briefing.load_appointments(self.tasks_path, now=now)
+        self.weather = briefing.load_weather(
+            briefing.resolve_weather_path(self.tasks_path), now=now
+        )
+        self.privacy = briefing.privacy_enabled()
         self.loaded_at = time.time()
         if self.data["tasks"]:
             self.selected = max(0, min(self.selected, len(self.data["tasks"]) - 1))
@@ -546,8 +578,22 @@ class DailyTasksChannel(BaseChannel):
 
     def _ticker_text(self) -> str:
         bits = []
+        now = self._now()
         date = self.data.get("date") or datetime.now().strftime("%A, %B %d, %Y")
         bits.append(date)
+        reminder = briefing.active_reminder(self.appointments, now=now)
+        if reminder is not None:
+            bits.append(briefing.reminder_text(reminder, privacy=self.privacy, ascii_only=self.ascii_only))
+        elif self.appointments:
+            bits.append("NEXT: " + briefing.appointment_line(
+                self.appointments[0], privacy=self.privacy, now=now,
+                ascii_only=self.ascii_only, with_travel=False,
+            ))
+        else:
+            bits.append("No appointments today")
+        weather_bits = briefing.weather_ticker_text(self.weather, now=now, ascii_only=self.ascii_only)
+        if weather_bits:
+            bits.append(weather_bits)
         if self.tasks:
             bits.append(f"{self.done_count()} of {len(self.tasks)} tasks done")
         # News interleaved after the task count, high priority first (the
@@ -604,6 +650,52 @@ class DailyTasksChannel(BaseChannel):
             frame.text_center(y, text[: max(0, w - 4)], style)
             y += 1
 
+    def _draw_appointments_panel(self, frame: Frame, x: int, y: int, height: int) -> None:
+        """Compact upcoming appointments with verified travel and privacy."""
+        panel_w = max(10, frame.w - x - 2)
+        frame.hline(y, x, panel_w, "-", INFO_DIM)
+        frame.text(x, y + 1, "UPCOMING APPOINTMENTS", INFO_GOLD, max_width=panel_w)
+        now = self._now()
+        max_rows = max(0, height - 2)
+        for i, appt in enumerate(self.appointments[:max_rows]):
+            row_y = y + 2 + i
+            if row_y >= frame.h - 4:
+                break
+            line = briefing.appointment_line(
+                appt, privacy=self.privacy, now=now,
+                ascii_only=frame.ascii_only, with_travel=False,
+            )
+            travel = briefing.travel_status(appt, now=now, ascii_only=frame.ascii_only)
+            line += (" | " if frame.ascii_only else " · ") + travel
+            if appt.get("travel"):
+                line += (" | " if frame.ascii_only else " · ") + briefing.travel_route_stamp(
+                    appt["travel"], now=now, ascii_only=frame.ascii_only,
+                )
+            frame.text(x, row_y, line, INFO_WHITE, max_width=panel_w)
+
+    def _weather_dashboard_line(self) -> str:
+        now = self._now()
+        if not self.weather or not self.weather.get("valid"):
+            return "WEATHER UNAVAILABLE"
+        parts = []
+        current = briefing.weather_current_text(self.weather, ascii_only=self.ascii_only)
+        if current:
+            parts.append(current)
+        # Put stale and alert labels before the forecast rows so they stay
+        # visible even when a narrow 80x30 line is clipped.
+        if self.weather.get("stale"):
+            parts.append(briefing.weather_stale_text(self.weather))
+        elif self.weather.get("alerts"):
+            parts.append("ALERT: " + self.weather["alerts"][0]["headline"])
+        days = briefing.weather_days(self.weather)
+        for day in days[:5]:
+            label = day.get("label") or day.get("date") or "Day"
+            text = f"{label} {day['high_f']}/{day['low_f']}"
+            if day.get("precip_chance_pct") is not None:
+                text += f" {day['precip_chance_pct']}%"
+            parts.append(text)
+        return "WEATHER: " + briefing._join(parts, ascii_only=self.ascii_only)
+
     def _draw_news_panel(self, frame: Frame, x: int, y: int, height: int) -> None:
         """Headline panel under the tasks (only when the screen allows)."""
         w = frame.w
@@ -629,40 +721,75 @@ class DailyTasksChannel(BaseChannel):
         w, h = frame.w, frame.h
         t = self.time
         draw_info_background(frame, t)
+        now = self._now()
         # Header band.
         frame.fill(0, 1, w, 1, " ", INFO_BG)
-        frame.text_center(1, "CATFLIX  CH 98  -  DAILY TASKS", INFO_GOLD)
+        frame.text_center(1, "CATFLIX  CH 98  -  DAILY DASHBOARD", INFO_GOLD)
         date = self.data.get("date") or datetime.now().strftime("%A, %B %d, %Y")
         sub = date
         if self.tasks:
             sub += f"    {self.done_count()}/{len(self.tasks)} DONE"
         if self.news:
             sub += f"    {len(self.news)} NEWS"
+        if self.weather and self.weather.get("valid") and self.weather.get("current"):
+            sub += "    " + briefing.weather_current_text(self.weather, ascii_only=frame.ascii_only)
+        elif self.weather:
+            sub += "    WEATHER UNAVAILABLE"
         frame.text_center(2, sub[: max(0, w - 2)], INFO_WHITE)
-        frame.hline(3, 1, w - 2, "=", INFO_GOLD)
 
-        show_presenter = w >= 56 and h >= 16
+        # UP NEXT + travel/reminder + forecast summary.  Unavailable and stale
+        # states are shown explicitly; no travel or forecast value is invented.
+        reminder = briefing.active_reminder(self.appointments, now=now)
+        if reminder is not None:
+            upnext = briefing.reminder_text(reminder, privacy=self.privacy, ascii_only=frame.ascii_only)
+        else:
+            upnext = briefing.up_next_line(
+                self.appointments, privacy=self.privacy, now=now,
+                ascii_only=frame.ascii_only,
+            )
+        frame.text(2, 3, upnext, INFO_GOLD if reminder is not None else INFO_WHITE, max_width=max(0, w - 4))
+        route_stamp = ""
+        if self.appointments:
+            travel_line = briefing.travel_status(self.appointments[0], now=now, ascii_only=frame.ascii_only)
+            if self.appointments[0].get("travel"):
+                route_stamp = briefing.travel_route_stamp(
+                    self.appointments[0]["travel"], now=now, ascii_only=frame.ascii_only,
+                )
+        else:
+            travel_line = "No upcoming appointments. Travel and departure reminders unavailable."
+        frame.text(2, 4, travel_line, INFO_DIM if not self.appointments else INFO_WHITE, max_width=max(0, w - 4))
+        if route_stamp:
+            frame.text(2, 5, route_stamp, INFO_DIM, max_width=max(0, w - 4))
+        else:
+            frame.fill(2, 5, max(0, w - 4), 1, " ", INFO_BG)
+        frame.text(2, 6, self._weather_dashboard_line(), INFO_DIM if not (self.weather and self.weather.get("valid")) else INFO_WHITE, max_width=max(0, w - 4))
+        frame.hline(7, 1, w - 2, "=", INFO_GOLD)
+
+        show_presenter = w >= 56 and h >= 18
         list_x = 20 if show_presenter else 2
         if show_presenter:
-            draw_whiskers(frame, 2, 5, t)
+            draw_whiskers(frame, 2, 9, t)
             greeting = "Good day! Here is" if self.tasks else "Hello! Mr. Whiskers"
             greeting2 = "today's list." if self.tasks else "at your service."
-            frame.text(2, 14, greeting, INFO_WHITE, max_width=17)
-            frame.text(2, 15, greeting2, INFO_WHITE, max_width=17)
+            frame.text(2, 18, greeting, INFO_WHITE, max_width=17)
+            frame.text(2, 19, greeting2, INFO_WHITE, max_width=17)
             if self.loaded_at:
                 stamp = datetime.fromtimestamp(self.loaded_at).strftime("%I:%M %p").lstrip("0")
-                frame.text(2, 17, "UPDATED", INFO_DIM, max_width=17)
-                frame.text(2, 18, stamp, INFO_WHITE, max_width=17)
+                frame.text(2, 21, "UPDATED", INFO_DIM, max_width=17)
+                frame.text(2, 22, stamp, INFO_WHITE, max_width=17)
             if self.sync.pending_push:
-                frame.text(2, 20, "SYNC PENDING", INFO_GOLD, max_width=17)
+                frame.text(2, 24, "SYNC PENDING", INFO_GOLD, max_width=17)
 
         # News panel: below the tasks when the screen is tall enough
         # (80x30 included); on short screens news is ticker-only and the
         # header carries the headline count.
         news_panel_h = 0
         if self.news and h >= 22:
-            news_panel_h = 2 + min(3, len(self.news))  # heading + up to 3 rows
+            news_panel_h = 2 + min(3 if h >= 36 else 2, len(self.news))
         high_news = [n for n in self.news if n["priority"] == "high"]
+        appt_panel_h = 0
+        if self.appointments and h >= 36:
+            appt_panel_h = 2 + min(3, len(self.appointments))
 
         if not self.tasks:
             self._draw_setup(frame)
@@ -670,10 +797,10 @@ class DailyTasksChannel(BaseChannel):
                 self._draw_news_panel(frame, list_x, h - 4 - news_panel_h, news_panel_h)
         else:
             list_w = max(10, w - list_x - 2)
-            top = 5
-            # Reserve rows for news panel, lower-third (high news), ticker,
-            # footer; the task list scrolls in what remains.
-            bottom = h - 5 - news_panel_h - (1 if high_news else 0)
+            top = 8
+            # Reserve rows for appointments (large screens), news panel,
+            # lower-third (high news), ticker and footer; tasks scroll in the rest.
+            bottom = h - 5 - news_panel_h - (1 if high_news else 0) - appt_panel_h
             rows_visible = max(1, (bottom - top + 1) // 2)
             if self.selected < self.scroll:
                 self.scroll = self.selected
@@ -713,8 +840,10 @@ class DailyTasksChannel(BaseChannel):
                 frame.put(w - 2, bottom, "v", INFO_GOLD)
             if self.done_count() == len(self.tasks) and not high_news:
                 frame.text_center(bottom + 1, "ALL DONE - FINE WORK. THE CATS ARE IMPRESSED.", INFO_GOLD)
+            if appt_panel_h:
+                self._draw_appointments_panel(frame, list_x, bottom + 2, appt_panel_h)
             if news_panel_h:
-                self._draw_news_panel(frame, list_x, bottom + 2, news_panel_h)
+                self._draw_news_panel(frame, list_x, bottom + 2 + appt_panel_h, news_panel_h)
 
         # Mr. Whiskers lower-third: high-priority headlines rotate ~12s.
         if high_news and h >= 14:
@@ -724,7 +853,7 @@ class DailyTasksChannel(BaseChannel):
                               INFO_HIGHLIGHT)
 
         draw_ticker(frame, h - 3, self._ticker_text(), t)
-        footer = "UP/DN SELECT   ENTER CHECK OFF   R REFRESH   <- GUIDE   99 INFO   Q QUIT"
+        footer = "UP/DN SELECT  ENTER CHECK  R REFRESH  <- GUIDE  97 BRIEF  99 INFO  Q QUIT"
         frame.text_center(h - 2, footer[: max(0, w - 2)], INFO_DIM)
 
 

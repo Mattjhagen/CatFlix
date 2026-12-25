@@ -1,0 +1,71 @@
+{
+  "_comment": "Fictional sample weather.json for CH 97/98. Copy to weather.json in the PRIVATE catflix-tasks repo (never the public CatFlix repo). All values below are fictional examples, not a real forecast.",
+  "generated_at": "2027-01-05T07:48:00-06:00",
+  "source": "National Weather Service (api.weather.gov) - fictional sample",
+  "zone_label": "Example City, NE",
+  "current": {
+    "temp_f": 28,
+    "conditions": "Light snow",
+    "wind": "NW 15 mph",
+    "observed_at": "2027-01-05T07:35:00-06:00",
+    "station": "KXYZ"
+  },
+  "today": {
+    "high_f": 34,
+    "low_f": 19,
+    "precip_chance_pct": 60,
+    "summary": "Snow showers likely"
+  },
+  "tomorrow": {
+    "high_f": 38,
+    "low_f": 22,
+    "precip_chance_pct": 20,
+    "summary": "Partly sunny"
+  },
+  "forecast": [
+    {
+      "date": "2027-01-05",
+      "high_f": 34,
+      "low_f": 19,
+      "precip_chance_pct": 60,
+      "summary": "Snow showers likely"
+    },
+    {
+      "date": "2027-01-06",
+      "high_f": 38,
+      "low_f": 22,
+      "precip_chance_pct": 20,
+      "summary": "Partly sunny"
+    },
+    {
+      "date": "2027-01-07",
+      "high_f": 31,
+      "low_f": 17,
+      "precip_chance_pct": 10,
+      "summary": "Mostly clear"
+    },
+    {
+      "date": "2027-01-08",
+      "high_f": 36,
+      "low_f": 24,
+      "precip_chance_pct": 30,
+      "summary": "Light rain or snow"
+    },
+    {
+      "date": "2027-01-09",
+      "high_f": 40,
+      "low_f": 27,
+      "precip_chance_pct": 15,
+      "summary": "Partly cloudy"
+    }
+  ],
+  "alerts": [
+    {
+      "id": "example-winter-weather-advisory",
+      "event": "Winter Weather Advisory",
+      "headline": "Winter Weather Advisory until 6 PM (fictional sample)",
+      "severity": "moderate",
+      "expires": "2027-01-05T18:00:00-06:00"
+    }
+  ]
+}

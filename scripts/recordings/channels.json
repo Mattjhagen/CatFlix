@@ -121,21 +121,59 @@
       "title": "CH 17 - CatFlix Arcade"
     },
     {
+      "name": "catflix-news",
+      "channel": "18",
+      "channel_key": "news",
+      "seed": 5,
+      "duration": 10.0,
+      "title": "CH 18 - CatFlix News Network"
+    },
+    {
+      "name": "daily-briefing",
+      "channel": "97",
+      "channel_key": "dailybrief",
+      "seed": 7,
+      "duration": 26.0,
+      "title": "CH 97 - Daily Briefing Broadcast",
+      "note": "Record with CATFLIX_TASKS_FILE and CATFLIX_WEATHER_FILE pointing at fictional sample data and CATFLIX_TASKS_NO_GIT=1. Never use real private data for previews."
+    },
+    {
       "name": "daily-tasks",
       "channel": "98",
       "channel_key": "tasks",
       "seed": 7,
       "duration": 9.0,
-      "title": "CH 98 - Daily Tasks",
-      "note": "Record with CATFLIX_TASKS_FILE pointing at sample data and CATFLIX_TASKS_NO_GIT=1."
+      "title": "CH 98 - Interactive Daily Dashboard",
+      "note": "Record with CATFLIX_TASKS_FILE and CATFLIX_WEATHER_FILE pointing at fictional sample data and CATFLIX_TASKS_NO_GIT=1."
     },
     {
       "name": "customer-info",
       "channel": "99",
-      "channel_key": "info",
+      "channel_key": "customerinfo",
       "seed": 7,
-      "duration": 12.0,
-      "title": "CH 99 - Customer Information"
+      "duration": 26.0,
+      "title": "CH 99 - Customer Information Network",
+      "note": "Shows the retro title card, Mr. Whiskers, the three-button Spotlight remote, and Top/Next button highlights."
+    },
+    {
+      "name": "retro-guide",
+      "channel": "6",
+      "channel_key": "fireplace",
+      "seed": 14,
+      "duration": 9.0,
+      "title": "CatFlix Classic Satellite Guide",
+      "open_guide": true,
+      "key_events": [
+        {"at": 2.0, "key": "Down"},
+        {"at": 2.7, "key": "Down"},
+        {"at": 3.4, "key": "Down"},
+        {"at": 4.2, "key": "Right"},
+        {"at": 5.0, "key": "Right"},
+        {"at": 5.8, "key": "Down"},
+        {"at": 6.6, "key": "Down"},
+        {"at": 7.4, "key": "Left"}
+      ],
+      "note": "Starts the real app, opens the classic satellite guide with Right, then scrolls channels and half-hour columns."
     }
   ],
   "trailer": {

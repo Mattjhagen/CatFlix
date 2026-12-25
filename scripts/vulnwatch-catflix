@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+"""Kali-owned terminal controller for VulnWatch (R510) and local CatFlix.
+
+One foreground SSH session presents the real VulnWatch TUI on R510.  The TUI
+is started with VULNWATCH_CATFLIX_HANDOFF=signal, which turns C (and the guide
+keys) into a scoped exit status 42 instead of running anything on the server.
+This controller sees that status, runs local CatFlix on Kali with --open-guide,
+then reconnects to VulnWatch when CatFlix exits.  If R510 is unavailable, the
+controller says so and opens local CatFlix in offline entertainment mode.
+
+No credentials are stored here and no SSH host-key checking is disabled.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+from typing import Any, Callable, List, Optional, Sequence, TextIO
+
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from spotlight import (  # noqa: E402
+    DEFAULT_DOUBLE_CLICK_MS,
+    SPOTLIGHT_DOUBLE_CLICK_MAX_MS,
+    SPOTLIGHT_DOUBLE_CLICK_MIN_MS,
+    SpotlightInput,
+    spotlight_diagnostics_lines,
+)
+
+HANDOFF_EXIT_CODE = 42
+SPOTLIGHT_SAFETY_EXIT_CODE = 86  # internal result; controller exits with status 2
+HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]*$")
+REMOTE_BIN_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
+DEFAULT_HOST = "r510"
+DEFAULT_REMOTE_BIN = "vulnwatch"
+DEFAULT_SSH_BIN = "ssh"
+
+
+def spotlight_double_click_type(value: str) -> int:
+    try:
+        milliseconds = int(value)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError(
+            f"Double-click window must be a whole number of milliseconds "
+            f"({SPOTLIGHT_DOUBLE_CLICK_MIN_MS}-{SPOTLIGHT_DOUBLE_CLICK_MAX_MS})."
+        )
+    if milliseconds < SPOTLIGHT_DOUBLE_CLICK_MIN_MS or milliseconds > SPOTLIGHT_DOUBLE_CLICK_MAX_MS:
+        raise argparse.ArgumentTypeError(
+            f"Double-click window must be between {SPOTLIGHT_DOUBLE_CLICK_MIN_MS} "
+            f"and {SPOTLIGHT_DOUBLE_CLICK_MAX_MS} milliseconds."
+        )
+    return milliseconds
+
+
+def resolve_double_click_ms(value: Optional[int]) -> int:
+    if value is not None:
+        return int(value)
+    raw = (os.environ.get("CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS") or "").strip()
+    if raw:
+        return spotlight_double_click_type(raw)
+    return DEFAULT_DOUBLE_CLICK_MS
+
+
+class TerminalGuard:
+    """Restore terminal attributes if a forced SSH handoff interrupts curses."""
+
+    def __init__(self) -> None:
+        self._fd: Optional[int] = None
+        self._saved: Any = None
+        try:
+            if sys.stdin.isatty():
+                import termios
+                self._fd = sys.stdin.fileno()
+                self._saved = termios.tcgetattr(self._fd)
+        except Exception:
+            self._fd = None
+            self._saved = None
+
+    def restore(self) -> None:
+        if self._saved is not None and self._fd is not None:
+            try:
+                import termios
+                termios.tcsetattr(self._fd, termios.TCSANOW, self._saved)
+            except Exception:
+                pass
+        try:
+            if sys.stdout.isatty():
+                sys.stdout.write("\x1b[?25h")
+                sys.stdout.flush()
+        except Exception:
+            pass
+
+
+def validate_host(host: str) -> Optional[str]:
+    """Return an error message for an unsafe/invalid SSH host, else None."""
+    text = str(host or "").strip()
+    if not text:
+        return "SSH host must not be empty."
+    if text.startswith("-"):
+        return "SSH host must not start with '-'."
+    if not HOST_RE.match(text):
+        return f"Invalid SSH host {host!r}; use an ~/.ssh/config alias or hostname."
+    return None
+
+
+def validate_remote_bin(remote_bin: str) -> Optional[str]:
+    text = str(remote_bin or "").strip()
+    if not text:
+        return "Remote VulnWatch binary must not be empty."
+    if text.startswith("-") or not REMOTE_BIN_RE.match(text):
+        return f"Invalid remote VulnWatch binary {remote_bin!r}; use a plain path or command name."
+    return None
+
+
+def build_ssh_command(
+    host: str = DEFAULT_HOST,
+    remote_bin: str = DEFAULT_REMOTE_BIN,
+    ssh_bin: str = DEFAULT_SSH_BIN,
+) -> List[str]:
+    """Build the fixed, scoped SSH command.
+
+    The only remote action is starting the VulnWatch TUI with the handoff
+    signal environment variable.  No key press can supply a remote command,
+    and no SSH options weaken host-key verification.
+    """
+    host_error = validate_host(host)
+    if host_error:
+        raise ValueError(host_error)
+    bin_error = validate_remote_bin(remote_bin)
+    if bin_error:
+        raise ValueError(bin_error)
+    return [
+        ssh_bin,
+        "-t",
+        host,
+        "env",
+        "VULNWATCH_CATFLIX_HANDOFF=signal",
+        remote_bin,
+        "tui",
+    ]
+
+
+def catflix_command(
+    script_path: str,
+    host: str = DEFAULT_HOST,
+    offline: bool = False,
+    python: str = sys.executable,
+) -> List[str]:
+    """Build the local Kali CatFlix command for live handoff or offline mode."""
+    if offline:
+        status = f"R510 {host} OFFLINE - local entertainment only"
+    else:
+        status = f"R510 {host} CONNECTED - C handoff"
+    return [
+        python,
+        script_path,
+        "--no-logo",
+        "--vulnwatch",
+        "--open-guide",
+        "--mode",
+        "eco",
+        "--vulnwatch-status",
+        status,
+    ]
+
+
+def default_catflix_script() -> str:
+    override = (os.environ.get("CATFLIX_SCRIPT") or "").strip()
+    if override:
+        return override
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(repo, "catflix.py")
+
+
+def _stop_process(process: Any, timeout: float = 1.0) -> None:
+    """Ask SSH to leave cleanly, then terminate/kill if it does not exit."""
+    try:
+        if process.poll() is not None:
+            return
+    except Exception:
+        pass
+    sender = getattr(process, "send_signal", None)
+    if callable(sender):
+        try:
+            sender(signal.SIGINT)
+            process.wait(timeout=timeout)
+            return
+        except Exception:
+            pass
+    try:
+        process.terminate()
+        process.wait(timeout=timeout)
+        return
+    except Exception:
+        pass
+    try:
+        process.kill()
+        process.wait(timeout=timeout)
+    except Exception:
+        pass
+
+
+def _run_process(cmd: Sequence[str]) -> int:
+    """Run a child in the foreground, forwarding Ctrl+C cleanly."""
+    process = subprocess.Popen(list(cmd))
+    try:
+        return int(process.wait())
+    except KeyboardInterrupt:
+        _stop_process(process, timeout=3.0)
+        raise
+
+
+def _run_ssh_with_spotlight(
+    cmd: Sequence[str],
+    spotlight: Any,
+    stream: TextIO,
+    popen: Callable[..., Any] = subprocess.Popen,
+    poll_interval: float = 0.05,
+) -> int:
+    """Run the remote TUI while owning Spotlight; Top hands off to CatFlix.
+
+    All other Spotlight events are consumed and dropped.  They are never sent
+    to the remote VulnWatch TUI.  If the devices cannot be grabbed, the remote
+    session is stopped so ungrabbed Spotlight keys cannot reach VulnWatch.
+    """
+    safety = spotlight.safety_error() if hasattr(spotlight, "safety_error") else None
+    if safety:
+        print(f"Spotlight isolation failed: {safety}", file=stream)
+        return SPOTLIGHT_SAFETY_EXIT_CODE
+    clear = getattr(spotlight, "clear_actions", None)
+    if callable(clear):
+        clear()
+    process = popen(list(cmd))
+    try:
+        while True:
+            status = process.poll()
+            if status is not None:
+                return int(status)
+            action = spotlight.pop_action(timeout=poll_interval)
+            if action is not None:
+                kind = getattr(action, "kind", "")
+                if kind in ("pointer_single", "pointer_double"):
+                    print(
+                        "Spotlight Top: opening local CatFlix guide on Kali.",
+                        file=stream,
+                    )
+                    _stop_process(process)
+                    return HANDOFF_EXIT_CODE
+                # Next/Back and any other Spotlight events are intentionally
+                # dropped, never forwarded to VulnWatch controls.
+                continue
+            safety = spotlight.safety_error() if hasattr(spotlight, "safety_error") else None
+            if safety:
+                print(
+                    f"Spotlight isolation lost: {safety}. Stopping VulnWatch display.",
+                    file=stream,
+                )
+                _stop_process(process)
+                return SPOTLIGHT_SAFETY_EXIT_CODE
+    except KeyboardInterrupt:
+        _stop_process(process)
+        raise
+
+
+def controller_diagnostics(
+    host: str = DEFAULT_HOST,
+    ssh_bin: str = DEFAULT_SSH_BIN,
+    remote_bin: str = DEFAULT_REMOTE_BIN,
+    catflix_script: Optional[str] = None,
+    double_click_ms: int = DEFAULT_DOUBLE_CLICK_MS,
+) -> str:
+    script_path = catflix_script or default_catflix_script()
+    lines = [
+        "VulnWatch + CatFlix controller diagnostics",
+        f"SSH client: {ssh_bin}",
+        f"SSH host/alias: {host}",
+        f"Remote command: {ssh_bin} -t {host} env VULNWATCH_CATFLIX_HANDOFF=signal {remote_bin} tui",
+        "SSH host-key checking: normal SSH defaults (not disabled)",
+        f"CatFlix script: {script_path} ({'found' if os.path.isfile(script_path) else 'missing'})",
+        f"Local double-click window: {double_click_ms}ms",
+        "Spotlight isolation: controller grabs Bluetooth 046d:b503 (preferred) or USB 046d:c53e while VulnWatch is shown; Top opens local CatFlix guide; fail closed if grab is unavailable",
+    ]
+    lines.extend(spotlight_diagnostics_lines(double_click_ms=double_click_ms, enabled=True))
+    return "\n".join(lines)
+
+
+def run_controller(
+    host: str = DEFAULT_HOST,
+    ssh_bin: str = DEFAULT_SSH_BIN,
+    remote_bin: str = DEFAULT_REMOTE_BIN,
+    catflix_script: Optional[str] = None,
+    runner: Optional[Callable[[Sequence[str]], int]] = None,
+    out: Optional[TextIO] = None,
+    enable_spotlight: bool = False,
+    spotlight: Any = None,
+    spotlight_double_click_ms: int = DEFAULT_DOUBLE_CLICK_MS,
+    ssh_runner: Optional[Callable[[Sequence[str], Any, TextIO], int]] = None,
+) -> int:
+    """Run the counter loop; returns a process exit status."""
+    stream = out if out is not None else sys.stderr
+    runner = runner or _run_process
+    host_error = validate_host(host)
+    if host_error:
+        print(f"VulnWatch CatFlix controller: {host_error}", file=stream)
+        return 2
+    bin_error = validate_remote_bin(remote_bin)
+    if bin_error:
+        print(f"VulnWatch CatFlix controller: {bin_error}", file=stream)
+        return 2
+    if not shutil.which(ssh_bin):
+        print(f"VulnWatch CatFlix controller: SSH client {ssh_bin!r} was not found.", file=stream)
+        return 2
+    script_path = catflix_script or default_catflix_script()
+    if not os.path.isfile(script_path):
+        print(f"VulnWatch CatFlix controller: CatFlix was not found at {script_path}.", file=stream)
+        return 2
+    ssh_cmd = build_ssh_command(host=host, remote_bin=remote_bin, ssh_bin=ssh_bin)
+
+    spot: Any = None
+    if enable_spotlight:
+        spot = spotlight if spotlight is not None else SpotlightInput(
+            double_click_ms=spotlight_double_click_ms, grab=True
+        )
+    spot_active = False
+    guard = TerminalGuard()
+
+    def start_spotlight() -> Optional[str]:
+        nonlocal spot_active
+        if spot is None:
+            return None
+        try:
+            spot.start()
+        except Exception as exc:
+            return f"could not start Spotlight input: {exc}"
+        spot_active = True
+        checker = getattr(spot, "safety_error", None)
+        safety = checker() if callable(checker) else None
+        return str(safety) if safety else None
+
+    def stop_spotlight() -> None:
+        nonlocal spot_active
+        if spot is not None and spot_active:
+            try:
+                spot.stop()
+            except Exception:
+                pass
+            spot_active = False
+
+    if enable_spotlight:
+        initial_error = start_spotlight()
+        if initial_error:
+            print(
+                "VulnWatch CatFlix controller: Spotlight cannot be isolated "
+                f"({initial_error}). Refusing to forward Spotlight events to VulnWatch. "
+                "Check permissions or ask before installing a Spotlight-only (046d:c53e/b503) udev rule.",
+                file=stream,
+            )
+            stop_spotlight()
+            return 2
+
+    offline_used = False
+    try:
+        while True:
+            print(f"Connecting to VulnWatch on {host}...", file=stream)
+            try:
+                if enable_spotlight and spot is not None:
+                    if not spot_active:
+                        restart_error = start_spotlight()
+                        if restart_error:
+                            print(
+                                "VulnWatch CatFlix controller: Spotlight isolation failed "
+                                f"({restart_error}). Refusing to forward Spotlight events to VulnWatch.",
+                                file=stream,
+                            )
+                            return 2
+                    clear = getattr(spot, "clear_actions", None)
+                    if callable(clear):
+                        clear()
+                    if ssh_runner is not None:
+                        status = ssh_runner(ssh_cmd, spot, stream)
+                    else:
+                        status = _run_ssh_with_spotlight(ssh_cmd, spot, stream)
+                else:
+                    status = runner(ssh_cmd)
+            except KeyboardInterrupt:
+                return 130
+            if status == SPOTLIGHT_SAFETY_EXIT_CODE:
+                stop_spotlight()
+                print(
+                    "VulnWatch CatFlix controller: Spotlight isolation was lost or unavailable; "
+                    "stopped the VulnWatch display to avoid forwarding Spotlight events. "
+                    "Ask before installing a Spotlight-only (046d:c53e/b503) udev rule if permissions are the cause.",
+                    file=stream,
+                )
+                return 2
+            if status == HANDOFF_EXIT_CODE:
+                stop_spotlight()
+                guard.restore()
+                print(
+                    f"Opening local CatFlix guide on Kali (CH 01-17 entertainment; CH 00 returns to VulnWatch on {host}).",
+                    file=stream,
+                )
+                local = catflix_command(script_path, host=host, offline=False)
+                try:
+                    local_status = runner(local)
+                except KeyboardInterrupt:
+                    return 130
+                finally:
+                    guard.restore()
+                if local_status != 0:
+                    print(f"CatFlix exited with status {local_status}.", file=stream)
+                    return local_status if local_status > 0 else 1
+                continue
+            if status == 0:
+                return 0
+            stop_spotlight()
+            guard.restore()
+            print(
+                f"VulnWatch on {host} is unavailable (SSH status {status}). "
+                "Local CatFlix entertainment still works without R510.",
+                file=stream,
+            )
+            if offline_used:
+                return 1
+            offline_used = True
+            offline_cmd = catflix_command(script_path, host=host, offline=True)
+            try:
+                offline_status = runner(offline_cmd)
+            except KeyboardInterrupt:
+                return 130
+            finally:
+                guard.restore()
+            if offline_status != 0:
+                print(f"CatFlix exited with status {offline_status}.", file=stream)
+                return offline_status if offline_status > 0 else 1
+            print("Local CatFlix closed. Reconnect to VulnWatch when R510 is online.", file=stream)
+            return 1
+    finally:
+        stop_spotlight()
+        guard.restore()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="vulnwatch-catflix",
+        description=(
+            "Open the real VulnWatch dashboard on R510 over SSH, with C opening "
+            "the local Kali CatFlix guide and Esc/0 returning to VulnWatch."
+        ),
+    )
+    parser.add_argument("--host", default=os.environ.get("VULNWATCH_SSH_HOST", DEFAULT_HOST),
+                        help="SSH host/alias for R510 (default: r510, env VULNWATCH_SSH_HOST).")
+    parser.add_argument("--remote-bin", default=os.environ.get("VULNWATCH_REMOTE_BIN", DEFAULT_REMOTE_BIN),
+                        help="Remote VulnWatch binary path (default: vulnwatch, env VULNWATCH_REMOTE_BIN).")
+    parser.add_argument("--ssh", dest="ssh_bin", default=os.environ.get("VULNWATCH_SSH_BIN", DEFAULT_SSH_BIN),
+                        help="SSH client binary (default: ssh).")
+    parser.add_argument("--catflix-script", default=None,
+                        help="Path to Kali's catflix.py (default: repository catflix.py or env CATFLIX_SCRIPT).")
+    parser.add_argument("--spotlight-double-click-ms", type=spotlight_double_click_type, default=None, metavar="MS",
+                        help=f"Spotlight Top double-click window in milliseconds ({SPOTLIGHT_DOUBLE_CLICK_MIN_MS}-{SPOTLIGHT_DOUBLE_CLICK_MAX_MS}; default {DEFAULT_DOUBLE_CLICK_MS}, env CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS).")
+    parser.add_argument("--diagnostics", action="store_true",
+                        help="Print SSH, CatFlix and Spotlight diagnostics without connecting.")
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        double_click_ms = resolve_double_click_ms(args.spotlight_double_click_ms)
+    except argparse.ArgumentTypeError as exc:
+        parser.error(str(exc))
+    if args.diagnostics:
+        print(
+            controller_diagnostics(
+                host=args.host,
+                ssh_bin=args.ssh_bin,
+                remote_bin=args.remote_bin,
+                catflix_script=args.catflix_script,
+                double_click_ms=double_click_ms,
+            )
+        )
+        return 0
+    try:
+        return run_controller(
+            host=args.host,
+            ssh_bin=args.ssh_bin,
+            remote_bin=args.remote_bin,
+            catflix_script=args.catflix_script,
+            enable_spotlight=True,
+            spotlight_double_click_ms=double_click_ms,
+        )
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,12 +1,12 @@
 {
-    "_comment": "Sample tasks.json for CH 98. Copy to tasks.json in the PRIVATE catflix-tasks repo (never the public CatFlix repo). Lyra rewrites this file each morning; CatFlix only reads it. Check-offs go to tasks-state.json.",
-    "date": "Thursday, December 25, 2026",
-    "generated_at": "2026-12-25T07:00:00-06:00",
+    "_comment": "Fictional sample tasks.json for CH 97/98. Copy to tasks.json in the PRIVATE catflix-tasks repo (never the public CatFlix repo). Lyra rewrites this file each morning; CatFlix only reads it. Check-offs go to tasks-state.json.",
+    "date": "Tuesday, January 5, 2027",
+    "generated_at": "2027-01-05T07:48:00-06:00",
     "tasks": [
         {
             "detail": "Card declined; service on hold after today",
             "done": false,
-            "due": "by Dec 25",
+            "due": "by Jan 5",
             "id": "2026-12-25-fi-payment",
             "priority": "high",
             "title": "Fix Google Fi payment"
@@ -41,16 +41,68 @@
             "headline": "Example: county systems restoring after outage",
             "detail": "Online payments resumed; some services still limited",
             "source": "Omaha outage watch",
-            "ts": "2026-12-25T07:00:00-06:00",
+            "ts": "2027-01-05T07:00:00-06:00",
             "priority": "high",
-            "expires": "2026-12-29"
+            "expires": "2026-12-29",
+            "url": "https://example.invalid/news/outage",
+            "published_at": "2027-01-05T07:00:00-06:00"
         },
         {
             "id": "2026-12-25-example-note",
             "headline": "Example: Spectrum decision may arrive after the holidays",
             "source": "Lyra",
-            "ts": "2026-12-25T07:00:00-06:00",
-            "priority": "normal"
+            "ts": "2027-01-05T07:00:00-06:00",
+            "priority": "normal",
+            "url": "https://example.invalid/news/spectrum",
+            "published_at": "2027-01-05T07:00:00-06:00"
+        }
+    ],
+    "appointments": [
+        {
+            "id": "2027-01-05-example-dentist",
+            "source": "muse",
+            "title": "Example dentist appointment (fictional)",
+            "start": "2027-01-05T10:00:00-06:00",
+            "end": "2027-01-05T11:00:00-06:00",
+            "location_name": "Example Dental Clinic",
+            "address": "123 Example Ave, Example City, NE 00000",
+            "address_verified": true,
+            "kind": "in_person",
+            "arrival_buffer_min": 10,
+            "travel": {
+                "from_label": "Home",
+                "distance_mi": 4.2,
+                "duration_min": 13,
+                "depart_by": "2027-01-05T09:37:00-06:00",
+                "arrival_buffer_min": 10,
+                "estimate_kind": "basic",
+                "traffic": null,
+                "routing_source": "OSRM (router.project-osrm.org) - fictional sample",
+                "routed_at": "2027-01-05T07:48:00-06:00"
+            },
+            "reminders": [
+                {
+                    "minutes_before_departure": 30
+                },
+                {
+                    "minutes_before_departure": 15
+                },
+                {
+                    "minutes_before_departure": 5
+                }
+            ]
+        },
+        {
+            "id": "2027-01-05-example-video",
+            "source": "muse",
+            "title": "Example telehealth visit (fictional)",
+            "start": "2027-01-05T13:00:00-06:00",
+            "end": null,
+            "location_name": "Video call",
+            "address": null,
+            "address_verified": false,
+            "kind": "virtual",
+            "travel": null
         }
     ]
 }

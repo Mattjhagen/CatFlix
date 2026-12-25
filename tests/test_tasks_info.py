@@ -20,6 +20,7 @@ from channels import (
     guide_items,
     normalize_channel,
 )
+import channels.info as legacy_info
 from channels.info import SEGMENTS, TOTAL_DURATION, segment_at
 from channels.tasks import (
     active_news,
@@ -62,28 +63,35 @@ class TasksEnvMixin:
 
 class RegistryTests(unittest.TestCase):
     def test_utility_channels_registered_but_never_shuffled(self) -> None:
-        self.assertEqual(UTILITY_KEYS, ["tasks", "info"])
+        self.assertEqual(UTILITY_KEYS, ["dailybrief", "tasks", "customerinfo"])
+        self.assertNotIn("dailybrief", SCRIPTED_KEYS)
         self.assertNotIn("tasks", SCRIPTED_KEYS)
-        self.assertNotIn("info", SCRIPTED_KEYS)
-        self.assertIn("tasks", ALL_KEYS)
+        self.assertNotIn("customerinfo", SCRIPTED_KEYS)
+        self.assertIn("dailybrief", ALL_KEYS)
+        self.assertEqual(channel_info("dailybrief")["number"], "97")
         self.assertEqual(channel_info("tasks")["number"], "98")
-        self.assertEqual(channel_info("info")["number"], "99")
+        self.assertEqual(channel_info("customerinfo")["number"], "99")
         guide_keys = [item["key"] for item in guide_items(False)]
-        self.assertEqual(guide_keys[-2:], ["tasks", "info"])
+        self.assertEqual(guide_keys[-3:], ["dailybrief", "tasks", "customerinfo"])
         for seed in range(10):
             ctrl = ShowController(80, 30, rng=random.Random(seed), mode="shuffle")
             for _ in range(40):
                 self.assertIn(ctrl._next_shuffle_key(), SCRIPTED_KEYS)
 
     def test_aliases_and_cli(self) -> None:
+        self.assertEqual(normalize_channel("97"), "dailybrief")
+        self.assertEqual(normalize_channel("briefing"), "dailybrief")
         self.assertEqual(normalize_channel("98"), "tasks")
-        self.assertEqual(normalize_channel("99"), "info")
+        self.assertEqual(normalize_channel("99"), "customerinfo")
         self.assertEqual(normalize_channel("tasks"), "tasks")
-        self.assertEqual(normalize_channel("customer-info"), "info")
+        self.assertEqual(normalize_channel("customer-info"), "customerinfo")
+        self.assertEqual(normalize_channel("info"), "customerinfo")
+        self.assertEqual(catflix.parse_args(["--channel", "97"]).channel_key, "dailybrief")
         self.assertEqual(catflix.parse_args(["--channel", "98"]).channel_key, "tasks")
-        self.assertEqual(catflix.parse_args(["--channel", "info"]).channel_key, "info")
+        self.assertEqual(catflix.parse_args(["--channel", "info"]).channel_key, "customerinfo")
         text = catflix.list_channels_text()
-        self.assertIn("Daily Tasks", text)
+        self.assertIn("Daily Briefing", text)
+        self.assertIn("Interactive Daily Dashboard", text)
         self.assertIn("Customer Information", text)
 
     def test_switch_to_utility_and_back(self) -> None:
@@ -91,7 +99,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(ctrl.channel_key, "tasks")
         self.assertTrue(ctrl.switch_to("99"))
         ctrl.update(0.7)
-        self.assertEqual(ctrl.channel_key, "info")
+        self.assertEqual(ctrl.channel_key, "customerinfo")
         self.assertTrue(ctrl.switch_to("mice"))
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "mice")
@@ -131,7 +139,11 @@ class DigitTests(unittest.TestCase):
             app.handle_key(ord("9"))
             app.handle_key(ord("9"))
             ctrl.update(0.7)
-            self.assertEqual(ctrl.channel_key, "info")
+            self.assertEqual(ctrl.channel_key, "customerinfo")
+            app.handle_key(ord("9"))
+            app.handle_key(ord("7"))
+            ctrl.update(0.7)
+            self.assertEqual(ctrl.channel_key, "dailybrief")
             # 9 alone resolves to CH 09 Cat City after the timeout.
             app.handle_key(ord("9"))
             self.assertIsNone(app.resolve_pending_digit())
@@ -207,7 +219,7 @@ class TasksChannelTests(TasksEnvMixin, unittest.TestCase):
             frame = Frame(80, 30, ascii_only=ascii_only)
             ch.draw(frame)
             text = frame.to_text()
-            self.assertIn("DAILY TASKS", text)
+            self.assertIn("DAILY DASHBOARD", text)
             self.assertIn("First task", text)
             self.assertIn("MR. WHISKERS", text)
             if ascii_only:
@@ -245,7 +257,7 @@ class InfoChannelTests(TasksEnvMixin, unittest.TestCase):
 
     def test_render_80x30_title_card_and_segments(self) -> None:
         self.write_tasks()
-        ch = create_channel("info", 80, 30)
+        ch = legacy_info.create(80, 30)
         for t, needle in ((1.0, "WELCOME TO CATFLIX"), (40.0, "SPOTLIGHT"),
                           (200.0, "TODAY'S TASKS")):
             ch.time = t
@@ -253,7 +265,7 @@ class InfoChannelTests(TasksEnvMixin, unittest.TestCase):
             ch.draw(frame)
             self.assertIn(needle, frame.to_text())
             self.assertGreater(frame.nonblank(), 100)
-        ch_ascii = create_channel("info", 80, 30, ascii_only=True)
+        ch_ascii = legacy_info.create(80, 30, ascii_only=True)
         ch_ascii.time = 40.0
         frame = Frame(80, 30, ascii_only=True)
         ch_ascii.draw(frame)
@@ -334,7 +346,7 @@ class NewsTests(TasksEnvMixin, unittest.TestCase):
     def test_info_news_segment(self) -> None:
         self.assertIn("news", [s["id"] for s in SEGMENTS])
         self.write_tasks(NEWS_SAMPLE)
-        ch = create_channel("info", 80, 30)
+        ch = legacy_info.create(80, 30)
         summary = "\n".join(ch._news_summary())
         self.assertIn("County outage update", summary)
         self.assertIn("Omaha outage watch", summary)

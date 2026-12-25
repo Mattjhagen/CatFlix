@@ -24,7 +24,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import catflix
-from channels import CHANNELS, SCRIPTED_KEYS
+from channels import CHANNELS, MENU_ITEMS, SCRIPTED_KEYS
 from engine import (
     Frame,
     HeadlessRenderer,
@@ -69,7 +69,8 @@ class ParserTests(unittest.TestCase):
         self.assertFalse(args.cat_mode)
         self.assertFalse(args.ascii)
         self.assertIsNone(args.duration)
-        self.assertEqual(args.fps, 30)
+        self.assertIsNone(args.fps)
+        self.assertEqual(catflix.resolve_performance(args), ("eco", 12))
         self.assertEqual(args.laser_color, "blue")
         self.assertEqual(catflix.parse_args(["--channel", "mouse"]).channel_key, "mice")
         self.assertEqual(catflix.parse_args(["--channel", "snow"]).channel_key, "winter")
@@ -93,6 +94,8 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(catflix.parse_args(["--channel", "15"]).channel_key, "dinosaur")
         self.assertEqual(catflix.parse_args(["--channel", "16"]).channel_key, "duckpond")
         self.assertEqual(catflix.parse_args(["--channel", "17"]).channel_key, "arcade")
+        self.assertEqual(catflix.parse_args(["--channel", "18"]).channel_key, "news")
+        self.assertEqual(catflix.parse_args(["--channel", "news"]).channel_key, "news")
         self.assertEqual(catflix.parse_args(["--channel", "rainforest"]).channel_key, "rainforest")
         self.assertEqual(catflix.parse_args(["--channel", "deep sea"]).channel_key, "deepsea")
         self.assertEqual(catflix.parse_args(["--channel", "farm life"]).channel_key, "farm")
@@ -105,11 +108,26 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(catflix.parse_args(["-c", "laser", "--fps", "24", "--ascii"]).fps, 24)
         self.assertEqual(catflix.parse_args(["--laser-color", "red"]).laser_color, "red")
 
+    def test_performance_profiles_and_fps_precedence(self) -> None:
+        self.assertEqual(catflix.resolve_performance(catflix.parse_args([])), ("eco", 12))
+        self.assertEqual(catflix.resolve_performance(catflix.parse_args(["--eco"])), ("eco", 12))
+        self.assertEqual(catflix.resolve_performance(catflix.parse_args(["--mode", "eco"])), ("eco", 12))
+        self.assertEqual(catflix.resolve_performance(catflix.parse_args(["--mode", "balanced"])), ("balanced", 20))
+        self.assertEqual(catflix.resolve_performance(catflix.parse_args(["--mode", "smooth"])), ("smooth", 30))
+        self.assertEqual(catflix.resolve_performance(catflix.parse_args(["--mode", "smooth", "--fps", "12"])), ("custom", 12))
+        self.assertEqual(catflix.resolve_performance(catflix.parse_args(["--mode", "eco", "--fps", "30"])), ("custom", 30))
+        self.assertEqual(catflix.resolve_performance(catflix.parse_args(["--eco", "--fps", "25"])), ("custom", 25))
+        self.assertEqual(catflix.next_performance("eco"), ("balanced", 20))
+        self.assertEqual(catflix.next_performance("balanced"), ("smooth", 30))
+        self.assertEqual(catflix.next_performance("smooth"), ("eco", 12))
+        self.assertEqual(catflix.next_performance("custom"), ("eco", 12))
+        self.assertEqual(_parse_bad(["--mode", "turbo"]), 2)
+
     def test_invalid_arguments_are_rejected(self) -> None:
         for argv in (
             ["--channel", "nope"],
             ["--channel", "0"],
-            ["--channel", "18"],
+            ["--channel", "19"],
             ["--fps", "0"],
             ["--fps", "61"],
             ["--fps", "abc"],
@@ -165,6 +183,7 @@ class ParserTests(unittest.TestCase):
         self.assertIn("Mouse Hunt", proc.stdout)
         self.assertIn("Christmas Fireplace", proc.stdout)
         self.assertIn("CatFlix Shuffle", proc.stdout)
+        self.assertIn("CatFlix News Network", proc.stdout)
         version = subprocess.run(
             [sys.executable, CATFLIX_PY, "--version"], cwd=ROOT, capture_output=True, text=True, timeout=20
         )
@@ -211,7 +230,7 @@ class ScreenDrawingTests(unittest.TestCase):
             self.assertIn("► " + item["number"].rjust(2) + " " + item["name"].upper(), text)
         # Shuffle is a non-numbered row at the end of the menu.
         frame = Frame(100, 30)
-        catflix.draw_channel_menu(frame, len(CHANNELS), 1.7)
+        catflix.draw_channel_menu(frame, len(MENU_ITEMS) - 1, 1.7)
         text = frame.to_text()
         self.assertIn("CATFLIX SHUFFLE", text)
         self.assertIn("S CATFLIX SHUFFLE", text)
@@ -417,7 +436,7 @@ class AppControlTests(unittest.TestCase):
         app.handle_key(curses.KEY_UP)
         ctrl.update(0.7)
         # Wraps past CH 01 to the end of the guide: CH 99 Customer Info.
-        self.assertEqual(ctrl.channel_key, "info")
+        self.assertEqual(ctrl.channel_key, "customerinfo")
         # Left/Right open the guide instead of switching channels.
         app.handle_key(curses.KEY_LEFT)
         self.assertTrue(app.guide_open)
@@ -428,7 +447,7 @@ class AppControlTests(unittest.TestCase):
         app.handle_key(27)
         self.assertFalse(app.guide_open)
         self.assertTrue(app.running)
-        self.assertEqual(ctrl.channel_key, "info")
+        self.assertEqual(ctrl.channel_key, "customerinfo")
         app.handle_key(curses.KEY_RIGHT)
         self.assertTrue(app.guide_open)
         app.handle_key(27)
@@ -515,13 +534,17 @@ def _restored(output: bytes) -> bool:
 
 
 def _run_pty(
-    args: Sequence[str], sends: Sequence[Tuple[float, bytes]], timeout: float = 12.0, rows: int = 30, cols: int = 100
+    args: Sequence[str], sends: Sequence[Tuple[float, bytes]], timeout: float = 12.0, rows: int = 30, cols: int = 100,
+    term: Optional[str] = None,
 ) -> Tuple[int, bytes, bool]:
     """Run the real CLI on a pseudo-terminal, send keys on a schedule, and read ANSI output."""
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     env = dict(os.environ)
-    env.update({"TERM": "xterm-256color", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"})
+    env.update({
+        "TERM": term or "xterm-256color", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+        "CATFLIX_DISABLE_SPOTLIGHT": "1",
+    })
 
     def _attach_terminal() -> None:
         # Make the child the session leader with this pty as its controlling

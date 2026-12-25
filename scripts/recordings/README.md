@@ -27,6 +27,19 @@ seed, duration, FPS, terminal size and trailer segments.  Fish Tank uses seed
 139 so the crab enters during the 12-second window; Christmas Fireplace uses
 seed 14 so a mouse crosses the floor around 4.5 seconds.
 
+The v2.2 entries are `catflix-news` (CH 18, 10 s live news),
+`customer-info` (CH 99, 26 s offline instructional loop with retro title card,
+Mr. Whiskers, Spotlight remote and Top/Next highlights), and
+`retro-guide` (CH 6, 9 s; `open_guide` sends Right to open the real
+full-screen classic satellite guide, then timed `key_events` send real
+Down/Right/Left keys to scroll channels and half-hour columns).
+Recording specs can also set `news_offline` to add `--news-offline`.  Since v2.2
+the recorder parses ANSI background colours, carries them across wrapped
+`capture-pane` lines and fills trailing cells, so the dark-blue guide/news
+backgrounds reach every edge of the rendered GIF.  `key_events` entries are
+`{"at": seconds, "key": "Right"}` objects; tmux named keys are sent as real
+terminal input during capture.
+
 ## Dependencies
 
 - Python 3.9+
@@ -51,6 +64,8 @@ scripts/generate-previews.sh
 # A single channel (output name, channel key, or channel number)
 scripts/generate-previews.sh --only fish-tank
 scripts/generate-previews.sh --only mouse-hunt,space-cats,trailer
+scripts/generate-previews.sh --only catflix-news,retro-guide
+scripts/generate-previews.sh --only customer-info
 
 # Smaller preview for a quick check
 scripts/generate-previews.sh --only bird-watch --duration 3 --fps 10
@@ -60,3 +75,17 @@ Generated files are written to `assets/gifs/` by default.  The recorder uses a
 private tmux socket (`-L catflix-gif-rec`), so it never touches your own tmux
 sessions.  Open a generated GIF (or run the app with the matching `--channel`
 and `--seed`) to compare it with the real channel.
+
+## Static screenshots
+
+`scripts/capture_v22_screens.py --out assets/v22` captures real live PNGs of the
+classic satellite guide and CH 18 at 80×30 and 120×40, CH 99 at 80×30
+(`customer-info-80x30.png`), the guide with CH 18 selected, the guide with CH 99
+selected via a live `9`, `9` key sequence (`guide-ch99-80x30.png`), and the
+classic channel banner after a live Down key, using the same private tmux/ANSI
+renderer.  Run
+`scripts/generate-previews.sh --only catflix-news,retro-guide,customer-info`
+to rebuild the README GIFs.  CH 18 captures use the live public feeds; pass
+`--news-offline` in `catflix.py` manually or set `news_offline` in a recording
+spec for a deterministic offline recording.  CH 99 is offline and uses no
+network data; its captures contain only original CatFlix content.
