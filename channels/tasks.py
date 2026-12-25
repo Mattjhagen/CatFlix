@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import briefing
+import insights
 from engine import (
     BaseChannel,
     Frame,
@@ -194,6 +195,12 @@ def _normalise_news(raw: Any, index: int) -> Optional[Dict[str, Any]]:
         "ts": str(raw.get("ts", "")).strip(),
         "priority": priority,
         "expires": str(raw.get("expires", "")).strip(),
+        # Public provenance fields used by the local insights reader when the
+        # private editorial controls are present. Legacy entries may omit them.
+        "url": str(raw.get("url", "")).strip(),
+        "published_at": str(raw.get("published_at", "")).strip(),
+        "primary": raw.get("primary") is True,
+        "corroborated": raw.get("corroborated") is True,
     }
 
 
@@ -455,6 +462,7 @@ class DailyTasksChannel(BaseChannel):
         self.state_path = state_path_for(self.tasks_path)
         self.sync = GitSync(self.tasks_path)
         self.data: Dict[str, Any] = {"status": "missing", "tasks": [], "tomorrow": [], "news": []}
+        self.insights: insights.InsightsSnapshot = insights.load_insights()
         self.appointments: List[Dict[str, Any]] = []
         self.weather: Dict[str, Any] = briefing.load_weather("/nonexistent/weather.json")
         self.privacy = False
@@ -483,6 +491,12 @@ class DailyTasksChannel(BaseChannel):
         self.state = load_state(self.state_path)
         apply_state(self.data["tasks"], self.state)
         now = self._now()
+        snapshot = insights.load_insights(now=now)
+        self.insights = snapshot
+        if self.data.get("news"):
+            self.data["news"] = insights.select_news(
+                list(self.data["news"]), snapshot=snapshot, now=now,
+            )
         self.appointments = briefing.load_appointments(self.tasks_path, now=now)
         self.weather = briefing.load_weather(
             briefing.resolve_weather_path(self.tasks_path), now=now

@@ -26,6 +26,7 @@ from channels.tasks import (
     state_path_for,
 )
 import briefing
+import insights
 
 NAME = "Daily Briefing Broadcast"
 NUMBER = 97
@@ -250,6 +251,7 @@ class DailyBriefingChannel:
         self.tasks_path = resolve_tasks_path()
         self.tasks_doc: Dict[str, Any] = {"status": "missing", "tasks": [], "news": [], "date": "", "generated_at": ""}
         self.news: List[Dict[str, Any]] = []
+        self.insights: insights.InsightsSnapshot = insights.load_insights()
         self.appointments: List[Dict[str, Any]] = []
         self.weather: Dict[str, Any] = briefing.load_weather("/nonexistent/weather.json")
         self.privacy = False
@@ -270,7 +272,13 @@ class DailyBriefingChannel:
         self.tasks_doc = load_tasks(self.tasks_path)
         state = load_state(state_path_for(self.tasks_path))
         apply_state(self.tasks_doc.get("tasks", []), state)
-        self.news = list(self.tasks_doc.get("news", []))
+        # Read the private editorial snapshot atomically on each reload; any
+        # missing/malformed controls fail closed to unpersonalized news.
+        snapshot = insights.load_insights(now=now)
+        self.insights = snapshot
+        self.news = insights.select_news(
+            list(self.tasks_doc.get("news", [])), snapshot=snapshot, now=now,
+        )
         self.appointments = briefing.load_appointments(self.tasks_path, now=now)
         self.weather = briefing.load_weather(briefing.resolve_weather_path(self.tasks_path), now=now)
         self.privacy = briefing.privacy_enabled()
@@ -466,22 +474,44 @@ class DailyBriefingChannel:
         if weather.get("zone_label") and row < bottom:
             frame.text(x, row, "Zone: " + weather["zone_label"], INFO_DIM, max_width=width)
 
+    def _published_label(self, item: Dict[str, Any]) -> str:
+        raw = item.get("published_at") or item.get("ts") or ""
+        if not raw:
+            return ""
+        try:
+            parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        except ValueError:
+            return ""
+        return "published " + parsed.strftime("%I:%M %p").lstrip("0")
+
     def _draw_headlines(self, frame: Frame, x: int, y: int, width: int, height: int) -> None:
         frame.text(x, y, "HEADLINES - SOURCED REPORTING", INFO_GOLD, max_width=width)
         if not self.news:
             frame.text(x, y + 2, "NO FRESH HEADLINES AVAILABLE", INFO_GOLD, max_width=width)
             frame.text(x, y + 3, "News unavailable - showing no invented stories.", INFO_WHITE, max_width=width)
             return
-        rows = max(1, min(height - 1, 6))
-        for i, item in enumerate(self.news[:rows]):
+        bottom = y + height
+        row = y + 1
+        for item in self.news[:6]:
+            if row >= bottom:
+                break
             marker = "!" if item.get("priority") == "high" else "-"
             source = f"  [{item['source']}]" if item.get("source") else ""
             line = f"{marker} {item['headline']}{source}"
             style = INFO_WHITE if item.get("priority") == "high" else INFO_DIM
-            frame.text(x, y + 1 + i, line, style, max_width=width)
-            if i < rows - 1 and item.get("detail"):
-                if y + 2 + i < y + height:
-                    frame.text(x + 2, y + 2 + i, item["detail"], INFO_DIM, max_width=max(0, width - 2))
+            frame.text(x, row, line, style, max_width=width)
+            row += 1
+            if row >= bottom:
+                break
+            meta_bits = [b for b in (
+                item.get("source", ""),
+                self._published_label(item),
+                item.get("detail", ""),
+            ) if b]
+            if meta_bits:
+                frame.text(x + 2, row, "  ·  ".join(meta_bits) if not frame.ascii_only else "  |  ".join(meta_bits),
+                           INFO_DIM, max_width=max(0, width - 2))
+                row += 1
 
     # -- drawing ------------------------------------------------------------
 
