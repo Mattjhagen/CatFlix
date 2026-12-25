@@ -129,13 +129,22 @@
       "title": "CH 18 - CatFlix News Network"
     },
     {
+      "name": "daily-briefing",
+      "channel": "97",
+      "channel_key": "dailybrief",
+      "seed": 7,
+      "duration": 26.0,
+      "title": "CH 97 - Daily Briefing Broadcast",
+      "note": "Record with CATFLIX_TASKS_FILE and CATFLIX_WEATHER_FILE pointing at fictional sample data and CATFLIX_TASKS_NO_GIT=1. Never use real private data for previews."
+    },
+    {
       "name": "daily-tasks",
       "channel": "98",
       "channel_key": "tasks",
       "seed": 7,
       "duration": 9.0,
-      "title": "CH 98 - Daily Tasks",
-      "note": "Record with CATFLIX_TASKS_FILE pointing at fictional sample data and CATFLIX_TASKS_NO_GIT=1."
+      "title": "CH 98 - Interactive Daily Dashboard",
+      "note": "Record with CATFLIX_TASKS_FILE and CATFLIX_WEATHER_FILE pointing at fictional sample data and CATFLIX_TASKS_NO_GIT=1."
     },
     {
       "name": "customer-info",

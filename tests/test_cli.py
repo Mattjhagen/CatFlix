@@ -24,7 +24,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import catflix
-from channels import CHANNELS, SCRIPTED_KEYS
+from channels import CHANNELS, MENU_ITEMS, SCRIPTED_KEYS
 from engine import (
     Frame,
     HeadlessRenderer,
@@ -230,7 +230,7 @@ class ScreenDrawingTests(unittest.TestCase):
             self.assertIn("► " + item["number"].rjust(2) + " " + item["name"].upper(), text)
         # Shuffle is a non-numbered row at the end of the menu.
         frame = Frame(100, 30)
-        catflix.draw_channel_menu(frame, len(CHANNELS), 1.7)
+        catflix.draw_channel_menu(frame, len(MENU_ITEMS) - 1, 1.7)
         text = frame.to_text()
         self.assertIn("CATFLIX SHUFFLE", text)
         self.assertIn("S CATFLIX SHUFFLE", text)

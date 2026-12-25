@@ -1,8 +1,8 @@
 """Channel registry for CatFlix.
 
 Numbered channels are CH 01-CH 18 (entertainment and news), plus the utility
-channels CH 97 Daily Briefing Broadcast (coming in the next milestone),
-CH 98 Daily Tasks and CH 99 Customer Information Network.  Shuffle is a mode,
+channels CH 97 Daily Briefing Broadcast, CH 98 Interactive Daily Dashboard
+and CH 99 Customer Information Network.  Shuffle is a mode,
 not a numbered channel, and CH 00 is reserved for the remote VulnWatch
 dashboard.  Utility channels are excluded from entertainment shuffle.  The
 registry is data-driven so a guide can scroll through ninety-nine or more
@@ -60,7 +60,8 @@ VULNWATCH_INFO: Dict[str, str] = {
 # Utility channels: in the guide and directly tunable, but never in automatic
 # shuffle.  CHANNELS stays the CH 01-CH 18 entertainment and news lineup.
 UTILITY_CHANNELS: List[Dict[str, str]] = [
-    {"key": "tasks", "number": "98", "name": "Daily Tasks", "station": "TASK", "tagline": "Mr. Whiskers presents today's tasks from Lyra. Check them off with the remote."},
+    {"key": "dailybrief", "number": "97", "name": "Daily Briefing Broadcast", "station": "BRF", "tagline": "Mittens and Barometer Bea present today's priorities, appointments, five-day weather and headlines."},
+    {"key": "tasks", "number": "98", "name": "Interactive Daily Dashboard", "station": "TASK", "tagline": "Tasks, appointments, verified travel, weather and news in one interactive dashboard."},
     {"key": "customerinfo", "number": "99", "name": "Customer Information Network", "station": "INFO", "tagline": "Mr. Whiskers explains the Spotlight remote, classic guide, modes, battery, QuickLaunch and more in a five-minute offline loop."},
 ]
 
@@ -95,6 +96,7 @@ _MODULES: Dict[str, str] = {
     "duckpond": "channels.duckpond",
     "arcade": "channels.arcade",
     "news": "channels.news",
+    "dailybrief": "channels.dailybrief",
     "tasks": "channels.tasks",
     "customerinfo": "channels.customer_info",
 }
@@ -129,8 +131,13 @@ _ALIASES: Dict[str, str] = {
     "catflix-arcade": "arcade", "game": "arcade",
     "18": "news", "news": "news", "catflix news": "news", "catflix_news": "news",
     "catflix-news": "news", "catflix news network": "news", "news network": "news", "cfnn": "news",
-    "98": "tasks", "tasks": "tasks", "task": "tasks", "daily tasks": "tasks",
+    "97": "dailybrief", "ch97": "dailybrief", "channel97": "dailybrief",
+    "dailybrief": "dailybrief", "daily briefing": "dailybrief", "daily_briefing": "dailybrief",
+    "daily-briefing": "dailybrief", "daily briefing broadcast": "dailybrief", "briefing": "dailybrief",
+    "brief": "dailybrief", "morning briefing": "dailybrief",
+    "98": "tasks", "tasks": "tasks", "task": "tasks", "daily tasks": "tasks", "dashboard": "tasks",
     "daily_tasks": "tasks", "daily-tasks": "tasks", "todo": "tasks", "to-do": "tasks",
+    "daily dashboard": "tasks", "daily_dashboard": "tasks", "daily-dashboard": "tasks",
     "99": "customerinfo", "ch99": "customerinfo", "channel99": "customerinfo",
     "customerinfo": "customerinfo", "customer info": "customerinfo", "customer_info": "customerinfo",
     "customer-info": "customerinfo", "customer information": "customerinfo",
@@ -166,7 +173,7 @@ def channel_info(key: str) -> Dict[str, str]:
 
 
 def guide_items(vulnwatch: bool = False) -> List[Dict[str, str]]:
-    """Return guide rows: CH 01-18, CH 98/99, plus CH 00 only in integration."""
+    ""    "Return guide rows: CH 01-18, CH 97-99, plus CH 00 only in integration."""
     items: List[Dict[str, str]] = []
     if vulnwatch:
         items.append(VULNWATCH_INFO)

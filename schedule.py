@@ -43,6 +43,8 @@ STATION_IDS: Dict[str, str] = {
     "duckpond": "DUCK",
     "arcade": "ARCD",
     "news": "NEWS",
+    "dailybrief": "BRF",
+    "tasks": "TASK",
     "customerinfo": "INFO",
     "shuffle": "SHUF",
     "vulnwatch": "VULN",
@@ -68,6 +70,8 @@ _PLACEHOLDER_TITLES: Dict[str, Sequence[str]] = {
     "duckpond": ("Duck Pond", "Duckling Swim", "Pond Ripples", "Lily Pads"),
     "arcade": ("CatFlix Arcade", "High Score", "Pixel Pounce", "Bonus Round"),
     "news": ("CatFlix News", "News Brief", "The Daily Purr", "Headline Hour"),
+    "dailybrief": ("Daily Briefing", "Morning Briefing", "Weather Watch", "Headlines"),
+    "tasks": ("Daily Dashboard", "Today's Tasks", "Task Check-In", "Up Next"),
     "customerinfo": (
         "Customer Information",
         "Welcome to CatFlix",

@@ -50,6 +50,7 @@ from spotlight import (
     spotlight_diagnostics_lines,
 )
 from channels.customer_info import draw_info_preview
+from channels.dailybrief import draw_briefing_preview
 from channels import (
     ALL_KEYS,
     CHANNELS,
@@ -221,6 +222,7 @@ MODE_LABELS: Dict[str, str] = {
     "duckpond": "POND MODE ENABLED",
     "arcade": "ARCADE MODE ENABLED",
     "news": "NEWS MODE ENABLED",
+    "dailybrief": "BRIEFING MODE ENABLED",
     "tasks": "TASK MODE ENABLED",
     "customerinfo": "INFO MODE ENABLED",
     "shuffle": "SHUFFLE MODE ENABLED",
@@ -603,6 +605,8 @@ def _draw_preview(
         frame.put(px + 2 + int((t * 5) % 16), py + 1, "◆", PINK)
         frame.put(px + 20, py + 1, "·", SKY)
         frame.put(px + 22, py + 3, "+", MAGENTA)
+    elif key == "dailybrief":
+        draw_briefing_preview(frame, px, py, 27, 5, t, ascii_only=frame.ascii_only)
     elif key == "tasks":
         frame.text(px + 1, py, " /\\_/\\", YELLOW)
         frame.text(px + 1, py + 1, "( o.o )" if int(t * 2) % 4 else "( -.- )", WHITE)
@@ -754,7 +758,7 @@ def _draw_tv_menu(frame: Frame, selected: int, t: float) -> None:
     if start + list_rows < total:
         frame.put(rx + rw - 1, list_top + list_rows - 1, "▼", YELLOW)
 
-    hint = "↑↓ BROWSE  1-18/98/99 CH  S SHUF  ENTER WATCH  Q QUIT"
+    hint = "↑↓ BROWSE  1-18/97-99 CH  S SHUF  ENTER WATCH  Q QUIT"
     _inner_text(frame, ix, iw, iy + ih - 1, hint, SKY)
 
     # Right control panel: knobs, VU meter, and power light.
@@ -807,7 +811,7 @@ def _draw_compact_menu(frame: Frame, selected: int, t: float) -> None:
         if h >= 10:
             desc = MENU_ITEMS[selected]["tagline"]
             frame.text(2, h - 3, desc, SKY, max_width=w - 4)
-            _inner_text(frame, 1, w - 2, h - 2, "1-18/98/99  S SHUF  ↑↓ BROWSE  ENTER  Q QUIT", CYAN)
+            _inner_text(frame, 1, w - 2, h - 2, "1-18/97-99  S SHUF  ↑↓ BROWSE  ENTER  Q QUIT", CYAN)
         return
 
     # Very small terminal: keep the menu usable with just the essentials.
@@ -1086,7 +1090,7 @@ def _draw_guide_v21_legacy(
             now = channel_info(current_key)["name"]
             frame.text(rx, h - 3, "● NOW PLAYING · " + now, SKY, max_width=rw)
 
-    long_hint = "↑↓ SELECT  ENTER WATCH  1-18/98/99 JUMP  ESC BACK  S SHUF  SPACE PAUSE  H HUD  Q QUIT"
+    long_hint = "↑↓ SELECT  ENTER WATCH  1-18/97-99 JUMP  ESC BACK  S SHUF  SPACE PAUSE  H HUD  Q QUIT"
     short_hint = "↑↓ ENTER  ESC BACK  S SHUF  Q QUIT"
     hint = long_hint if len(long_hint) <= w - 4 else (short_hint if len(short_hint) <= w - 4 else "ESC BACK")
     frame.text(max(2, vp.center_x(len(hint))), h - 2, hint, SKY, max_width=max(0, w - 4))
@@ -1276,6 +1280,10 @@ def _draw_guide_preview(
         _draw_news_preview_inner(inner, t, news_snapshot)
     elif key == "customerinfo":
         draw_info_preview(inner, 0, 0, inner_w, inner_h, t, ascii_only=ascii_only)
+    elif key == "dailybrief":
+        px = max(0, (inner_w - 27) // 2)
+        py = max(0, (inner_h - 5) // 2)
+        draw_briefing_preview(inner, px, py, min(27, inner_w), min(5, inner_h), t, ascii_only=ascii_only)
     else:
         px = max(0, (inner_w - 27) // 2)
         py = max(0, (inner_h - 5) // 2)
@@ -3042,10 +3050,10 @@ def _spotlight_enabled_for_args(args: argparse.Namespace) -> bool:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="CatFlix",
-        description="CatFlix: terminal entertainment for cats. Eighteen entertainment and news channels, CH 98 Daily Tasks, CH 99 Customer Information Network, and shuffle.",
-        epilog="Examples: CatFlix | CatFlix --channel mice | CatFlix --channel 10 | CatFlix --channel news | CatFlix --channel 98 | CatFlix --channel 99 | CatFlix --channel rainforest | CatFlix --cat-mode --duration 30 | CatFlix --cat-mode --duration 0",
+        description="CatFlix: terminal entertainment for cats. Eighteen entertainment and news channels, CH 97 Daily Briefing Broadcast, CH 98 Interactive Daily Dashboard, CH 99 Customer Information Network, and shuffle.",
+        epilog="Examples: CatFlix | CatFlix --channel mice | CatFlix --channel 10 | CatFlix --channel news | CatFlix --channel 97 | CatFlix --channel 98 | CatFlix --channel 99 | CatFlix --channel rainforest | CatFlix --cat-mode --duration 30 | CatFlix --cat-mode --duration 0",
     )
-    parser.add_argument("-c", "--channel", metavar="NAME", help="Start channel: mice, fish, birds, bugs, space, fireplace, laser, winter, city, rainforest, deepsea, farm, maze, haunted, dinosaur, duckpond, arcade, news, tasks, customerinfo, or shuffle (or 1-18, 98, 99). S selects shuffle; CH 00 is reserved for VulnWatch.")
+    parser.add_argument("-c", "--channel", metavar="NAME", help="Start channel: mice, fish, birds, bugs, space, fireplace, laser, winter, city, rainforest, deepsea, farm, maze, haunted, dinosaur, duckpond, arcade, news, dailybrief, tasks, customerinfo, or shuffle (or 1-18, 97, 98, 99). S selects shuffle; CH 00 is reserved for VulnWatch.")
     parser.add_argument("--cat-mode", action="store_true", help="Unattended mode: no menus or text, automatic scene rotation, 15 minutes by default.")
     parser.add_argument("--duration", type=_duration_type, default=None, metavar="MINUTES", help="Session length in minutes. 0 means continuous (cat mode default: 15).")
     parser.add_argument("--fps", type=_fps_type, default=None, metavar="N", help="Target frames per second, 1-60. Explicit --fps takes precedence over --mode/--eco.")
@@ -3115,7 +3123,8 @@ def list_channels_text() -> str:
     lines.append(f"   S  {SHUFFLE_INFO['name']:<20} {'shuffle':<10} {SHUFFLE_INFO['tagline']}")
     lines.append("")
     lines.append("  CH 00 is reserved for the remote VulnWatch dashboard (not part of shuffle or standalone).")
-    lines.append("  CH 98 reads tasks.json from the private catflix-tasks repo (~/.local/share/catflix-tasks).")
+    lines.append("  CH 97 is Daily Briefing Broadcast (tasks, appointments, weather and headlines from the private catflix-tasks repo).")
+    lines.append("  CH 98 is Interactive Daily Dashboard; it reads tasks.json and weather.json from the private catflix-tasks repo (~/.local/share/catflix-tasks).")
     lines.append("  CH 99 is Customer Information Network; it is excluded from automatic shuffle by default (enable with --ci-in-shuffle).")
     lines.append("  Shuffle is a mode, not a numbered channel: automatic shuffle rotates CH 01-CH 18 (CH 18 optional with --no-news-in-shuffle).")
     return "\n".join(lines)

@@ -95,11 +95,11 @@ class RegistryV2Tests(unittest.TestCase):
         # CH 00 appears only in integration mode; CH 98/99 utility channels
         # are in the guide but never in shuffle.
         self.assertEqual([item["key"] for item in guide_items(False)],
-                         SCRIPTED_KEYS + ["tasks", "customerinfo"])
+                         SCRIPTED_KEYS + ["dailybrief", "tasks", "customerinfo"])
         integration = guide_items(True)
         self.assertEqual(integration[0]["key"], "vulnwatch")
         self.assertEqual(integration[0]["number"], "0")
-        self.assertEqual(len(integration), len(CHANNELS) + 3)
+        self.assertEqual(len(integration), len(CHANNELS) + 4)
         # Automatic shuffle only rotates numbered entertainment channels.
         for seed in range(25):
             ctrl = ShowController(100, 30, rng=random.Random(seed), mode="shuffle")
@@ -113,7 +113,7 @@ class RegistryV2Tests(unittest.TestCase):
 
     def test_list_channels_text_includes_new_lineup_and_reserved_note(self) -> None:
         text = catflix.list_channels_text()
-        for name in ("Rainforest", "Deep Sea", "Farm Life", "Mouse Maze", "Haunted House", "Dinosaur World", "Duck Pond", "CatFlix Arcade", "CatFlix News Network"):
+        for name in ("Rainforest", "Deep Sea", "Farm Life", "Mouse Maze", "Haunted House", "Dinosaur World", "Duck Pond", "CatFlix Arcade", "CatFlix News Network", "Daily Briefing Broadcast", "Interactive Daily Dashboard"):
             self.assertIn(name, text)
         self.assertIn("CatFlix Shuffle", text)
         self.assertIn("CH 00 is reserved", text)
@@ -664,10 +664,10 @@ class GuideAndNavigationTests(unittest.TestCase):
         # Guide selection clamps at both ends and scrolls through all rows.
         app.handle_key(curses.KEY_LEFT)
         app.handle_key(curses.KEY_END)
-        # Guide ends at CH 99, after CH 01-17 and CH 98.
-        self.assertEqual(app.guide_selected, len(CHANNELS) + 1)
+        # Guide ends at CH 99, after CH 01-18 and CH 97/98.
+        self.assertEqual(app.guide_selected, len(CHANNELS) + 2)
         app.handle_key(curses.KEY_DOWN)
-        self.assertEqual(app.guide_selected, len(CHANNELS) + 1)
+        self.assertEqual(app.guide_selected, len(CHANNELS) + 2)
         app.handle_key(curses.KEY_HOME)
         self.assertEqual(app.guide_selected, 0)
         frame = renderer.frame
@@ -766,7 +766,7 @@ class GuideAndNavigationTests(unittest.TestCase):
     def test_ch00_vulnwatch_gateway_and_standalone_safety(self) -> None:
         app, ctrl, _renderer, _screen = make_app(vulnwatch=True, vulnwatch_status="ONLINE")
         app.handle_key(curses.KEY_LEFT)
-        self.assertEqual(len(app.guide_items()), len(CHANNELS) + 3)
+        self.assertEqual(len(app.guide_items()), len(CHANNELS) + 4)
         app.handle_key(curses.KEY_HOME)
         self.assertEqual(app.guide_items()[app.guide_selected]["key"], "vulnwatch")
         app.handle_key(10)
