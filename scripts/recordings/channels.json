@@ -129,6 +129,15 @@
       "title": "CH 18 - CatFlix News Network"
     },
     {
+      "name": "daily-tasks",
+      "channel": "98",
+      "channel_key": "tasks",
+      "seed": 7,
+      "duration": 9.0,
+      "title": "CH 98 - Daily Tasks",
+      "note": "Record with CATFLIX_TASKS_FILE pointing at fictional sample data and CATFLIX_TASKS_NO_GIT=1."
+    },
+    {
       "name": "customer-info",
       "channel": "99",
       "channel_key": "customerinfo",
@@ -166,17 +175,50 @@
     "tagline": "All the entertainment. None of the subscription fees. Just paws.",
     "closing": "Made for cats. Enjoyed by humans.",
     "segments": [
-      {"channel": "1", "seconds": 0.9},
-      {"channel": "2", "seconds": 0.9},
-      {"channel": "6", "seconds": 1.1},
-      {"channel": "10", "seconds": 1.1},
-      {"channel": "11", "seconds": 1.1},
-      {"channel": "12", "seconds": 1.0},
-      {"channel": "13", "seconds": 1.1},
-      {"channel": "14", "seconds": 1.0},
-      {"channel": "15", "seconds": 1.1},
-      {"channel": "16", "seconds": 1.0},
-      {"channel": "17", "seconds": 1.2}
+      {
+        "channel": "1",
+        "seconds": 0.9
+      },
+      {
+        "channel": "2",
+        "seconds": 0.9
+      },
+      {
+        "channel": "6",
+        "seconds": 1.1
+      },
+      {
+        "channel": "10",
+        "seconds": 1.1
+      },
+      {
+        "channel": "11",
+        "seconds": 1.1
+      },
+      {
+        "channel": "12",
+        "seconds": 1.0
+      },
+      {
+        "channel": "13",
+        "seconds": 1.1
+      },
+      {
+        "channel": "14",
+        "seconds": 1.0
+      },
+      {
+        "channel": "15",
+        "seconds": 1.1
+      },
+      {
+        "channel": "16",
+        "seconds": 1.0
+      },
+      {
+        "channel": "17",
+        "seconds": 1.2
+      }
     ]
   }
 }

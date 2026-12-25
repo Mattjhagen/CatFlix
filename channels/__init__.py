@@ -1,11 +1,12 @@
 """Channel registry for CatFlix.
 
-Numbered channels are CH 01-CH 18 (entertainment and news) plus CH 99
-Customer Information Network.  Shuffle is a mode, not a numbered channel, and
-CH 00 is reserved for the remote VulnWatch dashboard.  CH 99 is excluded from
-entertainment shuffle by default.  The registry is data-driven so a guide can
-scroll through ninety-nine or more channels in the future without changing
-the navigation code.
+Numbered channels are CH 01-CH 18 (entertainment and news), plus the utility
+channels CH 97 Daily Briefing Broadcast (coming in the next milestone),
+CH 98 Daily Tasks and CH 99 Customer Information Network.  Shuffle is a mode,
+not a numbered channel, and CH 00 is reserved for the remote VulnWatch
+dashboard.  Utility channels are excluded from entertainment shuffle.  The
+registry is data-driven so a guide can scroll through ninety-nine or more
+channels in the future without changing the navigation code.
 """
 
 from __future__ import annotations
@@ -33,7 +34,6 @@ CHANNELS: List[Dict[str, str]] = [
     {"key": "duckpond", "number": "16", "name": "Duck Pond", "station": "DUCK", "tagline": "Ducks, ducklings, frogs, lily pads, dragonflies, fish, and water ripples."},
     {"key": "arcade", "number": "17", "name": "CatFlix Arcade", "station": "ARCD", "tagline": "Original retro arcade action: moving sprites, collectibles, and colorful effects."},
     {"key": "news", "number": "18", "name": "CatFlix News Network", "station": "NEWS", "tagline": "Real headlines from verified public feeds, read by fictional cat anchors Walter Catkite and Katie Purric."},
-    {"key": "customerinfo", "number": "99", "name": "Customer Information Network", "station": "INFO", "tagline": "Mr. Whiskers explains the Spotlight remote, classic guide, modes, battery, QuickLaunch and more in a five-minute offline loop."},
 ]
 
 # Shuffle is a non-numbered mode.  It never occupies a channel number and is
@@ -57,15 +57,24 @@ VULNWATCH_INFO: Dict[str, str] = {
     "tagline": "Reserved for the remote VulnWatch dashboard. Shown only in integration mode.",
 }
 
-# Menu and guide entries: numbered channels followed by the non-numbered
-# shuffle mode.  Guides can scroll through any number of channels.
-MENU_ITEMS: List[Dict[str, str]] = CHANNELS + [SHUFFLE_INFO]
+# Utility channels: in the guide and directly tunable, but never in automatic
+# shuffle.  CHANNELS stays the CH 01-CH 18 entertainment and news lineup.
+UTILITY_CHANNELS: List[Dict[str, str]] = [
+    {"key": "tasks", "number": "98", "name": "Daily Tasks", "station": "TASK", "tagline": "Mr. Whiskers presents today's tasks from Lyra. Check them off with the remote."},
+    {"key": "customerinfo", "number": "99", "name": "Customer Information Network", "station": "INFO", "tagline": "Mr. Whiskers explains the Spotlight remote, classic guide, modes, battery, QuickLaunch and more in a five-minute offline loop."},
+]
 
+# Menu and guide entries: entertainment/news channels, utility channels, then
+# the non-numbered shuffle mode.  Guides can scroll through any number of
+# channels.
+MENU_ITEMS: List[Dict[str, str]] = CHANNELS + UTILITY_CHANNELS + [SHUFFLE_INFO]
+
+# SCRIPTED_KEYS is the shuffle rotation: entertainment/news only, never
+# CH 97-99, never CH 00, never shuffle itself.
 SCRIPTED_KEYS: List[str] = [item["key"] for item in CHANNELS]
-# Entertainment/news channels rotated by automatic shuffle and Cat Mode.
-# CH 99 Customer Information is excluded by default (opt in with --ci-in-shuffle).
-SHUFFLE_KEYS: List[str] = [item["key"] for item in CHANNELS if item["number"] != "99"]
-ALL_KEYS: List[str] = SCRIPTED_KEYS + ["shuffle"]
+SHUFFLE_KEYS: List[str] = [item["key"] for item in CHANNELS]
+UTILITY_KEYS: List[str] = [item["key"] for item in UTILITY_CHANNELS]
+ALL_KEYS: List[str] = SCRIPTED_KEYS + UTILITY_KEYS + ["shuffle"]
 
 _MODULES: Dict[str, str] = {
     "mice": "channels.mice",
@@ -86,6 +95,7 @@ _MODULES: Dict[str, str] = {
     "duckpond": "channels.duckpond",
     "arcade": "channels.arcade",
     "news": "channels.news",
+    "tasks": "channels.tasks",
     "customerinfo": "channels.customer_info",
 }
 
@@ -119,12 +129,14 @@ _ALIASES: Dict[str, str] = {
     "catflix-arcade": "arcade", "game": "arcade",
     "18": "news", "news": "news", "catflix news": "news", "catflix_news": "news",
     "catflix-news": "news", "catflix news network": "news", "news network": "news", "cfnn": "news",
+    "98": "tasks", "tasks": "tasks", "task": "tasks", "daily tasks": "tasks",
+    "daily_tasks": "tasks", "daily-tasks": "tasks", "todo": "tasks", "to-do": "tasks",
     "99": "customerinfo", "ch99": "customerinfo", "channel99": "customerinfo",
     "customerinfo": "customerinfo", "customer info": "customerinfo", "customer_info": "customerinfo",
     "customer-info": "customerinfo", "customer information": "customerinfo",
     "customer information network": "customerinfo", "customer_information_network": "customerinfo",
     "customer-information-network": "customerinfo", "ci": "customerinfo", "cin": "customerinfo",
-    "info": "customerinfo",
+    "info": "customerinfo", "help": "customerinfo", "whiskers": "customerinfo",
     # Shuffle is selected by name or by the S key, never by a channel number.
     "shuffle": "shuffle", "random": "shuffle", "mix": "shuffle",
 }
@@ -147,18 +159,19 @@ def channel_info(key: str) -> Dict[str, str]:
         return SHUFFLE_INFO
     if canonical == "vulnwatch":
         return VULNWATCH_INFO
-    for info in CHANNELS:
+    for info in CHANNELS + UTILITY_CHANNELS:
         if info["key"] == canonical:
             return info
     raise KeyError(key)
 
 
 def guide_items(vulnwatch: bool = False) -> List[Dict[str, str]]:
-    """Return guide rows: numbered channels plus CH 00 only in integration."""
+    """Return guide rows: CH 01-18, CH 98/99, plus CH 00 only in integration."""
     items: List[Dict[str, str]] = []
     if vulnwatch:
         items.append(VULNWATCH_INFO)
     items.extend(CHANNELS)
+    items.extend(UTILITY_CHANNELS)
     return items
 
 

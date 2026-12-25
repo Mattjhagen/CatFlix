@@ -60,14 +60,14 @@ def make_app(w: int = 100, h: int = 30, start: str = "mice", **kwargs):
 
 class RegistryV2Tests(unittest.TestCase):
     def test_numbered_channels_and_non_numbered_shuffle(self) -> None:
-        self.assertEqual(len(CHANNELS), 19)
-        self.assertEqual([int(item["number"]) for item in CHANNELS], list(range(1, 19)) + [99])
+        self.assertEqual(len(CHANNELS), 18)
+        self.assertEqual([int(item["number"]) for item in CHANNELS], list(range(1, 19)))
         self.assertEqual(
             [item["name"] for item in CHANNELS[9:]],
             [
                 "Rainforest", "Deep Sea", "Farm Life", "Mouse Maze",
                 "Haunted House", "Dinosaur World", "Duck Pond", "CatFlix Arcade",
-                "CatFlix News Network", "Customer Information Network",
+                "CatFlix News Network",
             ],
         )
         self.assertEqual(SCRIPTED_KEYS, [item["key"] for item in CHANNELS])
@@ -92,12 +92,14 @@ class RegistryV2Tests(unittest.TestCase):
         self.assertNotIn("vulnwatch", SCRIPTED_KEYS)
         self.assertNotIn("0", [item["number"] for item in CHANNELS])
         self.assertNotIn("0", [str(item["number"]) for item in CHANNELS])
-        # CH 00 appears only in integration mode.
-        self.assertEqual([item["key"] for item in guide_items(False)], SCRIPTED_KEYS)
+        # CH 00 appears only in integration mode; CH 98/99 utility channels
+        # are in the guide but never in shuffle.
+        self.assertEqual([item["key"] for item in guide_items(False)],
+                         SCRIPTED_KEYS + ["tasks", "customerinfo"])
         integration = guide_items(True)
         self.assertEqual(integration[0]["key"], "vulnwatch")
         self.assertEqual(integration[0]["number"], "0")
-        self.assertEqual(len(integration), len(CHANNELS) + 1)
+        self.assertEqual(len(integration), len(CHANNELS) + 3)
         # Automatic shuffle only rotates numbered entertainment channels.
         for seed in range(25):
             ctrl = ShowController(100, 30, rng=random.Random(seed), mode="shuffle")
@@ -628,6 +630,7 @@ class GuideAndNavigationTests(unittest.TestCase):
         self.assertEqual(ctrl.channel_key, "mice")
         app.handle_key(curses.KEY_UP)
         ctrl.update(0.7)
+        # Wraps past CH 01 to CH 99 at the end of the guide.
         self.assertEqual(ctrl.channel_key, "customerinfo")
         app.handle_key(curses.KEY_DOWN)
         ctrl.update(0.7)
@@ -661,9 +664,10 @@ class GuideAndNavigationTests(unittest.TestCase):
         # Guide selection clamps at both ends and scrolls through all rows.
         app.handle_key(curses.KEY_LEFT)
         app.handle_key(curses.KEY_END)
-        self.assertEqual(app.guide_selected, len(CHANNELS) - 1)
+        # Guide ends at CH 99, after CH 01-17 and CH 98.
+        self.assertEqual(app.guide_selected, len(CHANNELS) + 1)
         app.handle_key(curses.KEY_DOWN)
-        self.assertEqual(app.guide_selected, len(CHANNELS) - 1)
+        self.assertEqual(app.guide_selected, len(CHANNELS) + 1)
         app.handle_key(curses.KEY_HOME)
         self.assertEqual(app.guide_selected, 0)
         frame = renderer.frame
@@ -705,7 +709,7 @@ class GuideAndNavigationTests(unittest.TestCase):
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "mice")
 
-        # Digits 2-9 select directly without waiting.
+        # Digits 2-8 select directly without waiting (9 waits for 98/99).
         app.handle_key(ord("4"))
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "bugs")
@@ -713,13 +717,19 @@ class GuideAndNavigationTests(unittest.TestCase):
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "fireplace")
 
-        # 18 is now the CatFlix News Network; 1 followed by 9 resolves both.
+        # 18 is now the CatFlix News Network.
         app.handle_key(ord("1"))
         app.handle_key(ord("8"))
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "news")
+        # 19 is not a channel: the pending 1 resolves to CH 01, then 9 waits
+        # briefly for CH 97-99 and resolves to CH 09 on timeout.
         app.handle_key(ord("1"))
         app.handle_key(ord("9"))
+        ctrl.update(0.7)
+        self.assertEqual(ctrl.channel_key, "mice")
+        self.assertEqual(app._digit_buffer, "9")
+        self.assertEqual(app.resolve_pending_digit(force=True), "9")
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "city")
 
@@ -756,7 +766,7 @@ class GuideAndNavigationTests(unittest.TestCase):
     def test_ch00_vulnwatch_gateway_and_standalone_safety(self) -> None:
         app, ctrl, _renderer, _screen = make_app(vulnwatch=True, vulnwatch_status="ONLINE")
         app.handle_key(curses.KEY_LEFT)
-        self.assertEqual(len(app.guide_items()), len(CHANNELS) + 1)
+        self.assertEqual(len(app.guide_items()), len(CHANNELS) + 3)
         app.handle_key(curses.KEY_HOME)
         self.assertEqual(app.guide_items()[app.guide_selected]["key"], "vulnwatch")
         app.handle_key(10)

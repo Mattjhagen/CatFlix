@@ -494,6 +494,7 @@ These eight channels use the same real-app recorder and golden TV overlay. Every
 | `16` | CH 16 | **Duck Pond** | Ducks with trailing ducklings, frogs, lily pads, dragonflies, fish, reeds, and expanding water ripples. |
 | `17` | CH 17 | **CatFlix Arcade** | Original retro arcade-inspired autonomous action with moving sprites, collectibles, and colorful effects. |
 | `18` | CH 18 | **CatFlix News Network** | Real headlines from verified public feeds read by fictional cat anchors Walter Catkite and Katie Purric, with desk, world map, ON AIR, ticker, lower thirds, and speech bubbles. |
+| `98` | CH 98 | **Daily Tasks** | Mr. Whiskers presents today's task list from Lyra (private `catflix-tasks` repo). Check items off with the remote; state syncs back. Never in shuffle. |
 | `99` | CH 99 | **Customer Information Network** | Looping offline five-minute help channel: Mr. Whiskers, animated Spotlight remote, classic guide, modes, battery, QuickLaunch, troubleshooting, promos and planned-feature roadmap. Excluded from automatic shuffle by default. |
 | `S` (not numbered) | — | **CatFlix Shuffle** | A new random scene every 30–90 seconds from CH 01–CH 18 (CH 18 optional with `--no-news-in-shuffle`; CH 99 excluded by default, opt in with `--ci-in-shuffle`). Shuffle never occupies a channel number. |
 | — | CH 00 | **VulnWatch** *(reserved)* | Reserved for the actual remote VulnWatch dashboard. Never assigned to shuffle and never included in automatic shuffle. Shown in the guide only with `--vulnwatch`. |
@@ -568,6 +569,7 @@ python3 catflix.py --channel arcade       # CH 17 · CatFlix Arcade
 python3 catflix.py --channel news         # CH 18 · CatFlix News Network
 python3 catflix.py --channel 18           # CH 18 · CatFlix News Network
 python3 catflix.py --channel news --news-offline   # cache only (no network)
+python3 catflix.py --channel tasks        # CH 98 · Daily Tasks (or --channel 98)
 python3 catflix.py --channel 99           # CH 99 · Customer Information Network
 python3 catflix.py --channel 99 --ci-in-shuffle   # opt CH 99 into automatic shuffle
 python3 catflix.py --channel shuffle      # automatic channel surfing (S)
@@ -585,10 +587,10 @@ python3 catflix.py --list-channels
 
 | Key | Action |
 | --- | --- |
-| `1`–`9` | Tune directly to CH 01–CH 09. `2`–`8` tune immediately; `1` waits briefly (about 0.75 s) for `10`–`18`; `9` tunes CH 09 immediately and waits briefly for a second `9` for CH 99. |
-| `10`–`18`, `99` | Two-digit channel selection with a short input timeout: press `1` then the second digit for CH 10–CH 18, or `9` then `9` for CH 99. `17` is Arcade and `18` is CatFlix News Network. A `9` timeout leaves CH 09 tuned. |
+| `1`–`9` | Tune directly to CH 01–CH 09. `2`–`8` tune immediately; `1` and `9` wait briefly (about 0.75 s) for a possible second digit, then resolve to CH 01 / CH 09. |
+| `10`–`18`, `98`, `99` | Two-digit channel selection with a short input timeout: `10`–`18` entertainment and news, `98` Daily Tasks, `99` Customer Information. `17` is Arcade and `18` is CatFlix News Network. |
 | `0` | Reserved for CH 00. Ignored in standalone mode; in `--vulnwatch` integration mode it returns to the VulnWatch gateway. It never selects shuffle. |
-| `↑` / `↓` | Previous / next numbered channel during playback (wraps CH 01–CH 18 and CH 99) |
+| `↑` / `↓` | Previous / next channel during playback (guide order, wraps). On CH 98 they move the task highlight instead. |
 | `←` / `→` | Open the channel guide; inside the guide, move the selected half-hour program column |
 | `S` | Toggle shuffle mode on or off. Turning it off returns to the last single channel. |
 | `Space` | Pause or resume |
@@ -611,6 +613,55 @@ python3 catflix.py --list-channels
 **Retro TV menu:** `↑`/`↓` or `j`/`k` browse, `←`/`→` also move through the list, `1`–`9` tune directly, two-digit `10`–`18` and `99` tune directly with the short timeout, `S` selects shuffle, `Enter` watches the selected row, and `Q`/`Esc` quits.
 
 `B`, `M`, and `F` work on every channel. Native scenes add to their own world (for example `F` adds real fish in Fish Tank, `M` adds real mice in Mouse Hunt and Christmas Fireplace, and `M` adds real mice for Cat City cats to chase); on other channels the visitors appear as an animated overlay. Counts are capped so key-mashing cannot run away with CPU or memory.
+
+## CH 98 Daily Tasks and CH 99 Customer Information
+
+Two utility channels in the early-2000s satellite-TV style — deep blue,
+golden headings, white text, scrolling ticker, and Mr. Whiskers, the feline
+customer-service presenter. Both are in the guide, tune directly with `98` /
+`99`, and are **never** part of shuffle (which rotates CH 01–CH 17 only).
+
+**CH 99 · Customer Information** loops about five minutes of original help
+segments: welcome, the three-button Logitech Spotlight remote (each button
+highlights in turn), the program guide, channel changing, pause/shuffle/
+speed modes, a read-only summary of today's tasks, troubleshooting, channel
+previews, a CatFlix News segment, and a clearly-labelled coming-soon segment (Bluetooth pairing,
+remote battery, and QuickLaunch triple-click are not available yet).
+
+**News:** `tasks.json` may carry an optional `news` array (outages,
+deadlines, anything Matty asked Lyra to watch). Headlines scroll in the
+CH 98 ticker (high priority first), appear in a CATFLIX NEWS panel under the
+tasks when the screen allows (80x30 included), rotate through a Mr.
+Whiskers lower-third when high priority, and get their own segment on
+CH 99. Expired items hide automatically; absent `news` changes nothing.
+
+**CH 98 · Daily Tasks** shows the day's list from Lyra. `↑`/`↓` or `j`/`k`
+move the highlight, `Enter`/`Space` checks an item off (paw stamp included),
+and `R` refreshes. Leave with `←`/`→` (guide) or by typing another channel.
+
+![CH 98 · Daily Tasks](assets/gifs/daily-tasks.gif)
+
+![CH 99 · Customer Information](assets/gifs/customer-info.gif)
+
+The list lives in a **private** companion repository —
+<https://github.com/Mattjhagen/catflix-tasks.git> — because this CatFlix repo
+is public and tasks are personal. One-time setup on the CatFlix machine:
+
+```sh
+git clone git@github.com:Mattjhagen/catflix-tasks.git ~/.local/share/catflix-tasks
+cp tasks.json.example ~/.local/share/catflix-tasks/tasks.json
+cd ~/.local/share/catflix-tasks
+git add tasks.json && git commit -m "Seed tasks" && git push
+```
+
+Use the SSH clone URL so CatFlix can push check-offs back. Lyra commits a
+fresh `tasks.json` each morning (the Muse GitHub App needs access to the
+`catflix-tasks` repository for that); CH 98 pulls on open, hourly, and on
+`R`, and pushes `tasks-state.json` after each check-off — all in the
+background, all best-effort: offline, the cached list still shows and
+check-offs persist locally. Overrides: `CATFLIX_TASKS_REPO`,
+`CATFLIX_TASKS_FILE`, `CATFLIX_TASKS_NO_GIT=1`. Full schema and the Lyra
+contract: [TASKS-CHANNEL-SPEC.md](TASKS-CHANNEL-SPEC.md).
 
 ## Cat Mode
 

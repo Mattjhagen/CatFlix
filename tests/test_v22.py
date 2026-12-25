@@ -621,7 +621,7 @@ class NewsChannelV22Tests(unittest.TestCase):
                         if ascii_only:
                             self.assertTrue(all(ord(ch) < 128 for ch in frame.chars))
                         self.assertIn(18, [int(c["number"]) for c in CHANNELS])
-                        self.assertEqual([int(c["number"]) for c in CHANNELS][-1], 99)
+                        self.assertEqual([int(c["number"]) for c in CHANNELS][-1], 18)
                         self.assertEqual(normalize_channel("18"), "news")
                         self.assertEqual(normalize_channel("99"), "customerinfo")
                         if w >= 80 and h >= 24:

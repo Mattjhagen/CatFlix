@@ -24,6 +24,11 @@ from sprites import (
     BLUE,
     BROWN,
     CYAN,
+    INFO_BG,
+    INFO_DIM,
+    INFO_GOLD,
+    INFO_HIGHLIGHT,
+    INFO_WHITE,
     DEFAULT,
     DIM,
     GREEN,
@@ -57,6 +62,7 @@ from sprites import (
 
 __all__ = [
     "ASCII_FALLBACK", "BLUE", "BROWN", "CYAN", "DEFAULT", "DIM", "GREEN",
+    "INFO_BG", "INFO_DIM", "INFO_GOLD", "INFO_HIGHLIGHT", "INFO_WHITE",
     "MAGENTA", "ORANGE", "PINK", "RED", "SKY", "STYLE_COUNT", "WHITE", "YELLOW",
     "NAVY", "NAVY_GOLD", "NAVY_CYAN", "NAVY_DIM", "NAVY_RED", "SELECT_BAR",
     "Frame", "Viewport", "FramePacer", "CursesRenderer", "HeadlessRenderer", "BaseChannel", "ExtraLayer",
@@ -64,7 +70,7 @@ __all__ = [
     "display_width", "glyph_width", "terminal_winsize",
 ]
 
-# (base curses colour, use bright variant when available, bold, dim[, background])
+# (base curses colour, use bright variant when available, bold, dim[, bg colour])
 STYLE_SPECS: Dict[int, Tuple[Any, ...]] = {
     DEFAULT: (curses.COLOR_WHITE, False, False, False),
     BLUE: (curses.COLOR_BLUE, True, True, False),
@@ -85,6 +91,13 @@ STYLE_SPECS: Dict[int, Tuple[Any, ...]] = {
     NAVY_DIM: (curses.COLOR_CYAN, False, False, False, curses.COLOR_BLUE),
     NAVY_RED: (curses.COLOR_RED, True, True, False, curses.COLOR_BLUE),
     SELECT_BAR: (curses.COLOR_BLACK, False, True, False, curses.COLOR_YELLOW),
+    # CH 97-99 utility palette: deep blue field, gold headings, white text,
+    # and a gold highlight bar with dark-blue text.
+    INFO_BG: (curses.COLOR_BLUE, False, False, False, curses.COLOR_BLUE),
+    INFO_GOLD: (curses.COLOR_YELLOW, True, True, False, curses.COLOR_BLUE),
+    INFO_WHITE: (curses.COLOR_WHITE, True, True, False, curses.COLOR_BLUE),
+    INFO_DIM: (curses.COLOR_CYAN, False, False, False, curses.COLOR_BLUE),
+    INFO_HIGHLIGHT: (curses.COLOR_BLUE, False, True, False, curses.COLOR_YELLOW),
 }
 
 LASER_COLORS = ("blue", "yellow", "white", "red")
@@ -313,7 +326,7 @@ class FramePacer:
 class Frame:
     """A grid of single-width glyphs, each with a style ID."""
 
-    __slots__ = ("w", "h", "ascii_only", "chars", "styles")
+    __slots__ = ("w", "h", "ascii_only", "chars", "styles", "bg_style")
 
     def __init__(self, w: int, h: int, ascii_only: bool = False) -> None:
         self.w = max(1, int(w))
@@ -322,6 +335,10 @@ class Frame:
         size = self.w * self.h
         self.chars: List[str] = [" "] * size
         self.styles: List[int] = [DEFAULT] * size
+        # Optional full-screen background style (CH 98/99 deep blue).  The
+        # curses renderer applies it via bkgd(), because curses otherwise
+        # skips blank cells and the background colour never paints.
+        self.bg_style: Optional[int] = None
 
     @property
     def viewport(self) -> Viewport:
@@ -331,6 +348,7 @@ class Frame:
         other = Frame(self.w, self.h, self.ascii_only)
         other.chars = self.chars.copy()
         other.styles = self.styles.copy()
+        other.bg_style = self.bg_style
         return other
 
     def blit_from(self, src: "Frame") -> None:
@@ -342,6 +360,7 @@ class Frame:
     def clear(self, style: int = DEFAULT) -> None:
         self.chars[:] = [" "] * (self.w * self.h)
         self.styles[:] = [int(style)] * (self.w * self.h)
+        self.bg_style = None
 
     def _glyph(self, ch: Any) -> str:
         if ch is None:
@@ -518,6 +537,7 @@ class CursesRenderer:
         self._need_clear = True
         self._prev_chars: Optional[List[str]] = None
         self._prev_styles: Optional[List[int]] = None
+        self._bg_style: Optional[int] = None
         try:
             self.stdscr.nodelay(True)
             self.stdscr.keypad(True)
@@ -621,6 +641,16 @@ class CursesRenderer:
     def present(self, frame: Frame) -> None:
         if (frame.w, frame.h) != (self.w, self.h):
             self.resize(frame.w, frame.h)
+        if frame.bg_style != self._bg_style:
+            self._bg_style = frame.bg_style
+            try:
+                if frame.bg_style is None:
+                    self.stdscr.bkgd(" ", 0)
+                else:
+                    self.stdscr.bkgd(" ", self.attrs.get(frame.bg_style, 0))
+            except curses.error:
+                pass
+            self._need_clear = True
         if self._need_clear:
             try:
                 self.stdscr.clear()
@@ -1101,6 +1131,15 @@ class BaseChannel:
         self._draw_scene(frame)
         self.extras.draw(frame)
 
+    def handle_key(self, key: int) -> bool:
+        """Optional per-channel key handling.  Return True if consumed.
+
+        The app offers live keys to the current channel before its own
+        bindings (digits, Q, Esc and guide keys are never offered), so a
+        channel such as CH 98 can use arrows/Enter for its own UI.
+        """
+        return False
+
     # Control hooks.  Native channels override these to add to their scene.
     def add_bugs(self, count: int = 4) -> None:
         self.extras.spawn("bug", count)
@@ -1186,15 +1225,15 @@ class ShowController:
         return channel
 
     def _start(self, mode: str, start_channel: Optional[str]) -> None:
-        from channels import SCRIPTED_KEYS, SHUFFLE_KEYS, normalize_channel
+        from channels import ALL_KEYS, SCRIPTED_KEYS, SHUFFLE_KEYS, normalize_channel
 
         if start_channel is not None:
             start_channel = normalize_channel(start_channel) or start_channel
         key: Optional[str] = None
-        if start_channel in SCRIPTED_KEYS:
+        if start_channel in ALL_KEYS and start_channel != "shuffle":
             key = start_channel
         if mode == "shuffle":
-            if key is None:
+            if key is None or key not in SCRIPTED_KEYS:
                 key = self.rng.choice(SHUFFLE_KEYS)
             self.mode = "shuffle"
             self.current = self._create(key)
@@ -1283,10 +1322,10 @@ class ShowController:
             channel.set_laser_color(self.laser_color)
 
     def start_transition(self, key: str, reason: str = "manual", new_mode: str = "single") -> bool:
-        from channels import SCRIPTED_KEYS, normalize_channel
+        from channels import ALL_KEYS, normalize_channel
 
         key = normalize_channel(key) or key
-        if key not in SCRIPTED_KEYS:
+        if key not in ALL_KEYS or key == "shuffle":
             return False
         if self.transition is not None:
             self._complete_transition(announce=False)
@@ -1308,12 +1347,12 @@ class ShowController:
 
     def switch_to(self, key: str) -> bool:
         """Switch to a channel by key (or 'shuffle').  Starts a quick wipe."""
-        from channels import SCRIPTED_KEYS, normalize_channel
+        from channels import ALL_KEYS, normalize_channel
 
         key = normalize_channel(key) or key
         if key == "shuffle":
             return self.enable_shuffle()
-        if key not in SCRIPTED_KEYS:
+        if key not in ALL_KEYS:
             return False
         if self.transition is not None:
             self._complete_transition(announce=False)
@@ -1328,13 +1367,13 @@ class ShowController:
 
     def disable_shuffle(self) -> bool:
         """Leave shuffle mode and return to the last single channel."""
-        from channels import SCRIPTED_KEYS
+        from channels import ALL_KEYS
 
         if not self.in_shuffle:
             return False
         if self.transition is not None:
             self._complete_transition(announce=False)
-        target = self.last_single_key if self.last_single_key in SCRIPTED_KEYS else "mice"
+        target = self.last_single_key if self.last_single_key in ALL_KEYS else "mice"
         return self.start_transition(target, reason="manual", new_mode="single")
 
     # -- time and drawing ----------------------------------------------------

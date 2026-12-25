@@ -435,6 +435,7 @@ class AppControlTests(unittest.TestCase):
         self.assertEqual(ctrl.channel_key, "mice")
         app.handle_key(curses.KEY_UP)
         ctrl.update(0.7)
+        # Wraps past CH 01 to the end of the guide: CH 99 Customer Info.
         self.assertEqual(ctrl.channel_key, "customerinfo")
         # Left/Right open the guide instead of switching channels.
         app.handle_key(curses.KEY_LEFT)

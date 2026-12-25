@@ -22,6 +22,7 @@ from channels import (
     SCRIPTED_KEYS,
     SHUFFLE_INFO,
     SHUFFLE_KEYS,
+    UTILITY_KEYS,
     VULNWATCH_INFO,
     channel_info,
     create_channel,
@@ -97,7 +98,8 @@ def segment_start(seg_id: str, segments=None) -> float:
 
 class CustomerInfoRegistryTests(unittest.TestCase):
     def test_ch99_is_reserved_registered_and_aliasable(self) -> None:
-        self.assertEqual([int(item["number"]) for item in CHANNELS], list(range(1, 19)) + [99])
+        self.assertEqual([int(item["number"]) for item in CHANNELS], list(range(1, 19)))
+        self.assertEqual([int(item["number"]) for item in guide_items(False)[-2:]], [98, 99])
         info = channel_info("99")
         self.assertEqual(info["key"], "customerinfo")
         self.assertEqual(info["number"], "99")
@@ -115,7 +117,8 @@ class CustomerInfoRegistryTests(unittest.TestCase):
         channel = create_channel("99", 80, 30)
         self.assertIsInstance(channel, CustomerInformationChannel)
         self.assertEqual((channel.id, channel.number, channel.name), ("customerinfo", 99, "Customer Information Network"))
-        self.assertIn("customerinfo", SCRIPTED_KEYS)
+        self.assertNotIn("customerinfo", SCRIPTED_KEYS)
+        self.assertIn("customerinfo", UTILITY_KEYS)
         self.assertEqual(guide_items(False)[-1]["key"], "customerinfo")
         self.assertEqual(guide_items(True)[-1]["key"], "customerinfo")
         self.assertEqual(guide_items(True)[0]["key"], "vulnwatch")
@@ -572,8 +575,8 @@ class CustomerInfoAppTests(unittest.TestCase):
     def test_direct_two_digit_99_in_playback_and_guide(self) -> None:
         app, ctrl, renderer, _screen = make_app(80, 30, start="mice")
         app.handle_key(ord("9"))
-        self.assertEqual(ctrl.channel_key, "city")
         self.assertEqual(app._digit_buffer, "9")
+        self.assertEqual(ctrl.channel_key, "mice")
         app.handle_key(ord("9"))
         self.assertIsNone(app._digit_buffer)
         ctrl.update(0.7)
@@ -589,12 +592,13 @@ class CustomerInfoAppTests(unittest.TestCase):
         self.assertIn("CH 99", text)
         self.assertIn("CUSTOMER INFORMATION", text.upper())
         self.assertIn("Tuned to Customer Information Network", text)
-        # A single 9 still resolves immediately as CH 09; timeout only closes 99.
+        # A single 9 waits briefly for CH 97-99, then resolves to CH 09.
         app2, ctrl2, _r2, _s2 = make_app(80, 30, start="mice")
         app2.handle_key(ord("9"))
         ctrl2.update(0.7)
-        self.assertEqual(ctrl2.channel_key, "city")
+        self.assertEqual(ctrl2.channel_key, "mice")
         self.assertEqual(app2.resolve_pending_digit(force=True), "9")
+        ctrl2.update(0.7)
         self.assertEqual(ctrl2.channel_key, "city")
         # In the guide, 9 then 9 jumps to CH 99; Enter watches it and shows banner.
         app2.open_guide()

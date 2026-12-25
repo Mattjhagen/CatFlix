@@ -163,10 +163,11 @@ def _apply_sgr(
             bg = None
         elif 30 <= p <= 37:
             fg = NORMAL[p - 30]
-        elif 90 <= p <= 97:
-            fg = BRIGHT[p - 90]
         elif 40 <= p <= 47:
             bg = NORMAL[p - 40]
+        elif 90 <= p <= 97:
+            fg = BRIGHT[p - 90]
+
         elif 100 <= p <= 107:
             bg = BRIGHT[p - 100]
         elif p in (38, 48) and j + 1 < len(parts):
@@ -192,6 +193,12 @@ def _apply_sgr(
 def _parse_ansi_line_state(
     raw: str, cols: int, state: Tuple[Tuple[int, int, int], bool, bool, Optional[Tuple[int, int, int]]]
 ) -> Tuple[List[Cell], Tuple[Tuple[int, int, int], bool, bool, Optional[Tuple[int, int, int]]]]:
+    """Parse one captured row, carrying SGR state across rows.
+
+    tmux emits a background colour once and lets it run over following lines
+    (for example the CH 97-99 deep-blue field), so each row starts with the
+    state left by the previous row.
+    """
     cells: List[Cell] = []
     fg, bold, dim, bg = state
     i = 0
@@ -231,12 +238,19 @@ def _parse_ansi_line_state(
     return cells, (fg, bold, dim, bg)
 
 
-def parse_ansi_line(raw: str, cols: int) -> List[Cell]:
-    """Parse one captured terminal row into exactly ``cols`` styled cells."""
-    cells, _state = _parse_ansi_line_state(
-        raw, cols, (DEFAULT_FG, False, False, None)
-    )
-    return cells
+def parse_ansi_line(raw: str, cols: int, state=None):
+    """Parse one captured row into styled cells.
+
+    With no state argument this returns only the list of cells (the original
+    API).  With a state argument it returns ``(cells, new_state)`` so callers
+    can carry background colours across rows.
+    """
+    if state is None:
+        cells, _state = _parse_ansi_line_state(
+            raw, cols, (DEFAULT_FG, False, False, None)
+        )
+        return cells
+    return _parse_ansi_line_state(raw, cols, state)
 
 
 def parse_capture(raw: str, cols: int, rows: int) -> List[List[Cell]]:
@@ -254,7 +268,7 @@ def parse_capture(raw: str, cols: int, rows: int) -> List[List[Cell]]:
 
 
 def blank_screen(cols: int, rows: int) -> List[List[Cell]]:
-    return [[(" ", DEFAULT_FG, False, False) for _ in range(cols)] for _ in range(rows)]
+    return [[(" ", DEFAULT_FG, False, False, TERMINAL_BG) for _ in range(cols)] for _ in range(rows)]
 
 
 # ---------------------------------------------------------------------------
@@ -414,12 +428,20 @@ def _session_name(base: str) -> str:
 def start_app_session(name: str, argv: Sequence[str], cols: int, rows: int) -> str:
     session = _session_name(name)
     _tmux("kill-session", "-t", session)
+    # Forward CatFlix tasks-channel settings so CH 98 can be recorded with
+    # sample data (and git sync disabled) instead of a real private list.
+    passthrough = [
+        f"{name}={os.environ[name]}"
+        for name in ("CATFLIX_TASKS_FILE", "CATFLIX_TASKS_REPO", "CATFLIX_TASKS_NO_GIT")
+        if os.environ.get(name)
+    ]
     command = shlex.join(
         [
             "env",
             "TERM=xterm-256color",
             "LANG=C.UTF-8",
             "LC_ALL=C.UTF-8",
+            *passthrough,
             *argv,
         ]
     )
@@ -580,7 +602,7 @@ def build_closing_screen(
         for i, ch in enumerate(text):
             x = cx + i
             if 0 <= x < cols and ch != " ":
-                screen[y][x] = (ch, fg, bold, False)
+                screen[y][x] = (ch, fg, bold, False, TERMINAL_BG)
 
     # Golden/blue CatFlix logo built from the app's own startup art.
     for li, line in enumerate(logo):
@@ -591,7 +613,7 @@ def build_closing_screen(
                 continue
             x = x0 + ci
             if 0 <= x < cols and 0 <= y < rows:
-                screen[y][x] = (ch, BRIGHT[3] if ci >= logo_mid_col else BRIGHT[4], True, False)
+                screen[y][x] = (ch, BRIGHT[3] if ci >= logo_mid_col else BRIGHT[4], True, False, TERMINAL_BG)
 
     # Decorative sparkles.
     for sx, sy, ch, color in (
@@ -600,7 +622,7 @@ def build_closing_screen(
         (cols // 2 - 12, start_y - 2, "·", BRIGHT[6]), (cols // 2 + 12, start_y - 2, "·", BRIGHT[6]),
     ):
         if 0 <= sx < cols and 0 <= sy < rows:
-            screen[sy][sx] = (ch, color, False, False)
+            screen[sy][sx] = (ch, color, False, False, TERMINAL_BG)
 
     tag_y = min(rows - 6, start_y + len(logo) + 2)
     put(max(0, (cols - len(tagline)) // 2), tag_y, tagline, NORMAL[6], bold=False)
@@ -617,7 +639,7 @@ def build_closing_screen(
                 ch = "·"
             x = rule_x + k
             if 0 <= x < cols:
-                screen[rule_y][x] = (ch, BRIGHT[3], True, False)
+                screen[rule_y][x] = (ch, BRIGHT[3], True, False, TERMINAL_BG)
     closing_y = rule_y + 2
     put(max(0, (cols - len(closing)) // 2), closing_y, closing, BRIGHT[3], bold=True)
     return screen

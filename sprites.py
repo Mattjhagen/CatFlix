@@ -33,7 +33,16 @@ NAVY_CYAN = 15
 NAVY_DIM = 16
 NAVY_RED = 17
 SELECT_BAR = 18
-STYLE_COUNT = 19
+
+# Customer-information and daily-dashboard styles (CH 97-99): foreground on a
+# deep-blue field, plus a gold highlight bar.  They have distinct style IDs so
+# the broadcast, news-studio and dashboard palettes coexist.
+INFO_BG = 19
+INFO_GOLD = 20
+INFO_WHITE = 21
+INFO_DIM = 22
+INFO_HIGHLIGHT = 23
+STYLE_COUNT = 24
 
 # Every non-ASCII glyph that can reach the screen should have a safe ASCII
 # replacement.  Unknown non-ASCII characters are replaced with "o".
