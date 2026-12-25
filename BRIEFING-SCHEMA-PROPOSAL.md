@@ -1,10 +1,12 @@
 # CatFlix Daily Briefing — Appointments, Travel & Weather Contract (v2)
 
-Status: **APPROVED by Matty Dec 24, 2026, with the additions in this v2.**
-Documented for ChatGPT and Freebuff. **Do not deploy until the revised
-contract in this document is agreed upon by all parties.** No code changes
-ship from this document alone; it is the contract the implementation must
-follow once deployment is approved.
+Status: **APPROVED by Matty Dec 24, 2026, with the additions in this v2;
+implemented locally in `feature/catflix-consolidation` for review.**
+Documented for ChatGPT and Freebuff. **Not deployed; no main merge or
+physical console change without approval.** The implementation consumes
+verified data already in private `tasks.json`/`weather.json`; live CalDAV
+and live NWS fetching are not enabled in this milestone. Fictional examples
+and synthetic tests only live in the public repository.
 
 ## Principles (unchanged from v1, preserved in full)
 

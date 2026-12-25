@@ -1,8 +1,13 @@
-# CatFlix CH 98 / CH 99 — Tasks Channel Contract
+# CatFlix CH 97 / CH 98 / CH 99 — Daily Briefing, Dashboard and Information Contract
 
-The contract between **Lyra** (Muse, writes the daily list), **CatFlix**
-(CH 98 displays it, Matty checks items off), and the **private companion
-repository** that carries the data both ways.
+The contract between **Lyra** (Muse, writes the daily list, appointments,
+travel and weather), **CatFlix** (CH 97 broadcasts the briefing, CH 98 shows
+the interactive dashboard and Matty checks items off, CH 99 explains the
+service) and the **private companion repositories** that carry the data.
+
+Status: consolidated in `feature/catflix-consolidation` on top of v2.2.
+Nothing is deployed or merged to `main`; physical deployment still requires
+approval.
 
 - Private tasks repo: <https://github.com/Mattjhagen/catflix-tasks.git>
   (SSH clone URL: `git@github.com:Mattjhagen/catflix-tasks.git`)
@@ -18,14 +23,14 @@ repository** that carries the data both ways.
 
 ```json
 {
-  "date": "Thursday, December 25, 2026",
-  "generated_at": "2026-12-25T07:00:00-06:00",
+  "date": "Tuesday, January 5, 2027",
+  "generated_at": "2027-01-05T07:48:00-06:00",
   "tasks": [
     {
-      "id": "2026-12-25-fi-payment",
-      "title": "Fix Google Fi payment",
+      "id": "2027-01-05-fi-payment",
+      "title": "Fix Google Fi payment (fictional sample)",
       "detail": "Card declined; service on hold after today",
-      "due": "by Dec 25",
+      "due": "by Jan 5",
       "priority": "high",
       "done": false
     }
@@ -35,13 +40,45 @@ repository** that carries the data both ways.
   ],
   "news": [
     {
-      "id": "2026-12-24-dotcomm-outage",
-      "headline": "Douglas County systems still restoring after ransomware",
-      "detail": "Online tax payments resumed; new vehicle registration still unavailable",
-      "source": "Omaha outage watch",
-      "ts": "2026-12-24T15:00:00-06:00",
+      "id": "2027-01-05-example-outage",
+      "headline": "Example: county systems restoring after outage (fictional)",
+      "detail": "Online payments resumed; some services still limited",
+      "source": "Example Wire",
+      "url": "https://example.invalid/news/outage",
+      "published_at": "2027-01-05T07:00:00-06:00",
+      "ts": "2027-01-05T07:00:00-06:00",
       "priority": "high",
-      "expires": "2026-12-29"
+      "primary": true,
+      "expires": "2027-01-09"
+    }
+  ],
+  "appointments": [
+    {
+      "id": "2027-01-05-example-dentist",
+      "source": "muse",
+      "title": "Example dentist appointment (fictional)",
+      "start": "2027-01-05T10:00:00-06:00",
+      "end": "2027-01-05T11:00:00-06:00",
+      "location_name": "Example Dental Clinic",
+      "address": "123 Example Ave, Example City, NE 00000",
+      "address_verified": true,
+      "kind": "in_person",
+      "arrival_buffer_min": 10,
+      "travel": {
+        "from_label": "Home",
+        "distance_mi": 4.2,
+        "duration_min": 13,
+        "depart_by": "2027-01-05T09:37:00-06:00",
+        "estimate_kind": "basic",
+        "traffic": null,
+        "routing_source": "OSRM (router.project-osrm.org) - fictional sample",
+        "routed_at": "2027-01-05T07:48:00-06:00"
+      },
+      "reminders": [
+        {"minutes_before_departure": 30},
+        {"minutes_before_departure": 15},
+        {"minutes_before_departure": 5}
+      ]
     }
   ]
 }
@@ -62,8 +99,11 @@ repository** that carries the data both ways.
 | `news[].id` | yes | Stable string, date-prefixed slug recommended. |
 | `news[].headline` | yes | One line. Entries without a headline (or non-objects) are skipped, never fatal. |
 | `news[].detail` | no | Second line shown in the CH 99 news segment. |
-| `news[].source` | no | Attribution shown after the headline (`Omaha outage watch`). |
-| `news[].ts` | no | ISO 8601 timestamp; newer sorts first within a priority band. |
+| `news[].source` | no | Provenance shown after the headline (`Example Wire`). Required when private editorial controls validate. |
+| `news[].url` | no | Public source URL. Required by the validated editorial controls; entries without a valid public http(s) URL are rejected in controlled mode. |
+| `news[].published_at` | no | Offset-aware ISO publication timestamp. Used for freshness and dedupe when controls validate; `ts` is accepted as a fallback legacy timestamp. |
+| `news[].primary` / `corroborated` | no | Optional booleans used only to prefer primary or corroborated reporting locally; never fabricated. |
+| `news[].ts` | no | ISO 8601 timestamp; newer sorts first within a priority band. Preserved for backward compatibility. |
 | `news[].priority` | no | `high` or `normal` (default). High sorts first, gets `!`, ticker `NEWS:` label, and the rotating Mr. Whiskers lower-third on CH 98. |
 | `news[].expires` | no | ISO date (visible through that whole day) or datetime (hidden from that moment). Expired items never display. |
 
@@ -127,21 +167,54 @@ Keep the list honest: only real, current items — never invent tasks.
   retried later. Nothing crashes, nothing blocks.
 - `CATFLIX_TASKS_NO_GIT=1` disables all git work (tests, offline demos).
 
-## CH 99
+## CH 97 Daily Briefing and CH 98 dashboard
 
-The Customer Information Network loops ~5 minutes of original help segments
-(welcome, Spotlight remote with per-button highlight, guide, channel
-changing, pause/shuffle/speed, today's-tasks summary and CatFlix News segment read from the same
-`tasks.json`, troubleshooting, channel previews, coming-soon). Segments are
-data-driven in `channels/info.py` (`SEGMENTS`). Only implemented features are
-presented as available; Bluetooth pairing, remote battery, and QuickLaunch
-triple-click are labelled **coming soon** until they actually ship.
+- **CH 97** is `channels/dailybrief.py` (key `dailybrief`, station `BRF`). It
+  rotates four segments — priorities, appointments/travel, five-day weather
+  and headlines — with animated presenters Mittens and Barometer Bea,
+  speech bubbles, ticker, reminder/alert lower-third, `R` reload and an
+  animated guide preview. All values come from the same private files as
+  CH 98; missing, malformed or stale states are labelled explicitly.
+- **CH 98** is `channels/tasks.py` (key `tasks`, station `TASK`). It keeps
+  checkboxes and persistent `tasks-state.json` state, and adds `UP NEXT`,
+  departure reminders, verified travel, weather, an appointments panel on
+  taller screens and sourced news. It reloads on open, hourly/pull callback
+  and `R`.
+- **CH 99** is `channels/customer_info.py` (key `customerinfo`, station
+  `INFO`). The legacy Muse `channels/info.py` remains in the repository but
+  is unregistered; direct tests import it as legacy history.
+- Shared readers in `briefing.py` never invent travel times, traffic,
+  forecasts or alerts. A basic route is labelled `OSRM basic estimate, no
+  live traffic`; traffic-aware routing appears only with real traffic.
+  Weather stale beyond 3 hours is labelled; expired alerts are hidden.
 
-## Appointments, travel & weather (contract v2 — approved, not yet deployed)
+## Personalized news controls (local, read-only)
+
+`insights.py` reads the private `catflix-insights` checkout when configured
+(`CATFLIX_INSIGHTS_DIR`, default `~/.local/share/catflix-insights`;
+`CATFLIX_INSIGHTS_DISABLED=1` disables it). All three JSON files are strictly
+validated with the standard library: exact keys, schema version, source
+filename/source ID, dates, duplicate IDs, approvals, UTC expiry, exclusions,
+revocations across sources, all mandatory privacy exclusions and
+sensitive-topic defenses. Only approved, unexpired, unrevoked, privacy-safe
+topics from allowed sources rank already-retrieved public stories locally.
+Topic dedup prevents double weight. At most
+`floor(total_stories * max_personalized_fraction)` stories, never more than
+half even on one story, are selected primarily for matching insights.
+Controlled news requires a valid public URL, provenance, offset-aware
+published timestamp within `max_age_hours`, and removes duplicate coverage
+while preferring primary/corroborated reporting. Missing, malformed or
+disabled controls fail closed to unpersonalized news. The reader never
+performs network I/O, writes files, exports conversations, sends profiles
+to external AI/search, or shows private topics/reasons on screen, logs,
+GIFs or public docs.
+
+## Appointments, travel & weather (contract v2 — implemented locally, not deployed)
 
 Full contract: `BRIEFING-SCHEMA-PROPOSAL.md` v2 (approved by Matty
-Dec 24, 2026). **Do not deploy until the revised contract is agreed.**
-Consolidated handoff: `CONSOLIDATED-HANDOFF-CHATGPT-FREEBUFF.md`.
+Dec 24, 2026). Implemented in this consolidation branch; **no deployment or
+main merge without approval**. Consolidated handoff:
+`CHATGPT-HANDOFF-LATEST.md`.
 
 Summary:
 
@@ -167,7 +240,10 @@ Summary:
 - Optional iCloud CalDAV fallback: credentials machine-local at
   `~/.config/catflix/calendar.env`, read-only, never logged/printed/
   committed; absent = silently disabled; fallback appointments are
-  in-memory only, never written back by CatFlix.
+  in-memory only, never written back by CatFlix. **Not implemented in this
+  milestone:** `briefing.py` consumes verified appointments already present
+  in private `tasks.json` and fails closed when absent; live CalDAV network
+  fetching requires separate approval.
 - Privacy mode (`CATFLIX_PRIVACY=1` or machine-local settings): hides
   appointment titles (`Appointment 10:00 AM`) and location/address;
   travel/depart-by/reminders still show; tasks/news unaffected.
@@ -177,6 +253,11 @@ Summary:
   primary writer; optional local fetch fallback, repo-fresher-wins.
   Zone/gridpoint/station + city-level label only — exact coordinates stay
   machine-local. Stale (>3h) labelled; expired alerts never display.
+  `weather.json` adds an optional `forecast[]` list of up to five days;
+  missing days are shown as unavailable. **Not implemented in this
+  milestone:** live NWS network fetching; `briefing.py` reads verified
+  `weather.json` data and shows `WEATHER UNAVAILABLE` when missing or
+  malformed.
 - One daily automation (Lyra ~7:48 AM America/Chicago), expanded, never
   duplicated; intraday rewrites for material changes. Never commit
   credentials, private departure coordinates, or personal data to the

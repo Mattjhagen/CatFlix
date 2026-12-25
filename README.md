@@ -2,12 +2,12 @@
 
 ### All the entertainment. None of the subscription fees. Just paws.
 
-CatFlix turns a terminal into a full-screen television for cats: nineteen numbered channels, a classic early-2000s satellite-receiver program guide, a golden TV overlay, bright moving objects, layered ASCII scenery, and smooth, gentle animation. It is built for a real cat watching from across the room — and for the humans who enjoy the show too.
+CatFlix turns a terminal into a full-screen television for cats: twenty-one numbered channels, a classic early-2000s satellite-receiver program guide, a golden TV overlay, bright moving objects, layered ASCII scenery, and smooth, gentle animation. It is built for a real cat watching from across the room — and for the humans who enjoy the show too.
 
 - Python 3 and `curses`; **no runtime dependencies beyond the standard library**.
 - Works on Linux and macOS. No accounts, paid services, API keys, root access, or extra packages. Entertainment channels stay offline; CH 18 optionally fetches public RSS/Atom headlines asynchronously and works offline from a local cache.
-- Nineteen numbered channels: **Mouse Hunt, Fish Tank, Bird Watch, Bug Invasion, Space Cats, Christmas Fireplace**, the three bonus scenes, eight v2.0 channels (**Rainforest, Deep Sea, Farm Life, Mouse Maze, Haunted House, Dinosaur World, Duck Pond, CatFlix Arcade**), **CH 18 CatFlix News Network**, and **CH 99 Customer Information Network**.
-- Shuffle is a non-numbered mode (`S` key) and never occupies a numbered channel. Automatic shuffle rotates CH 01–CH 18 by default; CH 18 is optional with `--no-news-in-shuffle`. CH 99 is excluded by default and can be opted in with `--ci-in-shuffle`.
+- Twenty-one numbered channels: CH 01–CH 18 entertainment and news, plus utility channels **CH 97 Daily Briefing Broadcast**, **CH 98 Interactive Daily Dashboard**, and **CH 99 Customer Information Network**.
+- Shuffle is a non-numbered mode (`S` key) and never occupies a numbered channel. Automatic shuffle rotates CH 01–CH 18 by default; CH 18 is optional with `--no-news-in-shuffle`. CH 97 and CH 98 are never part of shuffle; CH 99 is excluded by default and can be opted in with `--ci-in-shuffle`.
 - **CH 00 is reserved** for the remote VulnWatch dashboard and is never included in standalone shuffle.
 - **v2.2 CH 99:** a looping, five-minute, completely offline Customer Information Network with Mr. Whiskers, an animated three-button Spotlight remote, retro title cards, scrolling announcements, TV-style transitions, lower-third captions and an animated guide preview. It fits 80×30, works in ASCII mode, and tunes with `9` then `9`.
 - A full-screen, navy-and-royal-blue **classic satellite program guide** with a tightly arranged channel/program grid, half-hour columns, gold selected program cells, a clipped live preview, selected-program title/description/duration/status, channel number and station ID column, automatic scrolling, a classic remote-hint footer, and local date/time.
@@ -16,6 +16,9 @@ CatFlix turns a terminal into a full-screen television for cats: nineteen number
 - ASCII-only mode for basic Linux consoles.
 - Terminal state is restored after `Q`, `Esc`, or `Ctrl+C`.
 - **v2.1:** Eco (12 FPS), Balanced (20 FPS), and Smooth (30 FPS) performance profiles; `E` cycles modes. Eco is the default.
+- **Daily Briefing CH 97:** a four-segment TV-style morning broadcast with animated presenters Mittens and Barometer Bea, readable speech bubbles, today's priorities, appointments, departure reminders, a five-day weather outlook, and sourced headlines. Tune with `9` then `7`; `R` refreshes.
+- **Interactive Dashboard CH 98:** task checkboxes with persistent local/private-repo state, UP NEXT with departure reminders, verified travel details, weather, appointments on taller screens, and a sourced news panel. Tune with `9` then `8`.
+- **Private insights reader:** optional local, read-only `insights.py` consumes approved private editorial topics and ranks already-retrieved public news locally with a strict 50% personalization ceiling. It fails closed to unpersonalized news and never sends private profiles to AI or external searches.
 - **v2.1 / v2.2:** one responsive terminal viewport shared by the logo, menu, guide, HUD, and all 19 numbered channels, including the physical 80×30 Kali console. Layouts recalculate on resize and stay inside the visible terminal.
 - **v2.2:** CH 18 CatFlix News Network uses real headlines from verified public feeds, fictional cat anchors Walter Catkite and Katie Purric, animated speech bubbles, lower thirds, ticker, world map, and honest stale/offline labels.
 - **v2.2:** guide previews render in-process and are clipped to their own viewport; CH 00 shows a safe informational preview only (never a monitoring session).
@@ -109,6 +112,22 @@ Public feeds verified with real HTTP requests on 2026-12-24 (no key required):
 
 Feeds checked but **not enabled**: Positive News returned HTTP 403 (Cloudflare challenge), KETV returned HTML instead of RSS, and Nebraska Public Media returned HTTP 404. No credentials are stored or printed.
 
+### CH 97 · Daily Briefing Broadcast and CH 98 · Interactive Daily Dashboard
+
+![CH 97 Daily Briefing Broadcast recording](assets/gifs/daily-briefing.gif)
+
+*CH 97 recording from the real running app at 120×36 using the fictional `tasks.json.example` and `weather.json.example` data only. It shows the four rotating segments: priorities, appointments/travel, five-day weather, and sourced headlines.*
+
+**CH 97** is a television-style morning briefing built from the same private `tasks.json` and `weather.json` files as CH 98. It rotates four time-based segments with animated ASCII presenters **Mittens** (morning host) and **Barometer Bea** (weather desk), anchored speech bubbles, a scrolling ticker, and an explicit lower-third for departure reminders or weather alerts. Its panels show today's priorities, upcoming appointments with verified travel only, a five-day forecast with missing days clearly labelled unavailable, and sourced headlines with source, published time, and detail. Press `R` to reload private files and the insights snapshot immediately.
+
+**CH 98** remains the interactive dashboard: `↑`/`↓` or `j`/`k` select a task, `Enter`/`Space` toggles its checkbox (saved immediately to `tasks-state.json`), and `R` refreshes. The dashboard also shows `UP NEXT`, departure reminders, travel details, a weather line, an appointments panel on taller screens, and a `CATFLIX NEWS` panel. Task check-offs persist across reloads and offline restarts and are pushed to the private tasks repository when it is available.
+
+**Verified data only:** appointments, travel and weather are read by `briefing.py` from the optional `appointments[]` array in `tasks.json` and from `weather.json`. Missing, malformed, unverified, or stale data is labelled clearly (`WEATHER UNAVAILABLE`, `weather as of ...`, `address unverified - no travel estimate`, `travel estimate unavailable`, `STALE`). CatFlix never invents travel times, traffic, weather values, forecasts or alerts. A basic routing estimate is labelled `OSRM basic estimate, no live traffic`; a traffic-aware estimate appears only with genuine live traffic. Departure reminders (30/15/5 minutes before `depart_by`) show only when verified travel exists; the optional bell is off by default (`CATFLIX_REMINDER_BELL=1`). Privacy mode (`CATFLIX_PRIVACY=1` or machine-local settings) hides appointment titles and locations while keeping travel and reminders useful. See `BRIEFING-SCHEMA-PROPOSAL.md` and `TASKS-CHANNEL-SPEC.md` for the full contract.
+
+**Private files, never public:** calendar details, addresses, `tasks.json`, `tasks-state.json` and `weather.json` live only in the private `catflix-tasks` repository on Kali. The public repo contains only fictional examples (`tasks.json.example`, `weather.json.example`) and synthetic tests. Overrides: `CATFLIX_TASKS_FILE`, `CATFLIX_WEATHER_FILE`, `CATFLIX_TASKS_NO_GIT=1`.
+
+**Personalized news (local, read-only):** `insights.py` optionally reads the private `catflix-insights` checkout (`CATFLIX_INSIGHTS_DIR`, default `~/.local/share/catflix-insights`; `CATFLIX_INSIGHTS_DISABLED=1` disables it). All three JSON files are strictly validated with the standard library: schema version, exact keys, source filename/source ID, dates, duplicate IDs, approval status, owner approval, UTC expiry (`approved_on <= today < expires_on`), topic exclusions, revocations across both sources, all mandatory privacy exclusions, and sensitive-topic defenses. Only approved, unexpired, unrevoked, privacy-safe topics from allowed sources can rank already-retrieved public stories. Topic deduplication prevents double weight; at most `floor(total_stories * max_personalized_fraction)` stories (never more than half, even for one story) are selected primarily for matching insights; duplicates are removed and stories need a public source URL, an offset-aware published timestamp, provenance, and age within `max_age_hours`. Missing, malformed, disabled or stale controls fail closed to unpersonalized news. The reader never performs network I/O, never writes/export conversations, never sends a profile to an external AI or search service, and never displays private topics or selection reasons on screen, in logs, in GIFs or in this README. This milestone is a local verified-data reader only: automatic checkout refresh, live CalDAV fallback and live NWS fetching are intentionally not enabled; the existing data files must supply verified values. See `BRIEFING-SCHEMA-PROPOSAL.md` and the private `catflix-insights` integration contract.
+
 ### CH 99 · Customer Information Network
 
 ![CH 99 Customer Information Network at 80x30](assets/v22/customer-info-80x30.png)
@@ -159,6 +178,8 @@ Measured with `scripts/benchmark_profiles.py` (real PTY, 15 s per run, `/proc` s
 | CH 18 News | Smooth | 30 / 29.98 | 12.22% | 11.50% | 36.9 MB | 0 of 446 | 33.8 ms |
 | Classic satellite guide | Eco | 12 / 11.99 | 10.31% | 9.70% | 39.1 MB | 0 of 179 | 84.8 ms |
 | CH 99 Customer Information | Eco | 12 / 11.99 | 3.52% | 2.56% | 38.9 MB | 0 of 178 | 85.0 ms |
+| CH 97 Daily Briefing | Eco | 12 (80×30 PTY sample) | 6.16% (6 s run) | — | 39.9 MB peak | — | — |
+| CH 98 Interactive Dashboard | Eco | 12 (80×30 PTY sample) | 7.33% (6 s run) | — | 39.9 MB peak | — | — |
 
 The guide run includes the Right-arrow open action and full grid/preview rendering (max key→present latency 15.4 ms), with no dropped frames. The CH 99 run used `benchmark_profiles.run_profile('eco', '99', 15.0, cols=80, rows=30)` (real PTY, 15 s, one run) and held 11.99 FPS with no dropped frames. The placeholder schedule is cached per half-hour and channel set. CH 18's refresh/cache checks add negligible steady-state work; network fetching runs off the animation thread.
 
@@ -569,7 +590,10 @@ python3 catflix.py --channel arcade       # CH 17 · CatFlix Arcade
 python3 catflix.py --channel news         # CH 18 · CatFlix News Network
 python3 catflix.py --channel 18           # CH 18 · CatFlix News Network
 python3 catflix.py --channel news --news-offline   # cache only (no network)
-python3 catflix.py --channel tasks        # CH 98 · Daily Tasks (or --channel 98)
+python3 catflix.py --channel 97           # CH 97 · Daily Briefing Broadcast
+python3 catflix.py --channel dailybrief   # CH 97 · Daily Briefing Broadcast
+python3 catflix.py --channel 98           # CH 98 · Interactive Daily Dashboard
+python3 catflix.py --channel tasks        # CH 98 · Interactive Daily Dashboard (or --channel 98)
 python3 catflix.py --channel 99           # CH 99 · Customer Information Network
 python3 catflix.py --channel 99 --ci-in-shuffle   # opt CH 99 into automatic shuffle
 python3 catflix.py --channel shuffle      # automatic channel surfing (S)
@@ -588,7 +612,7 @@ python3 catflix.py --list-channels
 | Key | Action |
 | --- | --- |
 | `1`–`9` | Tune directly to CH 01–CH 09. `2`–`8` tune immediately; `1` and `9` wait briefly (about 0.75 s) for a possible second digit, then resolve to CH 01 / CH 09. |
-| `10`–`18`, `98`, `99` | Two-digit channel selection with a short input timeout: `10`–`18` entertainment and news, `98` Daily Tasks, `99` Customer Information. `17` is Arcade and `18` is CatFlix News Network. |
+| `10`–`18`, `97`–`99` | Two-digit channel selection with a short input timeout: `10`–`18` entertainment and news, `97` Daily Briefing, `98` Interactive Daily Dashboard, `99` Customer Information. `17` is Arcade and `18` is CatFlix News Network. |
 | `0` | Reserved for CH 00. Ignored in standalone mode; in `--vulnwatch` integration mode it returns to the VulnWatch gateway. It never selects shuffle. |
 | `↑` / `↓` | Previous / next channel during playback (guide order, wraps). On CH 98 they move the task highlight instead. |
 | `←` / `→` | Open the channel guide; inside the guide, move the selected half-hour program column |
@@ -606,20 +630,20 @@ python3 catflix.py --list-channels
 | `Q` / `Ctrl+C` | Quit gracefully; the terminal is restored |
 | `Esc` | Close the guide (returns to the previously watched channel), or quit when no guide is open. With `--vulnwatch`, `Esc` during playback or in the startup guide returns to VulnWatch; with `--open-guide` (C handoff), `Esc` in the startup guide also returns to VulnWatch. |
 
-**Classic satellite guide controls:** `↑`/`↓` or `j`/`k` select a channel row (the grid scrolls smoothly), `←`/`→` move the selected program cell across the current and upcoming half-hour columns, `PageUp`/`PageDown`/`Home`/`End` jump through the channel rows, digits jump the highlight (two-digit input supported, including `18` and `99`), `Enter` watches the selected channel, `Esc` closes the guide and returns to the previously watched channel, `S` toggles shuffle and closes the guide, `Space` pauses/resumes, `H` toggles the HUD, and `Q` quits. The upper-right panel follows the selected channel and half-hour program; the upper-left preview stays clipped; CH 00 is a safe informational preview only. Changing channels in playback shows the classic channel information banner.
+**Classic satellite guide controls:** `↑`/`↓` or `j`/`k` select a channel row (the grid scrolls smoothly), `←`/`→` move the selected program cell across the current and upcoming half-hour columns, `PageUp`/`PageDown`/`Home`/`End` jump through the channel rows, digits jump the highlight (two-digit input supported, including `18` and `97`–`99`), `Enter` watches the selected channel, `Esc` closes the guide and returns to the previously watched channel, `S` toggles shuffle and closes the guide, `Space` pauses/resumes, `H` toggles the HUD, and `Q` quits. The upper-right panel follows the selected channel and half-hour program; the upper-left preview stays clipped; CH 00 is a safe informational preview only. Changing channels in playback shows the classic channel information banner.
 
 **Logitech Spotlight (USB `046d:c53e` or Bluetooth `046d:b503`) controls:** Middle/Next = next channel; Bottom/Back = previous channel; Top single click = open guide (in playback) or select (in the guide); Top double-click = pause/resume in playback. Inside the guide, Middle moves the selection down, Bottom moves it up, and Top selects the highlighted channel. In the integrated VulnWatch display, Top opens the local CatFlix guide. Keyboard Left/Right still open the guide; Spotlight events never become VulnWatch admin/patch commands. Long-press is unverified and unsupported.
 
-**Retro TV menu:** `↑`/`↓` or `j`/`k` browse, `←`/`→` also move through the list, `1`–`9` tune directly, two-digit `10`–`18` and `99` tune directly with the short timeout, `S` selects shuffle, `Enter` watches the selected row, and `Q`/`Esc` quits.
+**Retro TV menu:** `↑`/`↓` or `j`/`k` browse, `←`/`→` also move through the list, `1`–`9` tune directly, two-digit `10`–`18` and `97`–`99` tune directly with the short timeout, `S` selects shuffle, `Enter` watches the selected row, and `Q`/`Esc` quits.
 
 `B`, `M`, and `F` work on every channel. Native scenes add to their own world (for example `F` adds real fish in Fish Tank, `M` adds real mice in Mouse Hunt and Christmas Fireplace, and `M` adds real mice for Cat City cats to chase); on other channels the visitors appear as an animated overlay. Counts are capped so key-mashing cannot run away with CPU or memory.
 
-## CH 98 Daily Tasks and CH 99 Customer Information
+## CH 97 Daily Briefing, CH 98 Interactive Dashboard and CH 99 Customer Information
 
-Two utility channels in the early-2000s satellite-TV style — deep blue,
-golden headings, white text, scrolling ticker, and Mr. Whiskers, the feline
-customer-service presenter. Both are in the guide, tune directly with `98` /
-`99`, and are **never** part of shuffle (which rotates CH 01–CH 17 only).
+Three utility channels in the early-2000s satellite-TV style — deep blue,
+golden headings, white text, scrolling ticker, and feline presenters. All are
+in the guide and tune directly with `97` / `98` / `99`; CH 97 and CH 98 are
+**never** part of automatic shuffle (which rotates CH 01–CH 18 by default).
 
 **CH 99 · Customer Information** loops about five minutes of original help
 segments: welcome, the three-button Logitech Spotlight remote (each button
@@ -635,11 +659,16 @@ tasks when the screen allows (80x30 included), rotate through a Mr.
 Whiskers lower-third when high priority, and get their own segment on
 CH 99. Expired items hide automatically; absent `news` changes nothing.
 
-**CH 98 · Daily Tasks** shows the day's list from Lyra. `↑`/`↓` or `j`/`k`
-move the highlight, `Enter`/`Space` checks an item off (paw stamp included),
-and `R` refreshes. Leave with `←`/`→` (guide) or by typing another channel.
+**CH 97 · Daily Briefing** is a four-segment TV broadcast (priorities,
+appointments, weather, headlines) with Mittens and Barometer Bea. **CH 98 ·
+Interactive Daily Dashboard** shows the day's task list from Lyra plus UP NEXT,
+travel, reminders, weather and news. `↑`/`↓` or `j`/`k` move the highlight,
+`Enter`/`Space` checks an item off (paw stamp included), and `R` refreshes.
+Leave with `←`/`→` (guide) or by typing another channel.
 
-![CH 98 · Daily Tasks](assets/gifs/daily-tasks.gif)
+![CH 97 · Daily Briefing Broadcast](assets/gifs/daily-briefing.gif)
+
+![CH 98 · Interactive Daily Dashboard](assets/gifs/daily-tasks.gif)
 
 ![CH 99 · Customer Information](assets/gifs/customer-info.gif)
 
@@ -656,11 +685,11 @@ git add tasks.json && git commit -m "Seed tasks" && git push
 
 Use the SSH clone URL so CatFlix can push check-offs back. Lyra commits a
 fresh `tasks.json` each morning (the Muse GitHub App needs access to the
-`catflix-tasks` repository for that); CH 98 pulls on open, hourly, and on
-`R`, and pushes `tasks-state.json` after each check-off — all in the
-background, all best-effort: offline, the cached list still shows and
-check-offs persist locally. Overrides: `CATFLIX_TASKS_REPO`,
-`CATFLIX_TASKS_FILE`, `CATFLIX_TASKS_NO_GIT=1`. Full schema and the Lyra
+`catflix-tasks` repository for that); CH 97/98 reload on open, on `R`, and in
+the background, and push `tasks-state.json` after each check-off — all in the
+background, all best-effort: offline, cached data still shows and check-offs
+persist locally. Overrides: `CATFLIX_TASKS_REPO`, `CATFLIX_TASKS_FILE`,
+`CATFLIX_WEATHER_FILE`, `CATFLIX_TASKS_NO_GIT=1`. Full schema and the Lyra
 contract: [TASKS-CHANNEL-SPEC.md](TASKS-CHANNEL-SPEC.md).
 
 ## Cat Mode
@@ -711,9 +740,11 @@ All GIFs in `assets/gifs/` are recorded **directly from the real running applica
 | `retro-guide.gif` (classic satellite guide) | 9.0 s | 135 captured | 0.37 MB |
 | `catflix-news.gif` (v2.2, live CH 18) | 10.0 s | 150 captured | 0.43 MB |
 | `customer-info.gif` (v2.2, live CH 99) | 26.0 s | 390 captured (375 optimized) | 1.50 MB |
+| `daily-briefing.gif` (CH 97, fictional sample) | 26.0 s | 390 captured (182 optimized) | 0.91 MB |
+| `daily-tasks.gif` (CH 98, fictional sample) | 9.0 s | 135 captured (80 optimized) | 0.40 MB |
 | `catflix-trailer.gif` | 14.5 s | startup logo + eleven live previews + closing card | 2.91 MB |
 
-*The v2.2 guide, news and CH 99 GIFs are real live captures with optimized frames (the guide captures scrolling and half-hour selection changes plus the animated preview; the news broadcast and CH 99 loop keep moving).*
+*The CH 97/98 GIFs use only fictional `tasks.json.example` and `weather.json.example` data with `CATFLIX_INSIGHTS_DISABLED=1`; no private data is recorded. The v2.2 guide, news and CH 99 GIFs are real live captures with optimized frames (the guide captures scrolling and half-hour selection changes plus the animated preview; the news broadcast and CH 99 loop keep moving).*
 
 The recorder launches `catflix.py --channel N --no-logo --fps 30` in a tmux PTY at 120×36, captures the full rendered screen with `tmux capture-pane -p -e` at 15 FPS, renders every frame with Pillow using DejaVu Sans Mono, quantises to one shared palette, and writes a looping GIF with optimized delta frames. The complete screen — scenery, every moving object, and the golden TV overlay — is preserved. Fish Tank uses seed 139 so the crab enters during the 12-second window; Christmas Fireplace uses seed 14 so a floor mouse appears around 4.5 seconds. The v2.2 recorder carries ANSI background colours across wrapped capture-pane lines and fills trailing cells so the dark-blue guide/news backgrounds reach the screen edges; recording specs can send `open_guide` (Right arrow), timed `key_events` for real guide navigation, and pass `news_offline` for deterministic captures.
 
@@ -759,7 +790,7 @@ TERM=xterm-256color CatFlix
 
 | Option | Meaning |
 | --- | --- |
-| `-c`, `--channel NAME` | Start at `mice`, `fish`/`aquarium`, `birds`, `bugs`, `space`, `fireplace`, `laser`, `winter`, `city`, `rainforest`, `deepsea`, `farm`, `maze`, `haunted`, `dinosaur`, `duckpond`, `arcade`, `news`/`catflix news`/`cfnn`, `99`/`ch99`/`customerinfo`/`customer info`/`info`/`ci`/`cin`, or `shuffle` (also accepts numbers `1`–`18` and `99` and aliases such as `mouse`, `fish tank`, `bird`, `bug`, `space cats`, `fire`, `xmas`, `snow`, `cats`, `rain`, `jungle`, `deep sea`, `ocean`, `farm life`, `mouse maze`, `haunted house`, `dino`, `dinosaur world`, `duck pond`, `pond`, `game`) |
+| `-c`, `--channel NAME` | Start at `mice`, `fish`/`aquarium`, `birds`, `bugs`, `space`, `fireplace`, `laser`, `winter`, `city`, `rainforest`, `deepsea`, `farm`, `maze`, `haunted`, `dinosaur`, `duckpond`, `arcade`, `news`/`catflix news`/`cfnn`, `97`/`dailybrief`/`daily briefing`/`briefing`, `98`/`tasks`/`dashboard`/`daily tasks`, `99`/`ch99`/`customerinfo`/`customer info`/`info`/`ci`/`cin`, or `shuffle` (also accepts numbers `1`–`18` and `97`–`99` and aliases such as `mouse`, `fish tank`, `bird`, `bug`, `space cats`, `fire`, `xmas`, `snow`, `cats`, `rain`, `jungle`, `deep sea`, `ocean`, `farm life`, `mouse maze`, `haunted house`, `dino`, `dinosaur world`, `duck pond`, `pond`, `game`) |
 | `--news-in-shuffle` / `--no-news-in-shuffle` | Include (default) or exclude CH 18 from automatic shuffle (env `CATFLIX_NEWS_IN_SHUFFLE=1|0`). CH 00 is always excluded. |
 | `--ci-in-shuffle` / `--no-ci-in-shuffle` | Include or exclude (default) CH 99 Customer Information Network from automatic shuffle and Cat Mode shuffle (env `CATFLIX_CI_IN_SHUFFLE=1|0`). CH 00 is always excluded. |
 | `--news-offline` | Never fetch news; read the local cache only and show stale/offline labels as appropriate (env `CATFLIX_NEWS_OFFLINE=1`). |
@@ -806,10 +837,13 @@ CatFlix/
 ├── news.py                      Optional async RSS/Atom fetch, sanitisation, dedupe, atomic cache, stale/offline snapshots
 ├── battery.py                   Read-only BlueZ D-Bus Spotlight battery backend, state machine, event monitor, indicator/diagnostics
 ├── schedule.py                  Extensible half-hour guide schedule, placeholder/actual programs, station IDs, provider API
+├── briefing.py                  Shared verified appointments, travel, reminders and weather readers for CH 97/98
+├── insights.py                  Local read-only private insights validator and local news ranking (fail-closed)
+├── story.py                     Shared storytelling engine prep (StoryChannel, dialogue queue, bubbles, backdrops, previews)
 ├── spotlight.py                 Logitech Spotlight USB 046d:c53e / Bluetooth 046d:b503 discovery, reconnect, grab/dedupe, diagnostics
 ├── sprites.py                   Sprite art, ASCII fallbacks, mirroring, drawing helpers
 ├── channels/
-│   ├── __init__.py              Channel registry (CH 01–18, CH 99, non-numbered shuffle, CH 00 reservation), SHUFFLE_KEYS, aliases, factory
+│   ├── __init__.py              Channel registry (CH 01–18, CH 97–99, non-numbered shuffle, CH 00 reservation), SHUFFLE_KEYS, aliases, factory
 │   ├── mice.py                  CH 01 · Mouse Hunt
 │   ├── aquarium.py              CH 02 · Fish Tank
 │   ├── birds.py                 CH 03 · Bird Watch
@@ -828,6 +862,8 @@ CatFlix/
 │   ├── duckpond.py              CH 16 · Duck Pond
 │   ├── arcade.py                CH 17 · CatFlix Arcade
 │   ├── news.py                  CH 18 · CatFlix News Network (anchors, desk, map, bubbles, ticker, lower third)
+│   ├── dailybrief.py            CH 97 · Daily Briefing Broadcast (Mittens, Barometer Bea, four segments, speech bubbles)
+│   ├── tasks.py                 CH 98 · Interactive Daily Dashboard and shared private task/state/weather helpers
 │   └── customer_info.py         CH 99 · Customer Information Network (Mr. Whiskers, Spotlight remote, 10-chapter offline loop, preview)
 ├── assets/
 │   ├── catflix-mouse-hunt.png
@@ -940,10 +976,14 @@ The 233 tests cover:
 - Classic satellite guide (`tests/test_guide_satellite.py`): half-hour boundary/header/duration model, station IDs from channel metadata, deterministic placeholder schedule, actual provider programs and dict coercion with placeholder fallback for missing/malformed/failing entries, 80×30 header/preview/info/grid geometry and palette, selected program cell golden styling and time-column navigation, selected title/description/duration/status updates, adaptive row heights and responsive sizes in Unicode/ASCII, app Left/Right guide selection and Spotlight/Enter/cancel preservation, smooth row scrolling, four-second classic channel banner for keyboard/digit/Enter/provider/ASCII/Cat Mode paths, and Cat Mode suppression.
 - CH 99 (`tests/test_customer_info.py`): CH 99 registry/number/name/station/aliases, guide entry/placeholder schedule/CLI listing, loop 300 s / 10 chapters and timing boundaries, required verified feature instructions and roadmap-only honesty, Mr. Whiskers/ticker/caption/wipe animation, individual Top/Next/Back remote highlighting, 80×30 HUD-safe layout and navy palette, responsive sizes 6×4–240×67 in Unicode/ASCII, animated clipped previews including tiny boxes, offline/no-network operation and no CH 18 activation, extensible custom segments, `9` then `9` tuning in playback/guide/menu, channel banner/HUD/guide preview for CH 99, default shuffle exclusion and `--ci-in-shuffle` opt-in, and Cat Mode shuffle exclusion.
 
+- Daily Briefing/dashboard (`tests/test_briefing.py`): appointment parsing and malformed/past rejection, Muse-vs-CalDAV dedup, basic/traffic-aware travel labels and no-fabrication rules, 30/15/5 reminders, privacy mode, weather schema/five-day/stale/alerts/missing/malformed states, CH 98 persistent check-offs and layout, CH 97 four segments with presenters/speech bubbles at 80×30 ASCII and larger SSH sizes.
+- Private insights (`tests/test_insights.py`): strict preferences and source schema/semantic validation, missing/malformed fail-closed behavior, disabled mode, approval/expiry/revocation/exclusions, sensitive-topic defense, cross-source topic dedup, 50% ceiling for all list sizes, public URL/published/provenance/freshness/dedup rules, primary/corroborated preference, no private reason exposed, and CH 97/98 fallback integration with synthetic fixtures only.
+- Phase 4 (`tests/test_phase4.py`): every channel guide preview at 80×30 and 120×40 in Unicode/ASCII, utility guide rows, numeric tuning `9` then `7`/`8`/`9`, offline utility playback with network blocked, missing/malformed private data, Eco profile/frame stability; plus existing Spotlight, battery, QuickLaunch, VulnWatch and guide suites.
+
 Quick syntax checks:
 
 ```sh
-python3 -m py_compile battery.py catflix.py engine.py news.py quicklaunch.py schedule.py spotlight.py sprites.py channels/*.py tests/*.py scripts/record_gifs.py scripts/benchmark_profiles.py scripts/render_v21_screenshots.py scripts/capture_v22_screens.py
+python3 -m py_compile battery.py briefing.py catflix.py engine.py insights.py news.py quicklaunch.py schedule.py spotlight.py sprites.py story.py channels/*.py tests/*.py scripts/record_gifs.py scripts/benchmark_profiles.py scripts/render_v21_screenshots.py scripts/capture_v22_screens.py
 python3 -m py_compile scripts/vulnwatch-catflix scripts/catflix-quicklaunch
 zsh -n scripts/catflix-quicklaunch.zsh
 bash -n run.sh scripts/generate-previews.sh
