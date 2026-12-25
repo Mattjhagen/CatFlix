@@ -1,5 +1,12 @@
 # CatFlix CH98/CH99 — Handoff for ChatGPT → Freebuff
 
+> **Update Dec 24, 2026:** Superseded by
+> `CONSOLIDATED-HANDOFF-CHATGPT-FREEBUFF.md` in this repo, which covers
+> everything below plus CatFlix News and the approved
+> appointments/travel/weather contract v2 (`BRIEFING-SCHEMA-PROPOSAL.md`).
+> Use the consolidated handoff; do not deploy the v2 contract until it is
+> agreed.
+
 Paste everything below the line into ChatGPT. It tells ChatGPT what was already built (by Lyra/Muse, Dec 24, 2026) and gives it the exact build/verification instructions to pass on to Freebuff. Freebuff's job is NOT to rebuild from scratch — it is to pull the finished branch, verify it on the real machine, fill the two gaps, and report back.
 
 ---

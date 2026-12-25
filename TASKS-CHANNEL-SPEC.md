@@ -136,3 +136,48 @@ changing, pause/shuffle/speed, today's-tasks summary and CatFlix News segment re
 data-driven in `channels/info.py` (`SEGMENTS`). Only implemented features are
 presented as available; Bluetooth pairing, remote battery, and QuickLaunch
 triple-click are labelled **coming soon** until they actually ship.
+
+## Appointments, travel & weather (contract v2 — approved, not yet deployed)
+
+Full contract: `BRIEFING-SCHEMA-PROPOSAL.md` v2 (approved by Matty
+Dec 24, 2026). **Do not deploy until the revised contract is agreed.**
+Consolidated handoff: `CONSOLIDATED-HANDOFF-CHATGPT-FREEBUFF.md`.
+
+Summary:
+
+- Optional `appointments[]` in `tasks.json` (backward compatible; absent =
+  none). Each entry: stable `id`, `source` (`"muse"` primary writer, or
+  `"caldav"` read-only fallback), `title`, `start`/`end` ISO with offset,
+  `location_name`, `address` (private repo only), `address_verified`,
+  `kind`, optional `arrival_buffer_min` (default 10), optional `travel`,
+  optional `reminders`.
+- `travel` only for in-person + verified address + real routing result:
+  `from_label` (never coordinates/address of home), `distance_mi`,
+  `duration_min`, `depart_by` (start − duration − buffer),
+  `estimate_kind` `"basic"` (e.g. OSRM, `traffic: null`, labelled
+  "basic estimate, no live traffic") vs `"traffic_aware"` (genuine live
+  traffic only, labelled "live traffic"), `routing_source`, `routed_at`.
+  Never invent estimates or traffic.
+- Departure reminders default 30/15/5 minutes before `depart_by`
+  (banner/lower-third/ticker escalation; optional bell
+  `CATFLIX_REMINDER_BELL=1`, off by default; none without verified travel).
+- Dedup Muse vs CalDAV: key = normalized title + start within 15 min +
+  normalized location; Muse entry wins entirely, CalDAV fills gaps;
+  CalDAV ids are `caldav-<12 hex of SHA-256(normalized title|start|location)>`.
+- Optional iCloud CalDAV fallback: credentials machine-local at
+  `~/.config/catflix/calendar.env`, read-only, never logged/printed/
+  committed; absent = silently disabled; fallback appointments are
+  in-memory only, never written back by CatFlix.
+- Privacy mode (`CATFLIX_PRIVACY=1` or machine-local settings): hides
+  appointment titles (`Appointment 10:00 AM`) and location/address;
+  travel/depart-by/reminders still show; tasks/news unaffected.
+- Weather: separate `weather.json` in the private repo (different update
+  cadence; avoids briefing merge conflicts), National Weather Service
+  `api.weather.gov` (no key, User-Agent required, hourly max). Lyra
+  primary writer; optional local fetch fallback, repo-fresher-wins.
+  Zone/gridpoint/station + city-level label only — exact coordinates stay
+  machine-local. Stale (>3h) labelled; expired alerts never display.
+- One daily automation (Lyra ~7:48 AM America/Chicago), expanded, never
+  duplicated; intraday rewrites for material changes. Never commit
+  credentials, private departure coordinates, or personal data to the
+  public CatFlix repo.

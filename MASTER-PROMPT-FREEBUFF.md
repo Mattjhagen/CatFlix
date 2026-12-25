@@ -1,5 +1,13 @@
 # Master prompt — give this to ChatGPT, which instructs Freebuff
 
+> **Update Dec 24, 2026:** For the current consolidated state (CH 98/99,
+> news, approved appointments/travel/weather contract v2, dedup, privacy
+> mode, departure reminders, CalDAV fallback), start with
+> `CONSOLIDATED-HANDOFF-CHATGPT-FREEBUFF.md` in this repo. It supersedes
+> this document where they differ. The appointments/travel/weather contract
+> is `BRIEFING-SCHEMA-PROPOSAL.md` v2 — do not deploy it until the revised
+> contract is agreed.
+
 Matty: paste everything below the line into ChatGPT and tell it to turn it
 into the Freebuff task prompt. (It is already written so Freebuff can also
 execute it directly, standalone.)
