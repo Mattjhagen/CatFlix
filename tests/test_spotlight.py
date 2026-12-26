@@ -1114,31 +1114,43 @@ class ControllerSpotlightTests(unittest.TestCase):
     def test_controller_releases_spotlight_for_local_catflix_then_regrabs(self) -> None:
         spot = FakeControllerSpotlight()
         rc, calls, output = self._run_loop(
-            [controller.HANDOFF_EXIT_CODE, 0], spot, script_statuses=[0]
+            [controller.HANDOFF_EXIT_CODE], spot,
+            script_statuses=[controller.INTERACTIVE_REQUEST_EXIT_CODE, 0],
         )
         self.assertEqual(rc, 0)
-        # Start (1), stop before CatFlix, restart for SSH (2), stop at exit.
-        self.assertEqual((spot.started, spot.stopped), (2, 2))
+        # Local CatFlix starts first without grabbing Spotlight.  The controller
+        # grabs only for the explicit interactive attach, then releases it for
+        # the local guide; quitting the guide exits without reconnecting.
+        self.assertEqual((spot.started, spot.stopped), (1, 1))
         ssh_seen = [call for call in calls if isinstance(call, tuple) and call[0] == "ssh_spot"]
-        self.assertEqual(len(ssh_seen), 2)
-        self.assertEqual(spot.events, ["start", "clear", "stop", "start", "clear", "stop"])
+        self.assertEqual(len(ssh_seen), 1)
+        self.assertEqual(spot.events, ["start", "clear", "stop"])
         local_calls = [call for call in calls if isinstance(call, list) and call[0] == sys.executable]
-        self.assertEqual(len(local_calls), 1)
-        self.assertIn("--open-guide", local_calls[0])
+        self.assertEqual(len(local_calls), 2)
+        self.assertIn("--resume-last", local_calls[0])
+        self.assertNotIn("--open-guide", local_calls[0])
+        self.assertIn("--open-guide", local_calls[1])
         self.assertIn("Opening local CatFlix guide", output)
 
-    def test_controller_safety_failures_return_2_without_launching_catflix(self) -> None:
+    def test_controller_safety_failures_return_2_without_opening_ssh(self) -> None:
         spot = FakeControllerSpotlight(safety="permission denied")
-        rc, calls, output = self._run_loop([], spot)
+        rc, calls, output = self._run_loop(
+            [], spot, script_statuses=[controller.INTERACTIVE_REQUEST_EXIT_CODE]
+        )
         self.assertEqual(rc, 2)
-        self.assertEqual(calls, [])
         self.assertIn("Spotlight cannot be isolated", output)
         self.assertEqual((spot.started, spot.stopped), (1, 1))
+        local_calls = [call for call in calls if isinstance(call, list) and call[0] == sys.executable]
+        self.assertEqual(len(local_calls), 1)
+        self.assertEqual([c for c in calls if isinstance(c, tuple) and c[0] == "ssh_spot"], [])
 
         spot2 = FakeControllerSpotlight()
-        rc, calls, output = self._run_loop([controller.SPOTLIGHT_SAFETY_EXIT_CODE], spot2)
+        rc, calls, output = self._run_loop(
+            [controller.SPOTLIGHT_SAFETY_EXIT_CODE], spot2,
+            script_statuses=[controller.INTERACTIVE_REQUEST_EXIT_CODE],
+        )
         self.assertEqual(rc, 2)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)
         self.assertIn("Spotlight isolation was lost", output)
         self.assertEqual((spot2.started, spot2.stopped), (1, 1))
 

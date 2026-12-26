@@ -108,7 +108,7 @@ from engine import (
     YELLOW,
 )
 from story import draw_story_preview
-from vulnwatch import ReadOnlyVulnWatchFeed, VulnWatchSnapshot, feed_from_args
+from vulnwatch import INTERACTIVE_REQUEST_EXIT_CODE, ReadOnlyVulnWatchFeed, VulnWatchSnapshot, feed_from_args
 from sprites import (
     draw_beetle,
     draw_bird,
@@ -2961,14 +2961,9 @@ class CatFlixApp:
                     self.guide_open = False
                     self.guide_from_startup = False
                     self._digit_buffer = None
-                    if self.vulnwatch:
-                        self._return_to_vulnwatch()
-                    else:
-                        self.running = False
+                    self.running = False
                 else:
                     self.close_guide()
-            elif self.vulnwatch:
-                self._return_to_vulnwatch()
             else:
                 self.running = False
             return
@@ -3367,8 +3362,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vulnwatch-tmux-session", default=os.environ.get("VULNWATCH_TMUX_SESSION", ""), metavar="NAME", help="Existing remote tmux session to capture read-only for CH 00 (disabled when empty).")
     parser.add_argument("--vulnwatch-guide-channel", default="", metavar="KEY", help="Start the guide on this channel row (used after detaching interactive VulnWatch).")
     parser.add_argument("--vulnwatch-interactive-notice", type=float, default=0.0, metavar="SECONDS", help="Show a brief interactive-mode indicator for this many seconds when the guide opens.")
-    parser.add_argument("--open-guide", action="store_true", help="Start with the channel guide open (used by the VulnWatch C handoff).")
-    parser.add_argument("--resume-last", action="store_true", help="Start on the last watched entertainment channel from the state file (menu if none).")
+    parser.add_argument("--open-guide", action="store_true", help="Start with the channel guide open (used after VulnWatch detach).")
+    parser.add_argument("--resume-last", action="store_true", help="Start on the last watched channel from the state file, or open the guide if none is saved.")
     parser.add_argument("--hud-diagnostics", action="store_true", help="Show measured FPS and estimated CPU use in the HUD telemetry.")
     parser.add_argument("--news-in-shuffle", action=argparse.BooleanOptionalAction, default=True, help="Include CH 18 CatFlix News Network in automatic shuffle (default: on). Use --no-news-in-shuffle to keep shuffle to CH 01-CH 17. CH 00 is never included.")
     parser.add_argument("--ci-in-shuffle", action=argparse.BooleanOptionalAction, default=False, help="Include CH 99 Customer Information Network in automatic shuffle (default: off; entertainment shuffle uses CH 01-CH 18). CH 00 is never included.")
@@ -3549,18 +3544,22 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
 
     ui_state = load_ui_state()
     guide_startup = bool(getattr(args, "open_guide", False))
-    if not args.no_logo and not guide_startup:
-        show_startup(stdscr, renderer, fps=fps, duration=2.6)
     selected_key = key
     if guide_startup:
         selected_key = key or ui_state.get("last_channel") or "mice"
-    elif selected_key is None and getattr(args, "resume_last", False) and ui_state.get("last_channel") in TUNABLE_KEYS:
-        selected_key = ui_state["last_channel"]
+    elif selected_key is None and getattr(args, "resume_last", False):
+        last_channel = ui_state.get("last_channel")
+        if last_channel in TUNABLE_KEYS:
+            selected_key = last_channel
+        else:
+            guide_startup = True
+            selected_key = "mice"
     elif selected_key is None:
         selected_key = channel_select_screen(stdscr, renderer, fps=fps)
         if selected_key is None:
             return
-
+    if not args.no_logo and not guide_startup:
+        show_startup(stdscr, renderer, fps=fps, duration=2.6)
     if selected_key == "shuffle":
         start_mode, start_channel = "shuffle", None
     else:
@@ -3625,6 +3624,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 1
     if getattr(args, "return_to_vulnwatch", False):
         print("Returning to VulnWatch (CH 00).")
+        return INTERACTIVE_REQUEST_EXIT_CODE
     elif not args.cat_mode:
         print("CatFlix signed off. Meow.")
     return 0

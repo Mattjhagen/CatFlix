@@ -340,11 +340,52 @@ class ControllerDualModeTests(unittest.TestCase):
         self.assertNotIn("--vulnwatch-tmux-session", offline)
         guide = controller.catflix_command(
             "/x/catflix.py", host="r510", python="python3",
-            guide_channel="vulnwatch", interactive_notice=3.0,
+            guide_channel="vulnwatch", interactive_notice=3.0, open_guide=True,
         )
         self.assertIn("--vulnwatch-guide-channel", guide)
         self.assertIn("vulnwatch", guide)
         self.assertIn("--vulnwatch-interactive-notice", guide)
+
+    def test_local_first_startup_uses_configured_session_without_ssh(self) -> None:
+        calls = []
+
+        def runner(cmd):
+            calls.append(list(cmd))
+            return 0
+
+        with tempfile.NamedTemporaryFile() as fake_catflix, mock.patch.object(
+            controller.shutil, "which", return_value="/usr/bin/ssh"
+        ):
+            out = io.StringIO()
+            rc = controller.run_controller(
+                host="matt@r510", ssh_bin="ssh", remote_bin="vulnwatch",
+                tmux_session="custom-vw-session", catflix_script=fake_catflix.name,
+                runner=runner, out=out,
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 1)
+        local = calls[0]
+        self.assertEqual(local[0], __import__("sys").executable)
+        self.assertIn("--resume-last", local)
+        self.assertNotIn("--open-guide", local)
+        self.assertIn("--vulnwatch-tmux-session", local)
+        self.assertIn("custom-vw-session", local)
+        self.assertNotIn("--vulnwatch-status", local)
+        self.assertEqual([c for c in calls if c and c[0] == "ssh"], [])
+        self.assertIn("Starting local CatFlix", out.getvalue())
+
+    def test_invalid_tmux_session_fails_closed_without_processes(self) -> None:
+        calls = []
+        with tempfile.NamedTemporaryFile() as fake_catflix:
+            out = io.StringIO()
+            rc = controller.run_controller(
+                host="r510", tmux_session="bad;id",
+                catflix_script=fake_catflix.name,
+                runner=lambda cmd: calls.append(cmd) or 0, out=out,
+            )
+        self.assertEqual(rc, 2)
+        self.assertEqual(calls, [])
+        self.assertIn("tmux", out.getvalue())
 
     def test_stop_process_sends_sigterm_only_not_sigint(self) -> None:
         import signal
@@ -445,9 +486,9 @@ class ControllerDualModeTests(unittest.TestCase):
     def test_repeated_reentry_uses_one_ssh_at_a_time_and_returns_to_guide(self) -> None:
         calls = []
         statuses = iter([
-            controller.HANDOFF_EXIT_CODE, 0,
-            controller.HANDOFF_EXIT_CODE, 0,
-            controller.HANDOFF_EXIT_CODE, 0,
+            controller.INTERACTIVE_REQUEST_EXIT_CODE, controller.HANDOFF_EXIT_CODE,
+            controller.INTERACTIVE_REQUEST_EXIT_CODE, controller.HANDOFF_EXIT_CODE,
+            controller.INTERACTIVE_REQUEST_EXIT_CODE, controller.HANDOFF_EXIT_CODE,
             0,
         ])
 
@@ -469,19 +510,23 @@ class ControllerDualModeTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         ssh_calls = [c for c in calls if c and c[0] == "ssh"]
         local_calls = [c for c in calls if c and c[0] == "python3" or c and c[0] == __import__("sys").executable]
-        self.assertEqual(len(ssh_calls), 4)
-        self.assertEqual(len(local_calls), 3)
+        self.assertEqual(len(ssh_calls), 3)
+        self.assertEqual(len(local_calls), 4)
+        self.assertEqual(sum(1 for c in calls if c[0] == "ssh"), 3)
         for cmd in ssh_calls:
             self.assertIn("attach-session", cmd)
             self.assertNotIn("new-session", cmd)
-        for cmd in local_calls:
+        for cmd in local_calls[1:]:
             self.assertIn("--vulnwatch-guide-channel", cmd)
             self.assertIn("vulnwatch", cmd)
+            self.assertIn("--open-guide", cmd)
         self.assertNotIn("VULNWATCH_CATFLIX_HANDOFF", " ".join(c for call in calls for c in call))
 
     def test_disconnect_recovery_opens_local_catflix_once(self) -> None:
         calls = []
-        statuses = iter([255, 0])
+        statuses = iter([
+            controller.INTERACTIVE_REQUEST_EXIT_CODE, 255, 0,
+        ])
 
         def runner(cmd):
             calls.append(list(cmd))
@@ -496,9 +541,9 @@ class ControllerDualModeTests(unittest.TestCase):
                 catflix_script=fake_catflix.name, runner=runner, out=out,
             )
         self.assertEqual(rc, 1)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
         self.assertEqual(sum(1 for c in calls if "--open-guide" in c and "--vulnwatch-status" in c), 1)
-        self.assertIn("OFFLINE", " ".join(calls[1]))
+        self.assertIn("OFFLINE", " ".join(calls[2]))
         self.assertIn("unavailable", out.getvalue())
 
 

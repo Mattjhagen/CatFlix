@@ -1,6 +1,20 @@
 # CatFlix — Development Handoff (Latest)
 
 
+## Addendum — V2.4 Final Stabilization (2026-12-26)
+
+CH 00 controller startup and exit are finalized: `scripts/vulnwatch-catflix`
+starts local CatFlix first (`--resume-last`: restores last watched channel, or
+opens the guide if none), never opens SSH at startup, and exits when CatFlix
+quits.  Interactive VulnWatch attaches only after explicit CH 00 guide
+Enter/Spotlight select (CatFlix exit status 43).  `Esc`/`q` in local CatFlix
+never reconnect; double-press Spotlight Top detaches local SSH with SIGTERM,
+preserves remote tmux and reopens the guide on CH 00.  Remote tmux session name
+remains configurable (`--tmux-session` / `VULNWATCH_TMUX_SESSION`) and is never
+created or assumed to exist.  Physical-console acceptance, deployment and
+rollback steps are in `V2.4-FINAL-ACCEPTANCE-DEPLOY-ROLLBACK.md`.  No R510,
+production launcher, physical display or `main` changes were made.
+
 ## Addendum — CH 00 VulnWatch Dual Mode (v2.4, 2026-12-25)
 
 See `VULNWATCH-DUAL-MODE-HANDOFF.md` for the current CH 00 implementation:

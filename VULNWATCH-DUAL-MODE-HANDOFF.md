@@ -62,13 +62,43 @@ merge to `main`, no deployment and no production launcher changes.
   terminal restoration. Existing CH 00/guide/controller tests were updated to
   the dual-mode behavior.
 
+## V2.4 final stabilization (2026-12-26)
+
+- **Local-first startup:** the controller launches local CatFlix first with
+  `--no-logo --vulnwatch --resume-last --mode eco`. CatFlix restores the last
+  watched channel from state; if none is saved, it opens the guide. The
+  controller does not SSH to R510 at startup and passes no invented CONNECTED
+  status. CH 00 remains read-only while surfing.
+- **Explicit interactive request only:** guide Enter or Spotlight select on
+  CH 00 returns exit status 43 to the controller. The controller then grabs
+  Spotlight and attaches to the existing tmux session. `Esc` and `q` in local
+  CatFlix quit cleanly with status 0 and do not request interactive mode.
+- **Clean controller exit:** quitting local CatFlix (startup, reopened guide,
+  or offline fallback) exits the controller; it does not reconnect to
+  interactive VulnWatch. Re-entry only occurs after another explicit CH 00
+  guide selection.
+- **Double Top unchanged:** detaches only the local SSH display (SIGTERM),
+  preserves the remote tmux/monitoring session, restores the terminal and
+  reopens the guide on CH 00. Single Top and Next/Back are dropped.
+- **Configurable tmux session:** `--tmux-session` / `VULNWATCH_TMUX_SESSION` is
+  validated and passed to both attach and read-only capture. It is never
+  created and never checked at startup; an invalid value fails closed with
+  status 2. The default `vulnwatch` remains an unverified, configurable name.
+- New/updated tests cover local-first startup without SSH, resume-last
+  restore/guide fallback, explicit guide-only interactive request, clean quit,
+  repeated re-entry, SSH failure offline exit, Spotlight isolation timing,
+  invalid tmux session config, and PTY terminal restoration.
+
 ## Validation
 
-- Focused: `python3 -m unittest tests.test_vulnwatch_dual_v24 -q` — 20 tests OK.
-- Full: `python3 -m unittest discover -s tests -q` — 354 tests OK (52.7 s).
+- Focused baseline before stabilization: `python3 -m unittest tests.test_vulnwatch_dual_v24 -q` — 20 tests OK.
+- Stabilization focused: controller/dual/v2.1/Spotlight/v2/v2.2/guide/CLI — 166 tests OK.
+- Full regression after final edits: `python3 -m unittest discover -s tests -q` — **358 tests OK (56.631 s)**, exit 0. All 354 pre-existing tests pass, plus new stabilization coverage.
 - Compile: `python3 -m py_compile catflix.py engine.py schedule.py vulnwatch.py
   channels/__init__.py channels/vulnwatch.py channels/customer_info.py
   scripts/vulnwatch-catflix`.
+- Physical-console acceptance, deployment and rollback: see
+  `V2.4-FINAL-ACCEPTANCE-DEPLOY-ROLLBACK.md`.
 
 ## Known limits / required R510 verification
 

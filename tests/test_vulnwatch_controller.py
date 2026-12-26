@@ -55,21 +55,25 @@ class ControllerCommandTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             controller.build_ssh_command(remote_bin="vulnwatch; id")
 
-    def test_local_catflix_command_uses_outer_cli_and_offline_status(self) -> None:
+    def test_local_catflix_command_starts_locally_and_offline_is_explicit(self) -> None:
         live = controller.catflix_command("/home/matt/CatFlix/catflix.py", host="r510", offline=False, python="python3")
         self.assertEqual(
             live,
             [
                 "python3", "/home/matt/CatFlix/catflix.py", "--no-logo", "--vulnwatch",
-                "--open-guide", "--mode", "eco", "--vulnwatch-status",
-                "R510 r510 CONNECTED - read-only CH 00", "--vulnwatch-host", "r510",
+                "--mode", "eco", "--vulnwatch-host", "r510", "--resume-last",
                 "--vulnwatch-tmux-session", "vulnwatch",
             ],
         )
-        offline = controller.catflix_command("/home/matt/CatFlix/catflix.py", host="r510", offline=True, python="python3")
+        self.assertNotIn("--open-guide", live)
+        self.assertNotIn("--vulnwatch-status", live)
+        offline = controller.catflix_command(
+            "/home/matt/CatFlix/catflix.py", host="r510", offline=True, python="python3", open_guide=True,
+        )
         self.assertIn("R510 r510 OFFLINE - local entertainment only", offline)
         self.assertIn("--open-guide", offline)
         self.assertIn("--vulnwatch", offline)
+        self.assertNotIn("--vulnwatch-tmux-session", offline)
 
     def test_invalid_configuration_fails_cleanly_without_runner(self) -> None:
         called = []
@@ -132,58 +136,91 @@ class ControllerLoopTests(unittest.TestCase):
         )
         return rc, calls, out.getvalue()
 
-    def test_c_signal_opens_local_guide_then_reconnects(self) -> None:
-        rc, calls, output = self._run([42, 0, 0])
+    def test_local_first_startup_and_clean_quit_without_ssh(self) -> None:
+        rc, calls, output = self._run([0])
         self.assertEqual(rc, 0)
-        self.assertEqual(len(calls), 3)
-        self.assertEqual(calls[0][0], "ssh")
-        self.assertIn("tmux", calls[0])
-        self.assertIn("attach-session", calls[0])
-        self.assertEqual(calls[1][0], sys.executable)
-        self.assertIn("--open-guide", calls[1])
-        self.assertIn("CONNECTED", " ".join(calls[1]))
-        self.assertEqual(calls[2][0], "ssh")
-        self.assertIn("Opening local CatFlix guide", output)
-        # One SSH process at a time; no background/duplicate launches.
-        self.assertEqual(sum(1 for c in calls if c[0] == "ssh"), 2)
-        self.assertEqual(sum(1 for c in calls if "--open-guide" in c), 1)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], sys.executable)
+        self.assertIn("--resume-last", calls[0])
+        self.assertNotIn("--open-guide", calls[0])
+        self.assertNotIn("--vulnwatch-status", calls[0])
+        self.assertEqual(sum(1 for c in calls if c[0] == "ssh"), 0)
+        self.assertIn("Starting local CatFlix", output)
+        self.assertIn("Controller exiting", output)
 
-    def test_offline_r510_opens_local_catflix_once_with_status(self) -> None:
-        rc, calls, output = self._run([255, 0])
+    def test_explicit_guide_selection_attaches_then_quit_exits_controller(self) -> None:
+        rc, calls, output = self._run([
+            controller.INTERACTIVE_REQUEST_EXIT_CODE,
+            controller.HANDOFF_EXIT_CODE,
+            0,
+        ])
+        self.assertEqual(rc, 0)
+        self.assertEqual([c[0] for c in calls], [sys.executable, "ssh", sys.executable])
+        self.assertIn("--resume-last", calls[0])
+        ssh = calls[1]
+        self.assertIn("tmux", ssh)
+        self.assertIn("attach-session", ssh)
+        self.assertNotIn("new-session", ssh)
+        self.assertIn("--open-guide", calls[2])
+        self.assertIn("--vulnwatch-guide-channel", calls[2])
+        self.assertIn("vulnwatch", calls[2])
+        self.assertIn("Opening local CatFlix guide", output)
+        # Quitting the guide does not reconnect to interactive VulnWatch.
+        self.assertEqual(sum(1 for c in calls if c[0] == "ssh"), 1)
+        self.assertEqual(sum(1 for c in calls if "--resume-last" in c), 1)
+
+    def test_repeated_explicit_selection_and_detach_does_not_duplicate(self) -> None:
+        rc, calls, _output = self._run([
+            controller.INTERACTIVE_REQUEST_EXIT_CODE,
+            controller.HANDOFF_EXIT_CODE,
+            controller.INTERACTIVE_REQUEST_EXIT_CODE,
+            controller.HANDOFF_EXIT_CODE,
+            0,
+        ])
+        self.assertEqual(rc, 0)
+        self.assertEqual([c[0] for c in calls], [sys.executable, "ssh", sys.executable, "ssh", sys.executable])
+        ssh_calls = [c for c in calls if c[0] == "ssh"]
+        self.assertEqual(len(ssh_calls), 2)
+        for cmd in ssh_calls:
+            self.assertIn("attach-session", cmd)
+            self.assertNotIn("new-session", cmd)
+
+    def test_interactive_ssh_failure_opens_offline_once_and_exits(self) -> None:
+        rc, calls, output = self._run([
+            controller.INTERACTIVE_REQUEST_EXIT_CODE, 255, 0,
+        ])
         self.assertEqual(rc, 1)
-        self.assertEqual(len(calls), 2)
-        self.assertIn("OFFLINE - local entertainment only", " ".join(calls[1]))
+        self.assertEqual([c[0] for c in calls], [sys.executable, "ssh", sys.executable])
+        self.assertIn("OFFLINE - local entertainment only", " ".join(calls[2]))
+        self.assertIn("--open-guide", calls[2])
         self.assertIn("unavailable", output)
         self.assertIn("R510", output)
+        self.assertEqual(sum(1 for c in calls if c[0] == "ssh"), 1)
 
-    def test_offline_after_handoff_does_not_loop_or_duplicate(self) -> None:
-        rc, calls, output = self._run([42, 0, 255, 0])
-        self.assertEqual(rc, 1)
-        self.assertEqual([c[0] for c in calls], ["ssh", sys.executable, "ssh", sys.executable])
-        self.assertIn("CONNECTED", " ".join(calls[1]))
-        self.assertIn("OFFLINE", " ".join(calls[3]))
-
-    def test_catflix_nonzero_exit_is_reported(self) -> None:
-        rc, calls, output = self._run([42, 3])
+    def test_initial_local_nonzero_exit_is_reported_without_ssh(self) -> None:
+        rc, calls, output = self._run([3])
         self.assertEqual(rc, 3)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], sys.executable)
         self.assertIn("CatFlix exited with status 3", output)
+        self.assertEqual(sum(1 for c in calls if c[0] == "ssh"), 0)
 
-    def test_ctrl_c_during_ssh_returns_130_without_launching_catflix(self) -> None:
+    def test_ctrl_c_during_initial_local_catflix_returns_130(self) -> None:
         rc, calls, _output = self._run([KeyboardInterrupt()])
         self.assertEqual(rc, 130)
         self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], sys.executable)
 
-    def test_ctrl_c_during_catflix_returns_130(self) -> None:
-        rc, calls, _output = self._run([42, KeyboardInterrupt()])
+    def test_ctrl_c_during_ssh_returns_130(self) -> None:
+        rc, calls, _output = self._run([controller.INTERACTIVE_REQUEST_EXIT_CODE, KeyboardInterrupt()])
         self.assertEqual(rc, 130)
         self.assertEqual(len(calls), 2)
 
-    def test_remote_normal_exit_returns_zero_without_extra_processes(self) -> None:
-        rc, calls, _output = self._run([0])
+    def test_remote_normal_exit_returns_zero_without_reconnect(self) -> None:
+        rc, calls, _output = self._run([controller.INTERACTIVE_REQUEST_EXIT_CODE, 0])
         self.assertEqual(rc, 0)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][0], "ssh")
+        self.assertEqual([c[0] for c in calls], [sys.executable, "ssh"])
+        self.assertEqual(sum(1 for c in calls if c[0] == "ssh"), 1)
 
 
 if __name__ == "__main__":

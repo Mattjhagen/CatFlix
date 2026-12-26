@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import curses
+import json
 import os
 import random
 import subprocess
@@ -312,7 +313,7 @@ class VulnWatchAppIntegrationTests(unittest.TestCase):
     def _state_path(self, tmp: str) -> str:
         return os.path.join(tmp, "state.json")
 
-    def test_open_guide_integration_esc_returns_to_vulnwatch_and_saves_state(self) -> None:
+    def test_open_guide_integration_esc_quits_cleanly_and_saves_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = self._state_path(tmp)
             state = {"last_channel": "bugs", "last_guide_key": "fireplace"}
@@ -322,13 +323,13 @@ class VulnWatchAppIntegrationTests(unittest.TestCase):
             self.assertTrue(app.guide_open)
             self.assertEqual(ctrl.channel_key, "bugs")
             self.assertEqual(app.guide_items()[app.guide_selected]["key"], "fireplace")
-            # Esc while inside the startup guide returns to VulnWatch.
+            # Esc in the guide never requests interactive VulnWatch; it quits.
             app.handle_key(27)
-            self.assertTrue(app.return_to_vulnwatch)
+            self.assertFalse(app.return_to_vulnwatch)
             self.assertFalse(app.running)
             self.assertFalse(app.guide_open)
 
-            # Entering from the guide plays a channel; Esc in playback returns to VulnWatch.
+            # Entering from the guide plays a channel; Esc in playback quits cleanly.
             app2, ctrl2, _r2, _s2 = make_app(
                 vulnwatch=True, open_guide=True, state={"last_guide_key": "fireplace"}, state_path=path,
             )
@@ -337,7 +338,7 @@ class VulnWatchAppIntegrationTests(unittest.TestCase):
             self.assertEqual(ctrl2.channel_key, "fireplace")
             self.assertFalse(app2.guide_open)
             app2.handle_key(27)
-            self.assertTrue(app2.return_to_vulnwatch)
+            self.assertFalse(app2.return_to_vulnwatch)
             self.assertFalse(app2.running)
 
             # Re-entry preserves guide selection and last watched channel.
@@ -391,7 +392,41 @@ class VulnWatchAppIntegrationTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"CATFLIX_STATE_FILE": path}, clear=False):
                 self.assertEqual(catflix.load_ui_state(), {})
 
-    def test_pty_vulnwatch_open_guide_esc_and_zero_return(self) -> None:
+    def test_resume_last_restores_saved_channel_or_opens_guide(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = os.path.join(tmp, "state.json")
+            stats_path = os.path.join(tmp, "stats.json")
+            env = {
+                "CATFLIX_STATE_FILE": state_path,
+                "CATFLIX_STATS_FILE": stats_path,
+            }
+            # With no saved channel, local startup opens the guide on CH 00.
+            with mock.patch.dict(os.environ, env, clear=False):
+                rc, out, timed_out = _run_pty(
+                    ["--vulnwatch", "--resume-last", "--no-logo", "--mode", "eco"],
+                    [(1.2, b"\r")], timeout=10.0,
+                )
+            self.assertFalse(timed_out)
+            self.assertEqual(rc, catflix.INTERACTIVE_REQUEST_EXIT_CODE)
+            self.assertIn(b"VulnWatch", out)
+            self.assertTrue(_restored(out))
+            # With a saved channel, local startup restores it without SSH.
+            catflix.save_ui_state({"last_channel": "arcade"}, state_path)
+            with mock.patch.dict(os.environ, env, clear=False):
+                rc, out, timed_out = _run_pty(
+                    ["--vulnwatch", "--resume-last", "--no-logo", "--mode", "eco"],
+                    [(1.2, b"q")], timeout=10.0,
+                )
+            self.assertFalse(timed_out)
+            self.assertEqual(rc, 0)
+            self.assertNotIn(b"Returning to VulnWatch", out)
+            self.assertTrue(_restored(out))
+            with open(stats_path, "r", encoding="utf-8") as handle:
+                stats = json.load(handle)
+            self.assertEqual(stats["last_channel"], "arcade")
+            self.assertFalse(stats["return_to_vulnwatch"])
+
+    def test_pty_vulnwatch_esc_quits_and_only_guide_enter_requests_interactive(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             env = {"CATFLIX_STATE_FILE": os.path.join(tmp, "state.json")}
             with mock.patch.dict(os.environ, env, clear=False):
@@ -402,6 +437,7 @@ class VulnWatchAppIntegrationTests(unittest.TestCase):
                 self.assertFalse(timed_out)
                 self.assertEqual(rc, 0)
                 self.assertIn(b"VulnWatch", out)
+                self.assertNotIn(b"Returning to VulnWatch", out)
                 self.assertTrue(_restored(out))
                 rc, out, timed_out = _run_pty(
                     ["--vulnwatch", "--channel", "bugs", "--no-logo", "--mode", "eco"],
@@ -409,6 +445,15 @@ class VulnWatchAppIntegrationTests(unittest.TestCase):
                 )
                 self.assertFalse(timed_out)
                 self.assertEqual(rc, 0)
+                self.assertNotIn(b"Returning to VulnWatch", out)
+                self.assertTrue(_restored(out))
+                # Explicit guide Enter on CH 00 returns the interactive request status.
+                rc, out, timed_out = _run_pty(
+                    ["--vulnwatch", "--open-guide", "--channel", "bugs", "--no-logo", "--mode", "eco"],
+                    [(1.2, b"\r")], timeout=10.0,
+                )
+                self.assertFalse(timed_out)
+                self.assertEqual(rc, catflix.INTERACTIVE_REQUEST_EXIT_CODE)
                 self.assertIn(b"Returning to VulnWatch", out)
                 self.assertTrue(_restored(out))
 
