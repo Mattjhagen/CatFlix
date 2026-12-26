@@ -95,11 +95,15 @@ class RegistryV2Tests(unittest.TestCase):
         # CH 00 appears only in integration mode; CH 98/99 utility channels
         # are in the guide but never in shuffle.
         self.assertEqual([item["key"] for item in guide_items(False)],
-                         SCRIPTED_KEYS + ["fireplace247", "bible", "classics", "dailybrief", "tasks", "customerinfo"])
+                         SCRIPTED_KEYS + ["fireplace247", "bible", "classics",
+                                          "rainy_night", "old_library", "midnight_express", "mountain_retreat",
+                                          "late_night_cafe", "lighthouse", "zen_garden", "northern_lights",
+                                          "orbital_observatory", "back_to_2002", "quiet_sanctuary", "ocean_sunset",
+                                          "dailybrief", "tasks", "customerinfo"])
         integration = guide_items(True)
         self.assertEqual(integration[0]["key"], "vulnwatch")
         self.assertEqual(integration[0]["number"], "0")
-        self.assertEqual(len(integration), len(CHANNELS) + 7)
+        self.assertEqual(len(integration), len(CHANNELS) + 19)
         # Automatic shuffle only rotates numbered entertainment channels.
         for seed in range(25):
             ctrl = ShowController(100, 30, rng=random.Random(seed), mode="shuffle")
@@ -665,11 +669,11 @@ class GuideAndNavigationTests(unittest.TestCase):
         app.handle_key(curses.KEY_LEFT)
         app.handle_key(curses.KEY_END)
         # Guide ends at CH 99, after CH 01-19 and CH 97/98.
-        self.assertEqual(app.guide_selected, len(CHANNELS) + 5)
+        self.assertEqual(app.guide_selected, len(CHANNELS) + 17)
         app.handle_key(curses.KEY_DOWN)
         self.assertEqual(app.guide_selected, 0)
         app.handle_key(curses.KEY_UP)
-        self.assertEqual(app.guide_selected, len(CHANNELS) + 5)
+        self.assertEqual(app.guide_selected, len(CHANNELS) + 17)
         app.handle_key(curses.KEY_HOME)
         self.assertEqual(app.guide_selected, 0)
         frame = renderer.frame
@@ -769,7 +773,7 @@ class GuideAndNavigationTests(unittest.TestCase):
     def test_ch00_vulnwatch_gateway_and_standalone_safety(self) -> None:
         app, ctrl, _renderer, _screen = make_app(vulnwatch=True, vulnwatch_status="ONLINE")
         app.handle_key(curses.KEY_LEFT)
-        self.assertEqual(len(app.guide_items()), len(CHANNELS) + 7)
+        self.assertEqual(len(app.guide_items()), len(CHANNELS) + 19)
         app.handle_key(curses.KEY_HOME)
         self.assertEqual(app.guide_items()[app.guide_selected]["key"], "vulnwatch")
         app.handle_key(10)

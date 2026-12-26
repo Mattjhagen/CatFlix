@@ -264,7 +264,7 @@ class StoryTuningTests(unittest.TestCase):
             self.assertNotIn("bible", app._manual_navigation_items())
             app.handle_key(curses.KEY_DOWN)
             ctrl.update(0.7)
-            self.assertEqual(ctrl.channel_key, "dailybrief")
+            self.assertEqual(ctrl.channel_key, "rainy_night")
             app.handle_key(ord("q"))
 
 

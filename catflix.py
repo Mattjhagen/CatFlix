@@ -51,6 +51,7 @@ from spotlight import (
 )
 from channels.customer_info import draw_info_preview
 from channels.dailybrief import draw_briefing_preview
+from ambient import AMBIENT_KEYS as ALL_AMBIENT_KEYS, SCENE_DRAWERS as AMBIENT_SCENE_DRAWERS, draw_ambient_preview
 from channels.fireplace247 import draw_fireplace247_preview
 from channels.bible_stories import EPISODES as BIBLE_EPISODES
 from channels.classics import EPISODES as CLASSICS_EPISODES
@@ -73,6 +74,7 @@ from channels import (
     is_channel_registered,
     manual_channel_keys,
     normalize_channel,
+    ambient_channel_keys,
 )
 from engine import (
     BaseChannel,
@@ -238,6 +240,18 @@ MODE_LABELS: Dict[str, str] = {
     "customerinfo": "INFO MODE ENABLED",
     "bible": "SCRIPTURE MODE ENABLED",
     "classics": "CLASSICS MODE ENABLED",
+    "rainy_night": "AMBIENT MODE ENABLED",
+    "old_library": "AMBIENT MODE ENABLED",
+    "midnight_express": "AMBIENT MODE ENABLED",
+    "mountain_retreat": "AMBIENT MODE ENABLED",
+    "late_night_cafe": "AMBIENT MODE ENABLED",
+    "lighthouse": "AMBIENT MODE ENABLED",
+    "zen_garden": "AMBIENT MODE ENABLED",
+    "northern_lights": "AMBIENT MODE ENABLED",
+    "orbital_observatory": "AMBIENT MODE ENABLED",
+    "back_to_2002": "AMBIENT MODE ENABLED",
+    "quiet_sanctuary": "AMBIENT MODE ENABLED",
+    "ocean_sunset": "AMBIENT MODE ENABLED",
     "shuffle": "SHUFFLE MODE ENABLED",
 }
 LIVE_LABELS: Dict[str, str] = {"fireplace": "Cozy Fireplace", "fireplace247": "Fireplace 24/7", "bible": "Bible Stories TV", "classics": "The Classics"}
@@ -527,6 +541,8 @@ def _draw_preview(
     elif key in ("bible", "classics"):
         episodes = BIBLE_EPISODES if key == "bible" else CLASSICS_EPISODES
         draw_story_preview(frame, key, px, py, 27, 5, t, ascii_only=frame.ascii_only, episodes=episodes)
+    elif key in AMBIENT_SCENE_DRAWERS:
+        draw_ambient_preview(frame, key, px, py, 27, 5, t, ascii_only=frame.ascii_only)
     elif key == "fireplace":
         # Cozy cabin hearth: stone fireplace, mantel, flames, window, cat.
         frame.text(px + 2, py, " .------.  .---. ", BROWN)
@@ -1313,6 +1329,8 @@ def _draw_guide_preview(
     elif key in ("bible", "classics"):
         episodes = BIBLE_EPISODES if key == "bible" else CLASSICS_EPISODES
         draw_story_preview(inner, key, 0, 0, inner_w, inner_h, t, ascii_only=ascii_only, episodes=episodes)
+    elif key in AMBIENT_SCENE_DRAWERS:
+        draw_ambient_preview(inner, key, 0, 0, inner_w, inner_h, t, ascii_only=ascii_only)
     else:
         px = max(0, (inner_w - 27) // 2)
         py = max(0, (inner_h - 5) // 2)
@@ -1520,13 +1538,18 @@ def draw_guide(
     battery_snapshot: Optional[BatterySnapshot] = None,
     selected_slot: int = 0,
     schedule_provider: Any = None,
+    category_label: str = "",
+    ambient_mode: bool = False,
+    ambient_interval: int = 30,
 ) -> None:
     """Draw the classic satellite-receiver program guide."""
     ascii_only = bool(ascii_only or frame.ascii_only)
     frame.clear(NAVY)
     vp = frame.viewport
     w, h = vp.width, vp.height
-    items = guide_items(vulnwatch)
+    items = guide_items(vulnwatch, category=category_label or None)
+    if not items:
+        items = guide_items(vulnwatch)
     if not items:
         return
     selected = max(0, min(len(items) - 1, int(selected)))
@@ -1539,7 +1562,7 @@ def draw_guide(
 
     # ---- tiny fallback -------------------------------------------------
     if metrics["tiny"]:
-        title = "▶ CATFLIX" if w >= 10 else "CATFLIX"[:w]
+        title = ("▶ AMBIENT" if category_label == "ambient" else "▶ CATFLIX") if w >= 10 else "CATFLIX"[:w]
         frame.text(0, 0, title, NAVY_GOLD, max_width=w)
         if w >= 22 and h >= 2:
             frame.text(max(len(title) + 1, w - len(clock)), 0, clock, NAVY_CYAN, max_width=w)
@@ -1584,7 +1607,7 @@ def draw_guide(
     brand = "▶ CATFLIX" if not ascii_only else "> CATFLIX"
     frame.text(1, 0, brand, NAVY_GOLD, max_width=max(0, w - 2))
     header_left = 1 + display_width(brand) + 1
-    guide_title = "CHANNEL GUIDE"
+    guide_title = "AMBIENT GUIDE" if category_label == "ambient" else "CHANNEL GUIDE"
     gx = max(16, (w - len(guide_title)) // 2)
     title_drawn = w >= 50
     if title_drawn:
@@ -1637,6 +1660,11 @@ def draw_guide(
         status_x = frame.text(status_x, 1, current_label, NAVY, max_width=max(0, w - status_x - 1))
     if in_shuffle and status_x + 10 < w:
         status_x = frame.text(status_x + 2, 1, "SHUFFLE", NAVY_CYAN, max_width=8)
+    if ambient_mode and status_x + 14 < w:
+        rot = "NEVER" if not ambient_interval else f"{ambient_interval}M"
+        status_x = frame.text(status_x + 2, 1, f"AMBIENT {rot}", NAVY_GOLD, max_width=14)
+    elif category_label == "ambient" and status_x + 10 < w:
+        status_x = frame.text(status_x + 2, 1, "AMBIENT", NAVY_CYAN, max_width=8)
     profile_x = (w - len(profile_label) - 1) if profile_label else (w - 1)
     legend = "~ PLACEHOLDER  * ACTUAL"
     if status_x + 2 + len(legend) < profile_x:
@@ -1803,13 +1831,19 @@ def draw_guide(
         frame.text(w - len(page) - 1, footer_y, page, NAVY_GOLD, max_width=len(page))
     avail = w - (len(page) + 3 if has_page else 2)
     hints = (
+        "CH ▲▼ TIME ◄► ENTER WATCH A AMBIENT M AMBIENT MODE ESC BACK DIGITS JUMP S SHUF H HUD Q QUIT",
+        "CH ▲▼ TIME ◄► ENTER WATCH A AMBIENT M MODE ESC BACK DIGITS JUMP Q QUIT",
         "CH ▲▼ TIME ◄► ENTER WATCH ESC BACK DIGITS JUMP S SHUF H HUD Q QUIT",
+        "CH ▲▼ TIME ◄► ENTER WATCH A AMBIENT M MODE ESC BACK S SHUF Q QUIT",
         "CH ▲▼ TIME ◄► ENTER WATCH ESC BACK S SHUF Q QUIT",
         "ENTER WATCH  ESC BACK  Q QUIT",
         "ENTER ESC",
         "",
     ) if not ascii_only else (
+        "CH ^v TIME <> ENTER WATCH A AMBIENT M AMBIENT MODE ESC BACK DIGITS JUMP S SHUF H HUD Q QUIT",
+        "CH ^v TIME <> ENTER WATCH A AMBIENT M MODE ESC BACK DIGITS JUMP Q QUIT",
         "CH ^v TIME <> ENTER WATCH ESC BACK DIGITS JUMP S SHUF H HUD Q QUIT",
+        "CH ^v TIME <> ENTER WATCH A AMBIENT M MODE ESC BACK S SHUF Q QUIT",
         "CH ^v TIME <> ENTER WATCH ESC BACK S SHUF Q QUIT",
         "ENTER WATCH  ESC BACK  Q QUIT",
         "ENTER ESC",
@@ -2171,6 +2205,8 @@ class CatFlixApp:
         battery_monitor: Any = None,
         battery_enabled: Optional[bool] = None,
         schedule_provider: Any = None,
+        ambient_mode: bool = False,
+        ambient_rotate_minutes: int = 30,
     ) -> None:
         self.renderer = renderer
         self.stdscr = stdscr
@@ -2217,6 +2253,11 @@ class CatFlixApp:
         self.guide_from_startup = False
         self._guide_scroll: Optional[float] = None
         self.schedule_provider = schedule_provider
+        self.guide_category: Optional[str] = None
+        self.ambient_mode = bool(ambient_mode)
+        self.ambient_rotate_minutes = int(ambient_rotate_minutes) if int(ambient_rotate_minutes) in (15, 30, 60) else 0
+        self.ambient_elapsed = 0.0
+        self.ambient_brand_timer = 4.0 if self.ambient_mode else 0.0
         self.channel_banner_key: Optional[str] = None
         self.channel_banner_program: Optional[Program] = None
         self.channel_banner_timer = 0.0
@@ -2363,6 +2404,8 @@ class CatFlixApp:
     # -- guide, digits, and channel selection --------------------------------
 
     def guide_items(self) -> List[Dict[str, str]]:
+        if self.guide_category:
+            return guide_items(self.vulnwatch, category=self.guide_category)
         return guide_items(self.vulnwatch)
 
     def _persist_state(self) -> None:
@@ -2419,6 +2462,7 @@ class CatFlixApp:
             return False
         self.guide_open = False
         self.guide_from_startup = False
+        self.guide_category = None
         self._digit_buffer = None
         return True
 
@@ -2451,6 +2495,65 @@ class CatFlixApp:
             banner_info, time.time(), provider=self.schedule_provider
         )
         self.channel_banner_timer = 4.0
+        if self.ambient_mode:
+            if key in ALL_AMBIENT_KEYS:
+                self.ambient_elapsed = 0.0
+                self.ambient_brand_timer = 4.0
+            else:
+                self.ambient_mode = False
+                self.ambient_brand_timer = 0.0
+
+    def toggle_ambient_mode(self, enabled: Optional[bool] = None) -> bool:
+        """Toggle Ambient Mode; return the new state."""
+        target = (not self.ambient_mode) if enabled is None else bool(enabled)
+        self.ambient_mode = target
+        self.ambient_elapsed = 0.0
+        if target:
+            if self.controller.channel_key not in ALL_AMBIENT_KEYS:
+                keys = ambient_channel_keys() or ["fireplace247"]
+                self._tune(keys[0])
+            self.ambient_brand_timer = 4.0
+            self.notify("Ambient Mode ON")
+        else:
+            self.ambient_brand_timer = 0.0
+            self.notify("Ambient Mode OFF")
+        return self.ambient_mode
+
+    def cycle_ambient_rotation(self) -> int:
+        """Cycle Ambient Mode rotation interval: 15, 30, 60 minutes, never (0)."""
+        order = (15, 30, 60, 0)
+        try:
+            idx = order.index(self.ambient_rotate_minutes)
+        except ValueError:
+            idx = 1
+        self.ambient_rotate_minutes = order[(idx + 1) % len(order)]
+        self.ambient_elapsed = 0.0
+        self.notify("Ambient rotation: " + ("Never" if self.ambient_rotate_minutes == 0 else f"{self.ambient_rotate_minutes} minutes"))
+        return self.ambient_rotate_minutes
+
+    def _rotate_ambient_if_due(self, dt: float) -> None:
+        if not self.ambient_mode or self.guide_open or self.paused:
+            return
+        if self.ambient_rotate_minutes <= 0:
+            self.ambient_elapsed = 0.0
+            return
+        self.ambient_elapsed += max(0.0, float(dt))
+        if self.ambient_elapsed < self.ambient_rotate_minutes * 60.0:
+            return
+        keys = ambient_channel_keys()
+        if not keys:
+            self.ambient_elapsed = 0.0
+            return
+        current = self.controller.channel_key
+        if current in keys:
+            target = keys[(keys.index(current) + 1) % len(keys)]
+        else:
+            target = keys[0]
+        self.ambient_elapsed = 0.0
+        if target != current:
+            self._tune(target)
+        else:
+            self.ambient_brand_timer = 4.0
 
     def _toggle_shuffle(self) -> None:
         if self.controller.in_shuffle:
@@ -2626,6 +2729,12 @@ class CatFlixApp:
             count = self.controller.add_bugs(4)
             self.notify(f"+{count} bugs!")
             return
+        if key in (ord("a"), ord("A")):
+            self.toggle_ambient_mode()
+            return
+        if key in (ord("i"), ord("I")):
+            self.cycle_ambient_rotation()
+            return
         if key in (ord("m"), ord("M")):
             count = self.controller.add_mice(5)
             self.notify(f"+{count} mice!")
@@ -2674,6 +2783,33 @@ class CatFlixApp:
             return
         if ord("0") <= key <= ord("9"):
             self._digit_press(chr(key))
+            return
+        if key in (ord("a"), ord("A")):
+            self.guide_category = None if self.guide_category == "ambient" else "ambient"
+            items = self.guide_items()
+            current = self.controller.channel_key
+            idx = next((i for i, item in enumerate(items) if item["key"] == current), 0)
+            self.guide_selected = max(0, min(len(items) - 1, idx)) if items else 0
+            self._guide_scroll = float(guide_scroll_target(self.renderer.w, self.renderer.h, len(items), self.guide_selected))
+            self.notify("Ambient guide" if self.guide_category == "ambient" else "All channels")
+            return
+        if key in (ord("m"), ord("M")):
+            selected_key = ""
+            if items and 0 <= self.guide_selected < len(items):
+                selected_key = items[self.guide_selected]["key"]
+            target = selected_key if selected_key in ALL_AMBIENT_KEYS else ""
+            current = self.controller.channel_key
+            if not target:
+                target = current if current in ALL_AMBIENT_KEYS else (ambient_channel_keys() or ["fireplace247"])[0]
+            self.guide_open = False
+            self.guide_from_startup = False
+            self.guide_category = None
+            self.ambient_mode = True
+            self.ambient_elapsed = 0.0
+            self.ambient_brand_timer = 4.0
+            self.last_guide_key = target
+            self._persist_state()
+            self._tune(target)
             return
         if key in (curses.KEY_UP, ord("k"), ord("K")):
             self._step_guide_selection(-1)
@@ -2850,6 +2986,9 @@ class CatFlixApp:
                 battery_snapshot=self.battery_snapshot,
                 selected_slot=self.guide_program_col,
                 schedule_provider=self.schedule_provider,
+                category_label=self.guide_category or "",
+                ambient_mode=self.ambient_mode,
+                ambient_interval=self.ambient_rotate_minutes,
             )
             notification = self.current_battery_notification()
             if notification is not None and self.ui_visible and not self.cat_mode:
@@ -2858,7 +2997,12 @@ class CatFlixApp:
                 )
             return
         self.controller.render(frame)
-        if self.ui_visible and not self.cat_mode:
+        ambient_hud_hidden = (
+            self.ambient_mode
+            and self.controller.channel_key in ALL_AMBIENT_KEYS
+            and self.ambient_brand_timer <= 0
+        )
+        if self.ui_visible and not self.cat_mode and not ambient_hud_hidden:
             draw_hud(
                 frame, self.controller, self.paused, self.speed, self._remaining(),
                 profile=self.profile, fps=self.fps,
@@ -3055,6 +3199,9 @@ class CatFlixApp:
                     if self.toast_timer <= 0:
                         self.toast_text = None
                 self._update_banner(raw_dt)
+                if self.ambient_brand_timer > 0:
+                    self.ambient_brand_timer = max(0.0, self.ambient_brand_timer - real_dt)
+                self._rotate_ambient_if_due(real_dt)
 
                 frame = self.renderer.frame
                 frame.clear()
@@ -3151,6 +3298,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--hud-diagnostics", action="store_true", help="Show measured FPS and estimated CPU use in the HUD telemetry.")
     parser.add_argument("--news-in-shuffle", action=argparse.BooleanOptionalAction, default=True, help="Include CH 18 CatFlix News Network in automatic shuffle (default: on). Use --no-news-in-shuffle to keep shuffle to CH 01-CH 17. CH 00 is never included.")
     parser.add_argument("--ci-in-shuffle", action=argparse.BooleanOptionalAction, default=False, help="Include CH 99 Customer Information Network in automatic shuffle (default: off; entertainment shuffle uses CH 01-CH 18). CH 00 is never included.")
+    parser.add_argument("--ambient-mode", action="store_true", help="Start in Ambient Mode with an uncluttered view and auto-hiding channel branding.")
+    parser.add_argument("--ambient-rotate", choices=("15", "30", "60", "never"), default="30", help="Ambient Mode rotation interval in minutes, or never (default: 30).")
     parser.add_argument("--news-offline", action="store_true", help="Use only the local news cache; never fetch RSS/Atom feeds from the network (also CATFLIX_NEWS_OFFLINE=1).")
     parser.add_argument("--no-spotlight", action="store_true", help="Disable Logitech Spotlight input (USB 046d:c53e or Bluetooth 046d:b503).")
     parser.add_argument("--spotlight-double-click-ms", type=_spotlight_double_click_type, default=None, metavar="MS", help=f"Spotlight Top double-click window in milliseconds ({SPOTLIGHT_DOUBLE_CLICK_MIN_MS}-{SPOTLIGHT_DOUBLE_CLICK_MAX_MS}; default {DEFAULT_DOUBLE_CLICK_MS}, env CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS).")
@@ -3179,6 +3328,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
                 parser.error(str(exc))
         else:
             args.spotlight_double_click_ms = DEFAULT_DOUBLE_CLICK_MS
+    args.ambient_rotate_minutes = 0 if str(getattr(args, "ambient_rotate", "30")) == "never" else int(getattr(args, "ambient_rotate", "30"))
     raw_shuffle = (os.environ.get("CATFLIX_NEWS_IN_SHUFFLE") or "").strip().lower()
     if raw_shuffle in ("0", "false", "no", "off"):
         args.news_in_shuffle = False
@@ -3342,6 +3492,8 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
         start_mode, start_channel = "shuffle", None
     else:
         start_mode, start_channel = "single", selected_key
+    if getattr(args, "ambient_mode", False) and start_mode == "single" and start_channel not in ALL_AMBIENT_KEYS:
+        start_channel = (ambient_channel_keys() or ["fireplace247"])[0]
     minutes = 0.0 if args.duration is None else float(args.duration)
     duration = None if minutes == 0 else minutes * 60.0
     app = CatFlixApp(
@@ -3358,6 +3510,8 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
         news_service=news_service,
         news_in_shuffle=bool(getattr(args, "news_in_shuffle", True)),
         ci_in_shuffle=bool(getattr(args, "ci_in_shuffle", False)),
+        ambient_mode=bool(getattr(args, "ambient_mode", False)),
+        ambient_rotate_minutes=int(getattr(args, "ambient_rotate_minutes", 30)),
     )
     app.run()
     setattr(args, "return_to_vulnwatch", bool(app.return_to_vulnwatch))
