@@ -233,7 +233,7 @@ class CustomerInfoLoopContentTests(unittest.TestCase):
         # CH 99 and CH 00 rules are stated accurately.
         all_text = " ".join(c for seg in SEGMENTS for c in seg.captions).lower()
         self.assertIn("ch 99 is customer information", all_text)
-        self.assertIn("vulnwatch stays on its safe gateway only", all_text)
+        self.assertIn("ch 00 vulnwatch is a read-only broadcast", all_text)
         self.assertIn("vulnwatch never joins shuffle", all_text)
         self.assertIn("9 then 9", all_text)
         self.assertIn("excluded from automatic shuffle by default", all_text)
@@ -253,7 +253,7 @@ class CustomerInfoLoopContentTests(unittest.TestCase):
         implemented = {item["name"].upper() for item in CHANNELS}
         normal = {item.upper() for item in (
             "Mouse Hunt", "Fish Tank", "Bird Watch", "Bug Invasion", "Space Cats",
-            "Christmas Fireplace", "Laser Chase", "Winter Wonderland", "Cat City",
+            "Cozy Fireplace", "Laser Chase", "Winter Wonderland", "Cat City",
             "Rainforest", "Deep Sea", "Farm Life", "Mouse Maze", "Haunted House",
             "Dinosaur World", "Duck Pond", "CatFlix Arcade", "CatFlix News Network",
         )}

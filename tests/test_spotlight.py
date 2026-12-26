@@ -1033,16 +1033,26 @@ class ControllerSpotlightTests(unittest.TestCase):
         self.assertEqual(proc.signals, [])
         self.assertEqual(spot.actions, deque())
 
-        spot2 = FakeControllerSpotlight([spotlight.SpotlightAction("pointer_single", 0)])
+        # A single Top press is consumed/dropped and never detaches interactive SSH.
+        spot_single = FakeControllerSpotlight([spotlight.SpotlightAction("pointer_single", 0)])
+        proc_single = FakeProcess(exits_after_polls=3)
+        out_single = io.StringIO()
+        status = controller._run_ssh_with_spotlight(
+            ["ssh", "-t", "r510"], spot_single, out_single, popen=lambda cmd: proc_single, poll_interval=0.001
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(proc_single.signals, [])
+        # Double-press Top detaches the local SSH client with SIGTERM.
+        spot2 = FakeControllerSpotlight([spotlight.SpotlightAction("pointer_double", 0)])
         proc2 = FakeProcess()
         out2 = io.StringIO()
         status = controller._run_ssh_with_spotlight(
             ["ssh", "-t", "r510"], spot2, out2, popen=lambda cmd: proc2, poll_interval=0.001
         )
         self.assertEqual(status, controller.HANDOFF_EXIT_CODE)
-        self.assertIn("Spotlight Top", out2.getvalue())
+        self.assertIn("double-press", out2.getvalue())
         self.assertEqual(len(proc2.signals), 1)
-        self.assertEqual(proc2.signals[0], controller.signal.SIGINT)
+        self.assertEqual(proc2.signals[0], controller.signal.SIGTERM)
 
     def test_ungrabbed_spotlight_fails_closed_before_or_during_ssh(self) -> None:
         spot = FakeControllerSpotlight(safety="event9: EVIOCGRAB failed")

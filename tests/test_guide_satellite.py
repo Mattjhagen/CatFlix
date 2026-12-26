@@ -168,8 +168,9 @@ class ScheduleModelTests(unittest.TestCase):
 class SatelliteGuideLayoutTests(unittest.TestCase):
     def test_80x30_classic_grid_geometry_header_columns_and_preview(self) -> None:
         frame = Frame(80, 30)
+        mouse_index = [i["key"] for i in guide_items(False)].index("mice")
         catflix.draw_guide(
-            frame, 0, "mice", 1.0, vulnwatch=False,
+            frame, mouse_index, "mice", 1.0, vulnwatch=False,
             profile_label="ECO 12FPS", now=FIXED_NOW,
             battery_snapshot=_snap(100),
         )
@@ -203,7 +204,7 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
             label = schedule.format_slot_time(slot)
             self.assertIn(label, header)
         # Channel number + station identifier in the left column.
-        selected_line = lines[metrics["list_top"]]
+        selected_line = lines[metrics["list_top"] + mouse_index]
         self.assertIn("01", selected_line)
         self.assertIn("MICE", selected_line)
         # Current and upcoming programs fill every half-hour cell.
@@ -211,7 +212,7 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
         self.assertIn("PLACEHOLDER", text)
         self.assertIn("~ PLACEHOLDER", lines[1])
         # Selected program cell, not a full modern card/row, is golden.
-        base = metrics["list_top"] * 80
+        base = (metrics["list_top"] + mouse_index) * 80
         col0 = grid["columns"][0]
         cell_styles = frame.styles[base + col0["x"]: base + col0["x"] + col0["width"]]
         self.assertTrue(cell_styles)
@@ -219,7 +220,7 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
         channel_styles = frame.styles[base + grid["channel_x"]: base + grid["channel_x"] + grid["channel_w"]]
         self.assertTrue(all(style == SELECT_BAR for style in channel_styles))
         # Other channels/program cells are not selected.
-        other_base = (metrics["list_top"] + 1) * 80
+        other_base = (metrics["list_top"] + mouse_index + 1) * 80
         other_styles = frame.styles[other_base + col0["x"]: other_base + col0["x"] + col0["width"]]
         self.assertNotIn(SELECT_BAR, other_styles)
         # Upper-left preview, upper-right details and clipped preview.
@@ -228,8 +229,7 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
         self.assertLess(px, ix)
         self.assertGreater(pw, 20)
         self.assertGreater(iw, 30)
-        self.assertNotIn("CH 00", text)
-        self.assertNotIn("VULNWATCH", text)
+        self.assertIn("00 VULN", text)
         # Every style outside the preview stays in the guide palette.
         for index, style in enumerate(frame.styles):
             if style in GUIDE_STYLES:
@@ -238,15 +238,16 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
             self.assertTrue(px <= xx < px + pw and py <= yy < py + ph)
 
     def test_selected_program_info_title_description_duration_status_and_column_nav(self) -> None:
+        items = guide_items(False)
+        mouse_index = [i["key"] for i in items].index("mice")
         frame_a = Frame(80, 30)
         frame_b = Frame(80, 30)
-        catflix.draw_guide(frame_a, 0, "mice", 1.0, profile_label="ECO 12FPS", now=FIXED_NOW, selected_slot=0)
-        catflix.draw_guide(frame_b, 0, "mice", 1.0, profile_label="ECO 12FPS", now=FIXED_NOW, selected_slot=1)
+        catflix.draw_guide(frame_a, mouse_index, "mice", 1.0, profile_label="ECO 12FPS", now=FIXED_NOW, selected_slot=0)
+        catflix.draw_guide(frame_b, mouse_index, "mice", 1.0, profile_label="ECO 12FPS", now=FIXED_NOW, selected_slot=1)
         text_a, text_b = frame_a.to_text(), frame_b.to_text()
         slots = schedule.half_hour_slots(FIXED_NOW, 4)
-        items = guide_items(False)
-        prog_a = schedule.placeholder_program(items[0], slots[0], FIXED_NOW, 0)
-        prog_b = schedule.placeholder_program(items[0], slots[1], FIXED_NOW, 1)
+        prog_a = schedule.placeholder_program(items[mouse_index], slots[0], FIXED_NOW, 0)
+        prog_b = schedule.placeholder_program(items[mouse_index], slots[1], FIXED_NOW, 1)
         self.assertIn(prog_a.title.upper(), text_a)
         self.assertIn("PLACEHOLDER PROGRAMMING", text_a)
         self.assertIn("30 MIN", text_a)
@@ -257,7 +258,7 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
         # Selected program cell moves to the second half-hour column.
         grid = catflix._guide_grid_layout(80)
         metrics = catflix._guide_metrics(80, 30, len(items))
-        base = metrics["list_top"] * 80
+        base = (metrics["list_top"] + mouse_index) * 80
         col0 = grid["columns"][0]
         col1 = grid["columns"][1]
         styles_a = frame_a.styles[base + col0["x"]: base + col0["x"] + col0["width"]]

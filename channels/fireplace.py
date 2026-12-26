@@ -1,13 +1,21 @@
-"""Channel 6: Christmas Fireplace.
+"""Channel 6: Cozy Fireplace.
 
-A slow, cozy living room: a brick fireplace with dancing flames, a decorated
-tree, stockings, presents, a snowy window, and a sleeping cat.  Everything is
-paced gently so real cats can watch without a screen full of fast flashing.
+A year-round cozy cabin: a detailed stone-and-brick fireplace with a wooden
+mantel, dancing orange/red/yellow flames, glowing embers, occasional rising
+sparks, stacked firewood, a patterned rug, a sleeping cat with subtle
+breathing and ear/tail movement, and a curtained window showing peaceful
+seasonal scenery (winter, spring, summer, autumn, or the optional original
+Christmas theme).  Everything is paced gently so real cats can watch without
+a screen full of fast flashing.
+
+Manual theme selection is always available regardless of date via the
+``CATFLIX_FIREPLACE_THEME`` environment variable or the ``T`` key.
 """
 
 from __future__ import annotations
 
 import math
+import os
 import random
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -30,9 +38,24 @@ from engine import (
 )
 from sprites import CAT_SLEEP, draw_art, draw_mouse, mirror_lines
 
-NAME = "Christmas Fireplace"
+NAME = "Cozy Fireplace"
 NUMBER = 6
-TAGLINE = "A crackling fire, slowly twinkling tree lights, and one very cozy cat."
+TAGLINE = "A year-round cabin hearth: stone fireplace, warm flames, seasonal window, and one very cozy cat."
+
+THEMES = ("winter", "spring", "summer", "autumn", "christmas")
+DEFAULT_THEME = "winter"
+THEME_LABELS = {
+    "winter": "WINTER SNOW",
+    "spring": "SPRING RAIN",
+    "summer": "SUMMER EVENING",
+    "autumn": "AUTUMN LEAVES",
+    "christmas": "CHRISTMAS",
+}
+
+
+def env_theme() -> str:
+    value = os.environ.get("CATFLIX_FIREPLACE_THEME", "").strip().lower()
+    return value if value in THEMES else DEFAULT_THEME
 
 MOUSE_W = 11
 MAX_MICE = 12
@@ -125,7 +148,13 @@ class FireplaceChannel(BaseChannel):
         self.ornaments: List[Dict[str, Any]] = []
         self.cat: Optional[Dict[str, int]] = None
         self.snow: List[Dict[str, Any]] = []
+        self.rain: List[Dict[str, Any]] = []
+        self.leaves: List[Dict[str, Any]] = []
+        self.fireflies: List[Dict[str, Any]] = []
         self.window_stars: List[Dict[str, Any]] = []
+        self.woodpile: Optional[Dict[str, int]] = None
+        self.theme_setting: str = env_theme()
+        self.theme: str = self.theme_setting
         self.sparks: List[Dict[str, Any]] = []
         self.embers: List[Dict[str, Any]] = []
         self.zzz: List[Dict[str, Any]] = []
@@ -156,8 +185,12 @@ class FireplaceChannel(BaseChannel):
         self.ornaments = []
         self.cat = None
         self.snow = []
+        self.rain = []
+        self.leaves = []
+        self.fireflies = []
         self.window_stars = []
         self.embers = []
+        self.woodpile = None
 
         if self.tiny:
             self.fireplace = {
@@ -289,12 +322,29 @@ class FireplaceChannel(BaseChannel):
         elif h >= 16 and fx + fw + 10 <= tree_cx - half_max:
             self.cat = {"cx": max(5, min(w - 6, fx + fw + 7)), "bottom": floor_y - 1}
 
-        # Snow and sparse stars for the window.
+        # Stacked firewood near the right side of the room, clear of the cat.
+        if h >= 14 and w >= 60:
+            wp_w = min(11, max(6, w // 12))
+            wp_x = max(fx + fw + 2, w - wp_w - 2)
+            if self.cat is not None:
+                cat_left_edge = self.cat["cx"] - 7
+                cat_right_edge = self.cat["cx"] + 8
+                if not (wp_x + wp_w < cat_left_edge or wp_x > cat_right_edge):
+                    wp_x = min(w - wp_w - 2, max(fx + fw + 2, cat_right_edge + 1))
+            wp_h = min(5, max(3, (floor_y - self.top) // 4))
+            if wp_x + wp_w < w:
+                self.woodpile = {
+                    "x": wp_x,
+                    "y": max(self.top + 2, floor_y - wp_h),
+                    "w": wp_w,
+                    "h": wp_h,
+                }
+
+        # Seasonal weather particles and sparse stars for the window.
         if self.window:
             inner_w = self.window["w"] - 2
             inner_h = self.window["h"] - 2
-            count = max(8, min(30, (inner_w * inner_h) // 5))
-            self.snow = [self._new_flake(True) for _ in range(count)]
+            self._init_weather_particles(inner_w, inner_h)
             star_count = max(2, min(6, inner_w // 4))
             for _ in range(star_count):
                 self.window_stars.append(
@@ -305,6 +355,101 @@ class FireplaceChannel(BaseChannel):
                         "style": rng.choice((WHITE, SKY)),
                     }
                 )
+
+    def _init_weather_particles(self, inner_w: int, inner_h: int) -> None:
+        rng = self.rng
+        self.snow = []
+        self.rain = []
+        self.leaves = []
+        self.fireflies = []
+        if not self.window:
+            return
+        if self.theme in ("winter", "christmas"):
+            count = max(8, min(30, (inner_w * inner_h) // 5))
+            self.snow = [self._new_flake(True) for _ in range(count)]
+        elif self.theme == "spring":
+            count = max(6, min(24, (inner_w * inner_h) // 6))
+            self.rain = [
+                {
+                    "x": rng.uniform(0.0, max(1.0, float(inner_w - 1))),
+                    "y": rng.uniform(0.0, float(max(1, inner_h - 1))),
+                    "fall": rng.uniform(5.0, 8.0),
+                    "drift": rng.uniform(-0.8, -0.2),
+                    "glyph": "/",
+                    "style": rng.choice((SKY, CYAN)),
+                }
+                for _ in range(count)
+            ]
+        elif self.theme == "autumn":
+            count = max(3, min(10, inner_w // 4))
+            glyphs = ("*", "o", "+")
+            styles = (ORANGE, RED, YELLOW, BROWN)
+            self.leaves = [
+                {
+                    "x": rng.uniform(0.0, max(1.0, float(inner_w - 1))),
+                    "y": rng.uniform(0.0, float(max(1, inner_h - 1))),
+                    "fall": rng.uniform(0.7, 1.4),
+                    "drift": rng.uniform(0.5, 1.3),
+                    "phase": rng.uniform(0.0, 6.28),
+                    "glyph": rng.choice(glyphs),
+                    "style": rng.choice(styles),
+                }
+                for _ in range(count)
+            ]
+        elif self.theme == "summer":
+            count = max(2, min(7, inner_w // 5))
+            self.fireflies = [
+                {
+                    "x": rng.uniform(0.0, max(1.0, float(inner_w - 1))),
+                    "y": rng.uniform(0.0, max(1.0, float(inner_h - 1))),
+                    "phase": rng.uniform(0.0, 6.28),
+                    "style": YELLOW,
+                }
+                for _ in range(count)
+            ]
+
+    def set_theme(self, theme: str) -> str:
+        """Select a seasonal theme manually, regardless of the date."""
+        value = str(theme or "").strip().lower()
+        if value not in THEMES:
+            value = DEFAULT_THEME
+        self.theme_setting = value
+        self.theme = value
+        self._rebuild_layout()
+        self._static_cache = None
+        self._static_key = None
+        if self.window:
+            inner_w, inner_h = self.window["w"] - 2, self.window["h"] - 2
+            self._init_weather_particles(inner_w, inner_h)
+            self.window_stars = []
+            rng = self.rng
+            for _ in range(max(2, min(6, inner_w // 4))):
+                self.window_stars.append(
+                    {
+                        "x": rng.uniform(1.0, max(1.5, inner_w - 1.5)),
+                        "y": rng.uniform(1.0, max(1.5, inner_h - 1.5)),
+                        "phase": rng.uniform(0.0, 6.28),
+                        "style": rng.choice((WHITE, SKY)),
+                    }
+                )
+        if self.theme != "christmas":
+            self.sleigh = None
+        return self.theme
+
+    def cycle_theme(self) -> str:
+        order = THEMES
+        try:
+            idx = order.index(self.theme)
+        except ValueError:
+            idx = 0
+        return self.set_theme(order[(idx + 1) % len(order)])
+
+    def handle_key(self, key: int) -> bool:
+        """Cycle the seasonal theme with the T key."""
+        if key in (ord("t"), ord("T")):
+            self.cycle_theme()
+            return True
+        return False
 
     def _new_flake(self, random_y: bool = False) -> Dict[str, Any]:
         win = self.window
@@ -358,7 +503,7 @@ class FireplaceChannel(BaseChannel):
         if self.tiny:
             return
 
-        # Gentle snow inside the window.
+        # Gentle weather inside the window.
         if self.window:
             inner_w = max(1, self.window["w"] - 2)
             inner_h = max(1, self.window["h"] - 2)
@@ -373,9 +518,34 @@ class FireplaceChannel(BaseChannel):
                     flake["x"] += inner_w
                 elif flake["x"] > inner_w - 1:
                     flake["x"] -= inner_w
+            for drop in self.rain:
+                drop["y"] += drop["fall"] * dt
+                drop["x"] += drop["drift"] * dt
+                if drop["y"] > inner_h:
+                    drop["y"] = -1.0
+                    drop["x"] = self.rng.uniform(0.0, max(1.0, float(inner_w - 1)))
+                if drop["x"] < 0:
+                    drop["x"] += inner_w
+                elif drop["x"] > inner_w - 1:
+                    drop["x"] -= inner_w
+            for leaf in self.leaves:
+                leaf["y"] += leaf["fall"] * dt
+                leaf["x"] += (math.sin(self.time * 1.1 + leaf["phase"]) * leaf["drift"] + 0.25) * dt
+                if leaf["y"] > inner_h:
+                    leaf["y"] = -1.0
+                    leaf["x"] = self.rng.uniform(0.0, max(1.0, float(inner_w - 1)))
+                if leaf["x"] < 0:
+                    leaf["x"] += inner_w
+                elif leaf["x"] > inner_w - 1:
+                    leaf["x"] -= inner_w
+            for fly in self.fireflies:
+                fly["x"] += math.sin(self.time * 0.6 + fly["phase"]) * 0.35 * dt
+                fly["y"] += math.cos(self.time * 0.5 + fly["phase"] * 1.3) * 0.30 * dt
+                fly["x"] = max(0.0, min(float(inner_w - 1), fly["x"]))
+                fly["y"] = max(0.0, min(float(inner_h - 1), fly["y"]))
 
-        # Santa's sleigh crosses the window now and then.
-        if self.window:
+        # Santa's sleigh is part of the optional Christmas theme only.
+        if self.window and self.theme == "christmas":
             if self.sleigh is not None:
                 self.sleigh["age"] += dt
                 if self.sleigh["age"] >= self.sleigh["duration"]:
@@ -391,7 +561,7 @@ class FireplaceChannel(BaseChannel):
                         "phase": self.rng.uniform(0.0, 6.28),
                     }
                     self.sleigh_seen += 1
-        elif self.sleigh is not None:
+        else:
             self.sleigh = None
 
         # Gently rising sparks from the fire.
@@ -453,7 +623,7 @@ class FireplaceChannel(BaseChannel):
             self.mouse_timer = self.rng.uniform(6.0, 12.0)
         self.santa_timer -= dt
         if self.santa_timer <= 0:
-            if self._spawn_mouse(santa=True):
+            if self.theme == "christmas" and self._spawn_mouse(santa=True):
                 self.santa_seen += 1
             self.santa_timer = self.rng.uniform(85.0, 150.0)
 
@@ -563,7 +733,66 @@ class FireplaceChannel(BaseChannel):
         iw, ih = w - 2, h - 2
         if iw <= 0 or ih <= 0:
             return
-        # Window-pane mullions give the snowy view real depth.
+        theme = self.theme
+        # Seasonal outdoor scenery behind the panes.
+        horizon = iy0 + max(2, ih - 3)
+        if theme == "spring":
+            # Green hills and a budding tree.
+            for xx in range(ix0, ix0 + iw):
+                wave = int(round(1.3 * math.sin((xx - ix0) * 0.3)))
+                self._win_put(frame, xx, horizon + wave, "^", GREEN)
+                self._win_put(frame, xx, min(iy0 + ih - 1, horizon + wave + 1), ".", GREEN)
+            tx = ix0 + max(3, iw // 4)
+            for row in range(iy0 + 1, horizon):
+                self._win_put(frame, tx, row, "|", BROWN)
+            for dx, ch in ((-2, "*"), (-1, "/"), (1, "\\"), (2, "*")):
+                self._win_put(frame, tx + dx, iy0 + 2, ch, GREEN)
+                self._win_put(frame, tx + dx, iy0 + 3, "*" if dx % 2 else "o", GREEN)
+            for ci in range(max(1, iw // 12)):
+                cx = ix0 + 2 + (ci * 11) % max(1, iw - 6)
+                self._win_put(frame, cx, iy0 + 1, ".-.", SKY)
+                self._win_put(frame, cx + 1, iy0 + 2, "(__)", SKY)
+        elif theme == "summer":
+            # Open evening sky with distant hills and warm fireflies.
+            for xx in range(ix0, ix0 + iw):
+                wave = int(round(1.0 * math.sin((xx - ix0) * 0.22 + 1.0)))
+                self._win_put(frame, xx, horizon + wave, "^", GREEN)
+            # Open shutters folded back at both sides.
+            for yy in range(iy0, iy0 + ih):
+                self._win_put(frame, x, yy, "/", BROWN)
+                self._win_put(frame, x + w - 1, yy, "\\", BROWN)
+        elif theme == "autumn":
+            # Warm hills and a tree with orange/red foliage.
+            for xx in range(ix0, ix0 + iw):
+                wave = int(round(1.2 * math.sin((xx - ix0) * 0.28 + 0.5)))
+                self._win_put(frame, xx, horizon + wave, "^", ORANGE)
+            tx = ix0 + max(3, iw * 3 // 4)
+            for row in range(iy0 + 2, horizon):
+                self._win_put(frame, tx, row, "|", BROWN)
+            for dx, dy, ch in ((-2, 0, "*"), (-1, 0, "o"), (1, 0, "*"), (2, 0, "o"),
+                               (-1, -1, "+"), (1, -1, "*"), (0, -2, "o")):
+                style = RED if (dx + dy) % 2 else ORANGE
+                self._win_put(frame, tx + dx, iy0 + 2 + dy, ch, style)
+        elif theme == "winter":
+            # Distant snow hills and a bare tree.
+            for xx in range(ix0, ix0 + iw):
+                wave = int(round(1.0 * math.sin((xx - ix0) * 0.25)))
+                self._win_put(frame, xx, horizon + wave, "_", WHITE)
+            tx = ix0 + max(3, iw // 4)
+            for row in range(iy0 + 2, horizon):
+                self._win_put(frame, tx, row, "|", BROWN)
+            self._win_put(frame, tx - 1, iy0 + 3, "/", BROWN)
+            self._win_put(frame, tx + 1, iy0 + 3, "\\", BROWN)
+        else:  # christmas: snowy hills, tree and town lights
+            for xx in range(ix0, ix0 + iw):
+                wave = int(round(1.0 * math.sin((xx - ix0) * 0.25)))
+                self._win_put(frame, xx, horizon + wave, "_", WHITE)
+            tx = ix0 + max(3, iw // 4)
+            for row in range(iy0 + 2, horizon):
+                self._win_put(frame, tx, row, "|", BROWN)
+            for dx, ch in ((-1, "/"), (0, "*"), (1, "\\")):
+                self._win_put(frame, tx + dx, iy0 + 2, ch, GREEN)
+        # Window-pane mullions give the view depth.
         mid_x = x + w // 2
         mid_y = y + h // 2
         for yy in range(iy0, iy0 + ih):
@@ -605,7 +834,7 @@ class FireplaceChannel(BaseChannel):
                     "·" if star["style"] == SKY else "✦",
                     star["style"],
                 )
-        # Falling snow, clipped to the window panes.
+        # Seasonal precipitation and light, clipped to the window panes.
         for flake in self.snow:
             self._win_put(
                 frame,
@@ -614,7 +843,32 @@ class FireplaceChannel(BaseChannel):
                 flake["glyph"],
                 flake["style"],
             )
-        if self.sleigh is not None:
+        for drop in self.rain:
+            self._win_put(
+                frame,
+                ix0 + int(round(drop["x"])),
+                iy0 + int(round(drop["y"])),
+                drop["glyph"],
+                drop["style"],
+            )
+        for leaf in self.leaves:
+            self._win_put(
+                frame,
+                ix0 + int(round(leaf["x"])),
+                iy0 + int(round(leaf["y"])),
+                leaf["glyph"],
+                leaf["style"],
+            )
+        for fly in self.fireflies:
+            if math.sin(self.time * 1.2 + fly["phase"]) > -0.2:
+                self._win_put(
+                    frame,
+                    ix0 + int(round(fly["x"])),
+                    iy0 + int(round(fly["y"])),
+                    "*",
+                    fly["style"],
+                )
+        if self.theme == "christmas" and self.sleigh is not None:
             self._draw_sleigh(frame, ix0, iy0, iw, ih)
 
     def _win_put(self, frame: Frame, x: int, y: int, ch: str, style: int) -> None:
@@ -682,17 +936,18 @@ class FireplaceChannel(BaseChannel):
         if mantel - 1 >= top:
             frame.hline(mantel - 1, shelf_l + 1, shelf_r - 1, "▄", ORANGE)
 
-        # Garland with baubles draped along the shelf edge.
-        for x in range(shelf_l + 1, shelf_r):
-            slot = (x - shelf_l) % 6
-            if slot == 2:
-                frame.put(x, mantel, "~", GREEN)
-            elif slot == 3:
-                frame.put(x, mantel, "&", GREEN)
-            elif slot == 4:
-                frame.put(x, mantel, "*", RED if (x // 6) % 2 else YELLOW)
-            elif slot == 0:
-                frame.put(x, mantel, "o", ORANGE)
+        # Garland with baubles is part of the optional Christmas theme.
+        if self.theme == "christmas":
+            for x in range(shelf_l + 1, shelf_r):
+                slot = (x - shelf_l) % 6
+                if slot == 2:
+                    frame.put(x, mantel, "~", GREEN)
+                elif slot == 3:
+                    frame.put(x, mantel, "&", GREEN)
+                elif slot == 4:
+                    frame.put(x, mantel, "*", RED if (x // 6) % 2 else YELLOW)
+                elif slot == 0:
+                    frame.put(x, mantel, "o", ORANGE)
 
         # Candles on the mantel ends, with slow glowing flames.
         if mantel - top >= 4:
@@ -704,8 +959,8 @@ class FireplaceChannel(BaseChannel):
                 frame.put(cx + 1, mantel - 1, "─", YELLOW)
                 frame.put(cx, mantel - 2, "│", WHITE)
 
-        # A wreath hangs on the brick chimney above the mantel.
-        if mantel - top >= 6 and chim_x1 - chim_x0 >= 8:
+        # A wreath hangs on the brick chimney only in the Christmas theme.
+        if self.theme == "christmas" and mantel - top >= 6 and chim_x1 - chim_x0 >= 8:
             wy = top + 1 + max(0, (mantel - top - 6) // 2)
             wx = (chim_x0 + chim_x1) // 2 - 3
             if wy + 4 < mantel and wx >= chim_x0 and wx + 7 <= chim_x1 + 1:
@@ -728,10 +983,22 @@ class FireplaceChannel(BaseChannel):
         oy0, oy1 = fp["open_y0"], fp["open_y1"]
         if ox1 < ox0 or oy1 < oy0:
             return
+        # Stone arch and hearth stones frame the firebox.
+        if oy0 - 1 > top:
+            frame.hline(oy0 - 1, ox0 - 1, ox1 + 1, "▄", BROWN)
+            frame.put(ox0 - 1, oy0 - 1, "#", BROWN)
+            frame.put(ox1 + 1, oy0 - 1, "#", BROWN)
+        for y in range(oy0, oy1 + 1):
+            frame.put(ox0 - 1, y, "#" if (y % 2) else "|", BROWN)
+            frame.put(ox1 + 1, y, "#" if (y % 2) else "|", BROWN)
+
         # Black firebox with a low lintel.
         frame.fill(ox0, oy0, ox1 - ox0 + 1, oy1 - oy0 + 1, " ", DEFAULT)
         if oy0 - 1 > top:
             frame.hline(oy0 - 1, ox0, ox1, "▄", ORANGE)
+        # Stone hearth slab in front of the opening.
+        if floor_y - 1 > oy1:
+            frame.hline(oy1 + 1, max(0, fx + 2), min(frame.w - 1, fx + fw - 3), "_", BROWN)
 
         # Logs at the base, with glowing embers.
         log_y = oy1
@@ -761,8 +1028,8 @@ class FireplaceChannel(BaseChannel):
                         frame.put(cx, mantel - 4, "·", YELLOW)
                         frame.put(cx + 1, mantel - 3, "·", ORANGE)
 
-        # Wreath bauble blink (positions match the static wreath).
-        if mantel - top >= 6 and chim_x1 - chim_x0 >= 8:
+        # Wreath bauble blink (positions match the static Christmas wreath).
+        if self.theme == "christmas" and mantel - top >= 6 and chim_x1 - chim_x0 >= 8:
             wy = top + 1 + max(0, (mantel - top - 6) // 2)
             wx = (chim_x0 + chim_x1) // 2 - 3
             if wy + 4 < mantel and wx >= chim_x0 and wx + 7 <= chim_x1 + 1:
@@ -836,6 +1103,52 @@ class FireplaceChannel(BaseChannel):
             else:
                 style = DIM
             frame.put(int(round(spark["x"])), int(round(spark["y"])), spark["glyph"], style)
+
+    def _draw_woodpile(self, frame: Frame) -> None:
+        pile = self.woodpile
+        if not pile:
+            return
+        x, y, w, h = pile["x"], pile["y"], pile["w"], pile["h"]
+        rows = max(1, min(3, h // 2))
+        for row in range(rows):
+            ry = y + h - 1 - row * 2
+            if ry < self.top or ry >= frame.h:
+                continue
+            stagger = row % 2
+            for col in range(stagger, w - 3, 4):
+                lx = x + col
+                if lx + 3 >= frame.w:
+                    break
+                if ry - 1 >= self.top:
+                    frame.text(lx, ry - 1, "o===o"[: min(5, w - col)], BROWN, max_width=min(5, w - col))
+                frame.put(lx, ry, "(", ORANGE)
+                frame.put(lx + 1, ry, "=", BROWN)
+                frame.put(lx + 2, ry, "=", BROWN)
+                if lx + 3 < frame.w:
+                    frame.put(lx + 3, ry, ")", ORANGE)
+
+    def _draw_ambient(self, frame: Frame) -> None:
+        """Slow, subtle warm glow from the fire on the wall and floor."""
+        fp = self.fireplace
+        if fp.get("mantel_y") is None:
+            return
+        flicker = 0.5 + 0.30 * math.sin(self.time * 0.9) + 0.20 * math.sin(self.time * 1.7 + 0.8)
+        style = ORANGE if flicker > 0.55 else (YELLOW if flicker > 0.35 else DIM)
+        fx, fw = fp["x"], fp["w"]
+        ox0, ox1 = fp["open_x0"], fp["open_x1"]
+        oy0, oy1 = fp["open_y0"], fp["open_y1"]
+        # Warm glow on the wall above and beside the firebox.
+        for dx in (-2, -3, fw + 1, fw + 2):
+            gx = fx + dx
+            gy = oy0 + 1 + (dx % 2)
+            if 0 <= gx < frame.w and self.top <= gy < frame.h:
+                frame.put(gx, gy, ".", style)
+        # Warm spill across the hearth and floor.
+        gy = self.floor_y - 1
+        if 0 <= gy < frame.h:
+            for gx in range(max(0, fx + 1), min(frame.w, fx + fw - 1)):
+                if (gx + int(self.time * 0.4)) % 3 == 0:
+                    frame.put(gx, gy, ".", ORANGE if flicker > 0.5 else DIM)
 
     def _draw_stockings(self, frame: Frame) -> None:
         fp = self.fireplace
@@ -931,11 +1244,28 @@ class FireplaceChannel(BaseChannel):
         if self.cat is None:
             return
         cx, bottom = self.cat["cx"], self.cat["bottom"]
-        art: Sequence[str] = CAT_SLEEP
-        if math.sin(self.time * 1.25) > 0.15:
+        # Subtle breathing: one slow hump cycle, never rapid.
+        breath = math.sin(self.time * 1.25)
+        art_list: List[str] = list(CAT_SLEEP)
+        if breath > 0.15:
             width = max(len(row) for row in CAT_SLEEP)
-            hump = "  " + "▄" * max(1, width - 4)
-            art = (hump,) + tuple(CAT_SLEEP)
+            art_list.insert(0, "  " + "▄" * max(1, width - 4))
+        # Occasional ear and tail movement, spaced several seconds apart.
+        ear_phase = (self.time + 1.3) % 9.0
+        tail_phase = (self.time + 4.7) % 11.0
+        if ear_phase < 0.45 and len(art_list) >= 2:
+            row_i = 1 if len(art_list) == len(CAT_SLEEP) + 1 else 0
+            row = art_list[row_i]
+            if len(row) > 3 and row[3] == " ":
+                art_list[row_i] = row[:3] + "^" + row[4:]
+        if tail_phase < 0.60 and len(art_list) >= 3:
+            row_i = 2 if len(art_list) == len(CAT_SLEEP) + 1 else 1
+            row = art_list[row_i]
+            if row.endswith("~ "):
+                art_list[row_i] = row[:-2] + "'/"
+            elif row.endswith("))~ "):
+                art_list[row_i] = row[:-2] + ")^ "
+        art: Sequence[str] = tuple(art_list)
         width = max(len(row) for row in art)
         half = width // 2
         cx = max(half, min(max(half, frame.w - 1 - half), cx))
@@ -976,7 +1306,7 @@ class FireplaceChannel(BaseChannel):
         if self.tiny:
             self._draw_tiny(frame)
             return
-        key = (frame.w, frame.h, bool(frame.ascii_only))
+        key = (frame.w, frame.h, bool(frame.ascii_only), self.theme)
         if self._static_cache is None or self._static_key != key:
             cache = Frame(frame.w, frame.h, ascii_only=frame.ascii_only)
             cache.clear()
@@ -985,15 +1315,19 @@ class FireplaceChannel(BaseChannel):
             self._draw_rug(cache)
             self._draw_window(cache)
             self._draw_fireplace(cache)
-            self._draw_stockings(cache)
-            self._draw_tree(cache)
-            self._draw_presents(cache)
+            self._draw_woodpile(cache)
+            if self.theme == "christmas":
+                self._draw_stockings(cache)
+                self._draw_tree(cache)
+                self._draw_presents(cache)
             self._static_cache = cache
             self._static_key = key
         frame.blit_from(self._static_cache)
         self._draw_window_dynamic(frame)
         self._draw_fire_dynamic(frame)
-        self._draw_tree_dynamic(frame)
+        self._draw_ambient(frame)
+        if self.theme == "christmas":
+            self._draw_tree_dynamic(frame)
         self._draw_cat(frame)
         self._draw_mice(frame)
 
@@ -1004,5 +1338,12 @@ def create(
     ascii_only: bool = False,
     rng: Optional[random.Random] = None,
     ui_visible: bool = True,
+    theme: Optional[str] = None,
 ) -> FireplaceChannel:
+    if theme is not None:
+        os.environ["CATFLIX_FIREPLACE_THEME"] = str(theme)
+        try:
+            return FireplaceChannel(width, height, ascii_only=ascii_only, rng=rng, ui_visible=ui_visible)
+        finally:
+            os.environ.pop("CATFLIX_FIREPLACE_THEME", None)
     return FireplaceChannel(width, height, ascii_only=ascii_only, rng=rng, ui_visible=ui_visible)

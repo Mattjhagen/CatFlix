@@ -43,7 +43,7 @@ class ChannelRegistryTests(unittest.TestCase):
             ("3", "birds", "Bird Watch"),
             ("4", "bugs", "Bug Invasion"),
             ("5", "space", "Space Cats"),
-            ("6", "fireplace", "Christmas Fireplace"),
+            ("6", "fireplace", "Cozy Fireplace"),
         ]
         for number, key, name in expected:
             info = CHANNELS[int(number) - 1]
@@ -53,8 +53,8 @@ class ChannelRegistryTests(unittest.TestCase):
         self.assertEqual(normalize_channel("fish tank"), "aquarium")
         self.assertEqual(normalize_channel("5"), "space")
         self.assertEqual(normalize_channel("space cats"), "space")
-        # Shuffle is a non-numbered mode; CH 00 is reserved for VulnWatch.
-        self.assertIsNone(normalize_channel("0"))
+        # CH 00 is VulnWatch (read-only broadcast during surfing).
+        self.assertEqual(normalize_channel("0"), "vulnwatch")
         self.assertEqual(normalize_channel("shuffle"), "shuffle")
         self.assertEqual(normalize_channel("10"), "rainforest")
         self.assertEqual(normalize_channel("17"), "arcade")
@@ -421,6 +421,7 @@ class FireplaceTests(unittest.TestCase):
 
     def test_mice_are_occasional_with_a_rare_santa_and_sleigh(self) -> None:
         channel = create_channel("fireplace", 110, 34, rng=random.Random(5))
+        channel.set_theme("christmas")
         frame = Frame(110, 34)
         self.assertEqual(len(channel.mice), 0)
         channel.mouse_timer = 0.0

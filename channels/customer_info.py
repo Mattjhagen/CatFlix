@@ -68,7 +68,7 @@ SEGMENTS: Tuple[InstructionSegment, ...] = (
         subtitle="OFFLINE HELP CHANNEL",
         duration=12.0,
         captions=(
-            "Welcome to CatFlix. CH 01-18 are entertainment and news. CH 99 is Customer Information. VulnWatch stays on its safe gateway only.",
+            "Welcome to CatFlix. CH 01-18 are entertainment and news. CH 99 is Customer Information. CH 00 VulnWatch is a read-only broadcast while surfing; select it in the guide for interactive mode.",
             "Eco 12 FPS is the default. Entertainment channels work offline. CH 18 news is optional and reads public feeds only while active.",
         ),
         hint="CH 99: CUSTOMER INFORMATION | OFFLINE | MR. WHISKERS",
@@ -173,7 +173,7 @@ SEGMENTS: Tuple[InstructionSegment, ...] = (
         kind="promos",
         captions=(
             "Promotional preview: Mouse Hunt, Fish Tank, Bird Watch and Bug Invasion on CH 01-04. Bright, gentle scenes for curious cats.",
-            "Space Cats, Christmas Fireplace, Laser Chase, Winter Wonderland and Cat City on CH 05-09.",
+            "Space Cats, Cozy Fireplace, Laser Chase, Winter Wonderland and Cat City on CH 05-09.",
             "Rainforest, Deep Sea, Farm Life and Mouse Maze on CH 10-13.",
             "Haunted House, Dinosaur World, Duck Pond and CatFlix Arcade on CH 14-17.",
             "CH 18 CatFlix News Network uses real public feed headlines with fictional cat anchors. It works offline from cache.",
@@ -203,7 +203,7 @@ ANNOUNCEMENTS: Tuple[str, ...] = (
     "TOP DOUBLE-CLICK PAUSES OR RESUMES DURING PLAYBACK",
     "ECO 12 FPS IS THE DEFAULT; PRESS E FOR BALANCED OR SMOOTH",
     "CH 99 IS EXCLUDED FROM AUTOMATIC SHUFFLE BY DEFAULT",
-    "CH 00 IS RESERVED FOR THE SAFE VULNWATCH GATEWAY",
+    "CH 00 IS VULNWATCH: READ-ONLY OR INTERACTIVE",
     "SPOTLIGHT BATTERY IS READ-ONLY OVER BLUEZ D-BUS",
     "QUICKLAUNCH IS OPTIONAL AND DISABLED BY DEFAULT",
     "CH 18 NEWS WORKS OFFLINE FROM ITS LOCAL CACHE",

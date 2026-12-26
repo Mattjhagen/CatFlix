@@ -1177,11 +1177,15 @@ class ShowController:
         news_service: Any = None,
         news_in_shuffle: bool = True,
         ci_in_shuffle: bool = False,
+        vulnwatch_feed: Any = None,
+        vulnwatch_status: str = "",
     ) -> None:
         self.w = max(1, int(width))
         self.h = max(1, int(height))
         self.viewport = Viewport(self.w, self.h)
         self.news_service = news_service
+        self.vulnwatch_feed = vulnwatch_feed
+        self.vulnwatch_status = str(vulnwatch_status or "")
         self.news_in_shuffle = bool(news_in_shuffle)
         self.ci_in_shuffle = bool(ci_in_shuffle)
         self.ascii_only = bool(ascii_only)
@@ -1219,6 +1223,8 @@ class ShowController:
         channel = create_channel(
             key, self.w, self.h, ascii_only=self.ascii_only, rng=self.rng,
             ui_visible=self.ui_visible, news_service=self.news_service,
+            vulnwatch_feed=self.vulnwatch_feed,
+            vulnwatch_status=self.vulnwatch_status,
         )
         if hasattr(channel, "set_laser_color"):
             channel.set_laser_color(self.laser_color)
@@ -1327,6 +1333,11 @@ class ShowController:
         key = normalize_channel(key) or key
         if key not in ALL_KEYS or key == "shuffle":
             return False
+        active = self.pending or self.current
+        if new_mode == "single" and active is not None and active.id == key:
+            # Never start a channel-switch transition when the active channel
+            # would not actually change (for example a one-channel list).
+            return False
         if self.transition is not None:
             self._complete_transition(announce=False)
         base = self._last_frame
@@ -1353,6 +1364,15 @@ class ShowController:
         if key == "shuffle":
             return self.enable_shuffle()
         if key not in ALL_KEYS:
+            return False
+        active = self.pending or self.current
+        if active is not None and active.id == key:
+            if self.in_shuffle:
+                if self.transition is not None:
+                    self._complete_transition(announce=False)
+                self.mode = "single"
+                self.last_single_key = key
+                return True
             return False
         if self.transition is not None:
             self._complete_transition(announce=False)

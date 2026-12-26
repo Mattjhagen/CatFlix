@@ -364,11 +364,14 @@ class VulnWatchAppIntegrationTests(unittest.TestCase):
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "bugs")
 
-    def test_zero_returns_directly_from_playback_and_highlights_ch00_in_guide(self) -> None:
+    def test_zero_tunes_readonly_ch00_and_highlights_ch00_in_guide(self) -> None:
         app, ctrl, _renderer, _screen = make_app(vulnwatch=True, start="arcade")
         app.handle_key(ord("0"))
-        self.assertTrue(app.return_to_vulnwatch)
-        self.assertFalse(app.running)
+        ctrl.update(0.7)
+        self.assertEqual(ctrl.channel_key, "vulnwatch")
+        self.assertFalse(app.return_to_vulnwatch)
+        self.assertTrue(app.running)
+        app.handle_key(ord("q"))
         app2, _c2, _r2, _s2 = make_app(vulnwatch=True, start="arcade")
         app2.handle_key(curses.KEY_LEFT)
         app2.handle_key(ord("0"))
@@ -402,16 +405,18 @@ class VulnWatchAppIntegrationTests(unittest.TestCase):
                 self.assertTrue(_restored(out))
                 rc, out, timed_out = _run_pty(
                     ["--vulnwatch", "--channel", "bugs", "--no-logo", "--mode", "eco"],
-                    [(1.2, b"0")], timeout=10.0,
+                    [(1.2, b"0"), (1.6, b"\x1b")], timeout=10.0,
                 )
                 self.assertFalse(timed_out)
                 self.assertEqual(rc, 0)
                 self.assertIn(b"Returning to VulnWatch", out)
                 self.assertTrue(_restored(out))
 
-    def test_standalone_escape_still_quits_and_zero_ignored(self) -> None:
+    def test_standalone_escape_still_quits_and_zero_tunes_readonly_ch00(self) -> None:
         app, ctrl, _renderer, _screen = make_app(start="bugs")
         app.handle_key(ord("0"))
+        ctrl.update(0.7)
+        self.assertEqual(ctrl.channel_key, "vulnwatch")
         self.assertTrue(app.running)
         self.assertFalse(app.return_to_vulnwatch)
         app.handle_key(27)

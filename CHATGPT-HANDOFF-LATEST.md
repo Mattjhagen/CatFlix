@@ -151,8 +151,39 @@ Rollback: revert or reset the deployment to the previous approved commit/branch 
 - Modified: `channels/tasks.py` (CH 98 dashboard), `channels/__init__.py` (CH 97/98/99 registry), `catflix.py` (previews, modes, digits), `schedule.py`, `README.md`, `TASKS-CHANNEL-SPEC.md`, `BRIEFING-SCHEMA-PROPOSAL.md`, `tasks.json.example`, `scripts/recordings/channels.json`, `assets/gifs/customer-info.gif`, tests.
 - Preserved legacy/unregistered: `channels/info.py` (Muse CH 99 history), original CH 00/01–18 behavior, existing Spotlight/battery/QuickLaunch/VulnWatch services.
 
+## CatFlix V2.4 development (branch `feature/catflix-v2.4-storytelling`)
+
+Base: latest `origin/main` at merge commit `5b55ba8`. Worktree: `/home/matt/CatFlix-consolidation`. `/home/matt/CatFlix` remains untouched with its original untracked `story.py`. Not deployed and not merged into `main`.
+
+### Committed milestones so far
+
+- `4b3c57f` — Fireplace update: CH 06 renamed to **Cozy Fireplace** (year-round cabin hearth, stone-and-brick fireplace, wooden mantel, stacked firewood, rug, sleeping cat with breathing/ear/tail motion, subtle ambient flicker, seasonal window themes winter/spring/summer/autumn and optional Christmas; manual theme via `T` or `CATFLIX_FIREPLACE_THEME=`), plus new **CH 19 Fireplace 24/7** (full-screen procedural flames/logs/embers/ash/sparks, brief tune-in brand only, no persistent captions/borders, no furniture/windows/cats/Christmas). Aliases preserved for CH 06; CH 19 aliases include `19`, `fireplace247`, `24/7`, `flame`. Launcher untouched.
+- Circular channel navigation fix (this commit) — Spotlight Next/Back, keyboard Up/Down and guide Up/Down/Page keys now use the actual enabled registered channel list with wrap in both directions; guide highlight wraps and updates its preview without tuning; disabled channels (`CATFLIX_DISABLED_CHANNELS` or registry `disabled`/`enabled` flags) and unregistered entries are skipped; CH 00 VulnWatch keeps its existing guide-only entry and playback exclusion rules; manual navigation never uses the shuffle eligibility list; `ShowController` refuses a channel-switch transition when the active channel does not change; empty/single-channel lists are safe.
+
+Validation for these milestones: full suite 300 tests OK before the navigation fix; navigation-focused suites (navigation, v2, engine, spotlight, v22, guide) 115 tests OK after it.
+
+### Storytelling and CH 25/CH 26 milestone (current branch state)
+
+- `story.py` completed: layered animated backdrops for all Bible/Classics scenes, movable and gesturing characters, wipe/curtain/iris transitions, speaker-coloured bubbles, narration boxes, typewriter reveal, adjustable WPM (`[`/`]` or `CATFLIX_STORY_WPM`), pause (`Space`), advance (`N`/`Enter`), replay (`B`), restart scene (`R`), and clear quote-vs-narration source strips.
+- **CH 25 Bible Stories TV** (`channels/bible_stories.py`, number 25, key `bible`): The Birth of Jesus, David and Goliath, The Sermon on the Mount; exact KJV quotations with references; original narration labelled as such.
+- **CH 26 The Classics** (`channels/classics.py`, number 26, key `classics`): Plato's Allegory of the Cave, The Trial of Socrates, Plato's Sophist, Augustine's City of God, The Pilgrim's Progress; public-domain Jowett/Dods/Bunyan quotations with references and translator/source labels; original narration/dialogue labelled separately.
+- Integrated into `channels/__init__.py` (`STORY_CHANNELS`, aliases `25`/`26`/names, `_MODULES`), `catflix.py` (animated menu/guide previews, MODE/LIVE labels, numeric tuning with pending `2` for 25/26, guide selection), `schedule.py` station IDs/placeholder episode titles, and `scripts/record_gifs.py` + `scripts/recordings/channels.json`.
+- New README GIFs from the real renderer: `assets/gifs/cozy-fireplace.gif`, `assets/gifs/fireplace-247.gif`, `assets/gifs/bible-stories.gif`, `assets/gifs/classics.gif`.
+- Tests: `tests/test_story.py` preserved (5); new `tests/test_story_v24.py` (11) covers registry/order, episode depth/ASCII, provenance, speaker bubbles, WPM/pause/replay/advance, motion/transitions, compact/resize rendering, previews/schedules, tuning 25/26, disabled channels. `tests/test_navigation_v24.py` and `tests/test_v2.py` updated for CH 25/26 in guide/navigation.
+- Full suite: **321 tests OK** (`python3 -m unittest discover -s tests -q`).
+- Not pushed/deployed/merged into `main` yet at time of writing; `/home/matt/CatFlix` untouched.
+
 ## Private-data safety notes
 
 - No credentials, calendar secrets, addresses, real appointments, raw conversations or real insight profiles are in this public repository.
 - The reader never logs private content or sends it to external services.
 - Private audit clone removed; tests set `CATFLIX_INSIGHTS_DIR` to a nonexistent path by default in `tests/__init__.py` so running the public suite cannot read a real private checkout unless explicitly configured.
+
+## v2.4 Ambient Collection (2026-12-25)
+
+- Added the 14-channel Ambient Collection: existing CH 06 Cozy Fireplace and CH 19 Fireplace 24/7 plus new CH 20 Rainy Night, CH 21 The Old Library, CH 22 Midnight Express, CH 23 Mountain Retreat, CH 24 Late Night Cafe, CH 27 Lighthouse, CH 28 Zen Garden, CH 29 Northern Lights, CH 30 Orbital Observatory, CH 31 Back to 2002, CH 32 Quiet Sanctuary and CH 33 Ocean Sunset. No existing channel numbers changed.
+- Added `ambient.py` shared deterministic scene engine (weather particles, water ripples/reflections, flickering lights, clouds/stars, parallax, slow sky arcs, seasonal hooks) and `channels/ambient_collection.py` with pilot modules `channels/rainy_night.py` and `channels/old_library.py`.
+- Added dedicated Ambient category in the guide, animated previews, schedule station IDs/titles and aliases. Guide `A` toggles Ambient category; guide `M` starts Ambient Mode. Live `A` toggles Ambient Mode; live `I` cycles 15/30/60/never rotation. CLI: `--ambient-mode`, `--ambient-rotate`. Branding/HUD auto-hides after the tuning indicator; guide access, circular navigation, Eco mode, ASCII 80×30 and offline operation preserved.
+- Added `tests/test_ambient_v24.py` (13 tests) and updated guide-count/order expectations; full suite 334 tests OK.
+- Added original real-app GIFs for all 12 new ambient channels and updated README gallery, channel table, controls and feature tree. Detailed notes: `AMBIENT-HANDOFF.md`.
+- No merge to `main`; no R510, production launcher, physical console or deployment changes.

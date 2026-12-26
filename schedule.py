@@ -31,6 +31,21 @@ STATION_IDS: Dict[str, str] = {
     "bugs": "BUGS",
     "space": "SPACE",
     "fireplace": "FIRE",
+    "fireplace247": "FLAM",
+    "bible": "BIBL",
+    "classics": "CLSC",
+    "rainy_night": "RNGT",
+    "old_library": "LIB",
+    "midnight_express": "EXPR",
+    "mountain_retreat": "MTN",
+    "late_night_cafe": "CAFE",
+    "lighthouse": "LGHT",
+    "zen_garden": "ZEN",
+    "northern_lights": "AUR",
+    "orbital_observatory": "ORB",
+    "back_to_2002": "2002",
+    "quiet_sanctuary": "SANC",
+    "ocean_sunset": "SUN",
     "laser": "LASR",
     "winter": "WINT",
     "city": "CITY",
@@ -57,7 +72,22 @@ _PLACEHOLDER_TITLES: Dict[str, Sequence[str]] = {
     "birds": ("Bird Watch", "Nest Life", "Falling Feathers", "Tree Top"),
     "bugs": ("Bug Invasion", "Garden Patrol", "Firefly Night", "Ant Trail"),
     "space": ("Space Cats", "Moon Mice", "Star Field", "UFO Watch"),
-    "fireplace": ("Christmas Fire", "Yule Log", "Stocking Watch", "Snowy Night"),
+    "fireplace": ("Cozy Fireplace", "Cabin Hearth", "Fireside Evening", "Hearth & Home"),
+    "fireplace247": ("Fireplace 24/7", "Burning Logs", "Ember Glow", "Hearth Watch"),
+    "bible": ("The Birth of Jesus", "David and Goliath", "The Sermon on the Mount"),
+    "classics": ("Plato's Allegory of the Cave", "The Trial of Socrates", "Plato's Sophist", "Augustine's City of God", "The Pilgrim's Progress"),
+    "rainy_night": ("Rainy Night", "Wet Streets", "Window Rain", "Quiet Storm"),
+    "old_library": ("The Old Library", "Reading Hour", "Dust Motes", "Lamplight"),
+    "midnight_express": ("Midnight Express", "Night Train", "Passing Lights", "Quiet Carriage"),
+    "mountain_retreat": ("Mountain Retreat", "Still Lake", "Pine Ridge", "Cabin Dawn"),
+    "late_night_cafe": ("Late Night Cafe", "Last Cup", "Warm Lamplight", "Slow Steam"),
+    "lighthouse": ("Lighthouse", "Beam Watch", "Night Sea", "Rock Shore"),
+    "zen_garden": ("Zen Garden", "Raked Sand", "Koi Pond", "Bamboo Breeze"),
+    "northern_lights": ("Northern Lights", "Aurora Watch", "Winter Sky", "Frozen Lake"),
+    "orbital_observatory": ("Orbital Observatory", "Planet Watch", "Star Drift", "Dome Night"),
+    "back_to_2002": ("Back to 2002", "CRT Glow", "Desktop Days", "Spin the CD"),
+    "quiet_sanctuary": ("Quiet Sanctuary", "Candlelight", "Stained Glass", "Still Pews"),
+    "ocean_sunset": ("Ocean Sunset", "Golden Tide", "Sea Glitter", "Slow Horizon"),
     "laser": ("Laser Chase", "Red Dot Run", "Dot Dash", "Pounce Time"),
     "winter": ("Winter Wonderland", "Snow Day", "Frosty Pines", "Sled Mice"),
     "city": ("Cat City", "Alley Patrol", "Rooftop Nap", "Night Watch"),
@@ -171,7 +201,7 @@ def _placeholder_cached(
     item = {"key": key, "name": name, "tagline": tagline}
     title = _title_for(item, slot_index, slot_ts)
     if key == "vulnwatch":
-        description = "Informational preview only. Remote VulnWatch dashboard gateway; no session is started."
+        description = "Placeholder programming: read-only VulnWatch broadcast only. Select CH 00 in the guide for interactive mode; no session is started."
     elif key == "shuffle":
         description = "Random CatFlix scenes every 30 to 90 seconds. Placeholder schedule entry."
     elif tagline:

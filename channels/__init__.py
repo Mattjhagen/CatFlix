@@ -1,19 +1,23 @@
 """Channel registry for CatFlix.
 
-Numbered channels are CH 01-CH 18 (entertainment and news), plus the utility
-channels CH 97 Daily Briefing Broadcast, CH 98 Interactive Daily Dashboard
-and CH 99 Customer Information Network.  Shuffle is a mode,
-not a numbered channel, and CH 00 is reserved for the remote VulnWatch
-dashboard.  Utility channels are excluded from entertainment shuffle.  The
-registry is data-driven so a guide can scroll through ninety-nine or more
-channels in the future without changing the navigation code.
+Numbered channels are CH 01-CH 18 (entertainment and news), CH 19 Fireplace
+24/7, CH 25 Bible Stories TV, CH 26 The Classics, plus the utility channels
+CH 97 Daily Briefing Broadcast, CH 98 Interactive Daily Dashboard and CH 99
+Customer Information Network.  Shuffle is a mode, not a numbered channel.
+CH 00 is VulnWatch: a read-only broadcast during normal surfing and an
+interactive gateway when explicitly selected in the guide.  Extra, story and
+utility channels are excluded from entertainment shuffle; all registered
+channels appear in the guide and manual navigation.  The registry is
+data-driven so a guide can scroll through ninety-nine or more channels in the
+future without changing the navigation code.
 """
 
 from __future__ import annotations
 
 import importlib
+import os
 import random
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Set
 
 CHANNELS: List[Dict[str, str]] = [
     {"key": "mice", "number": "1", "name": "Mouse Hunt", "station": "MICE", "tagline": "Scurrying mice, cheese, twitching whiskers, and very good hiding spots."},
@@ -21,7 +25,7 @@ CHANNELS: List[Dict[str, str]] = [
     {"key": "birds", "number": "3", "name": "Bird Watch", "station": "BIRD", "tagline": "A woodland watch with trees, branches, clouds, nests, flying birds, and falling feathers."},
     {"key": "bugs", "number": "4", "name": "Bug Invasion", "station": "BUGS", "tagline": "A miniature garden of flowers, grass, spiderwebs, butterflies, ants, and fireflies."},
     {"key": "space", "number": "5", "name": "Space Cats", "station": "SPACE", "tagline": "Planets, Saturn-like rings, starfields, comets, spaceships, UFOs, and astronaut cats."},
-    {"key": "fireplace", "number": "6", "name": "Christmas Fireplace", "station": "FIRE", "tagline": "A fully furnished living room: brick fireplace, flames, embers, stockings, tree, presents, snow, a sleeping cat, and occasional mice."},
+    {"key": "fireplace", "number": "6", "name": "Cozy Fireplace", "station": "FIRE", "category": "ambient", "tagline": "A year-round cabin hearth: stone fireplace, warm flames, seasonal window, stacked firewood, rug, and a sleeping cat."},
     {"key": "laser", "number": "7", "name": "Laser Chase", "station": "LASR", "tagline": "Bonus channel: one bright dot. Smooth moves. Total cat focus."},
     {"key": "winter", "number": "8", "name": "Winter Wonderland", "station": "WINT", "tagline": "Bonus channel: snow, trees, birds, running mice, and a Santa hat."},
     {"key": "city", "number": "9", "name": "Cat City", "station": "CITY", "tagline": "Bonus channel: cats on patrol, chasing, napping, stretching, and plotting."},
@@ -36,6 +40,38 @@ CHANNELS: List[Dict[str, str]] = [
     {"key": "news", "number": "18", "name": "CatFlix News Network", "station": "NEWS", "tagline": "Real headlines from verified public feeds, read by fictional cat anchors Walter Catkite and Katie Purric."},
 ]
 
+# Additional registered channels outside the core CH 01-CH 18 lineup.  They
+# are tunable by number or alias, appear in the guide, and are excluded from
+# automatic shuffle.
+EXTRA_CHANNELS: List[Dict[str, str]] = [
+    {"key": "fireplace247", "number": "19", "name": "Fireplace 24/7", "station": "FLAME", "category": "ambient", "tagline": "A full-screen, non-repeating burning fireplace with layered flames, large logs, embers, ash and rising sparks."},
+]
+
+# Story channels (CH 25 Bible Stories TV, CH 26 The Classics).  Kept separate
+# from the CH 01-CH 18 rotation so story pacing never enters automatic shuffle.
+STORY_CHANNELS: List[Dict[str, str]] = [
+    {"key": "bible", "number": "25", "name": "Bible Stories TV", "station": "BIBLE", "tagline": "Animated read-along Bible stories: the nativity, David and Goliath, and the Sermon on the Mount."},
+    {"key": "classics", "number": "26", "name": "The Classics", "station": "CLAS", "tagline": "Animated graphic-novel philosophy and allegory: Plato, Socrates, Augustine and Bunyan."},
+]
+
+# Ambient Collection: relaxing ambient television.  Existing CH 06 Cozy
+# Fireplace and CH 19 Fireplace 24/7 carry the ambient category; these are
+# the additional ambient channels on available channel numbers.
+AMBIENT_CHANNELS: List[Dict[str, str]] = [
+    {"key": "rainy_night", "number": "20", "name": "Rainy Night", "station": "RAINY", "category": "ambient", "tagline": "Soft rain on the roof, wet city lights, puddles and a warm window in the dark."},
+    {"key": "old_library", "number": "21", "name": "The Old Library", "station": "LIBRY", "category": "ambient", "tagline": "Tall bookshelves, a rain-streaked window, a warm reading lamp and drifting dust motes."},
+    {"key": "midnight_express", "number": "22", "name": "Midnight Express", "station": "EXPRS", "category": "ambient", "tagline": "A quiet night train carriage with rain on the glass and town lights passing by."},
+    {"key": "mountain_retreat", "number": "23", "name": "Mountain Retreat", "station": "MTN", "category": "ambient", "tagline": "Parallax mountain ridges, pines, a still lake and a cabin under a slowly turning sky."},
+    {"key": "late_night_cafe", "number": "24", "name": "Late Night Cafe", "station": "CAFE", "category": "ambient", "tagline": "A warm all-night cafe: pendant lamps, a rainy window, a cup of coffee and slow steam."},
+    {"key": "lighthouse", "number": "27", "name": "Lighthouse", "station": "LIGHT", "category": "ambient", "tagline": "A lighthouse on the rocks, a slow sweeping beam, stars and rippling sea reflections."},
+    {"key": "zen_garden", "number": "28", "name": "Zen Garden", "station": "ZEN", "category": "ambient", "tagline": "Raked sand, bamboo, a stone lantern, drifting leaves and koi in a quiet pond."},
+    {"key": "northern_lights", "number": "29", "name": "Northern Lights", "station": "AUROR", "category": "ambient", "tagline": "Slow aurora curtains above snowy pines and a frozen reflecting lake."},
+    {"key": "orbital_observatory", "number": "30", "name": "Orbital Observatory", "station": "ORBIT", "category": "ambient", "tagline": "A quiet observatory dome under a drifting starfield, slow orbits and a ringed planet."},
+    {"key": "back_to_2002", "number": "31", "name": "Back to 2002", "station": "2002", "category": "ambient", "tagline": "A warm retro bedroom desk with a glowing CRT, spinning CD, PC tower and city window."},
+    {"key": "quiet_sanctuary", "number": "32", "name": "Quiet Sanctuary", "station": "SANCT", "category": "ambient", "tagline": "Stone arches, stained-glass light beams, flickering candles and still rows of pews."},
+    {"key": "ocean_sunset", "number": "33", "name": "Ocean Sunset", "station": "OCEAN", "category": "ambient", "tagline": "A slow sun arc over layered ocean waves, sun glitter, clouds and a distant sail."},
+]
+
 # Shuffle is a non-numbered mode.  It never occupies a channel number and is
 # never part of automatic shuffle itself.
 SHUFFLE_INFO: Dict[str, str] = {
@@ -46,15 +82,16 @@ SHUFFLE_INFO: Dict[str, str] = {
     "tagline": "A new random scene every 30 to 90 seconds. Never the same show twice.",
 }
 
-# CH 00 is reserved for the actual remote VulnWatch dashboard.  It is shown
-# only in VulnWatch integration mode, never assigned to shuffle, and never
-# included in automatic shuffle.
+# CH 00 is VulnWatch.  It is a read-only broadcast during channel surfing and
+# manual navigation, and interactive only when selected explicitly in the
+# guide.  It is never included in automatic shuffle.
 VULNWATCH_INFO: Dict[str, str] = {
     "key": "vulnwatch",
     "number": "0",
     "station": "VULN",
     "name": "VulnWatch",
-    "tagline": "Reserved for the remote VulnWatch dashboard. Shown only in integration mode.",
+    "category": "utility",
+    "tagline": "Read-only VulnWatch broadcast during surfing. Select CH 00 in the guide for interactive mode.",
 }
 
 # Utility channels: in the guide and directly tunable, but never in automatic
@@ -65,19 +102,30 @@ UTILITY_CHANNELS: List[Dict[str, str]] = [
     {"key": "customerinfo", "number": "99", "name": "Customer Information Network", "station": "INFO", "tagline": "Mr. Whiskers explains the Spotlight remote, classic guide, modes, battery, QuickLaunch and more in a five-minute offline loop."},
 ]
 
-# Menu and guide entries: entertainment/news channels, utility channels, then
-# the non-numbered shuffle mode.  Guides can scroll through any number of
-# channels.
-MENU_ITEMS: List[Dict[str, str]] = CHANNELS + UTILITY_CHANNELS + [SHUFFLE_INFO]
+# Menu and guide entries: entertainment/news channels, extra channels,
+# story channels, utility channels, then the non-numbered shuffle mode.
+# Guides can scroll through any number of channels.
+MENU_ITEMS: List[Dict[str, str]] = (
+    CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + UTILITY_CHANNELS + [SHUFFLE_INFO]
+)
 
 # SCRIPTED_KEYS is the shuffle rotation: entertainment/news only, never
-# CH 97-99, never CH 00, never shuffle itself.
+# CH 19, CH 25/26, CH 97-99, never CH 00, never shuffle itself.
 SCRIPTED_KEYS: List[str] = [item["key"] for item in CHANNELS]
 SHUFFLE_KEYS: List[str] = [item["key"] for item in CHANNELS]
 UTILITY_KEYS: List[str] = [item["key"] for item in UTILITY_CHANNELS]
-ALL_KEYS: List[str] = SCRIPTED_KEYS + UTILITY_KEYS + ["shuffle"]
+EXTRA_KEYS: List[str] = [item["key"] for item in EXTRA_CHANNELS]
+STORY_KEYS: List[str] = [item["key"] for item in STORY_CHANNELS]
+AMBIENT_KEYS: List[str] = [item["key"] for item in AMBIENT_CHANNELS]
+AMBIENT_ALL_KEYS: List[str] = ["fireplace", "fireplace247"] + AMBIENT_KEYS
+# Every registered, directly tunable channel in guide order.
+TUNABLE_CHANNELS: List[Dict[str, str]] = [VULNWATCH_INFO] + CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + UTILITY_CHANNELS
+TUNABLE_KEYS: List[str] = [item["key"] for item in TUNABLE_CHANNELS]
+VULNWATCH_KEYS: List[str] = ["vulnwatch"]
+ALL_KEYS: List[str] = TUNABLE_KEYS + ["shuffle"]
 
 _MODULES: Dict[str, str] = {
+    "vulnwatch": "channels.vulnwatch",
     "mice": "channels.mice",
     "aquarium": "channels.aquarium",
     "birds": "channels.birds",
@@ -99,6 +147,21 @@ _MODULES: Dict[str, str] = {
     "dailybrief": "channels.dailybrief",
     "tasks": "channels.tasks",
     "customerinfo": "channels.customer_info",
+    "fireplace247": "channels.fireplace247",
+    "bible": "channels.bible_stories",
+    "classics": "channels.classics",
+    "rainy_night": "channels.rainy_night",
+    "old_library": "channels.old_library",
+    "midnight_express": "channels.ambient_collection",
+    "mountain_retreat": "channels.ambient_collection",
+    "late_night_cafe": "channels.ambient_collection",
+    "lighthouse": "channels.ambient_collection",
+    "zen_garden": "channels.ambient_collection",
+    "northern_lights": "channels.ambient_collection",
+    "orbital_observatory": "channels.ambient_collection",
+    "back_to_2002": "channels.ambient_collection",
+    "quiet_sanctuary": "channels.ambient_collection",
+    "ocean_sunset": "channels.ambient_collection",
 }
 
 _ALIASES: Dict[str, str] = {
@@ -112,6 +175,8 @@ _ALIASES: Dict[str, str] = {
     "5": "space", "space": "space", "spacecat": "space", "spacecats": "space",
     "space cats": "space", "space_cats": "space", "space-cats": "space", "cosmos": "space",
     "6": "fireplace", "fire": "fireplace", "fireplace": "fireplace",
+    "cozy": "fireplace", "cozy fireplace": "fireplace", "cozy_fireplace": "fireplace",
+    "cozy-fireplace": "fireplace", "cabin": "fireplace", "hearth": "fireplace",
     "xmas": "fireplace", "christmas": "fireplace", "santa": "fireplace",
     "christmas fireplace": "fireplace", "christmas_fireplace": "fireplace", "christmas-fireplace": "fireplace",
     "7": "laser", "dot": "laser", "laser": "laser", "laser chase": "laser", "laser_chase": "laser", "laser-chase": "laser",
@@ -131,6 +196,31 @@ _ALIASES: Dict[str, str] = {
     "catflix-arcade": "arcade", "game": "arcade",
     "18": "news", "news": "news", "catflix news": "news", "catflix_news": "news",
     "catflix-news": "news", "catflix news network": "news", "news network": "news", "cfnn": "news",
+    "19": "fireplace247", "ch19": "fireplace247", "channel19": "fireplace247",
+    "fireplace247": "fireplace247", "fireplace 24/7": "fireplace247", "fireplace_24_7": "fireplace247",
+    "fireplace-24-7": "fireplace247", "fireplace247channel": "fireplace247", "24/7": "fireplace247",
+    "24-7": "fireplace247", "247": "fireplace247", "fire 24/7": "fireplace247",
+    "burning fireplace": "fireplace247", "full screen fireplace": "fireplace247", "flame": "fireplace247",
+    "25": "bible", "ch25": "bible", "channel25": "bible", "bible": "bible",
+    "bible stories": "bible", "bible_stories": "bible", "bible-stories": "bible",
+    "bible stories tv": "bible", "bible_stories_tv": "bible", "bible-stories-tv": "bible",
+    "bible tv": "bible", "bibletv": "bible", "scripture": "bible", "scriptures": "bible",
+    "26": "classics", "ch26": "classics", "channel26": "classics", "classics": "classics",
+    "the classics": "classics", "the_classics": "classics", "the-classics": "classics",
+    "classic": "classics", "classic literature": "classics", "plato": "classics",
+    "socrates": "classics", "augustine": "classics", "pilgrim": "classics",
+    "20": "rainy_night", "ch20": "rainy_night", "rainy night": "rainy_night", "rainynight": "rainy_night", "rainy": "rainy_night",
+    "21": "old_library", "ch21": "old_library", "old library": "old_library", "the old library": "old_library", "the_old_library": "old_library", "the-old-library": "old_library", "library": "old_library", "lib": "old_library",
+    "22": "midnight_express", "ch22": "midnight_express", "midnight express": "midnight_express", "midnight": "midnight_express", "train": "midnight_express",
+    "23": "mountain_retreat", "ch23": "mountain_retreat", "mountain retreat": "mountain_retreat", "mountain": "mountain_retreat",
+    "24": "late_night_cafe", "ch24": "late_night_cafe", "late night cafe": "late_night_cafe", "cafe": "late_night_cafe",
+    "27": "lighthouse", "ch27": "lighthouse", "lighthouse": "lighthouse",
+    "28": "zen_garden", "ch28": "zen_garden", "zen garden": "zen_garden", "zen": "zen_garden",
+    "29": "northern_lights", "ch29": "northern_lights", "northern lights": "northern_lights", "aurora": "northern_lights",
+    "30": "orbital_observatory", "ch30": "orbital_observatory", "orbital observatory": "orbital_observatory", "orbit": "orbital_observatory", "observatory": "orbital_observatory",
+    "31": "back_to_2002", "ch31": "back_to_2002", "back to 2002": "back_to_2002", "2002": "back_to_2002",
+    "32": "quiet_sanctuary", "ch32": "quiet_sanctuary", "quiet sanctuary": "quiet_sanctuary", "sanctuary": "quiet_sanctuary",
+    "33": "ocean_sunset", "ch33": "ocean_sunset", "ocean sunset": "ocean_sunset", "sunset": "ocean_sunset",
     "97": "dailybrief", "ch97": "dailybrief", "channel97": "dailybrief",
     "dailybrief": "dailybrief", "daily briefing": "dailybrief", "daily_briefing": "dailybrief",
     "daily-briefing": "dailybrief", "daily briefing broadcast": "dailybrief", "briefing": "dailybrief",
@@ -144,6 +234,9 @@ _ALIASES: Dict[str, str] = {
     "customer information network": "customerinfo", "customer_information_network": "customerinfo",
     "customer-information-network": "customerinfo", "ci": "customerinfo", "cin": "customerinfo",
     "info": "customerinfo", "help": "customerinfo", "whiskers": "customerinfo",
+    # CH 00 is VulnWatch; never shuffle.
+    "0": "vulnwatch", "00": "vulnwatch", "ch0": "vulnwatch", "channel0": "vulnwatch",
+    "vulnwatch": "vulnwatch", "vuln watch": "vulnwatch", "ch00": "vulnwatch",
     # Shuffle is selected by name or by the S key, never by a channel number.
     "shuffle": "shuffle", "random": "shuffle", "mix": "shuffle",
 }
@@ -152,12 +245,66 @@ _ALIASES: Dict[str, str] = {
 def normalize_channel(value: Optional[str]) -> Optional[str]:
     """Return the canonical channel key for a CLI name or alias.
 
-    ``0`` is intentionally not an alias: CH 00 is reserved for the remote
-    VulnWatch dashboard and must never select shuffle.
+    ``0`` selects CH 00 VulnWatch (read-only broadcast during surfing), never
+    shuffle.
     """
     if value is None:
         return None
     return _ALIASES.get(str(value).strip().lower())
+
+
+def disabled_channel_keys() -> Set[str]:
+    """Return canonical keys disabled manually via CATFLIX_DISABLED_CHANNELS."""
+    raw = os.environ.get("CATFLIX_DISABLED_CHANNELS", "")
+    keys: Set[str] = set()
+    for token in str(raw).split(","):
+        token = token.strip()
+        if not token:
+            continue
+        keys.add(normalize_channel(token) or token.lower())
+    return keys
+
+
+def is_channel_enabled(item: Dict[str, Any], disabled: Optional[Iterable[str]] = None) -> bool:
+    """Return False when a registry entry is disabled by flag or environment."""
+    if not isinstance(item, dict):
+        return False
+    key = normalize_channel(str(item.get("key", ""))) or str(item.get("key", "")).lower()
+    if str(item.get("disabled", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    if str(item.get("enabled", "1")).strip().lower() in ("0", "false", "no", "off"):
+        return False
+    disabled_set = disabled_channel_keys() if disabled is None else {
+        normalize_channel(str(v)) or str(v).lower() for v in disabled
+    }
+    return key not in disabled_set
+
+
+def is_channel_registered(item: Dict[str, Any]) -> bool:
+    """Return True when the item maps to an actual registered channel module."""
+    if not isinstance(item, dict):
+        return False
+    key = str(item.get("key", "")).strip().lower()
+    return key == "vulnwatch" or key in _MODULES
+
+
+def manual_channel_items() -> List[Dict[str, str]]:
+    """Actual enabled registered channels for manual playback navigation.
+
+    CH 00 VulnWatch participates as a read-only broadcast.  Shuffle and
+    disabled entries are excluded.  Automatic shuffle eligibility is never
+    used here.
+    """
+    disabled = disabled_channel_keys()
+    return [
+        item
+        for item in guide_items(False)
+        if is_channel_registered(item) and is_channel_enabled(item, disabled)
+    ]
+
+
+def manual_channel_keys() -> List[str]:
+    return [item["key"] for item in manual_channel_items()]
 
 
 def channel_info(key: str) -> Dict[str, str]:
@@ -166,20 +313,42 @@ def channel_info(key: str) -> Dict[str, str]:
         return SHUFFLE_INFO
     if canonical == "vulnwatch":
         return VULNWATCH_INFO
-    for info in CHANNELS + UTILITY_CHANNELS:
+    for info in TUNABLE_CHANNELS:
         if info["key"] == canonical:
             return info
     raise KeyError(key)
 
 
-def guide_items(vulnwatch: bool = False) -> List[Dict[str, str]]:
-    ""    "Return guide rows: CH 01-18, CH 97-99, plus CH 00 only in integration."""
+def guide_items(vulnwatch: bool = False, category: Optional[str] = None) -> List[Dict[str, str]]:
+    """Return guide rows, optionally filtered to one category (for example ambient)."""
     items: List[Dict[str, str]] = []
-    if vulnwatch:
-        items.append(VULNWATCH_INFO)
-    items.extend(CHANNELS)
-    items.extend(UTILITY_CHANNELS)
+    disabled = disabled_channel_keys()
+    if not category:
+        # CH 00 is always available as a guide row/read-only channel.  The
+        # parameter is retained for backwards-compatible callers.
+        if is_channel_enabled(VULNWATCH_INFO, disabled):
+            items.append(VULNWATCH_INFO)
+    for item in CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + UTILITY_CHANNELS:
+        if not is_channel_enabled(item, disabled):
+            continue
+        if category and str(item.get("category", "")) != category:
+            continue
+        items.append(item)
     return items
+
+
+def ambient_channel_items() -> List[Dict[str, str]]:
+    """Enabled registered ambient channels in guide order (all 14 when enabled)."""
+    disabled = disabled_channel_keys()
+    return [
+        item
+        for item in guide_items(False, category="ambient")
+        if is_channel_registered(item) and is_channel_enabled(item, disabled)
+    ]
+
+
+def ambient_channel_keys() -> List[str]:
+    return [item["key"] for item in ambient_channel_items()]
 
 
 def create_channel(
@@ -190,15 +359,24 @@ def create_channel(
     rng: Optional[random.Random] = None,
     ui_visible: bool = True,
     news_service: Any = None,
+    vulnwatch_feed: Any = None,
+    vulnwatch_status: str = "",
 ) -> Any:
     """Create one of the scripted scene channels (accepts names and aliases)."""
     key = normalize_channel(key) or key
     if key not in _MODULES:
         raise KeyError(f"Unknown scene channel: {key!r}")
     module = importlib.import_module(_MODULES[key])
+    if key == "vulnwatch":
+        return module.create(
+            width, height, ascii_only=ascii_only, rng=rng, ui_visible=ui_visible,
+            vulnwatch_feed=vulnwatch_feed, vulnwatch_status=vulnwatch_status,
+        )
     if key == "news":
         return module.create(
             width, height, ascii_only=ascii_only, rng=rng, ui_visible=ui_visible,
             news_service=news_service,
         )
+    if key in AMBIENT_KEYS and _MODULES.get(key) == "channels.ambient_collection":
+        return module.create(key, width, height, ascii_only=ascii_only, rng=rng, ui_visible=ui_visible)
     return module.create(width, height, ascii_only=ascii_only, rng=rng, ui_visible=ui_visible)

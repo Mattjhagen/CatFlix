@@ -126,8 +126,6 @@ class ParserTests(unittest.TestCase):
     def test_invalid_arguments_are_rejected(self) -> None:
         for argv in (
             ["--channel", "nope"],
-            ["--channel", "0"],
-            ["--channel", "19"],
             ["--fps", "0"],
             ["--fps", "61"],
             ["--fps", "abc"],
@@ -181,7 +179,7 @@ class ParserTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("Mouse Hunt", proc.stdout)
-        self.assertIn("Christmas Fireplace", proc.stdout)
+        self.assertIn("Cozy Fireplace", proc.stdout)
         self.assertIn("CatFlix Shuffle", proc.stdout)
         self.assertIn("CatFlix News Network", proc.stdout)
         version = subprocess.run(
@@ -292,13 +290,13 @@ class ScreenDrawingTests(unittest.TestCase):
         text = frame.to_text()
         for expected in (
             "CATFLIX",
-            "CH 06 · Christmas Fireplace",
-            "LIVE · Christmas Special",
+            "CH 06 · Cozy Fireplace",
+            "LIVE · Cozy Fireplace",
             "COZY MODE ENABLED",
         ):
             self.assertIn(expected, text)
-        self.assertIn("CH 06 · Christmas Fireplace", frame.row_text(0))
-        self.assertIn("LIVE · Christmas Special", frame.row_text(29))
+        self.assertIn("CH 06 · Cozy Fireplace", frame.row_text(0))
+        self.assertIn("LIVE · Cozy Fireplace", frame.row_text(29))
         self.assertIn("COZY MODE ENABLED", frame.row_text(29))
         # Narrower terminals keep the channel caption and drop the rest cleanly.
         narrow = ShowController(64, 22, rng=random.Random(4), mode="single", start_channel="fireplace")
@@ -307,8 +305,8 @@ class ScreenDrawingTests(unittest.TestCase):
         narrow.render(narrow_frame)
         catflix.draw_hud(narrow_frame, narrow, False, 1.0, None)
         narrow_text = narrow_frame.to_text()
-        self.assertIn("CH 06 · Christmas Fireplace", narrow_text)
-        self.assertIn("LIVE · Christmas Special", narrow_text)
+        self.assertIn("CH 06 · Cozy Fireplace", narrow_text)
+        self.assertIn("LIVE · Cozy Fireplace", narrow_text)
         self.assertIn("COZY MODE ENABLED", narrow_text)
 
 
@@ -379,13 +377,13 @@ class AppControlTests(unittest.TestCase):
         self.assertIsNotNone(ctrl.easter.active)
 
         app.handle_key(ord("6"))
-        self.assertEqual(app.toast_text, "Tuned to Christmas Fireplace")
+        self.assertEqual(app.toast_text, "Tuned to Cozy Fireplace")
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "fireplace")
         self.assertEqual(ctrl.current.id, "fireplace")
         frame.clear()
         app.render(frame)
-        self.assertIn("CH 06 · Christmas Fireplace", frame.to_text())
+        self.assertIn("CH 06 · Cozy Fireplace", frame.to_text())
 
         app.handle_key(ord("s"))
         self.assertTrue(ctrl.in_shuffle)
@@ -435,8 +433,8 @@ class AppControlTests(unittest.TestCase):
         self.assertEqual(ctrl.channel_key, "mice")
         app.handle_key(curses.KEY_UP)
         ctrl.update(0.7)
-        # Wraps past CH 01 to the end of the guide: CH 99 Customer Info.
-        self.assertEqual(ctrl.channel_key, "customerinfo")
+        # CH 00 precedes CH 01 in manual surfing; CH 99 wraps back to CH 00.
+        self.assertEqual(ctrl.channel_key, "vulnwatch")
         # Left/Right open the guide instead of switching channels.
         app.handle_key(curses.KEY_LEFT)
         self.assertTrue(app.guide_open)
@@ -447,7 +445,7 @@ class AppControlTests(unittest.TestCase):
         app.handle_key(27)
         self.assertFalse(app.guide_open)
         self.assertTrue(app.running)
-        self.assertEqual(ctrl.channel_key, "customerinfo")
+        self.assertEqual(ctrl.channel_key, "vulnwatch")
         app.handle_key(curses.KEY_RIGHT)
         self.assertTrue(app.guide_open)
         app.handle_key(27)
@@ -467,7 +465,7 @@ class AppControlTests(unittest.TestCase):
             ("3", "birds", "Bird Watch"),
             ("4", "bugs", "Bug Invasion"),
             ("5", "space", "Space Cats"),
-            ("6", "fireplace", "Christmas Fireplace"),
+            ("6", "fireplace", "Cozy Fireplace"),
         ]
         for key, channel_key, name in expected:
             app.handle_key(ord(key))
@@ -687,7 +685,7 @@ class PtyIntegrationTests(unittest.TestCase):
         self.assertEqual(rc, 0, out[-500:])
         self.assertNotIn(b"Traceback", out)
         clean = re.sub(rb"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\([A-Z0-9]|\x1b[=>]", b"", out)
-        self.assertIn(b"Christmas Fireplace", clean)
+        self.assertIn(b"Cozy Fireplace", clean)
         self.assertIn(b"COZY MODE ENABLED", clean)
         self.assertTrue(_restored(out))
 
@@ -704,8 +702,8 @@ class PtyIntegrationTests(unittest.TestCase):
         # mode caption need not appear as one contiguous byte run; the new
         # words and the Christmas live caption do.
         self.assertIn(b"COZY", clean2)
-        self.assertIn(b"Christmas Special", clean2)
-        self.assertIn(b"Christmas Fireplace", clean2)
+        self.assertIn(b"LIVE", clean2)
+        self.assertIn(b"Cozy Fireplace", clean2)
         self.assertTrue(_restored(out2))
 
 

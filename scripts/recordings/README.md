@@ -66,6 +66,7 @@ scripts/generate-previews.sh --only fish-tank
 scripts/generate-previews.sh --only mouse-hunt,space-cats,trailer
 scripts/generate-previews.sh --only catflix-news,retro-guide
 scripts/generate-previews.sh --only customer-info
+scripts/generate-previews.sh --only rainy-night,old-library,lighthouse,ocean-sunset
 
 # Smaller preview for a quick check
 scripts/generate-previews.sh --only bird-watch --duration 3 --fps 10
