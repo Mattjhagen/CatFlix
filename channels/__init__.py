@@ -48,7 +48,10 @@ EXTRA_CHANNELS: List[Dict[str, str]] = [
 
 # Story channels (CH 25 Bible Stories TV, CH 26 The Classics).  Kept separate
 # from the CH 01-CH 18 rotation so story pacing never enters automatic shuffle.
-STORY_CHANNELS: List[Dict[str, str]] = []
+STORY_CHANNELS: List[Dict[str, str]] = [
+    {"key": "bible", "number": "25", "name": "Bible Stories TV", "station": "BIBLE", "tagline": "Animated read-along Bible stories: the nativity, David and Goliath, and the Sermon on the Mount."},
+    {"key": "classics", "number": "26", "name": "The Classics", "station": "CLAS", "tagline": "Animated graphic-novel philosophy and allegory: Plato, Socrates, Augustine and Bunyan."},
+]
 
 # Shuffle is a non-numbered mode.  It never occupies a channel number and is
 # never part of automatic shuffle itself.
@@ -121,6 +124,8 @@ _MODULES: Dict[str, str] = {
     "tasks": "channels.tasks",
     "customerinfo": "channels.customer_info",
     "fireplace247": "channels.fireplace247",
+    "bible": "channels.bible_stories",
+    "classics": "channels.classics",
 }
 
 _ALIASES: Dict[str, str] = {
@@ -160,6 +165,14 @@ _ALIASES: Dict[str, str] = {
     "fireplace-24-7": "fireplace247", "fireplace247channel": "fireplace247", "24/7": "fireplace247",
     "24-7": "fireplace247", "247": "fireplace247", "fire 24/7": "fireplace247",
     "burning fireplace": "fireplace247", "full screen fireplace": "fireplace247", "flame": "fireplace247",
+    "25": "bible", "ch25": "bible", "channel25": "bible", "bible": "bible",
+    "bible stories": "bible", "bible_stories": "bible", "bible-stories": "bible",
+    "bible stories tv": "bible", "bible_stories_tv": "bible", "bible-stories-tv": "bible",
+    "bible tv": "bible", "bibletv": "bible", "scripture": "bible", "scriptures": "bible",
+    "26": "classics", "ch26": "classics", "channel26": "classics", "classics": "classics",
+    "the classics": "classics", "the_classics": "classics", "the-classics": "classics",
+    "classic": "classics", "classic literature": "classics", "plato": "classics",
+    "socrates": "classics", "augustine": "classics", "pilgrim": "classics",
     "97": "dailybrief", "ch97": "dailybrief", "channel97": "dailybrief",
     "dailybrief": "dailybrief", "daily briefing": "dailybrief", "daily_briefing": "dailybrief",
     "daily-briefing": "dailybrief", "daily briefing broadcast": "dailybrief", "briefing": "dailybrief",

@@ -52,6 +52,8 @@ from spotlight import (
 from channels.customer_info import draw_info_preview
 from channels.dailybrief import draw_briefing_preview
 from channels.fireplace247 import draw_fireplace247_preview
+from channels.bible_stories import EPISODES as BIBLE_EPISODES
+from channels.classics import EPISODES as CLASSICS_EPISODES
 from channels import (
     ALL_KEYS,
     CHANNELS,
@@ -103,6 +105,7 @@ from engine import (
     WHITE,
     YELLOW,
 )
+from story import draw_story_preview
 from sprites import (
     draw_beetle,
     draw_bird,
@@ -113,7 +116,7 @@ from sprites import (
     draw_spider,
 )
 
-VERSION = "2.2.0"
+VERSION = "2.4.0"
 DEFAULT_CAT_MODE_MINUTES = 15.0
 SPEED_MIN = 0.25
 SPEED_MAX = 4.0
@@ -233,9 +236,11 @@ MODE_LABELS: Dict[str, str] = {
     "dailybrief": "BRIEFING MODE ENABLED",
     "tasks": "TASK MODE ENABLED",
     "customerinfo": "INFO MODE ENABLED",
+    "bible": "SCRIPTURE MODE ENABLED",
+    "classics": "CLASSICS MODE ENABLED",
     "shuffle": "SHUFFLE MODE ENABLED",
 }
-LIVE_LABELS: Dict[str, str] = {"fireplace": "Cozy Fireplace", "fireplace247": "Fireplace 24/7"}
+LIVE_LABELS: Dict[str, str] = {"fireplace": "Cozy Fireplace", "fireplace247": "Fireplace 24/7", "bible": "Bible Stories TV", "classics": "The Classics"}
 
 LOGO_LINES: Tuple[str, ...] = (
     " ██████╗ █████╗ ████████╗███████╗██╗     ██╗██╗  ██╗",
@@ -519,6 +524,9 @@ def _draw_preview(
         frame.put(px + 22, py + 1, "*", WHITE)
     elif key == "fireplace247":
         draw_fireplace247_preview(frame, px, py, 27, 5, t, ascii_only=frame.ascii_only)
+    elif key in ("bible", "classics"):
+        episodes = BIBLE_EPISODES if key == "bible" else CLASSICS_EPISODES
+        draw_story_preview(frame, key, px, py, 27, 5, t, ascii_only=frame.ascii_only, episodes=episodes)
     elif key == "fireplace":
         # Cozy cabin hearth: stone fireplace, mantel, flames, window, cat.
         frame.text(px + 2, py, " .------.  .---. ", BROWN)
@@ -915,14 +923,20 @@ def channel_select_screen(
                     chosen = choose("1" + digit)
                     if chosen is not None:
                         return chosen
+                elif pending == "2" and digit in "56":
+                    pending = None
+                    chosen = choose("2" + digit)
+                    if chosen is not None:
+                        return chosen
                 elif pending == "9" and digit in "789":
                     pending = None
                     chosen = choose("9" + digit)
                     if chosen is not None:
                         return chosen
-                elif digit in "19":
-                    # 1 may become 10-18; 9 may become 97-99. Both wait
-                    # briefly, then resolve to CH 01 / CH 09 on timeout.
+                elif digit in "129":
+                    # 1 may become 10-18; 2 may become 25/26; 9 may become
+                    # 97-99. All wait briefly, then resolve to CH 01, CH 02
+                    # or CH 09 on timeout.
                     if pending is not None:
                         chosen = choose(pending)
                         if chosen is not None:
@@ -1196,7 +1210,9 @@ def _guide_metrics(w: int, h: int, total: int = 19) -> Dict[str, Any]:
     available_rows = max(1, footer_y - list_top)
     channel_total = max(1, int(total))
     if h >= 36:
-        row_h = max(1, min(3, (available_rows + channel_total - 1) // channel_total))
+        # Taller terminals keep two-line guide cells so the actual/placeholder
+        # marker stays visible even as new channels join the registry.
+        row_h = max(2, min(3, (available_rows + channel_total - 1) // channel_total))
     else:
         row_h = 1
     visible = max(1, available_rows // row_h)
@@ -1294,6 +1310,9 @@ def _draw_guide_preview(
         draw_briefing_preview(inner, px, py, min(27, inner_w), min(5, inner_h), t, ascii_only=ascii_only)
     elif key == "fireplace247":
         draw_fireplace247_preview(inner, 0, 0, inner_w, inner_h, t, ascii_only=ascii_only)
+    elif key in ("bible", "classics"):
+        episodes = BIBLE_EPISODES if key == "bible" else CLASSICS_EPISODES
+        draw_story_preview(inner, key, 0, 0, inner_w, inner_h, t, ascii_only=ascii_only, episodes=episodes)
     else:
         px = max(0, (inner_w - 27) // 2)
         py = max(0, (inner_h - 5) // 2)
@@ -2419,7 +2438,10 @@ class CatFlixApp:
             if changed:
                 self.last_channel_key = key
                 self._persist_state()
+            try:
                 self.notify("Tuned to " + channel_info(key)["name"])
+            except KeyError:
+                pass
         try:
             banner_info = SHUFFLE_INFO if key == "shuffle" else channel_info(key)
         except KeyError:
@@ -2507,6 +2529,11 @@ class CatFlixApp:
             self._digit_buffer = None
             self._resolve_number(number)
             return
+        if self._digit_buffer == "2" and digit in "56":
+            number = "2" + digit  # CH 25 Bible Stories TV, CH 26 The Classics
+            self._digit_buffer = None
+            self._resolve_number(number)
+            return
         if self._digit_buffer == "9" and digit in "789":
             number = "9" + digit  # CH 97 Daily Briefing, CH 98 Tasks, CH 99 Customer Info
             self._digit_buffer = None
@@ -2528,9 +2555,10 @@ class CatFlixApp:
             elif self.vulnwatch:
                 self._return_to_vulnwatch()
             return
-        if digit in "19":
-            # 1 may become 10-18; 9 may become 97-99. Wait briefly, then
-            # resolve to CH 01 / CH 09 if no second digit arrives.
+        if digit in "129":
+            # 1 may become 10-18; 2 may become 25/26; 9 may become 97-99.
+            # Wait briefly, then resolve to CH 01 / CH 02 / CH 09 if no
+            # second digit arrives.
             if self._digit_buffer is not None:
                 previous = self._digit_buffer
                 self._digit_buffer = None

@@ -63,17 +63,21 @@ class CircularNavigationTests(unittest.TestCase):
         self.assertEqual(ctrl.channel_key, "fireplace247")
         ctrl.update(0.7)
         app.handle_key(curses.KEY_DOWN)
-        self.assertEqual(ctrl.channel_key, "dailybrief")
+        self.assertEqual(ctrl.channel_key, "bible")
         ctrl.update(0.7)
         app.handle_key(ord("q"))
 
     def test_disabled_channels_are_skipped_everywhere(self) -> None:
-        with mock.patch.dict(os.environ, {"CATFLIX_DISABLED_CHANNELS": "19,99"}, clear=False):
+        with mock.patch.dict(os.environ, {"CATFLIX_DISABLED_CHANNELS": "19,25,26,99"}, clear=False):
             keys = manual_channel_keys()
             self.assertNotIn("fireplace247", keys)
+            self.assertNotIn("bible", keys)
+            self.assertNotIn("classics", keys)
             self.assertNotIn("customerinfo", keys)
             items = guide_items(False)
             self.assertNotIn("fireplace247", [i["key"] for i in items])
+            self.assertNotIn("bible", [i["key"] for i in items])
+            self.assertNotIn("classics", [i["key"] for i in items])
             self.assertNotIn("customerinfo", [i["key"] for i in items])
             app, ctrl, _renderer, _screen = make_app(start="news")
             app.handle_key(curses.KEY_DOWN)
