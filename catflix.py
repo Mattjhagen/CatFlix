@@ -2811,6 +2811,9 @@ class CatFlixApp:
             return
         if key == ord("e"):
             kind = self.controller.trigger_easter_egg()
+            if kind is None:
+                self.notify("Easter eggs are not available on this channel", seconds=2.2)
+                return
             label = {"nyan": "Nyan Cat", "ufo": "UFO abduction", "duck": "Rubber duck"}.get(kind, kind)
             self.notify("Easter egg: " + label + "!", seconds=2.2)
             return

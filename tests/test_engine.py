@@ -250,10 +250,10 @@ class ControllerTests(unittest.TestCase):
             ctrl.update(ctrl.easter.DURATIONS[kind] + 0.5)
             self.assertIsNone(ctrl.easter.active)
 
-        # Automatic trigger after the cooldown.
+        # Automatic triggers stay disabled by default.
         ctrl.easter.cooldown = 0.01
         ctrl.update(0.02)
-        self.assertIsNotNone(ctrl.easter.active)
+        self.assertIsNone(ctrl.easter.active)
 
         ascii_ctrl = ShowController(80, 24, ascii_only=True, rng=random.Random(3), start_channel="mice")
         ascii_frame = Frame(80, 24, ascii_only=True)
