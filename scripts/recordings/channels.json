@@ -166,6 +166,114 @@
       "note": "Plato's Allegory of the Cave: animated read-along scenes with public-domain quotations and original narration."
     },
     {
+      "name": "rainy-night",
+      "channel": "20",
+      "channel_key": "rainy_night",
+      "seed": 20,
+      "duration": 8.0,
+      "title": "CH 20 - Rainy Night",
+      "note": "Ambient Collection scene from the shared deterministic ambient engine; original full-screen capture at 120x36."
+    },
+    {
+      "name": "old-library",
+      "channel": "21",
+      "channel_key": "old_library",
+      "seed": 21,
+      "duration": 8.0,
+      "title": "CH 21 - The Old Library",
+      "note": "Ambient Collection scene from the shared deterministic ambient engine; original full-screen capture at 120x36."
+    },
+    {
+      "name": "midnight-express",
+      "channel": "22",
+      "channel_key": "midnight_express",
+      "seed": 22,
+      "duration": 8.0,
+      "title": "CH 22 - Midnight Express",
+      "note": "Ambient Collection scene from the shared deterministic ambient engine; original full-screen capture at 120x36."
+    },
+    {
+      "name": "mountain-retreat",
+      "channel": "23",
+      "channel_key": "mountain_retreat",
+      "seed": 23,
+      "duration": 8.0,
+      "title": "CH 23 - Mountain Retreat",
+      "note": "Ambient Collection scene from the shared deterministic ambient engine; original full-screen capture at 120x36."
+    },
+    {
+      "name": "late-night-cafe",
+      "channel": "24",
+      "channel_key": "late_night_cafe",
+      "seed": 24,
+      "duration": 8.0,
+      "title": "CH 24 - Late Night Cafe",
+      "note": "Ambient Collection scene from the shared deterministic ambient engine; original full-screen capture at 120x36."
+    },
+    {
+      "name": "lighthouse",
+      "channel": "27",
+      "channel_key": "lighthouse",
+      "seed": 25,
+      "duration": 8.0,
+      "title": "CH 27 - Lighthouse",
+      "note": "Ambient Collection scene from the shared deterministic ambient engine; original full-screen capture at 120x36."
+    },
+    {
+      "name": "zen-garden",
+      "channel": "28",
+      "channel_key": "zen_garden",
+      "seed": 26,
+      "duration": 8.0,
+      "title": "CH 28 - Zen Garden",
+      "note": "Ambient Collection scene from the shared deterministic ambient engine; original full-screen capture at 120x36."
+    },
+    {
+      "name": "northern-lights",
+      "channel": "29",
+      "channel_key": "northern_lights",
+      "seed": 27,
+      "duration": 8.0,
+      "title": "CH 29 - Northern Lights",
+      "note": "Ambient Collection scene from the shared deterministic ambient engine; original full-screen capture at 120x36."
+    },
+    {
+      "name": "orbital-observatory",
+      "channel": "30",
+      "channel_key": "orbital_observatory",
+      "seed": 28,
+      "duration": 8.0,
+      "title": "CH 30 - Orbital Observatory",
+      "note": "Ambient Collection scene from the shared deterministic ambient engine; original full-screen capture at 120x36."
+    },
+    {
+      "name": "back-to-2002",
+      "channel": "31",
+      "channel_key": "back_to_2002",
+      "seed": 29,
+      "duration": 8.0,
+      "title": "CH 31 - Back to 2002",
+      "note": "Ambient Collection scene from the shared deterministic ambient engine; original full-screen capture at 120x36."
+    },
+    {
+      "name": "quiet-sanctuary",
+      "channel": "32",
+      "channel_key": "quiet_sanctuary",
+      "seed": 30,
+      "duration": 8.0,
+      "title": "CH 32 - Quiet Sanctuary",
+      "note": "Ambient Collection scene from the shared deterministic ambient engine; original full-screen capture at 120x36."
+    },
+    {
+      "name": "ocean-sunset",
+      "channel": "33",
+      "channel_key": "ocean_sunset",
+      "seed": 31,
+      "duration": 8.0,
+      "title": "CH 33 - Ocean Sunset",
+      "note": "Ambient Collection scene from the shared deterministic ambient engine; original full-screen capture at 120x36."
+    },
+    {
       "name": "daily-briefing",
       "channel": "97",
       "channel_key": "dailybrief",

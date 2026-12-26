@@ -798,6 +798,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "fireplace": "cozy-fireplace", "fireplace247": "fireplace-247",
         "flame": "fireplace-247", "247": "fireplace-247",
         "bible": "bible-stories", "classics": "classics",
+        "rainy": "rainy-night", "library": "old-library", "old-library": "old-library",
+        "midnight": "midnight-express", "mountain": "mountain-retreat",
+        "cafe": "late-night-cafe", "lighthouse": "lighthouse", "zen": "zen-garden",
+        "aurora": "northern-lights", "orbit": "orbital-observatory",
+        "2002": "back-to-2002", "sanctuary": "quiet-sanctuary", "sunset": "ocean-sunset",
         "trailer": "catflix-trailer",
     }
     selected = set()
