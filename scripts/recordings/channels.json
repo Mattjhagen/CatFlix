@@ -48,13 +48,22 @@
       "title": "CH 05 - Space Cats"
     },
     {
-      "name": "christmas-fireplace",
+      "name": "cozy-fireplace",
       "channel": "6",
       "channel_key": "fireplace",
       "seed": 14,
       "duration": 9.0,
-      "title": "CH 06 - Christmas Fireplace",
-      "note": "Seed 14 sends a mouse across the floor around 4.5 seconds."
+      "title": "CH 06 - Cozy Fireplace",
+      "note": "Year-round cozy cabin hearth with winter snow through the window; set CATFLIX_FIREPLACE_THEME=christmas for the optional festive variant."
+    },
+    {
+      "name": "fireplace-247",
+      "channel": "19",
+      "channel_key": "fireplace247",
+      "seed": 14,
+      "duration": 9.0,
+      "title": "CH 19 - Fireplace 24/7",
+      "note": "Full-screen procedural hearth fire; the tune-in brand fades away after a few seconds."
     },
     {
       "name": "rainforest",
@@ -127,6 +136,34 @@
       "seed": 5,
       "duration": 10.0,
       "title": "CH 18 - CatFlix News Network"
+    },
+    {
+      "name": "bible-stories",
+      "channel": "25",
+      "channel_key": "bible",
+      "seed": 7,
+      "duration": 11.0,
+      "title": "CH 25 - Bible Stories TV",
+      "key_events": [
+        {"at": 2.6, "key": "n"},
+        {"at": 5.8, "key": "n"},
+        {"at": 8.8, "key": "n"}
+      ],
+      "note": "The Birth of Jesus: animated read-along scenes with KJV quotations and original narration."
+    },
+    {
+      "name": "classics",
+      "channel": "26",
+      "channel_key": "classics",
+      "seed": 7,
+      "duration": 11.0,
+      "title": "CH 26 - The Classics",
+      "key_events": [
+        {"at": 2.6, "key": "n"},
+        {"at": 5.8, "key": "n"},
+        {"at": 8.8, "key": "n"}
+      ],
+      "note": "Plato's Allegory of the Cave: animated read-along scenes with public-domain quotations and original narration."
     },
     {
       "name": "daily-briefing",

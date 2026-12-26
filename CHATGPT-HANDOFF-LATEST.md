@@ -162,6 +162,17 @@ Base: latest `origin/main` at merge commit `5b55ba8`. Worktree: `/home/matt/CatF
 
 Validation for these milestones: full suite 300 tests OK before the navigation fix; navigation-focused suites (navigation, v2, engine, spotlight, v22, guide) 115 tests OK after it.
 
+### Storytelling and CH 25/CH 26 milestone (current branch state)
+
+- `story.py` completed: layered animated backdrops for all Bible/Classics scenes, movable and gesturing characters, wipe/curtain/iris transitions, speaker-coloured bubbles, narration boxes, typewriter reveal, adjustable WPM (`[`/`]` or `CATFLIX_STORY_WPM`), pause (`Space`), advance (`N`/`Enter`), replay (`B`), restart scene (`R`), and clear quote-vs-narration source strips.
+- **CH 25 Bible Stories TV** (`channels/bible_stories.py`, number 25, key `bible`): The Birth of Jesus, David and Goliath, The Sermon on the Mount; exact KJV quotations with references; original narration labelled as such.
+- **CH 26 The Classics** (`channels/classics.py`, number 26, key `classics`): Plato's Allegory of the Cave, The Trial of Socrates, Plato's Sophist, Augustine's City of God, The Pilgrim's Progress; public-domain Jowett/Dods/Bunyan quotations with references and translator/source labels; original narration/dialogue labelled separately.
+- Integrated into `channels/__init__.py` (`STORY_CHANNELS`, aliases `25`/`26`/names, `_MODULES`), `catflix.py` (animated menu/guide previews, MODE/LIVE labels, numeric tuning with pending `2` for 25/26, guide selection), `schedule.py` station IDs/placeholder episode titles, and `scripts/record_gifs.py` + `scripts/recordings/channels.json`.
+- New README GIFs from the real renderer: `assets/gifs/cozy-fireplace.gif`, `assets/gifs/fireplace-247.gif`, `assets/gifs/bible-stories.gif`, `assets/gifs/classics.gif`.
+- Tests: `tests/test_story.py` preserved (5); new `tests/test_story_v24.py` (11) covers registry/order, episode depth/ASCII, provenance, speaker bubbles, WPM/pause/replay/advance, motion/transitions, compact/resize rendering, previews/schedules, tuning 25/26, disabled channels. `tests/test_navigation_v24.py` and `tests/test_v2.py` updated for CH 25/26 in guide/navigation.
+- Full suite: **321 tests OK** (`python3 -m unittest discover -s tests -q`).
+- Not pushed/deployed/merged into `main` yet at time of writing; `/home/matt/CatFlix` untouched.
+
 ## Private-data safety notes
 
 - No credentials, calendar secrets, addresses, real appointments, raw conversations or real insight profiles are in this public repository.

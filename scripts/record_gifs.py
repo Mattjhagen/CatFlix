@@ -794,8 +794,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     } | {
         "fish": "fish-tank", "mouse": "mouse-hunt", "bird": "bird-watch",
         "bug": "bug-invasion", "space-cats": "space-cats", "cats": "space-cats",
-        "fire": "christmas-fireplace", "christmas": "christmas-fireplace",
-        "fireplace": "christmas-fireplace", "trailer": "catflix-trailer",
+        "fire": "cozy-fireplace", "cozy": "cozy-fireplace", "christmas": "cozy-fireplace",
+        "fireplace": "cozy-fireplace", "fireplace247": "fireplace-247",
+        "flame": "fireplace-247", "247": "fireplace-247",
+        "bible": "bible-stories", "classics": "classics",
+        "trailer": "catflix-trailer",
     }
     selected = set()
     for token in only_tokens:

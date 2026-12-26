@@ -2,11 +2,11 @@
 
 ### All the entertainment. None of the subscription fees. Just paws.
 
-CatFlix turns a terminal into a full-screen television for cats: twenty-one numbered channels, a classic early-2000s satellite-receiver program guide, a golden TV overlay, bright moving objects, layered ASCII scenery, and smooth, gentle animation. It is built for a real cat watching from across the room — and for the humans who enjoy the show too.
+CatFlix turns a terminal into a full-screen television for cats: twenty-four numbered channels, a classic early-2000s satellite-receiver program guide, a golden TV overlay, bright moving objects, layered ASCII scenery, and smooth, gentle animation. It is built for a real cat watching from across the room — and for the humans who enjoy the show too.
 
 - Python 3 and `curses`; **no runtime dependencies beyond the standard library**.
 - Works on Linux and macOS. No accounts, paid services, API keys, root access, or extra packages. Entertainment channels stay offline; CH 18 optionally fetches public RSS/Atom headlines asynchronously and works offline from a local cache.
-- Twenty-one numbered channels: CH 01–CH 18 entertainment and news, plus utility channels **CH 97 Daily Briefing Broadcast**, **CH 98 Interactive Daily Dashboard**, and **CH 99 Customer Information Network**.
+- Twenty-four numbered channels: CH 01–CH 18 entertainment and news, **CH 19 Fireplace 24/7**, story channels **CH 25 Bible Stories TV** and **CH 26 The Classics**, plus utility channels **CH 97 Daily Briefing Broadcast**, **CH 98 Interactive Daily Dashboard**, and **CH 99 Customer Information Network**.
 - Shuffle is a non-numbered mode (`S` key) and never occupies a numbered channel. Automatic shuffle rotates CH 01–CH 18 by default; CH 18 is optional with `--no-news-in-shuffle`. CH 97 and CH 98 are never part of shuffle; CH 99 is excluded by default and can be opted in with `--ci-in-shuffle`.
 - **CH 00 is reserved** for the remote VulnWatch dashboard and is never included in standalone shuffle.
 - **v2.2 CH 99:** a looping, five-minute, completely offline Customer Information Network with Mr. Whiskers, an animated three-button Spotlight remote, retro title cards, scrolling announcements, TV-style transitions, lower-third captions and an animated guide preview. It fits 80×30, works in ASCII mode, and tunes with `9` then `9`.
@@ -26,6 +26,9 @@ CatFlix turns a terminal into a full-screen television for cats: twenty-one numb
 - **v2.1 / v2.2 Spotlight input:** the Logitech Spotlight works over the USB receiver (`046d:c53e`, bus `0003`) or direct Bluetooth (`046d:b503`, bus `0005`) as Next/Back/Top buttons during playback and in the guide, with configurable double-click pause/resume. Bluetooth is preferred when both transports are present. Devices are detected by bus/ID, identity and capabilities, never by fixed event numbers, and recover automatically after USB/Bluetooth disconnect or sleep/reconnect. No root is needed.
 - **v2.2 Spotlight battery:** read-only BlueZ D-Bus battery percentage, compact Roku-style upper-right notifications (connection, disconnection, percentage, low, critical, verified charging) that dismiss after 5 seconds, and a guide battery indicator. Event-driven, non-blocking, ASCII fallback, and honest charging state only when explicitly exposed by hardware/OS.
 - **v2.2 QuickLaunch (physical `tty4`):** at an idle zsh prompt, triple-clicking the Spotlight Top button within 1000 ms launches CatFlix in Eco mode in that terminal; exiting returns to the original shell and listening resumes. Single/double/slow clicks, movement, repeats, busy terminals, SSH/tmux/Freebuff, and existing CatFlix instances never launch. Explicit enable/disable and diagnostics; no root, startup files, udev, systemd or permissions are changed by the repository.
+
+- **v2.4 — Cozy Fireplace, Fireplace 24/7 and storytelling:** CH 06 is now the year-round **Cozy Fireplace** (cabin hearth, sleeping cat, seasonal window themes; optional Christmas theme via `T` manual selection or `CATFLIX_FIREPLACE_THEME=christmas`). **CH 19 Fireplace 24/7** fills the whole terminal with a layered procedural fire and fades its tune-in brand. Circular channel navigation now wraps in both directions across the actual enabled registered channel list. **CH 25 Bible Stories TV** and **CH 26 The Classics** launch the shared animated graphic-novel storytelling engine with character movement and gestures, cinematic transitions, character-coloured speech bubbles, typewriter dialogue, narration boxes, adjustable reading speed, pause/replay/advance controls, and clearly labelled scripture and literary references.
+- **v2.4 story controls (CH 25/26):** `Space` pauses/resumes, `N` or `Enter` advances, `B` replays the previous beat, `R` restarts the scene, `[`/`]` adjust reading speed (or set `CATFLIX_STORY_WPM`), and `Left`/`Right` opens the guide. Dial `25`/`26` or use `--channel bible` / `--channel classics`. Both channels use 80×30 ASCII, Eco mode, Spotlight navigation, offline playback and animated guide previews.
 
 ## What's new in v2.2 — The Broadcast Update
 
@@ -431,9 +434,39 @@ Every GIF below is a full-screen recording of the real running app at 120×36 ch
       Outer space with a twinkling starfield, nebula dust, a Saturn-like ringed planet, a small pink planet, a curved horizon, space station, astronaut cats, rockets, comets, shooting stars, aliens, floating mice, and a UFO beaming one up.
     </td>
     <td align="center" width="50%">
-      <a href="assets/gifs/christmas-fireplace.gif"><img src="assets/gifs/christmas-fireplace.gif" alt="CH 06 Christmas Fireplace — a furnished living room with a brick fireplace, flames, embers, stockings, tree, presents, snowy window, sleeping cat, and mice" width="100%"></a>
-      <br><strong>CH 06 · Christmas Fireplace</strong><br>
-      A fully furnished living room: brick walls, a brick fireplace with animated flames and glowing embers, stockings, a wreath, candles, garland, a decorated tree, wrapped presents, a curtained window with falling snow, a sleeping cat, and occasional mice.
+      <a href="assets/gifs/cozy-fireplace.gif"><img src="assets/gifs/cozy-fireplace.gif" alt="CH 06 Cozy Fireplace — a year-round cabin hearth with a stone-and-brick fireplace, wooden mantel, animated flames, stacked firewood, rug, sleeping cat, and a snowy window" width="100%"></a>
+      <br><strong>CH 06 · Cozy Fireplace</strong><br>
+      A year-round cozy cabin hearth: stone-and-brick fireplace, wooden mantel, animated orange/red/yellow flames, glowing embers, occasional sparks, flickering ambient light, stacked firewood, rug, sleeping cat with breathing/ear/tail motion, and a seasonal window (winter snow, spring rain and buds, summer evening, autumn leaves; optional Christmas theme).
+    </td>
+  </tr>
+</table>
+
+### New in v2.4: Fireplace 24/7 and Story Channels
+
+These three channels use the same real-app recorder and golden TV overlay. Every GIF is a full-screen capture of the running app at 120×36.
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="assets/gifs/fireplace-247.gif"><img src="assets/gifs/fireplace-247.gif" alt="CH 19 Fireplace 24/7 — a full-screen burning fireplace with layered flames, large logs, glowing embers, ash, and rising sparks" width="100%"></a>
+      <br><strong>CH 19 · Fireplace 24/7</strong><br>
+      The whole terminal as a real burning fireplace: layered procedural flames, large burning logs, glowing charcoal and embers, ash, occasional rising sparks, slow non-repetitive turbulence, and red/orange/amber/yellow gradients. The brief tune-in brand fades away; no cats, furniture, windows, Christmas, borders or persistent captions.
+    </td>
+    <td align="center" width="50%">
+      <a href="assets/gifs/bible-stories.gif"><img src="assets/gifs/bible-stories.gif" alt="CH 25 Bible Stories TV — animated read-along scenes from The Birth of Jesus with KJV scripture and original narration" width="100%"></a>
+      <br><strong>CH 25 · Bible Stories TV</strong><br>
+      Animated graphic-novel read-along episodes: <em>The Birth of Jesus</em>, <em>David and Goliath</em> and <em>The Sermon on the Mount</em>. Exact King James Version quotations are labelled with book, chapter and verse; linking narration is clearly marked as original and not a direct quote.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="assets/gifs/classics.gif"><img src="assets/gifs/classics.gif" alt="CH 26 The Classics — animated read-along scenes from Plato's Allegory of the Cave with public-domain quotations and original narration" width="100%"></a>
+      <br><strong>CH 26 · The Classics</strong><br>
+      Animated read-along episodes: <em>Plato's Allegory of the Cave</em>, <em>The Trial of Socrates</em>, <em>Plato's Sophist</em>, <em>Augustine's City of God</em> and <em>The Pilgrim's Progress</em>. Public-domain quotations name the work, translator/source and reference; dramatized narration is marked separately.
+    </td>
+    <td align="center" width="50%">
+      <strong>Story engine features</strong><br><br>
+      Layered animated backdrops, moving and gesturing characters, wipe/curtain/iris scene transitions, speaker-coloured bubbles and narration boxes, typewriter reveal, adjustable WPM, pause/replay/advance and per-episode guide schedules and animated previews.
     </td>
   </tr>
 </table>
@@ -502,7 +535,7 @@ These eight channels use the same real-app recorder and golden TV overlay. Every
 | `3` | CH 03 | **Bird Watch** | Woodland trees, branches, clouds, sun, flying/perched birds, nests with baby birds, wildflowers, and falling feathers. |
 | `4` | CH 04 | **Bug Invasion** | Garden with flowers, grass, bushes, spiderwebs, spiders, butterflies, ants, beetles, flies, and fireflies. |
 | `5` | CH 05 | **Space Cats** | Planets, ringed planet, starfields, nebula, horizon, space station, astronaut cats, rockets, comets, shooting stars, aliens, and UFOs. |
-| `6` | CH 06 | **Christmas Fireplace** | Brick fireplace, flames, embers, stockings, wreath, candles, garland, tree, presents, snowy window, sleeping cat, mice, and a rare Santa sleigh. |
+| `6` | CH 06 | **Cozy Fireplace** | Year-round cabin hearth: stone-and-brick fireplace, wooden mantel, animated flames, embers, sparks, stacked firewood, rug, sleeping cat, seasonal window (winter/spring/summer/autumn), and optional Christmas theme selected manually with `T`. |
 | `7` | CH 07 | **Laser Chase** *(bonus)* | A bright, glowing dot with smooth acceleration, random targets, pauses, and sharp turns in four colours. |
 | `8` | CH 08 | **Winter Wonderland** *(bonus)* | Snowfall, pine trees with slow lights, birds, running mice, and a mouse in a Santa hat. |
 | `9` | CH 09 | **Cat City** *(bonus)* | Miniature skyline, street lamps, cinema marquee, patrolling cats, chasing, napping, stretching, and comic encounters. |
@@ -515,20 +548,23 @@ These eight channels use the same real-app recorder and golden TV overlay. Every
 | `16` | CH 16 | **Duck Pond** | Ducks with trailing ducklings, frogs, lily pads, dragonflies, fish, reeds, and expanding water ripples. |
 | `17` | CH 17 | **CatFlix Arcade** | Original retro arcade-inspired autonomous action with moving sprites, collectibles, and colorful effects. |
 | `18` | CH 18 | **CatFlix News Network** | Real headlines from verified public feeds read by fictional cat anchors Walter Catkite and Katie Purric, with desk, world map, ON AIR, ticker, lower thirds, and speech bubbles. |
+| `19` | CH 19 | **Fireplace 24/7** | Full-screen physical-fireplace look: layered procedural flames, large logs, glowing charcoal, embers, ash and sparks; brief tune-in brand fades; no cats, furniture, windows or persistent captions. |
+| `25` | CH 25 | **Bible Stories TV** | Animated read-along episodes <em>The Birth of Jesus</em>, <em>David and Goliath</em> and <em>The Sermon on the Mount</em>; KJV quotations labelled with references and original narration marked separately. |
+| `26` | CH 26 | **The Classics** | Animated read-along episodes <em>Plato's Allegory of the Cave</em>, <em>The Trial of Socrates</em>, <em>Plato's Sophist</em>, <em>Augustine's City of God</em> and <em>The Pilgrim's Progress</em>; public-domain quotations with references. |
 | `98` | CH 98 | **Daily Tasks** | Mr. Whiskers presents today's task list from Lyra (private `catflix-tasks` repo). Check items off with the remote; state syncs back. Never in shuffle. |
 | `99` | CH 99 | **Customer Information Network** | Looping offline five-minute help channel: Mr. Whiskers, animated Spotlight remote, classic guide, modes, battery, QuickLaunch, troubleshooting, promos and planned-feature roadmap. Excluded from automatic shuffle by default. |
 | `S` (not numbered) | — | **CatFlix Shuffle** | A new random scene every 30–90 seconds from CH 01–CH 18 (CH 18 optional with `--no-news-in-shuffle`; CH 99 excluded by default, opt in with `--ci-in-shuffle`). Shuffle never occupies a channel number. |
 | — | CH 00 | **VulnWatch** *(reserved)* | Reserved for the actual remote VulnWatch dashboard. Never assigned to shuffle and never included in automatic shuffle. Shown in the guide only with `--vulnwatch`. |
 
-The six original channels, the eight v2.0 channels, CH 18 and CH 99 make up the lineup. The three bonus scenes remain available on keys `7`–`9` and in automatic shuffle. CH 99 is the off-air help channel and is excluded from automatic shuffle by default. CLI aliases include `fish`, `fish tank`, `aquarium`, `bird`, `bug`, `space`, `space cats`, `fire`, `xmas`, `christmas`, `snow`, `cats`, `rainforest`/`rain`/`jungle`, `deepsea`/`deep sea`/`ocean`, `farm`/`farm life`, `maze`/`mouse maze`, `haunted`/`haunted house`, `dinosaur`/`dino`, `duckpond`/`duck pond`/`pond`, `arcade`/`game`, `news`/`catflix news`/`cfnn`, `99`/`ch99`/`customerinfo`/`customer info`/`info`/`ci`/`cin`, and `shuffle` for shuffle. `--channel 0` is rejected because CH 00 is reserved.
+The six original channels, the eight v2.0 channels, CH 18, CH 19, CH 25, CH 26 and CH 99 make up the lineup. The three bonus scenes remain available on keys `7`–`9` and in automatic shuffle. CH 19, CH 25, CH 26 and CH 99 are excluded from automatic shuffle. CLI aliases include `19`/`fireplace247`/`24/7`/`flame`, `25`/`ch25`/`bible`/`bible stories`/`scripture`, `26`/`ch26`/`classics`/`the classics`/`plato`, `fish`, `fish tank`, `aquarium`, `bird`, `bug`, `space`, `space cats`, `fire`, `xmas`, `christmas`, `snow`, `cats`, `rainforest`/`rain`/`jungle`, `deepsea`/`deep sea`/`ocean`, `farm`/`farm life`, `maze`/`mouse maze`, `haunted`/`haunted house`, `dinosaur`/`dino`, `duckpond`/`duck pond`/`pond`, `arcade`/`game`, `news`/`catflix news`/`cfnn`, `99`/`ch99`/`customerinfo`/`customer info`/`info`/`ci`/`cin`, and `shuffle` for shuffle. `--channel 0` is rejected because CH 00 is reserved.
 
 ### Golden television interface
 
 Every channel draws the same television chrome over the scene:
 
 - **Upper-left:** golden `▶ CATFLIX` branding.
-- **Upper-right:** channel number and title, for example `CH 01 · Mouse Hunt` or `CH 06 · Christmas Fireplace`.
-- **Lower-left:** live status, for example `● LIVE · Space Cats` or `● LIVE · Christmas Special`.
+- **Upper-right:** channel number and title, for example `CH 01 · Mouse Hunt` or `CH 06 · Cozy Fireplace`.
+- **Lower-left:** live status, for example `● LIVE · Space Cats`, `● LIVE · Cozy Fireplace` or `● LIVE · Bible Stories TV`.
 - **Lower-right:** mode indicator — `PURR MODE ENABLED`, `ZEN MODE ENABLED`, `TWEET MODE ENABLED`, `BUZZ MODE ENABLED`, `COSMIC MODE ENABLED`, `COZY MODE ENABLED`, and so on.
 - **Between them:** compact speed/time/laser telemetry when space allows, plus a control hint. Narrow terminals drop the extra details cleanly instead of wrapping.
 
@@ -577,7 +613,11 @@ python3 catflix.py --channel fish         # CH 02 · Fish Tank
 python3 catflix.py --channel birds        # CH 03 · Bird Watch
 python3 catflix.py --channel bugs         # CH 04 · Bug Invasion
 python3 catflix.py --channel space        # CH 05 · Space Cats
-python3 catflix.py --channel fireplace    # CH 06 · Christmas Fireplace
+python3 catflix.py --channel fireplace    # CH 06 · Cozy Fireplace
+python3 catflix.py --channel 19           # CH 19 · Fireplace 24/7
+python3 catflix.py --channel fireplace247 # CH 19 · Fireplace 24/7
+python3 catflix.py --channel bible        # CH 25 · Bible Stories TV
+python3 catflix.py --channel classics     # CH 26 · The Classics
 python3 catflix.py --channel 10           # CH 10 · Rainforest
 python3 catflix.py --channel rainforest   # CH 10 · Rainforest
 python3 catflix.py --channel deepsea      # CH 11 · Deep Sea
@@ -611,8 +651,8 @@ python3 catflix.py --list-channels
 
 | Key | Action |
 | --- | --- |
-| `1`–`9` | Tune directly to CH 01–CH 09. `2`–`8` tune immediately; `1` and `9` wait briefly (about 0.75 s) for a possible second digit, then resolve to CH 01 / CH 09. |
-| `10`–`18`, `97`–`99` | Two-digit channel selection with a short input timeout: `10`–`18` entertainment and news, `97` Daily Briefing, `98` Interactive Daily Dashboard, `99` Customer Information. `17` is Arcade and `18` is CatFlix News Network. |
+| `1`–`9` | Tune directly to CH 01–CH 09. `3`–`8` tune immediately; `1`, `2` and `9` wait briefly (about 0.75 s) for a possible second digit, then resolve to CH 01 / CH 02 / CH 09. |
+| `10`–`18`, `19`, `25`, `26`, `97`–`99` | Two-digit channel selection with a short input timeout: `10`–`18` entertainment and news, `19` Fireplace 24/7, `25` Bible Stories TV, `26` The Classics, `97` Daily Briefing, `98` Interactive Daily Dashboard, `99` Customer Information. `17` is Arcade and `18` is CatFlix News Network. |
 | `0` | Reserved for CH 00. Ignored in standalone mode; in `--vulnwatch` integration mode it returns to the VulnWatch gateway. It never selects shuffle. |
 | `↑` / `↓` | Previous / next channel during playback (guide order, wraps). On CH 98 they move the task highlight instead. |
 | `←` / `→` | Open the channel guide; inside the guide, move the selected half-hour program column |
@@ -636,7 +676,7 @@ python3 catflix.py --list-channels
 
 **Retro TV menu:** `↑`/`↓` or `j`/`k` browse, `←`/`→` also move through the list, `1`–`9` tune directly, two-digit `10`–`18` and `97`–`99` tune directly with the short timeout, `S` selects shuffle, `Enter` watches the selected row, and `Q`/`Esc` quits.
 
-`B`, `M`, and `F` work on every channel. Native scenes add to their own world (for example `F` adds real fish in Fish Tank, `M` adds real mice in Mouse Hunt and Christmas Fireplace, and `M` adds real mice for Cat City cats to chase); on other channels the visitors appear as an animated overlay. Counts are capped so key-mashing cannot run away with CPU or memory.
+`B`, `M`, and `F` work on every channel. Native scenes add to their own world (for example `F` adds real fish in Fish Tank, `M` adds real mice in Mouse Hunt and Cozy Fireplace (Christmas theme), and `M` adds real mice for Cat City cats to chase); on other channels the visitors appear as an animated overlay. Counts are capped so key-mashing cannot run away with CPU or memory.
 
 ## CH 97 Daily Briefing, CH 98 Interactive Dashboard and CH 99 Customer Information
 
@@ -703,13 +743,25 @@ contract: [TASKS-CHANNEL-SPEC.md](TASKS-CHANNEL-SPEC.md).
 - Runs for **15 minutes by default**. Change it with `--duration MINUTES`; `--duration 0` runs continuously.
 - `Q`, `Esc`, and `Ctrl+C` still quit gracefully. Other controls still work if you press them, but no text is shown. `H` is ignored.
 
-## CH 06 · Christmas Fireplace special
+## CH 06 · Cozy Fireplace (v2.4)
 
-![CatFlix — Christmas Fireplace](assets/catflix-christmas-fireplace.png)
+![CatFlix — Cozy Fireplace](assets/gifs/cozy-fireplace.gif)
 
-Christmas Fireplace is the slow, cozy special: brick walls and a brick fireplace, layered dancing flames, glowing embers, drifting sparks, four stockings, a wreath with a bow, candles, evergreen garland, a decorated tree with slowly changing ornaments, wrapped presents, a curtained window with mullions and falling snow, a patterned rug, and a sleeping cat whose breathing and floating `Z`s drift through the warm light. Occasional floor mice cross the room, a rare mouse wears a Santa hat, and Santa's sleigh sometimes passes outside the window.
+Cozy Fireplace is now a year-round cabin hearth: a detailed stone-and-brick fireplace, wooden mantel, layered orange/red/yellow flames, glowing embers, occasional rising sparks, flickering ambient light and shadows, stacked firewood, a comfortable rug, and a sleeping cat with subtle breathing plus occasional ear and tail movement. The window shows peaceful outdoor scenery selected by season: winter snow, spring rain and budding trees, summer evening with an open window, or autumn leaves. The default scene has no Christmas decorations; press `T` (or set `CATFLIX_FIREPLACE_THEME=christmas`) at any time to switch to the optional original festive theme. Press `6` or run `python3 catflix.py --channel fireplace` to open it. No rapid flashing; ASCII and Eco modes are supported.
 
-Press `6` or run `python3 catflix.py --channel fireplace` to open it. Its overlay reads `CH 06 · Christmas Fireplace`, `LIVE · Christmas Special`, and `COZY MODE ENABLED`. It is also part of automatic shuffle. The pace is deliberately gentle: no rapid flashing.
+## CH 19 · Fireplace 24/7 (v2.4)
+
+![CatFlix — Fireplace 24/7](assets/gifs/fireplace-247.gif)
+
+Fireplace 24/7 is a separate channel that fills the whole 80×30 terminal viewport with the inside of a real burning fireplace: multiple independently animated flame layers, large detailed burning logs, glowing charcoal and embers, ash, occasional rising sparks, slow non-repetitive turbulence, and red/orange/amber/yellow gradients. There are no cats, furniture, windows, Christmas decorations, persistent borders or persistent channel captions. Its tune-in brand appears briefly and fades away. Press `19` or run `python3 catflix.py --channel fireplace247`, `24/7` or `flame`.
+
+## CH 25 · Bible Stories TV and CH 26 · The Classics (v2.4)
+
+Both story channels use the shared animated graphic-novel engine: layered ASCII environments, moving and gesturing characters, wipe/curtain/iris scene transitions, character-specific speech bubbles and narration boxes, typewriter dialogue, adjustable reading speed, pause/replay/advance controls, episode schedules and animated TV-guide previews. They run offline in Eco mode and fit 80×30 ASCII.
+
+- **CH 25 Bible Stories TV** (`bible`, `25`, `scripture`): *The Birth of Jesus*, *David and Goliath* and *The Sermon on the Mount*. Scripture uses the public-domain King James Version with book/chapter/verse references and a `SCRIPTURE - KJV` label; linking narration is original and marked `ORIGINAL NARRATION - NOT A DIRECT QUOTE`.
+- **CH 26 The Classics** (`classics`, `26`, `plato`): *Plato's Allegory of the Cave*, *The Trial of Socrates*, *Plato's Sophist*, *Augustine's City of God* and *The Pilgrim's Progress*. Quotations name the public-domain work, translator or edition, and reference; connecting narration and original dialogue are labelled separately.
+- **Controls:** `Space` pause/resume, `N` or `Enter` next beat, `B` replay previous beat, `R` restart scene, `[` / `]` adjust reading speed (or `CATFLIX_STORY_WPM`), `Left`/`Right` opens the guide. Spotlight Next/Back switch channels and wrap; Up/Down on the keyboard do the same.
 
 ### Mouse Hunt reference screenshot
 
@@ -728,7 +780,10 @@ All GIFs in `assets/gifs/` are recorded **directly from the real running applica
 | `bird-watch.gif` | 8.1 s | 135 | 0.72 MB |
 | `bug-invasion.gif` | 8.1 s | 135 | 1.31 MB |
 | `space-cats.gif` | 8.1 s | 135 | 0.92 MB |
-| `christmas-fireplace.gif` | 8.1 s | 135 | 0.50 MB |
+| `cozy-fireplace.gif` (v2.4, CH 06) | 9.0 s | 135 | 0.53 MB |
+| `fireplace-247.gif` (v2.4, CH 19) | 9.0 s | 135 | 2.37 MB |
+| `bible-stories.gif` (v2.4, CH 25) | 11.0 s | 165 | 0.32 MB |
+| `classics.gif` (v2.4, CH 26) | 11.0 s | 165 | 0.26 MB |
 | `rainforest.gif` | 8.1 s | 135 | 2.82 MB |
 | `deep-sea.gif` | 8.1 s | 135 | 1.47 MB |
 | `farm-life.gif` | 8.1 s | 135 | 1.43 MB |
@@ -746,7 +801,7 @@ All GIFs in `assets/gifs/` are recorded **directly from the real running applica
 
 *The CH 97/98 GIFs use only fictional `tasks.json.example` and `weather.json.example` data with `CATFLIX_INSIGHTS_DISABLED=1`; no private data is recorded. The v2.2 guide, news and CH 99 GIFs are real live captures with optimized frames (the guide captures scrolling and half-hour selection changes plus the animated preview; the news broadcast and CH 99 loop keep moving).*
 
-The recorder launches `catflix.py --channel N --no-logo --fps 30` in a tmux PTY at 120×36, captures the full rendered screen with `tmux capture-pane -p -e` at 15 FPS, renders every frame with Pillow using DejaVu Sans Mono, quantises to one shared palette, and writes a looping GIF with optimized delta frames. The complete screen — scenery, every moving object, and the golden TV overlay — is preserved. Fish Tank uses seed 139 so the crab enters during the 12-second window; Christmas Fireplace uses seed 14 so a floor mouse appears around 4.5 seconds. The v2.2 recorder carries ANSI background colours across wrapped capture-pane lines and fills trailing cells so the dark-blue guide/news backgrounds reach the screen edges; recording specs can send `open_guide` (Right arrow), timed `key_events` for real guide navigation, and pass `news_offline` for deterministic captures.
+The recorder launches `catflix.py --channel N --no-logo --fps 30` in a tmux PTY at 120×36, captures the full rendered screen with `tmux capture-pane -p -e` at 15 FPS, renders every frame with Pillow using DejaVu Sans Mono, quantises to one shared palette, and writes a looping GIF with optimized delta frames. The complete screen — scenery, every moving object, and the golden TV overlay — is preserved. Fish Tank uses seed 139 so the crab enters during the 12-second window; Cozy Fireplace and Fireplace 24/7 use seed 14. The v2.4 story GIFs advance real beats with `n` key events during capture. The v2.2 recorder carries ANSI background colours across wrapped capture-pane lines and fills trailing cells so the dark-blue guide/news backgrounds reach the screen edges; recording specs can send `open_guide` (Right arrow), timed `key_events` for real guide navigation, and pass `news_offline` for deterministic captures.
 
 ### Regenerating the GIFs
 
@@ -775,7 +830,7 @@ Dependencies for the recorder only (CatFlix itself needs none of these):
 - Target **Eco 12 FPS** by default; Balanced 20 and Smooth 30 are one key away (`E`). `--fps` accepts 1–60 and overrides the profile. A monotonic `FramePacer` sleeps between frames to keep CPU use low and tracks dropped frames and maximum frame gap; there is no busy-wait.
 - Adapts to the terminal size via one shared `Viewport` and on `KEY_RESIZE`/`SIGWINCH`. The kernel TTY size (TIOCGWINSZ) is authoritative, with a curses `resizeterm` fallback and `COLUMNS`/`LINES` ignored when the kernel reports a real size. Channels rebuild layouts, clamp moving objects, and never draw outside the visible frame; all sizes from 40×12 to 320×90 are covered by tests.
 - Fireplace and Mouse Maze scale with the viewport instead of using small hard-coded caps; Mouse Maze fills most of large screens, and Fireplace's fireplace, window, tree, presents, stockings, cat, and flames stay inside the room and viewport.
-- Slow, gentle light changes. There are no full-screen strobes or rapid flashes. Christmas Fireplace is deliberately the slowest, most relaxing channel.
+- Slow, gentle light changes. There are no full-screen strobes or rapid flashes. Cozy Fireplace and Fireplace 24/7 are deliberately slow, relaxing channels.
 - `--ascii` maps every non-ASCII glyph to a single ASCII character before drawing, for basic Linux consoles. Every channel works in ASCII mode too.
 
 The v2.2 guide is designed for the physical Kali console at **80×30** (TERM=linux, 640×480 monitor signal with an 8×16 font) and also supports **40×12, 80×24, 120×40, 128×48, 160×50 and 240×67**. A terminal of at least **120×36** is recommended for the channel recordings; **100×30** and **80×24** work with a compact overlay, and smaller sizes still run.
@@ -839,7 +894,7 @@ CatFlix/
 ├── schedule.py                  Extensible half-hour guide schedule, placeholder/actual programs, station IDs, provider API
 ├── briefing.py                  Shared verified appointments, travel, reminders and weather readers for CH 97/98
 ├── insights.py                  Local read-only private insights validator and local news ranking (fail-closed)
-├── story.py                     Shared storytelling engine prep (StoryChannel, dialogue queue, bubbles, backdrops, previews)
+├── story.py                     Shared storytelling engine (StoryChannel, dialogue queue, speaker bubbles, narration, layered backdrops, transitions, movable actors, previews)
 ├── spotlight.py                 Logitech Spotlight USB 046d:c53e / Bluetooth 046d:b503 discovery, reconnect, grab/dedupe, diagnostics
 ├── sprites.py                   Sprite art, ASCII fallbacks, mirroring, drawing helpers
 ├── channels/
@@ -849,7 +904,10 @@ CatFlix/
 │   ├── birds.py                 CH 03 · Bird Watch
 │   ├── bugs.py                  CH 04 · Bug Invasion
 │   ├── space.py                 CH 05 · Space Cats
-│   ├── fireplace.py             CH 06 · Christmas Fireplace
+│   ├── fireplace.py             CH 06 · Cozy Fireplace (year-round themes)
+│   ├── fireplace247.py          CH 19 · Fireplace 24/7
+│   ├── bible_stories.py         CH 25 · Bible Stories TV (3 episodes, KJV quotations)
+│   ├── classics.py              CH 26 · The Classics (5 episodes, public-domain quotations)
 │   ├── laser.py                 CH 07 · Laser Chase (bonus)
 │   ├── winter.py                CH 08 · Winter Wonderland (bonus)
 │   ├── city.py                  CH 09 · Cat City (bonus)
@@ -867,14 +925,16 @@ CatFlix/
 │   └── customer_info.py         CH 99 · Customer Information Network (Mr. Whiskers, Spotlight remote, 10-chapter offline loop, preview)
 ├── assets/
 │   ├── catflix-mouse-hunt.png
-│   ├── catflix-christmas-fireplace.png
 │   └── gifs/
 │       ├── mouse-hunt.gif
 │       ├── fish-tank.gif
 │       ├── bird-watch.gif
 │       ├── bug-invasion.gif
 │       ├── space-cats.gif
-│       ├── christmas-fireplace.gif
+│       ├── cozy-fireplace.gif
+│       ├── fireplace-247.gif
+│       ├── bible-stories.gif
+│       ├── classics.gif
 │       ├── rainforest.gif
 │       ├── deep-sea.gif
 │       ├── farm-life.gif
@@ -957,7 +1017,7 @@ The 233 tests cover:
 - shuffle intervals (30–90 s), no immediate repeats, random ordering, transition wipes, “Previously on CatFlix...” visibility rules, and shuffle exclusion of CH 00, CH 99 by default and the non-numbered shuffle mode;
 - the nineteen numbered channels in order (CH 01–CH 18 plus CH 99), the eight v2.0 channels and CH 18/news and CH 99 aliases, and `0` rejected as a reserved channel number;
 - every channel at sizes from 6×4 to 160×50, in Unicode and ASCII, including live resizes and spawning caps;
-- channel-specific behaviour: mice hiding/twitching, birds landing/dropping feathers with trees and nests, fish/bubbles/plants/coral/schools/big fish/crab, all bug types plus garden flowers/fireflies, Space Cats starfields/planets/astronaut cats/UFO abduction, laser motion/pauses/colours, Christmas Fireplace flames/ornaments/embers/sparks/snow/ZZZ/floor mice/Santa mouse/sleigh, Santa mouse in winter, and every Cat City state and encounter;
+- channel-specific behaviour: mice hiding/twitching, birds landing/dropping feathers with trees and nests, fish/bubbles/plants/coral/schools/big fish/crab, all bug types plus garden flowers/fireflies, Space Cats starfields/planets/astronaut cats/UFO abduction, laser motion/pauses/colours, Cozy Fireplace flames/ornaments/embers/sparks/snow/ZZZ/floor mice/Santa mouse/sleigh in the optional Christmas theme, Fireplace 24/7 flames/logs/embers/sparks/brand fade, Santa mouse in winter, and every Cat City state and encounter;
 - new channel behaviour: rainforest rain/parrots/butterflies/hopping frogs/waterfall, deep-sea jellyfish/squid/anglerfish lure/bubbles/currents, farm tractors/pecking chickens/hopping rabbits, procedural solvable mazes with autonomous cheese collection and regeneration, haunted bats/ghosts/dangling spiders/fog/slow window glow, walking dinosaurs/pterosaurs/erupting volcanoes/rising ash, ducks with trailing ducklings/frogs/dragonflies/fish/expanding ripples, and arcade collectibles/hero movement/particles/score;
 - the scrollable guide at 40×12, 80×24, 120×40 and 160×50, animated previews, scrolling at least 99 future channels, CH 00 hidden standalone and shown with `--vulnwatch`, and ASCII fallback;
 - navigation controls: Up/Down live channel switching, Left/Right opening the guide, guide selection, Enter watching, Escape returning to the previous channel, Space pause, H HUD, S toggling shuffle on/off, and two-digit input with a short timeout;
