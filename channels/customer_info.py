@@ -173,7 +173,7 @@ SEGMENTS: Tuple[InstructionSegment, ...] = (
         kind="promos",
         captions=(
             "Promotional preview: Mouse Hunt, Fish Tank, Bird Watch and Bug Invasion on CH 01-04. Bright, gentle scenes for curious cats.",
-            "Space Cats, Christmas Fireplace, Laser Chase, Winter Wonderland and Cat City on CH 05-09.",
+            "Space Cats, Cozy Fireplace, Laser Chase, Winter Wonderland and Cat City on CH 05-09.",
             "Rainforest, Deep Sea, Farm Life and Mouse Maze on CH 10-13.",
             "Haunted House, Dinosaur World, Duck Pond and CatFlix Arcade on CH 14-17.",
             "CH 18 CatFlix News Network uses real public feed headlines with fictional cat anchors. It works offline from cache.",

@@ -51,6 +51,7 @@ from spotlight import (
 )
 from channels.customer_info import draw_info_preview
 from channels.dailybrief import draw_briefing_preview
+from channels.fireplace247 import draw_fireplace247_preview
 from channels import (
     ALL_KEYS,
     CHANNELS,
@@ -58,6 +59,8 @@ from channels import (
     SCRIPTED_KEYS,
     SHUFFLE_INFO,
     SHUFFLE_KEYS,
+    TUNABLE_CHANNELS,
+    TUNABLE_KEYS,
     UTILITY_CHANNELS,
     UTILITY_KEYS,
     VULNWATCH_INFO,
@@ -138,12 +141,12 @@ def load_ui_state() -> Dict[str, str]:
         return {}
     state: Dict[str, str] = {}
     channel = raw.get("last_channel")
-    if isinstance(channel, str) and normalize_channel(channel) in SCRIPTED_KEYS:
+    if isinstance(channel, str) and normalize_channel(channel) in TUNABLE_KEYS:
         state["last_channel"] = normalize_channel(channel) or "mice"
     guide_key = raw.get("last_guide_key")
     if isinstance(guide_key, str):
         guide_key = guide_key.strip().lower()
-        if guide_key == "vulnwatch" or normalize_channel(guide_key) in SCRIPTED_KEYS:
+        if guide_key == "vulnwatch" or normalize_channel(guide_key) in TUNABLE_KEYS:
             state["last_guide_key"] = "vulnwatch" if guide_key == "vulnwatch" else (normalize_channel(guide_key) or guide_key)
     return state
 
@@ -153,10 +156,10 @@ def save_ui_state(state: Dict[str, str], path: Optional[str] = None) -> None:
     target = path or state_file()
     clean: Dict[str, str] = {}
     channel = state.get("last_channel")
-    if channel in SCRIPTED_KEYS:
+    if channel in TUNABLE_KEYS:
         clean["last_channel"] = channel
     guide_key = state.get("last_guide_key")
-    if guide_key == "vulnwatch" or guide_key in SCRIPTED_KEYS:
+    if guide_key == "vulnwatch" or guide_key in TUNABLE_KEYS:
         clean["last_guide_key"] = guide_key
     try:
         parent = os.path.dirname(os.path.abspath(target))
@@ -210,6 +213,7 @@ MODE_LABELS: Dict[str, str] = {
     "bugs": "BUZZ MODE ENABLED",
     "space": "COSMIC MODE ENABLED",
     "fireplace": "COZY MODE ENABLED",
+    "fireplace247": "HEARTH MODE ENABLED",
     "laser": "LASER MODE ENABLED",
     "winter": "FROSTY MODE ENABLED",
     "city": "CITY MODE ENABLED",
@@ -227,7 +231,7 @@ MODE_LABELS: Dict[str, str] = {
     "customerinfo": "INFO MODE ENABLED",
     "shuffle": "SHUFFLE MODE ENABLED",
 }
-LIVE_LABELS: Dict[str, str] = {"fireplace": "Christmas Special"}
+LIVE_LABELS: Dict[str, str] = {"fireplace": "Cozy Fireplace", "fireplace247": "Fireplace 24/7"}
 
 LOGO_LINES: Tuple[str, ...] = (
     " ██████╗ █████╗ ████████╗███████╗██╗     ██╗██╗  ██╗",
@@ -509,21 +513,21 @@ def _draw_preview(
         frame.text(px + 20, py + 3, "/  \\", GREEN)
         frame.text(px + 19, py + 4, "/____\\", GREEN)
         frame.put(px + 22, py + 1, "*", WHITE)
+    elif key == "fireplace247":
+        draw_fireplace247_preview(frame, px, py, 27, 5, t, ascii_only=frame.ascii_only)
     elif key == "fireplace":
-        frame.text(px + 2, py, "  ▄▄▄▄  ", BROWN)
-        frame.text(px + 2, py + 1, " ▒▒▒▒▒▒ ", BROWN)
-        frame.text(px + 2, py + 2, " ▒████▒ ", RED)
-        frame.text(px + 2, py + 3, " ▒█▲▲█▒ ", ORANGE)
-        frame.put(px + 5, py + 4, "▲" if math.sin(t * 2.0) > 0 else "█", YELLOW)
-        frame.text(px + 14, py, "   /\\   ", GREEN)
-        frame.text(px + 13, py + 1, "  /  \\  ", GREEN)
-        frame.text(px + 12, py + 2, " /    \\ ", GREEN)
-        frame.text(px + 11, py + 3, "/______\\", GREEN)
-        frame.put(px + 14, py + 1, "●", YELLOW)
-        frame.put(px + 17, py + 2, "●", RED)
-        frame.put(px + 14, py + 3, "●", BLUE)
-        frame.put(px + 24, py, "❄", WHITE)
-        frame.put(px + 22, py + 2, "·", SKY)
+        # Cozy cabin hearth: stone fireplace, mantel, flames, window, cat.
+        frame.text(px + 2, py, " .------.  .---. ", BROWN)
+        frame.text(px + 2, py + 1, " |######|  | * | ", BROWN)
+        frame.text(px + 2, py + 2, " |##▒▒##|  |___| ", BROWN)
+        frame.text(px + 2, py + 3, " |▒█▲▲█▒|  o===o ", RED)
+        frame.text(px + 3, py + 4, "  ▒█▲█▒   ( o.o) ", ORANGE)
+        flick = int(t * 1.6) % 2 == 0
+        frame.put(px + 6, py + 4, "▲" if flick else "█", YELLOW)
+        frame.put(px + 8, py + 3, "▲" if not flick else "█", ORANGE)
+        flake = int(t * 2.0) % 3
+        frame.put(px + 14, py + 1 + flake, "·", WHITE)
+        frame.put(px + 15, py + 2 - (flake % 2), "·", SKY)
     elif key == "city":
         draw_cat(frame, px + 9, py + 4, 1, YELLOW, "walk", int(t * 7.0) % 2)
         draw_mouse(frame, px + 17, py + 2, -1, WHITE, t * 12.0)
@@ -1086,7 +1090,7 @@ def _draw_guide_v21_legacy(
             frame.text(rx, py + 4, status, WHITE if vulnwatch_status.strip() else SKY, max_width=rw)
         else:
             _draw_preview(frame, item["key"], rx + 2, py, t)
-        if current_key in SCRIPTED_KEYS + UTILITY_KEYS and h >= 10:
+        if current_key in TUNABLE_KEYS and h >= 10:
             now = channel_info(current_key)["name"]
             frame.text(rx, h - 3, "● NOW PLAYING · " + now, SKY, max_width=rw)
 
@@ -1284,6 +1288,8 @@ def _draw_guide_preview(
         px = max(0, (inner_w - 27) // 2)
         py = max(0, (inner_h - 5) // 2)
         draw_briefing_preview(inner, px, py, min(27, inner_w), min(5, inner_h), t, ascii_only=ascii_only)
+    elif key == "fireplace247":
+        draw_fireplace247_preview(inner, 0, 0, inner_w, inner_h, t, ascii_only=ascii_only)
     else:
         px = max(0, (inner_w - 27) // 2)
         py = max(0, (inner_h - 5) // 2)
@@ -1598,7 +1604,7 @@ def draw_guide(
     current_label = ""
     if current_key == "vulnwatch":
         current_label = "CH 00 VULNWATCH"
-    elif current_key in SCRIPTED_KEYS:
+    elif current_key in TUNABLE_KEYS:
         cinfo = channel_info(current_key)
         current_label = f"CH {int(cinfo['number']):02d} {cinfo['name'].upper()}"
     elif current_key == "shuffle":
@@ -2212,9 +2218,9 @@ class CatFlixApp:
         self._battery_timer = 0.0
         saved = dict(state or {})
         saved_channel = saved.get("last_channel")
-        self.last_channel_key = saved_channel if saved_channel in SCRIPTED_KEYS else self.controller.channel_key
+        self.last_channel_key = saved_channel if saved_channel in TUNABLE_KEYS else self.controller.channel_key
         saved_guide = saved.get("last_guide_key")
-        self.last_guide_key = saved_guide if (saved_guide == "vulnwatch" or saved_guide in SCRIPTED_KEYS) else None
+        self.last_guide_key = saved_guide if (saved_guide == "vulnwatch" or saved_guide in TUNABLE_KEYS) else None
         self._pacer = FramePacer(self.fps)
         self._measured_fps = 0.0
         self._cpu_percent = 0.0
@@ -2428,7 +2434,9 @@ class CatFlixApp:
             self.notify("Shuffle mode ON")
 
     def _step_channel(self, step: int) -> None:
-        keys = SCRIPTED_KEYS + UTILITY_KEYS
+        keys = TUNABLE_KEYS
+        if not keys:
+            return
         current = self.controller.channel_key
         idx = keys.index(current) if current in keys else 0
         self._tune(keys[(idx + step) % len(keys)])
@@ -2447,7 +2455,7 @@ class CatFlixApp:
             self._tune(key)
 
     def _digit_press(self, digit: str) -> None:
-        if self._digit_buffer == "1" and digit in "012345678":
+        if self._digit_buffer == "1" and digit in "0123456789":
             number = "1" + digit
             self._digit_buffer = None
             self._resolve_number(number)
@@ -3053,7 +3061,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="CatFlix: terminal entertainment for cats. Eighteen entertainment and news channels, CH 97 Daily Briefing Broadcast, CH 98 Interactive Daily Dashboard, CH 99 Customer Information Network, and shuffle.",
         epilog="Examples: CatFlix | CatFlix --channel mice | CatFlix --channel 10 | CatFlix --channel news | CatFlix --channel 97 | CatFlix --channel 98 | CatFlix --channel 99 | CatFlix --channel rainforest | CatFlix --cat-mode --duration 30 | CatFlix --cat-mode --duration 0",
     )
-    parser.add_argument("-c", "--channel", metavar="NAME", help="Start channel: mice, fish, birds, bugs, space, fireplace, laser, winter, city, rainforest, deepsea, farm, maze, haunted, dinosaur, duckpond, arcade, news, dailybrief, tasks, customerinfo, or shuffle (or 1-18, 97, 98, 99). S selects shuffle; CH 00 is reserved for VulnWatch.")
+    parser.add_argument("-c", "--channel", metavar="NAME", help="Start channel: mice, fish, birds, bugs, space, fireplace, laser, winter, city, rainforest, deepsea, farm, maze, haunted, dinosaur, duckpond, arcade, news, fireplace247, bible, classics, dailybrief, tasks, customerinfo, or shuffle (or 1-19, 25, 26, 97, 98, 99). S selects shuffle; CH 00 is reserved for VulnWatch.")
     parser.add_argument("--cat-mode", action="store_true", help="Unattended mode: no menus or text, automatic scene rotation, 15 minutes by default.")
     parser.add_argument("--duration", type=_duration_type, default=None, metavar="MINUTES", help="Session length in minutes. 0 means continuous (cat mode default: 15).")
     parser.add_argument("--fps", type=_fps_type, default=None, metavar="N", help="Target frames per second, 1-60. Explicit --fps takes precedence over --mode/--eco.")
@@ -3118,7 +3126,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 def list_channels_text() -> str:
     lines = ["CatFlix channels:", "", "   #  NAME                 KEY        TAGLINE"]
-    for item in CHANNELS + UTILITY_CHANNELS:
+    for item in TUNABLE_CHANNELS:
         lines.append(f"  {int(item['number']):02d}  {item['name']:<20} {item['key']:<10} {item['tagline']}")
     lines.append(f"   S  {SHUFFLE_INFO['name']:<20} {'shuffle':<10} {SHUFFLE_INFO['tagline']}")
     lines.append("")
@@ -3136,7 +3144,7 @@ def resolve_session(args: argparse.Namespace) -> Tuple[str, Optional[str], Optio
     if args.cat_mode:
         minutes = DEFAULT_CAT_MODE_MINUTES if args.duration is None else float(args.duration)
         duration = None if minutes == 0 else minutes * 60.0
-        start_channel = key if key in SCRIPTED_KEYS else None
+        start_channel = key if key in TUNABLE_KEYS else None
         return "shuffle", start_channel, duration
     minutes = 0.0 if args.duration is None else float(args.duration)
     duration = None if minutes == 0 else minutes * 60.0
@@ -3251,7 +3259,7 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
     selected_key = key
     if guide_startup:
         selected_key = key or ui_state.get("last_channel") or "mice"
-    elif selected_key is None and getattr(args, "resume_last", False) and ui_state.get("last_channel") in SCRIPTED_KEYS:
+    elif selected_key is None and getattr(args, "resume_last", False) and ui_state.get("last_channel") in TUNABLE_KEYS:
         selected_key = ui_state["last_channel"]
     elif selected_key is None:
         selected_key = channel_select_screen(stdscr, renderer, fps=fps)

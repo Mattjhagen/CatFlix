@@ -95,11 +95,11 @@ class RegistryV2Tests(unittest.TestCase):
         # CH 00 appears only in integration mode; CH 98/99 utility channels
         # are in the guide but never in shuffle.
         self.assertEqual([item["key"] for item in guide_items(False)],
-                         SCRIPTED_KEYS + ["dailybrief", "tasks", "customerinfo"])
+                         SCRIPTED_KEYS + ["fireplace247", "dailybrief", "tasks", "customerinfo"])
         integration = guide_items(True)
         self.assertEqual(integration[0]["key"], "vulnwatch")
         self.assertEqual(integration[0]["number"], "0")
-        self.assertEqual(len(integration), len(CHANNELS) + 4)
+        self.assertEqual(len(integration), len(CHANNELS) + 5)
         # Automatic shuffle only rotates numbered entertainment channels.
         for seed in range(25):
             ctrl = ShowController(100, 30, rng=random.Random(seed), mode="shuffle")
@@ -664,10 +664,10 @@ class GuideAndNavigationTests(unittest.TestCase):
         # Guide selection clamps at both ends and scrolls through all rows.
         app.handle_key(curses.KEY_LEFT)
         app.handle_key(curses.KEY_END)
-        # Guide ends at CH 99, after CH 01-18 and CH 97/98.
-        self.assertEqual(app.guide_selected, len(CHANNELS) + 2)
+        # Guide ends at CH 99, after CH 01-19 and CH 97/98.
+        self.assertEqual(app.guide_selected, len(CHANNELS) + 3)
         app.handle_key(curses.KEY_DOWN)
-        self.assertEqual(app.guide_selected, len(CHANNELS) + 2)
+        self.assertEqual(app.guide_selected, len(CHANNELS) + 3)
         app.handle_key(curses.KEY_HOME)
         self.assertEqual(app.guide_selected, 0)
         frame = renderer.frame
@@ -722,12 +722,13 @@ class GuideAndNavigationTests(unittest.TestCase):
         app.handle_key(ord("8"))
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "news")
-        # 19 is not a channel: the pending 1 resolves to CH 01, then 9 waits
-        # briefly for CH 97-99 and resolves to CH 09 on timeout.
+        # 19 is Fireplace 24/7.
         app.handle_key(ord("1"))
         app.handle_key(ord("9"))
         ctrl.update(0.7)
-        self.assertEqual(ctrl.channel_key, "mice")
+        self.assertEqual(ctrl.channel_key, "fireplace247")
+        # 9 waits briefly for CH 97-99 and resolves to CH 09 on timeout.
+        app.handle_key(ord("9"))
         self.assertEqual(app._digit_buffer, "9")
         self.assertEqual(app.resolve_pending_digit(force=True), "9")
         ctrl.update(0.7)
@@ -766,7 +767,7 @@ class GuideAndNavigationTests(unittest.TestCase):
     def test_ch00_vulnwatch_gateway_and_standalone_safety(self) -> None:
         app, ctrl, _renderer, _screen = make_app(vulnwatch=True, vulnwatch_status="ONLINE")
         app.handle_key(curses.KEY_LEFT)
-        self.assertEqual(len(app.guide_items()), len(CHANNELS) + 4)
+        self.assertEqual(len(app.guide_items()), len(CHANNELS) + 5)
         app.handle_key(curses.KEY_HOME)
         self.assertEqual(app.guide_items()[app.guide_selected]["key"], "vulnwatch")
         app.handle_key(10)

@@ -253,7 +253,7 @@ class CustomerInfoLoopContentTests(unittest.TestCase):
         implemented = {item["name"].upper() for item in CHANNELS}
         normal = {item.upper() for item in (
             "Mouse Hunt", "Fish Tank", "Bird Watch", "Bug Invasion", "Space Cats",
-            "Christmas Fireplace", "Laser Chase", "Winter Wonderland", "Cat City",
+            "Cozy Fireplace", "Laser Chase", "Winter Wonderland", "Cat City",
             "Rainforest", "Deep Sea", "Farm Life", "Mouse Maze", "Haunted House",
             "Dinosaur World", "Duck Pond", "CatFlix Arcade", "CatFlix News Network",
         )}

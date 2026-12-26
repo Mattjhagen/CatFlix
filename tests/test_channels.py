@@ -43,7 +43,7 @@ class ChannelRegistryTests(unittest.TestCase):
             ("3", "birds", "Bird Watch"),
             ("4", "bugs", "Bug Invasion"),
             ("5", "space", "Space Cats"),
-            ("6", "fireplace", "Christmas Fireplace"),
+            ("6", "fireplace", "Cozy Fireplace"),
         ]
         for number, key, name in expected:
             info = CHANNELS[int(number) - 1]
@@ -421,6 +421,7 @@ class FireplaceTests(unittest.TestCase):
 
     def test_mice_are_occasional_with_a_rare_santa_and_sleigh(self) -> None:
         channel = create_channel("fireplace", 110, 34, rng=random.Random(5))
+        channel.set_theme("christmas")
         frame = Frame(110, 34)
         self.assertEqual(len(channel.mice), 0)
         channel.mouse_timer = 0.0
