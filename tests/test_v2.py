@@ -661,12 +661,14 @@ class GuideAndNavigationTests(unittest.TestCase):
         self.assertEqual(ctrl.channel_key, "bugs")
         self.assertEqual(ctrl.current.name, "Bug Invasion")
 
-        # Guide selection clamps at both ends and scrolls through all rows.
+        # Guide wraps around at both ends and scrolls through all rows.
         app.handle_key(curses.KEY_LEFT)
         app.handle_key(curses.KEY_END)
         # Guide ends at CH 99, after CH 01-19 and CH 97/98.
         self.assertEqual(app.guide_selected, len(CHANNELS) + 3)
         app.handle_key(curses.KEY_DOWN)
+        self.assertEqual(app.guide_selected, 0)
+        app.handle_key(curses.KEY_UP)
         self.assertEqual(app.guide_selected, len(CHANNELS) + 3)
         app.handle_key(curses.KEY_HOME)
         self.assertEqual(app.guide_selected, 0)

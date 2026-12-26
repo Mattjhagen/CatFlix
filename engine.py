@@ -1327,6 +1327,11 @@ class ShowController:
         key = normalize_channel(key) or key
         if key not in ALL_KEYS or key == "shuffle":
             return False
+        active = self.pending or self.current
+        if new_mode == "single" and active is not None and active.id == key:
+            # Never start a channel-switch transition when the active channel
+            # would not actually change (for example a one-channel list).
+            return False
         if self.transition is not None:
             self._complete_transition(announce=False)
         base = self._last_frame
@@ -1353,6 +1358,15 @@ class ShowController:
         if key == "shuffle":
             return self.enable_shuffle()
         if key not in ALL_KEYS:
+            return False
+        active = self.pending or self.current
+        if active is not None and active.id == key:
+            if self.in_shuffle:
+                if self.transition is not None:
+                    self._complete_transition(announce=False)
+                self.mode = "single"
+                self.last_single_key = key
+                return True
             return False
         if self.transition is not None:
             self._complete_transition(announce=False)

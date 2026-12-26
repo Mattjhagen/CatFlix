@@ -151,6 +151,17 @@ Rollback: revert or reset the deployment to the previous approved commit/branch 
 - Modified: `channels/tasks.py` (CH 98 dashboard), `channels/__init__.py` (CH 97/98/99 registry), `catflix.py` (previews, modes, digits), `schedule.py`, `README.md`, `TASKS-CHANNEL-SPEC.md`, `BRIEFING-SCHEMA-PROPOSAL.md`, `tasks.json.example`, `scripts/recordings/channels.json`, `assets/gifs/customer-info.gif`, tests.
 - Preserved legacy/unregistered: `channels/info.py` (Muse CH 99 history), original CH 00/01–18 behavior, existing Spotlight/battery/QuickLaunch/VulnWatch services.
 
+## CatFlix V2.4 development (branch `feature/catflix-v2.4-storytelling`)
+
+Base: latest `origin/main` at merge commit `5b55ba8`. Worktree: `/home/matt/CatFlix-consolidation`. `/home/matt/CatFlix` remains untouched with its original untracked `story.py`. Not deployed and not merged into `main`.
+
+### Committed milestones so far
+
+- `4b3c57f` — Fireplace update: CH 06 renamed to **Cozy Fireplace** (year-round cabin hearth, stone-and-brick fireplace, wooden mantel, stacked firewood, rug, sleeping cat with breathing/ear/tail motion, subtle ambient flicker, seasonal window themes winter/spring/summer/autumn and optional Christmas; manual theme via `T` or `CATFLIX_FIREPLACE_THEME=`), plus new **CH 19 Fireplace 24/7** (full-screen procedural flames/logs/embers/ash/sparks, brief tune-in brand only, no persistent captions/borders, no furniture/windows/cats/Christmas). Aliases preserved for CH 06; CH 19 aliases include `19`, `fireplace247`, `24/7`, `flame`. Launcher untouched.
+- Circular channel navigation fix (this commit) — Spotlight Next/Back, keyboard Up/Down and guide Up/Down/Page keys now use the actual enabled registered channel list with wrap in both directions; guide highlight wraps and updates its preview without tuning; disabled channels (`CATFLIX_DISABLED_CHANNELS` or registry `disabled`/`enabled` flags) and unregistered entries are skipped; CH 00 VulnWatch keeps its existing guide-only entry and playback exclusion rules; manual navigation never uses the shuffle eligibility list; `ShowController` refuses a channel-switch transition when the active channel does not change; empty/single-channel lists are safe.
+
+Validation for these milestones: full suite 300 tests OK before the navigation fix; navigation-focused suites (navigation, v2, engine, spotlight, v22, guide) 115 tests OK after it.
+
 ## Private-data safety notes
 
 - No credentials, calendar secrets, addresses, real appointments, raw conversations or real insight profiles are in this public repository.

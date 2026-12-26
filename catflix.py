@@ -65,7 +65,11 @@ from channels import (
     UTILITY_KEYS,
     VULNWATCH_INFO,
     channel_info,
+    disabled_channel_keys,
     guide_items,
+    is_channel_enabled,
+    is_channel_registered,
+    manual_channel_keys,
     normalize_channel,
 )
 from engine import (
@@ -2411,10 +2415,11 @@ class CatFlixApp:
             self.controller.enable_shuffle()
             self.notify("Shuffle mode ON")
         else:
-            self.controller.switch_to(key)
-            self.last_channel_key = key
-            self._persist_state()
-            self.notify("Tuned to " + channel_info(key)["name"])
+            changed = self.controller.switch_to(key)
+            if changed:
+                self.last_channel_key = key
+                self._persist_state()
+                self.notify("Tuned to " + channel_info(key)["name"])
         try:
             banner_info = SHUFFLE_INFO if key == "shuffle" else channel_info(key)
         except KeyError:
@@ -2433,13 +2438,55 @@ class CatFlixApp:
             self.controller.enable_shuffle()
             self.notify("Shuffle mode ON")
 
+    def _manual_navigation_items(self) -> List[Dict[str, str]]:
+        """Actual enabled registered channels for Next/Back navigation."""
+        disabled = disabled_channel_keys()
+        return [
+            item
+            for item in guide_items(False)
+            if is_channel_registered(item) and is_channel_enabled(item, disabled)
+        ]
+
+    def _guide_navigation_indices(self, items: List[Dict[str, str]]) -> List[int]:
+        """Indices of guide rows that are actually registered and enabled."""
+        disabled = disabled_channel_keys()
+        return [
+            i
+            for i, item in enumerate(items)
+            if is_channel_registered(item) and is_channel_enabled(item, disabled)
+        ]
+
     def _step_channel(self, step: int) -> None:
-        keys = TUNABLE_KEYS
+        items = self._manual_navigation_items()
+        keys = [item["key"] for item in items]
         if not keys:
             return
         current = self.controller.channel_key
-        idx = keys.index(current) if current in keys else 0
-        self._tune(keys[(idx + step) % len(keys)])
+        if current in keys:
+            idx = (keys.index(current) + step) % len(keys)
+        else:
+            idx = 0 if step > 0 else len(keys) - 1
+        target = keys[idx]
+        if target == current and not self.controller.in_shuffle:
+            return
+        self._tune(target)
+
+    def _step_guide_selection(self, step: int) -> None:
+        """Wrap the guide selection across enabled registered channels."""
+        items = self.guide_items()
+        valid = self._guide_navigation_indices(items)
+        if not valid:
+            return
+        if self.guide_selected in valid:
+            pos = (valid.index(self.guide_selected) + step) % len(valid)
+        else:
+            after = [i for i in valid if i > self.guide_selected]
+            if after:
+                pos = valid.index(after[0]) if step > 0 else (valid.index(after[-1]) + step) % len(valid)
+            else:
+                pos = 0 if step > 0 else len(valid) - 1
+        self.guide_selected = valid[pos]
+        self._remember_guide()
 
     def _resolve_number(self, number: str) -> None:
         key = normalize_channel(number)
@@ -2601,30 +2648,30 @@ class CatFlixApp:
             self._digit_press(chr(key))
             return
         if key in (curses.KEY_UP, ord("k"), ord("K")):
-            self.guide_selected = max(0, self.guide_selected - 1)
-            self._remember_guide()
+            self._step_guide_selection(-1)
             return
         if key in (curses.KEY_DOWN, ord("j"), ord("J")):
-            self.guide_selected = min(len(items) - 1, self.guide_selected + 1)
-            self._remember_guide()
+            self._step_guide_selection(1)
             return
         if key == curses.KEY_PPAGE:
-            self.guide_selected = max(0, self.guide_selected - 8)
-            self._remember_guide()
+            self._step_guide_selection(-8)
             return
         if key == curses.KEY_NPAGE:
-            self.guide_selected = min(len(items) - 1, self.guide_selected + 8)
-            self._remember_guide()
+            self._step_guide_selection(8)
             return
         if key == curses.KEY_HOME:
-            self.guide_selected = 0
-            self._remember_guide()
+            if items:
+                self.guide_selected = 0
+                self._remember_guide()
             return
         if key == curses.KEY_END:
-            self.guide_selected = len(items) - 1
-            self._remember_guide()
+            if items:
+                self.guide_selected = len(items) - 1
+                self._remember_guide()
             return
         if key in (10, 13, curses.KEY_ENTER):
+            if not items or not (0 <= self.guide_selected < len(items)):
+                return
             item = items[self.guide_selected]
             self.last_guide_key = item["key"]
             if item["key"] == "vulnwatch":
@@ -2679,13 +2726,10 @@ class CatFlixApp:
         self._digit_buffer = None
         kind = getattr(action, "kind", "")
         if self.guide_open:
-            items = self.guide_items()
             if kind == "next":
-                self.guide_selected = min(len(items) - 1, self.guide_selected + 1)
-                self._remember_guide()
+                self._step_guide_selection(1)
             elif kind == "back":
-                self.guide_selected = max(0, self.guide_selected - 1)
-                self._remember_guide()
+                self._step_guide_selection(-1)
             elif kind in ("pointer_single", "pointer_double"):
                 self._handle_guide_key(10)
             return

@@ -1,0 +1,239 @@
+"""V2.4 regression tests for circular manual channel navigation."""
+
+from __future__ import annotations
+
+import curses
+import os
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+import catflix
+from channels import guide_items, manual_channel_items, manual_channel_keys
+from engine import HeadlessRenderer
+from tests.test_cli import FakeScreen
+
+
+def make_app(start: str = "mice", w: int = 120, h: int = 40, **kwargs):
+    screen = FakeScreen(w, h)
+    renderer = HeadlessRenderer(w, h)
+    app = catflix.CatFlixApp(
+        renderer, screen, cat_mode=False, mode="single", start_channel=start,
+        duration_seconds=None, fps=12, seed=2, **kwargs,
+    )
+    return app, app.controller, renderer, screen
+
+
+class CircularNavigationTests(unittest.TestCase):
+    def test_keyboard_and_spotlight_wrap_both_directions(self) -> None:
+        app, ctrl, _renderer, _screen = make_app(start="mice")
+        keys = manual_channel_keys()
+        self.assertEqual(keys[0], "mice")
+        last = keys[-1]
+        # Spotlight Back from the first channel wraps to the last channel.
+        app._handle_spotlight_action(SimpleNamespace(kind="back"))
+        self.assertEqual(ctrl.channel_key, last)
+        self.assertIsNotNone(ctrl.transition)
+        ctrl.update(0.7)
+        self.assertEqual(ctrl.current.id, last)
+        # Spotlight Next from the last channel wraps to the first channel.
+        app._handle_spotlight_action(SimpleNamespace(kind="next"))
+        self.assertEqual(ctrl.channel_key, "mice")
+        self.assertIsNotNone(ctrl.transition)
+        ctrl.update(0.7)
+        # Keyboard Up from the first channel wraps to the last channel.
+        app.handle_key(curses.KEY_UP)
+        self.assertEqual(ctrl.channel_key, last)
+        ctrl.update(0.7)
+        # Keyboard Down from the last channel wraps to the first channel.
+        app.handle_key(curses.KEY_DOWN)
+        self.assertEqual(ctrl.channel_key, "mice")
+        ctrl.update(0.7)
+        app.handle_key(ord("q"))
+
+    def test_sparse_channel_numbers_follow_registered_order(self) -> None:
+        keys = manual_channel_keys()
+        # Gaps such as CH 20-24, 27-96 and 00 are skipped naturally.
+        self.assertEqual(keys[keys.index("news") + 1], "fireplace247")
+        self.assertIn("dailybrief", keys)
+        self.assertNotIn("shuffle", keys)
+        self.assertNotIn("vulnwatch", keys)
+        app, ctrl, _renderer, _screen = make_app(start="news")
+        app.handle_key(curses.KEY_DOWN)
+        self.assertEqual(ctrl.channel_key, "fireplace247")
+        ctrl.update(0.7)
+        app.handle_key(curses.KEY_DOWN)
+        self.assertEqual(ctrl.channel_key, "dailybrief")
+        ctrl.update(0.7)
+        app.handle_key(ord("q"))
+
+    def test_disabled_channels_are_skipped_everywhere(self) -> None:
+        with mock.patch.dict(os.environ, {"CATFLIX_DISABLED_CHANNELS": "19,99"}, clear=False):
+            keys = manual_channel_keys()
+            self.assertNotIn("fireplace247", keys)
+            self.assertNotIn("customerinfo", keys)
+            items = guide_items(False)
+            self.assertNotIn("fireplace247", [i["key"] for i in items])
+            self.assertNotIn("customerinfo", [i["key"] for i in items])
+            app, ctrl, _renderer, _screen = make_app(start="news")
+            app.handle_key(curses.KEY_DOWN)
+            self.assertEqual(ctrl.channel_key, "dailybrief")
+            ctrl.update(0.7)
+            app.handle_key(curses.KEY_DOWN)
+            self.assertEqual(ctrl.channel_key, "tasks")
+            ctrl.update(0.7)
+            # Guide wrap skips disabled channels too.
+            app.handle_key(curses.KEY_LEFT)
+            app.handle_key(curses.KEY_END)
+            self.assertEqual(app.guide_items()[app.guide_selected]["key"], "tasks")
+            app.handle_key(curses.KEY_DOWN)
+            self.assertEqual(app.guide_selected, 0)
+            self.assertEqual(app.guide_items()[0]["key"], "mice")
+            app.handle_key(ord("q"))
+
+    def test_disabled_item_flag_is_skipped(self) -> None:
+        fake_items = [
+            {"key": "mice", "number": "1", "name": "Mouse Hunt", "station": "MICE", "tagline": "x"},
+            {"key": "aquarium", "number": "2", "name": "Fish Tank", "station": "FISH", "tagline": "x", "disabled": "1"},
+            {"key": "birds", "number": "3", "name": "Bird Watch", "station": "BIRD", "tagline": "x"},
+        ]
+        with mock.patch("catflix.guide_items", return_value=fake_items):
+            app, ctrl, _renderer, _screen = make_app(start="mice")
+            self.assertEqual([i["key"] for i in app._manual_navigation_items()], ["mice", "birds"])
+            app.handle_key(curses.KEY_DOWN)
+            self.assertEqual(ctrl.channel_key, "birds")
+            app.handle_key(ord("q"))
+
+    def test_unregistered_channels_are_skipped(self) -> None:
+        fake_items = [
+            {"key": "mice", "number": "1", "name": "Mouse Hunt", "station": "MICE", "tagline": "x"},
+            {"key": "ghost", "number": "20", "name": "Ghost", "station": "GHST", "tagline": "x"},
+            {"key": "birds", "number": "3", "name": "Bird Watch", "station": "BIRD", "tagline": "x"},
+        ]
+        with mock.patch("catflix.guide_items", side_effect=lambda vulnwatch=False: fake_items):
+            app, ctrl, _renderer, _screen = make_app(start="mice")
+            app.handle_key(curses.KEY_DOWN)
+            self.assertEqual(ctrl.channel_key, "birds")
+            ctrl.update(0.7)
+            app.handle_key(curses.KEY_DOWN)
+            self.assertEqual(ctrl.channel_key, "mice")
+            ctrl.update(0.7)
+            app.handle_key(curses.KEY_LEFT)
+            app.guide_selected = 0
+            app.handle_key(curses.KEY_DOWN)
+            self.assertEqual(app.guide_selected, 2)
+            app.handle_key(curses.KEY_DOWN)
+            self.assertEqual(app.guide_selected, 0)
+            app.handle_key(ord("q"))
+
+    def test_guide_wrap_moves_preview_without_tuning_until_confirm(self) -> None:
+        app, ctrl, renderer, _screen = make_app(start="mice")
+        app.handle_key(curses.KEY_LEFT)
+        self.assertTrue(app.guide_open)
+        app.guide_selected = 0
+        app.handle_key(curses.KEY_UP)
+        self.assertEqual(app.guide_selected, len(app.guide_items()) - 1)
+        expected_key = app.guide_items()[-1]["key"]
+        # Navigation only moves the highlight; it never tunes or transitions.
+        self.assertEqual(ctrl.channel_key, "mice")
+        self.assertIsNone(ctrl.transition)
+        frame = renderer.frame
+        frame.clear()
+        app.render(frame)
+        self.assertIn(catflix.channel_info(expected_key)["name"].upper(), frame.to_text())
+        # Spotlight Next wraps back to the first row without tuning.
+        app._handle_spotlight_action(SimpleNamespace(kind="next"))
+        self.assertEqual(app.guide_selected, 0)
+        self.assertEqual(ctrl.channel_key, "mice")
+        self.assertIsNone(ctrl.transition)
+        # Enter confirms the selection and only then tunes.
+        app.handle_key(10)
+        self.assertFalse(app.guide_open)
+        self.assertEqual(ctrl.channel_key, "mice")
+        app.handle_key(ord("q"))
+
+    def test_single_channel_and_empty_lists_are_safe(self) -> None:
+        single = [{"key": "mice", "number": "1", "name": "Mouse Hunt", "station": "MICE", "tagline": "x"}]
+        with mock.patch("catflix.guide_items", return_value=single):
+            app, ctrl, _renderer, _screen = make_app(start="mice")
+            app._step_channel(1)
+            self.assertEqual(ctrl.channel_key, "mice")
+            self.assertIsNone(ctrl.transition)
+            app._handle_spotlight_action(SimpleNamespace(kind="next"))
+            app._handle_spotlight_action(SimpleNamespace(kind="back"))
+            self.assertEqual(ctrl.channel_key, "mice")
+            self.assertIsNone(ctrl.transition)
+            app.handle_key(curses.KEY_LEFT)
+            app.handle_key(curses.KEY_DOWN)
+            app.handle_key(curses.KEY_UP)
+            self.assertEqual(app.guide_selected, 0)
+            app.handle_key(10)
+            self.assertFalse(app.guide_open)
+            self.assertIsNone(ctrl.transition)
+            app.handle_key(ord("q"))
+        with mock.patch("catflix.guide_items", return_value=[]):
+            app, ctrl, _renderer, _screen = make_app(start="mice")
+            app._step_channel(1)
+            app._step_channel(-1)
+            self.assertEqual(ctrl.channel_key, "mice")
+            app.handle_key(curses.KEY_LEFT)
+            app.handle_key(curses.KEY_DOWN)
+            app.handle_key(curses.KEY_UP)
+            app.handle_key(10)
+            app._handle_spotlight_action(SimpleNamespace(kind="next"))
+            app._handle_spotlight_action(SimpleNamespace(kind="back"))
+            app._handle_spotlight_action(SimpleNamespace(kind="pointer_single"))
+            self.assertEqual(ctrl.channel_key, "mice")
+            app.handle_key(ord("q"))
+
+    def test_ch00_vulnwatch_rules_preserved(self) -> None:
+        self.assertNotIn("vulnwatch", manual_channel_keys())
+        app, ctrl, _renderer, _screen = make_app(start="mice", vulnwatch=True)
+        items = app.guide_items()
+        self.assertEqual(items[0]["key"], "vulnwatch")
+        # Guide navigation includes CH 00 only in VulnWatch integration mode.
+        app.handle_key(curses.KEY_LEFT)
+        app.guide_selected = len(items) - 1
+        app.handle_key(curses.KEY_DOWN)
+        self.assertEqual(app.guide_selected, 0)
+        self.assertEqual(items[0]["key"], "vulnwatch")
+        # Playback navigation wraps across real channels and never tunes CH 00.
+        app.handle_key(27)
+        ctrl.update(0.7)
+        app._handle_spotlight_action(SimpleNamespace(kind="back"))
+        self.assertNotEqual(ctrl.channel_key, "vulnwatch")
+        self.assertEqual(ctrl.channel_key, manual_channel_keys()[-1])
+        # Enter on CH 00 still returns to the remote VulnWatch controller.
+        app.handle_key(curses.KEY_LEFT)
+        app.guide_selected = 0
+        app.handle_key(10)
+        self.assertTrue(app.return_to_vulnwatch)
+
+    def test_same_channel_never_starts_transition(self) -> None:
+        app, ctrl, _renderer, _screen = make_app(start="mice")
+        ctrl.update(0.7)
+        self.assertFalse(ctrl.switch_to("mice"))
+        self.assertIsNone(ctrl.transition)
+        app._tune("mice")
+        self.assertIsNone(ctrl.transition)
+        # Confirming the current channel in the guide changes no channel.
+        app.handle_key(curses.KEY_LEFT)
+        app.guide_selected = 0
+        app.handle_key(10)
+        self.assertFalse(app.guide_open)
+        self.assertIsNone(ctrl.transition)
+        app.handle_key(ord("q"))
+
+    def test_spotlight_pointer_double_click_pause_preserved(self) -> None:
+        app, ctrl, _renderer, _screen = make_app(start="mice")
+        app._handle_spotlight_action(SimpleNamespace(kind="pointer_double"))
+        self.assertTrue(app.paused)
+        app._handle_spotlight_action(SimpleNamespace(kind="pointer_double"))
+        self.assertFalse(app.paused)
+        app._handle_spotlight_action(SimpleNamespace(kind="pointer_single"))
+        self.assertTrue(app.guide_open)
+        app.handle_key(ord("q"))
+
+
+if __name__ == "__main__":
+    unittest.main()

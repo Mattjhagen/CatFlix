@@ -14,8 +14,9 @@ future without changing the navigation code.
 from __future__ import annotations
 
 import importlib
+import os
 import random
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Set
 
 CHANNELS: List[Dict[str, str]] = [
     {"key": "mice", "number": "1", "name": "Mouse Hunt", "station": "MICE", "tagline": "Scurrying mice, cheese, twitching whiskers, and very good hiding spots."},
@@ -188,6 +189,59 @@ def normalize_channel(value: Optional[str]) -> Optional[str]:
     return _ALIASES.get(str(value).strip().lower())
 
 
+def disabled_channel_keys() -> Set[str]:
+    """Return canonical keys disabled manually via CATFLIX_DISABLED_CHANNELS."""
+    raw = os.environ.get("CATFLIX_DISABLED_CHANNELS", "")
+    keys: Set[str] = set()
+    for token in str(raw).split(","):
+        token = token.strip()
+        if not token:
+            continue
+        keys.add(normalize_channel(token) or token.lower())
+    return keys
+
+
+def is_channel_enabled(item: Dict[str, Any], disabled: Optional[Iterable[str]] = None) -> bool:
+    """Return False when a registry entry is disabled by flag or environment."""
+    if not isinstance(item, dict):
+        return False
+    key = normalize_channel(str(item.get("key", ""))) or str(item.get("key", "")).lower()
+    if str(item.get("disabled", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    if str(item.get("enabled", "1")).strip().lower() in ("0", "false", "no", "off"):
+        return False
+    disabled_set = disabled_channel_keys() if disabled is None else {
+        normalize_channel(str(v)) or str(v).lower() for v in disabled
+    }
+    return key not in disabled_set
+
+
+def is_channel_registered(item: Dict[str, Any]) -> bool:
+    """Return True when the item maps to an actual registered channel module."""
+    if not isinstance(item, dict):
+        return False
+    key = str(item.get("key", "")).strip().lower()
+    return key == "vulnwatch" or key in _MODULES
+
+
+def manual_channel_items() -> List[Dict[str, str]]:
+    """Actual enabled registered channels for manual playback navigation.
+
+    CH 00 VulnWatch, shuffle and disabled entries are excluded.  Automatic
+    shuffle eligibility is never used here.
+    """
+    disabled = disabled_channel_keys()
+    return [
+        item
+        for item in guide_items(False)
+        if is_channel_registered(item) and is_channel_enabled(item, disabled)
+    ]
+
+
+def manual_channel_keys() -> List[str]:
+    return [item["key"] for item in manual_channel_items()]
+
+
 def channel_info(key: str) -> Dict[str, str]:
     canonical = normalize_channel(key) or key
     if canonical == "shuffle":
@@ -203,12 +257,12 @@ def channel_info(key: str) -> Dict[str, str]:
 def guide_items(vulnwatch: bool = False) -> List[Dict[str, str]]:
     ""    "Return guide rows: CH 01-18, CH 97-99, plus CH 00 only in integration."""
     items: List[Dict[str, str]] = []
+    disabled = disabled_channel_keys()
     if vulnwatch:
         items.append(VULNWATCH_INFO)
-    items.extend(CHANNELS)
-    items.extend(EXTRA_CHANNELS)
-    items.extend(STORY_CHANNELS)
-    items.extend(UTILITY_CHANNELS)
+    for item in CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + UTILITY_CHANNELS:
+        if is_channel_enabled(item, disabled):
+            items.append(item)
     return items
 
 
