@@ -13,6 +13,7 @@ ASCII-only art is used throughout so the physical TERM=linux 80x30 console and
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -74,6 +75,8 @@ class Actor:
     elevation: float = 0.0
     label: bool = True
     facing: int = 1
+    x_to: float = -1.0
+    motion: str = ""
 
 
 @dataclass(frozen=True)
@@ -408,6 +411,27 @@ class DialogueEngine:
                 self.elapsed = 0.0
                 return
 
+    def restart_scene(self) -> None:
+        """Replay the current scene from its first line and page."""
+        beat = self.current_beat
+        if beat is None:
+            return
+        start = self._scene_starts.get((beat.episode_index, beat.scene_index))
+        if start is not None:
+            self.index = start
+            self.elapsed = 0.0
+
+    def set_reading_wpm(self, wpm: float) -> float:
+        """Set the adjustable reading speed and return the clamped value."""
+        try:
+            self.reading_wpm = max(60.0, min(360.0, float(wpm)))
+        except (TypeError, ValueError):
+            pass
+        return self.reading_wpm
+
+    def adjust_reading_wpm(self, delta: float) -> float:
+        return self.set_reading_wpm(self.reading_wpm + float(delta))
+
 
 # ---------------------------------------------------------------------------
 # Anchored speech bubbles, narration boxes and collision-aware placement
@@ -491,12 +515,49 @@ def bubble_source(line: DialogueLine) -> str:
         return _clip_ascii(f"SCRIPTURE - {base}" + (f" - {ref}" if ref else ""), 80)
     if kind == "quote":
         base = source or "PUBLIC DOMAIN"
-        return _clip_ascii(f"QUOTE - {base}" + (f" - {ref}" if ref else ""), 80)
+        if ", trans. " in base:
+            title, rest = base.split(", trans. ", 1)
+            translator = rest.split(" (", 1)[0].replace("Benjamin ", "").replace("Marcus ", "")
+            base = f"{title} ({translator}, PD)"
+        elif "(public domain" in base:
+            base = base.replace("(public domain", "(PD")
+        if translation and translation.upper() not in base.upper():
+            base += " [" + translation + "]"
+        return _clip_ascii(f"QUOTE - {base}" + (f" - {ref}" if ref else ""), 110)
     return ""
 
 
-def bubble_border_style(kind: str) -> int:
-    return NAVY_CYAN if (kind or "dialogue").lower() == "dialogue" else NAVY_GOLD
+SPEAKER_PALETTE = (NAVY_CYAN, SELECT_BAR, NAVY_GOLD, NAVY_RED)
+
+
+def speaker_style(speaker: str) -> int:
+    """Deterministic character-specific bubble colour."""
+    name = (speaker or "").strip().lower()
+    if not name:
+        return NAVY_CYAN
+    return SPEAKER_PALETTE[sum(ord(ch) for ch in name) % len(SPEAKER_PALETTE)]
+
+
+def bubble_border_style(kind: str, speaker: str = "") -> int:
+    k = (kind or "dialogue").lower()
+    if k == "narration":
+        return NAVY_GOLD
+    if k == "scripture":
+        return NAVY_CYAN
+    if k == "quote":
+        return NAVY_GOLD
+    return speaker_style(speaker)
+
+
+def bubble_header_style(kind: str, speaker: str = "") -> int:
+    k = (kind or "dialogue").lower()
+    if k == "narration":
+        return SELECT_BAR
+    if k == "scripture":
+        return NAVY_CYAN
+    if k == "quote":
+        return NAVY_GOLD
+    return speaker_style(speaker)
 
 
 def _bubble_candidates(
@@ -698,7 +759,8 @@ def layout_bubble(
         chosen = best or (x, y, pref)
     x, y, pref = chosen
     rect = (x, y, width, height)
-    border = bubble_border_style(bkind)
+    speaker = line.speaker if bkind == "dialogue" else ""
+    border = bubble_border_style(bkind, speaker)
     use_anchor = None if is_narration else anchor
     tail = _tail_cells(rect, use_anchor, (bx, by, bw, bh), border) if use_anchor is not None else []
     return BubblePlacement(
@@ -710,11 +772,12 @@ def layout_bubble(
         text=text_value,
         border_style=border,
         text_style=NAVY,
-        header_style=SELECT_BAR,
+        header_style=bubble_header_style(bkind, speaker),
         tail_cells=tail,
         anchor=use_anchor,
         page_index=page_index,
         page_count=page_count,
+        speaker_style=speaker_style(speaker),
     )
 
 
@@ -993,8 +1056,86 @@ def actor_art(actor: Actor, t: float, *, speaking: bool = False, gesture: str = 
             "  | |  ",
             " /   \\ ",
         ], 1, 4
-    # Generic robed person.
-    arms = " /|_|\\ " if not (speaking and int(t * 4) % 2 == 0) else " \\|_|/ "
+    if role == "plato":
+        scroll = "=" if int(t * 1.5) % 2 == 0 else "-"
+        return [
+            "  ___   ",
+            f" ({eyes})  ",
+            f" /|~|\\ {scroll}",
+            "  |~|   ",
+            " /   \\  ",
+        ], 1, 4
+    if role == "sophist":
+        mask = "/\\" if not speaking else "o o"
+        return [
+            "  _^_  ",
+            f" ({eyes}) ",
+            f" /|~|\\ {mask[:2]}",
+            "  |~|  ",
+            " /   \\ ",
+        ], 1, 4
+    if role == "augustine":
+        book = "[=]" if int(t * 1.2) % 2 == 0 else "[~]"
+        return [
+            "  ___   ",
+            f" ({eyes})  ",
+            f" /|~|\\ {book}",
+            "  |~|   ",
+            " /   \\  ",
+        ], 1, 4
+    if role == "pilgrim":
+        pack = "&" if step else "%"
+        return [
+            "  ___   ",
+            f" ({eyes})  ",
+            f" /|~|\\ |",
+            f"  |~|  {pack}",
+            " /   \\  ",
+        ], 1, 4
+    if role == "evangelist":
+        lamp = "*" if int(t * 2) % 2 == 0 else "+"
+        return [
+            "  ___   ",
+            f" ({eyes})  ",
+            f" /|~|\\ {lamp}",
+            "  |~|   ",
+            " /   \\  ",
+        ], 1, 4
+    if role == "giant":
+        arms = " /|##|\\" if not (speaking and gesture in ("raise", "point", "threaten")) else " \\|##|/ "
+        return [
+            "  [===]  ",
+            f" ( {eyes} ) ",
+            "  /|##|\\  ",
+            arms,
+            "  | ## |  ",
+            "  |    |  ",
+            " /|    |\\ ",
+            "  /    \\  ",
+        ], 1, 5
+    if role in ("roman", "citizen"):
+        return [
+            "  ___  ",
+            f" ({eyes}) ",
+            " /|~|\\ ",
+            "  |~|  ",
+            " /   \\ ",
+        ], 1, 4
+    if role == "watchman":
+        return [
+            "  _^_   ",
+            f" ({eyes})  ",
+            " /|#|\\ |",
+            "  |#|   ",
+            " /   \\  ",
+        ], 1, 4
+    # Generic robed person with gesture-aware arms.
+    if speaking and gesture in ("raise", "point", "teach", "pray", "wave", "hold"):
+        arms = "\\|_|/ " if int(t * 3) % 2 == 0 else " /|_|\\ "
+    elif speaking and int(t * 4) % 2 == 0:
+        arms = " \\|_|/ "
+    else:
+        arms = " /|_|\\ "
     return [
         "  ___  ",
         f" ({eyes}) ",
@@ -1029,7 +1170,15 @@ def draw_actor(
         frame.text(x, top + i, row, style, max_width=width)
     if speaking and gesture:
         gx = x + width if actor.facing >= 0 else max(0, x - 1)
-        ch = "*" if gesture in ("raise", "point", "teach", "pray") else "~"
+        g = str(gesture).lower()
+        if g in ("raise", "point", "teach", "pray"):
+            ch = "*"
+        elif g in ("wave", "hold"):
+            ch = "~"
+        elif g in ("kneel", "bow"):
+            ch = "_"
+        else:
+            ch = "+"
         frame.put(gx, top + head_row, ch, NAVY_GOLD)
     if actor.label and label_area:
         label = actor.name.upper()[: max(6, width + 2)]
@@ -1214,6 +1363,78 @@ def _draw_house(frame: Frame, x: int, base: int, w: int, h: int, *, sand: bool =
         for i in range(10):
             rx = x - 2 + (i * 5 + int(0)) % (w + 4)
             frame.put(rx, base - h - 2 - (i % 3), "/", NAVY_DIM)
+
+
+def _draw_rain(frame: Frame, sx: int, sy: int, sw: int, sh: int, t: float, count: int = 12) -> None:
+    for i in range(count):
+        rx = sx + (i * 17 + int(t * 9.0)) % max(1, sw)
+        ry = sy + (i * 7 + int(t * 13.0)) % max(1, sh - 2)
+        frame.put(rx, ry, "/", NAVY_DIM)
+
+
+def _draw_leaves(frame: Frame, sx: int, sy: int, sw: int, sh: int, t: float, count: int = 10) -> None:
+    for i in range(count):
+        lx = sx + (i * 23 + int(t * (3.0 + i % 2))) % max(1, sw)
+        ly = sy + (i * 11 + int(t * (2.0 + (i % 3) * 0.6))) % max(1, sh - 2)
+        ch = "*" if i % 2 == 0 else "+"
+        frame.put(lx, ly, ch, NAVY_GOLD if i % 3 else NAVY_CYAN)
+
+
+def _draw_lantern(frame: Frame, x: int, y: int, t: float) -> None:
+    if math.sin(t * 1.3 + x * 0.2) > -0.4:
+        frame.put(x, y, "|", NAVY_DIM)
+        frame.put(x, y + 1, "*" if int(t * 1.5 + x) % 2 == 0 else "o", NAVY_GOLD)
+        frame.put(x, y + 2, "|", NAVY_DIM)
+
+
+def _draw_smoke(frame: Frame, sx: int, sy: int, sw: int, sh: int, t: float) -> None:
+    for i in range(max(2, sw // 16)):
+        px = sx + (i * 21 + int(t * 1.5)) % max(1, sw)
+        py = sy + 1 + (i * 5 + int(t * 0.8)) % max(1, sh // 3)
+        frame.put(px, py, "~" if i % 2 else ":", NAVY_DIM)
+
+
+def _draw_city_skyline(frame: Frame, sx: int, base: int, sw: int, t: float, style: int = NAVY_GOLD, burning: bool = False) -> None:
+    count = max(2, sw // 12)
+    for i in range(count):
+        bw = max(5, min(10, sw // max(1, count + 1)))
+        bx = sx + 2 + i * (bw + 2)
+        if bx + bw >= sx + sw:
+            break
+        h = 3 + (i * 3) % 5
+        frame.text(bx, base - h, "/" + "-" * (bw - 2) + "\\", style, max_width=bw)
+        for row in range(1, h):
+            frame.text(bx, base - h + row, "|" + " " * (bw - 2) + "|", NAVY_DIM, max_width=bw)
+        for wx in range(bx + 2, bx + bw - 2, 3):
+            lit = (int(t * 0.7) + i + wx) % 3 != 0
+            frame.put(wx, base - h + 1 + (wx % max(1, h - 2)), "*" if lit else ".", style if lit else NAVY_DIM)
+        if burning:
+            frame.put(bx + bw // 2, base - h - 1, "*" if int(t * 2 + i) % 2 else "^", NAVY_RED)
+            frame.put(bx + bw // 2 + 1, base - h - 2, ".", NAVY_GOLD)
+
+
+def _draw_reeds(frame: Frame, sx: int, base: int, sw: int, t: float) -> None:
+    for i in range(max(2, sw // 10)):
+        rx = sx + 2 + i * 10
+        if rx >= sx + sw:
+            break
+        sway = 1 if math.sin(t * 0.8 + i) > 0 else 0
+        frame.text(rx, base - 2, "|" if not sway else "/", NAVY_DIM, max_width=2)
+        frame.put(rx + sway, base - 3, "^", NAVY_DIM)
+
+
+def _draw_forest_layer(frame: Frame, sx: int, base: int, sw: int, style: int = NAVY_DIM) -> None:
+    for x in range(sx, sx + sw, 7):
+        frame.put(x, base - 1, "^", style)
+        frame.put(x + 1, base - 2, "/", style)
+        frame.put(x + 2, base - 1, "|", style)
+
+
+def _draw_light_beams(frame: Frame, cx: int, sy: int, sh: int, style: int = NAVY_GOLD) -> None:
+    for i in range(max(2, min(sh - 2, 8))):
+        frame.put(cx - i, sy + i, "\\", style)
+        frame.put(cx + i, sy + i, "/", style)
+        frame.put(cx, sy + i, "|", style)
 
 
 def draw_backdrop(
@@ -1433,6 +1654,189 @@ def draw_backdrop(
                 frame.put(sx + sw - 7 - (i % 2) * 2, base - 3 - i, "o", NAVY_DIM)
                 frame.put(sx + sw - 7 - (i % 2) * 2, base - 2 - i, "|", NAVY_DIM)
         _draw_ground(frame, sx, sy, sw, sh)
+    elif key == "prison_cell":
+        _draw_stars(frame, sx, sy, sw, sh, t, count=4)
+        # Stone cell with a barred window and a small lamp.
+        for x in range(sx, sx + sw):
+            if (x * 5) % 9 < 3:
+                frame.put(x, sy, "#", NAVY_DIM)
+            frame.put(x, base, "_", NAVY_DIM)
+        wx = sx + sw - 14
+        wy = sy + 3
+        frame.text(wx, wy, ".------.", NAVY_CYAN, max_width=9)
+        for row in range(1, 4):
+            frame.text(wx, wy + row, "|" + ".|.|."[:7] + "|", NAVY_DIM, max_width=9)
+        frame.text(wx, wy + 4, "'------'", NAVY_CYAN, max_width=9)
+        _draw_lantern(frame, sx + 5, sy + 4, t)
+        frame.text(sx + sw // 3, base - 1, "~ bench ~", NAVY_DIM, max_width=12)
+        _draw_ground(frame, sx, sy, sw, sh)
+    elif key == "sophist_studio":
+        _draw_columns(frame, sx, base, sw, sh, t, count=4 if sw >= 60 else 2)
+        # Hanging masks, scrolls and a low table.
+        frame.text(sx + sw // 2 - 6, sy + 3, "(o)  [=]  (o)", NAVY_GOLD, max_width=18)
+        frame.text(sx + sw // 2 - 5, base - 2, "/------------\\", NAVY_DIM, max_width=16)
+        frame.text(sx + sw // 2 - 4, base - 1, "|== scroll ==|", NAVY_GOLD, max_width=16)
+        _draw_lantern(frame, sx + 4, sy + 4, t)
+        _draw_ground(frame, sx, sy, sw, sh)
+    elif key == "saul_court":
+        _draw_stars(frame, sx, sy, sw, sh, t, count=12)
+        _draw_hills(frame, sx, base, sw, t, NAVY_DIM, amp=2)
+        for i in range(max(1, sw // 14)):
+            tx = sx + 3 + i * 14
+            frame.text(tx, base - 4, "  /\\  ", NAVY_GOLD, max_width=6)
+            frame.text(tx, base - 3, " /  \\ ", NAVY_DIM, max_width=6)
+            frame.text(tx, base - 2, "/____\\", NAVY_DIM, max_width=6)
+        frame.text(sx + sw // 2 + 4, base - 5, "  /\\  ", NAVY_GOLD, max_width=6)
+        frame.text(sx + sw // 2 + 2, base - 4, " /__\\ ", NAVY_GOLD, max_width=7)
+        frame.text(sx + sw // 2 + 1, base - 3, "|[]  []|", NAVY_GOLD, max_width=8)
+        _draw_ground(frame, sx, sy, sw, sh)
+    elif key in ("rome_street", "augustine_study"):
+        _draw_stars(frame, sx, sy, sw, sh, t, count=10)
+        if key == "rome_street":
+            _draw_columns(frame, sx, base, sw, sh, t, count=5 if sw >= 60 else 3)
+            _draw_city_skyline(frame, sx + 2, base, sw, t, NAVY_GOLD)
+            frame.text(sx + 4, base - 1, "==== road ====", NAVY_DIM, max_width=16)
+            _draw_lantern(frame, sx + sw - 8, sy + 4, t)
+        else:
+            # Quiet study with arched window, desk, book and candle.
+            wx = sx + sw - 18
+            wy = sy + 3
+            frame.text(wx, wy, "   .--.   ", NAVY_CYAN, max_width=10)
+            frame.text(wx, wy + 1, "  / ** \\  ", NAVY_DIM, max_width=10)
+            frame.text(wx, wy + 2, " |  ||  | ", NAVY_GOLD, max_width=10)
+            frame.text(wx, wy + 3, "  \\ ** /  ", NAVY_DIM, max_width=10)
+            frame.text(wx, wy + 4, "   '--'   ", NAVY_CYAN, max_width=10)
+            frame.text(sx + sw // 3, base - 2, "/----------------\\", NAVY_DIM, max_width=20)
+            frame.text(sx + sw // 3 + 2, base - 3, "[=== book ===]", NAVY_GOLD, max_width=16)
+            _draw_lantern(frame, sx + 5, sy + 5, t)
+        _draw_ground(frame, sx, sy, sw, sh)
+    elif key == "rome_burning":
+        for x in range(sx, sx + sw):
+            if (x * 3) % 7 < 3:
+                frame.put(x, sy, ".", NAVY_DIM)
+        _draw_city_skyline(frame, sx + 1, base, sw, t, NAVY_RED, burning=True)
+        for i in range(max(4, sw // 8)):
+            fx = sx + (i * 9 + int(t * 2.0)) % max(1, sw)
+            fy = base - 1 - (i % 2)
+            frame.put(fx, fy, "^" if int(t * 2 + i) % 2 else "*", NAVY_GOLD if i % 3 else NAVY_RED)
+        _draw_smoke(frame, sx, sy, sw, sh, t)
+        _draw_ground(frame, sx, sy, sw, sh)
+    elif key == "two_cities":
+        _draw_stars(frame, sx, sy, sw, sh, t, count=14)
+        _draw_hills(frame, sx, base, sw, t, NAVY_DIM, amp=2)
+        # Earthly city on the left, city of God on the right.
+        _draw_city_skyline(frame, sx + 1, base, sw // 2, t, NAVY_RED)
+        _draw_smoke(frame, sx + 2, sy + 2, sw // 2, sh // 2, t)
+        cx = sx + sw * 3 // 4
+        frame.text(cx - 6, base - 6, "  /\\  ", NAVY_GOLD, max_width=7)
+        frame.text(cx - 8, base - 5, " /  \\ ", NAVY_GOLD, max_width=8)
+        frame.text(cx - 10, base - 4, "/  *   \\", NAVY_GOLD, max_width=10)
+        frame.text(cx - 12, base - 3, "/__|___|__\\", NAVY_CYAN, max_width=12)
+        _draw_light_beams(frame, cx, sy + 2, max(4, sh // 2), NAVY_GOLD)
+        for i in range(4):
+            frame.put(cx - 10 + i * 6, base - 1, "=", NAVY_GOLD)
+        _draw_ground(frame, sx, sy, sw, sh)
+    elif key in ("pilgrim_road", "wicket_gate"):
+        _draw_stars(frame, sx, sy, sw, sh, t, count=8)
+        _draw_hills(frame, sx, base, sw, t, NAVY_DIM, amp=3)
+        frame.text(sx + sw - 10, sy + 2, "(O)", NAVY_GOLD, max_width=3)
+        for i in range(max(1, sw // 26)):
+            _draw_cloud(frame, sx + 6 + i * 24, sy + 2 + i % 2, t)
+        _draw_birds(frame, sx, sy, sw, t, count=2)
+        if key == "wicket_gate":
+            gx = sx + sw // 2 - 9
+            frame.text(gx, base - 6, " _____", NAVY_GOLD, max_width=6)
+            frame.text(gx, base - 5, "|  _  |", NAVY_GOLD, max_width=7)
+            frame.text(gx, base - 4, "| | | |", NAVY_DIM, max_width=7)
+            frame.text(gx, base - 3, "| | | |", NAVY_DIM, max_width=7)
+            frame.text(gx, base - 2, "|_|_|_|", NAVY_GOLD, max_width=7)
+            frame.text(gx - 5, base - 2, "WICKET GATE", NAVY_DIM, max_width=11)
+            _draw_lantern(frame, gx - 2, base - 5, t)
+        else:
+            for row in range(max(2, sh - 4)):
+                rx = sx + sw // 2 + int(math.sin(row * 0.5) * 5)
+                frame.put(rx, sy + row + 2, ".", NAVY_DIM)
+                frame.put(rx + 1, sy + row + 2, ":", NAVY_DIM)
+            frame.text(sx + 4, base - 2, "[mile]", NAVY_GOLD, max_width=6)
+        _draw_forest_layer(frame, sx, base, sw, NAVY_DIM)
+        _draw_ground(frame, sx, sy, sw, sh)
+    elif key == "slough_despair":
+        for x in range(sx, sx + sw):
+            frame.put(x, sy + 1, ".", NAVY_DIM)
+            if (x + int(t)) % 5 == 0:
+                frame.put(x, sy + 2, "~", NAVY_DIM)
+        _draw_hills(frame, sx, base - 1, sw, t, NAVY_DIM, amp=2)
+        # Muddy water bands and reeds.
+        for row in range(2):
+            y = base - 1 + row
+            for x in range(sx, sx + sw):
+                frame.put(x, y, "~" if (x + int(t * 1.5)) % 4 else "-", NAVY_DIM)
+        _draw_reeds(frame, sx, base - 2, sw, t)
+        frame.text(sx + sw // 2 - 7, sy + 3, "SL O U G H", NAVY_DIM, max_width=13)
+        _draw_ground(frame, sx, sy, sw, sh)
+    elif key == "cross_hill":
+        _draw_stars(frame, sx, sy, sw, sh, t, count=8)
+        _draw_hills(frame, sx, base, sw, t, NAVY_DIM, amp=3)
+        cx = sx + sw // 2
+        frame.text(cx - 2, base - 10, "_|_", NAVY_GOLD, max_width=3)
+        frame.text(cx - 2, base - 9, " | ", NAVY_GOLD, max_width=3)
+        frame.text(cx - 4, base - 8, "--|--", NAVY_GOLD, max_width=5)
+        frame.text(cx - 2, base - 7, " | ", NAVY_GOLD, max_width=3)
+        frame.text(cx - 2, base - 6, " | ", NAVY_GOLD, max_width=3)
+        frame.text(cx - 2, base - 5, " | ", NAVY_GOLD, max_width=3)
+        frame.text(cx - 1, base - 11, "*", NAVY_GOLD, max_width=1)
+        _draw_light_beams(frame, cx, sy + 1, max(5, sh // 2), NAVY_GOLD)
+        _draw_ground(frame, sx, sy, sw, sh)
+    elif key == "vanity_fair":
+        _draw_stars(frame, sx, sy, sw, sh, t, count=4)
+        for i in range(max(2, sw // 12)):
+            bx = sx + 2 + i * 12
+            frame.text(bx, base - 6, " /\\ ", NAVY_GOLD, max_width=4)
+            frame.text(bx, base - 5, "/  \\", NAVY_GOLD, max_width=4)
+            frame.text(bx, base - 4, "|  |", NAVY_DIM, max_width=4)
+            frame.text(bx, base - 3, "|==|", NAVY_CYAN if i % 2 else NAVY_RED, max_width=4)
+            frame.put(bx + 2, base - 2, "o", NAVY_GOLD)
+        # Restless crowd marks and dust.
+        for i in range(max(4, sw // 12)):
+            cx = sx + (i * 9 + int(t * 2.2)) % max(1, sw)
+            frame.put(cx, base - 1, "o", NAVY_CYAN if i % 2 else NAVY_RED)
+            frame.put(cx, base - 2, "|", NAVY_DIM)
+        frame.text(sx + sw // 2 - 6, sy + 2, "VANITY FAIR", NAVY_GOLD, max_width=12)
+        _draw_ground(frame, sx, sy, sw, sh)
+    elif key == "river_crossing":
+        _draw_stars(frame, sx, sy, sw, sh, t, count=10)
+        _draw_hills(frame, sx, base - 2, sw, t, NAVY_DIM, amp=2)
+        for row in range(3):
+            y = base - 1 + row
+            for x in range(sx, sx + sw):
+                frame.put(x, y, "~" if (x + int(t * 1.4 + row)) % 4 else "-", NAVY_CYAN if row == 0 else NAVY_DIM)
+        _draw_reeds(frame, sx, base - 3, sw, t)
+        # Far shore light.
+        frame.text(sx + sw - 12, sy + 3, "  /\\  ", NAVY_GOLD, max_width=6)
+        frame.text(sx + sw - 14, sy + 4, " /  \\ ", NAVY_GOLD, max_width=7)
+        frame.text(sx + sw - 16, sy + 5, "/  **  \\", NAVY_GOLD, max_width=9)
+        _draw_ground(frame, sx, sy, sw, sh)
+    elif key == "celestial_city":
+        _draw_stars(frame, sx, sy, sw, sh, t, count=24)
+        cx = sx + sw // 2
+        _draw_light_beams(frame, cx, sy + 1, max(5, sh // 2), NAVY_GOLD)
+        frame.text(cx - 10, base - 8, "   .------------.   ", NAVY_GOLD, max_width=20)
+        frame.text(cx - 10, base - 7, "  /  /\\    /\\  \\  ", NAVY_GOLD, max_width=20)
+        frame.text(cx - 10, base - 6, " |  /  \\  /  \\  | ", NAVY_GOLD, max_width=20)
+        frame.text(cx - 10, base - 5, " | | [] | || [] | | ", NAVY_CYAN, max_width=20)
+        frame.text(cx - 10, base - 4, " | |____|/  \\____|| ", NAVY_GOLD, max_width=20)
+        frame.text(cx - 10, base - 3, " |____/  \\/  \\____|", NAVY_GOLD, max_width=20)
+        frame.text(cx - 10, base - 2, "     |  []  |       ", NAVY_CYAN, max_width=20)
+        for x in range(sx + 2, sx + sw - 2):
+            frame.put(x, base - 1, "=" if (x + int(t * 2)) % 5 else "-", NAVY_GOLD)
+        for i in range(3):
+            tx = sx + 5 + i * 12
+            frame.text(tx, base - 4, " & ", NAVY_CYAN, max_width=3)
+            frame.put(tx + 1, base - 3, "|", NAVY_DIM)
+        _draw_ground(frame, sx, sy, sw, sh)
+    elif key in ("galilee_hillside",):
+        _draw_hills(frame, sx, base, sw, t, NAVY_DIM, amp=3)
+        _draw_ground(frame, sx, sy, sw, sh)
     else:
         _draw_hills(frame, sx, base, sw, t, NAVY_DIM, amp=3)
         _draw_ground(frame, sx, sy, sw, sh)
@@ -1443,9 +1847,19 @@ def draw_backdrop(
 # ---------------------------------------------------------------------------
 
 
-def _actor_x(sx: int, sw: int, actor: Actor, art_w: int) -> int:
+def _actor_x(sx: int, sw: int, actor: Actor, art_w: int, t: float = 0.0) -> int:
     inner = max(1, sw - art_w)
-    frac = max(0.0, min(1.0, float(actor.x)))
+    phase = sum(ord(ch) for ch in actor.id) % 7
+    frac = float(actor.x)
+    if actor.x_to >= 0.0 and abs(actor.x_to - actor.x) > 0.001:
+        # Smooth cinematic movement between two marks.
+        p = 0.5 + 0.5 * math.sin(t * 0.45 + phase * 0.7)
+        frac = actor.x + (actor.x_to - actor.x) * p
+    elif actor.walking or str(actor.motion).lower() in ("walk", "patrol", "sway"):
+        # Gentle patrol movement so scenes feel alive without fast motion.
+        span = 0.05 if str(actor.motion).lower() != "sway" else 0.02
+        frac = actor.x + span * math.sin(t * 0.55 + phase)
+    frac = max(0.0, min(1.0, frac))
     return sx + int(round(frac * inner))
 
 
@@ -1468,7 +1882,7 @@ def _actor_draw_all(
             art_w = max(4, max(len(r) for r in rows))
         except Exception:
             art_w = 7
-        ax = _actor_x(sx, sw, actor, art_w)
+        ax = _actor_x(sx, sw, actor, art_w, t)
         anchor = draw_actor(
             frame, actor, ax, baseline, t,
             speaking=(actor.id == speaker_id),
@@ -1479,10 +1893,41 @@ def _actor_draw_all(
     return anchors
 
 
-def _draw_transition(frame: Frame, rect: Tuple[int, int, int, int], progress: float) -> None:
+def _draw_transition(
+    frame: Frame,
+    rect: Tuple[int, int, int, int],
+    progress: float,
+    style: str = "wipe",
+) -> None:
     sx, sy, sw, sh = rect
     p = max(0.0, min(1.0, float(progress)))
     if p >= 1.0 or sw < 4 or sh < 2:
+        return
+    if style == "curtain":
+        # Two soft gold curtains part from the centre.
+        gap = int(p * (sw / 2.0))
+        left = sx + sw // 2 - gap
+        right = sx + sw // 2 + gap
+        for edge_x, ch in ((left, "|"), (right, "|")):
+            for dx, dch, st in ((0, ch, NAVY_GOLD), (-1 if edge_x < sx + sw // 2 else 1, ":", NAVY_CYAN)):
+                xx = edge_x + dx
+                if sx <= xx < sx + sw:
+                    for y in range(sy, sy + sh):
+                        frame.put(xx, y, dch, st)
+        return
+    if style == "iris":
+        # Expanding diamond iris opening onto the new scene.
+        cx = sx + sw // 2
+        cy = sy + sh // 2
+        radius = int(p * max(sw, sh) / 2.0)
+        for dy in range(-radius, radius + 1):
+            yy = cy + dy
+            if not (sy <= yy < sy + sh):
+                continue
+            span = max(0, radius - abs(dy))
+            for xx in (cx - span, cx + span):
+                if sx <= xx < sx + sw:
+                    frame.put(xx, yy, "+", NAVY_GOLD)
         return
     # Cinematic gold scanline wipe with soft trailing dots.
     x = sx + int(p * max(1, sw - 1))
@@ -1531,7 +1976,8 @@ def draw_stage_scene(
         page_count=page_count,
         max_width=min(48, max(20, sw - 8)),
     )
-    _draw_transition(frame, rect, transition)
+    transition_style = ("wipe", "curtain", "iris")[sum(ord(ch) for ch in scene.id) % 3]
+    _draw_transition(frame, rect, transition, style=transition_style)
     render_bubble(frame, placement, visible_chars=visible_chars)
     return placement
 
@@ -1558,7 +2004,13 @@ class StoryChannel(BaseChannel):
         reading_wpm: Optional[float] = None,
     ) -> None:
         self._episodes: Tuple[StoryEpisode, ...] = tuple(episodes) if episodes is not None else tuple(self.episodes)
-        self._reading_wpm = float(self.reading_wpm if reading_wpm is None else reading_wpm)
+        if reading_wpm is None:
+            raw_wpm = os.environ.get("CATFLIX_STORY_WPM", "").strip()
+            try:
+                reading_wpm = float(raw_wpm) if raw_wpm else self.reading_wpm
+            except ValueError:
+                reading_wpm = self.reading_wpm
+        self._reading_wpm = float(reading_wpm)
         self.engine = DialogueEngine(self._episodes, reading_wpm=self._reading_wpm)
         self._last_beat_index = self.engine.index
         self._last_scene_key = self._scene_key()
@@ -1600,20 +2052,41 @@ class StoryChannel(BaseChannel):
         if self._transition_elapsed < TRANSITION_SECONDS:
             self._transition_elapsed = min(TRANSITION_SECONDS, self._transition_elapsed + dt)
 
+    def set_reading_wpm(self, wpm: float) -> float:
+        self._reading_wpm = self.engine.set_reading_wpm(wpm)
+        self.reading_wpm = self._reading_wpm
+        return self._reading_wpm
+
     def handle_story_key(self, key: int) -> bool:
-        """Optional reading controls: Space pause, N next, B replay."""
+        """Reading controls: Space pause, N/Enter next, B replay, R scene, [ ] speed."""
         if key == ord(" "):
             self.engine.toggle_pause()
             return True
-        if key in (ord("n"), ord("N")):
+        if key in (ord("n"), ord("N"), 10, 13):
             self.engine.next_beat()
+            self.engine.set_paused(False)
             self._sync_beat(force_transition=False)
             return True
         if key in (ord("b"), ord("B")):
             self.engine.previous_beat()
+            self.engine.set_paused(False)
             self._sync_beat(force_transition=False)
             return True
+        if key in (ord("r"), ord("R")):
+            self.engine.restart_scene()
+            self.engine.set_paused(False)
+            self._sync_beat(force_transition=False)
+            return True
+        if key == ord("["):
+            self.set_reading_wpm(self._reading_wpm - 15.0)
+            return True
+        if key == ord("]"):
+            self.set_reading_wpm(self._reading_wpm + 15.0)
+            return True
         return False
+
+    def handle_key(self, key: int) -> bool:
+        return self.handle_story_key(key)
 
     def _draw_header(self, frame: Frame, episode: StoryEpisode, scene: StoryScene, scene_index: int, w: int) -> None:
         left = f"{self.channel_title.upper()} | {episode.title.upper()}"
@@ -1643,11 +2116,13 @@ class StoryChannel(BaseChannel):
             frame.text(1, progress_y, meta, NAVY_DIM, max_width=w - 2)
         else:
             frame.text(1, progress_y, status, NAVY_DIM, max_width=w - 2)
-        hint = "SPACE PAUSE  N NEXT  B REPLAY  LEFT/RIGHT GUIDE"
+        hint = "SPACE PAUSE  N NEXT  B REPLAY  R SCENE  [ ] SPEED  LEFT/RIGHT GUIDE"
         if w >= len(hint) + 2:
             frame.text(1, hint_y, hint, NAVY_DIM, max_width=w - 2)
+        elif w >= 34:
+            frame.text(1, hint_y, "SPACE N B R [ ]  GUIDE", NAVY_DIM, max_width=w - 2)
         else:
-            frame.text(1, hint_y, "SPACE N B GUIDE"[: max(0, w - 2)], NAVY_DIM, max_width=max(0, w - 2))
+            frame.text(1, hint_y, "SPACE N B"[: max(0, w - 2)], NAVY_DIM, max_width=max(0, w - 2))
         # The source strip clearly labels quotes versus original narration.
         label = bubble_source(line)
         if line.kind == "dialogue":
@@ -1695,13 +2170,15 @@ class StoryChannel(BaseChannel):
             transition=transition_p,
             ascii_only=self.ascii_only,
         )
-        if beat.line_index == 0 and beat.page_index == 0 and (self.time - self._episode_started_at) < TITLE_CARD_SECONDS:
+        if placement is None and beat.line_index == 0 and beat.page_index == 0 and (self.time - self._episode_started_at) < TITLE_CARD_SECONDS:
             title = episode.title.upper()
             sub = episode.era or episode.category.upper()
             card_w = min(stage_rect[2] - 4, max(len(title) + 8, 34))
             if card_w >= 20:
                 cx = 1 + max(2, (stage_rect[2] - card_w) // 2)
-                cy = stage_rect[1] + 1
+                top_y = stage_rect[1] + 1
+                low_y = max(top_y, stage_rect[1] + stage_rect[3] - 4)
+                cy = top_y
                 frame.fill(cx, cy, card_w, 3, " ", NAVY)
                 frame.text(cx, cy, "+" + "=" * (card_w - 2) + "+", NAVY_GOLD, max_width=card_w)
                 frame.text(cx, cy + 1, "|" + title.center(card_w - 2)[: card_w - 2] + "|", NAVY_CYAN, max_width=card_w)
