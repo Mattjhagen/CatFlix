@@ -542,6 +542,7 @@ def _run_pty(
     env.update({
         "TERM": term or "xterm-256color", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
         "CATFLIX_DISABLE_SPOTLIGHT": "1",
+        "CATFLIX_DISABLE_BATTERY": "1",
     })
 
     def _attach_terminal() -> None:

@@ -26,6 +26,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -400,6 +401,26 @@ class TerminalRenderer:
 # ---------------------------------------------------------------------------
 
 TMUX_SOCKET = "catflix-gif-rec"
+_ACTIVE_SESSIONS: set = set()
+
+
+def record_env() -> Dict[str, str]:
+    """Environment that guarantees recording subprocesses never touch hardware."""
+    env = dict(os.environ)
+    env["CATFLIX_DISABLE_SPOTLIGHT"] = "1"
+    env["CATFLIX_DISABLE_BATTERY"] = "1"
+    return env
+
+
+def install_signal_handlers() -> None:
+    """Turn termination signals into KeyboardInterrupt so cleanup runs."""
+    def _handler(_signum: int, _frame: Any) -> None:
+        raise KeyboardInterrupt
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        try:
+            signal.signal(sig, _handler)
+        except (ValueError, OSError):
+            pass
 
 
 def _require_tmux() -> str:
@@ -414,7 +435,12 @@ def _require_tmux() -> str:
 
 def _tmux(*args: str, check: bool = False) -> subprocess.CompletedProcess:
     cmd = ["tmux", "-L", TMUX_SOCKET, *args]
-    proc = subprocess.run(cmd, text=True, capture_output=True)
+    try:
+        proc = subprocess.run(cmd, text=True, capture_output=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        proc = subprocess.CompletedProcess(cmd, 1, "", "tmux command timed out")
+    except OSError as exc:
+        proc = subprocess.CompletedProcess(cmd, 1, "", str(exc))
     if check and proc.returncode != 0:
         raise RuntimeError(f"{' '.join(cmd)} failed: {proc.stderr.strip()}")
     return proc
@@ -441,26 +467,47 @@ def start_app_session(name: str, argv: Sequence[str], cols: int, rows: int) -> s
             "TERM=xterm-256color",
             "LANG=C.UTF-8",
             "LC_ALL=C.UTF-8",
+            "CATFLIX_DISABLE_SPOTLIGHT=1",
+            "CATFLIX_DISABLE_BATTERY=1",
             *passthrough,
             *argv,
         ]
     )
-    proc = _tmux(
-        "new-session", "-d", "-s", session,
-        "-x", str(cols), "-y", str(rows),
-        "-c", str(ROOT),
-        command,
-        check=True,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f"could not start tmux session {session}: {proc.stderr.strip()}")
+    try:
+        proc = _tmux(
+            "new-session", "-d", "-s", session,
+            "-x", str(cols), "-y", str(rows),
+            "-c", str(ROOT),
+            command,
+            check=True,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"could not start tmux session {session}: {proc.stderr.strip()}")
+    except Exception:
+        _tmux("kill-session", "-t", session)
+        raise
+    _ACTIVE_SESSIONS.add(session)
     return session
 
 
-def stop_app_session(session: str) -> None:
-    _tmux("send-keys", "-t", session, "q")
-    time.sleep(0.12)
+def _terminate_session(session: str, quit_keys: int = 1) -> None:
+    _ACTIVE_SESSIONS.discard(session)
+    for _ in range(max(0, int(quit_keys))):
+        _tmux("send-keys", "-t", session, "q")
+        time.sleep(0.12)
     _tmux("kill-session", "-t", session)
+
+
+def stop_app_session(session: str) -> None:
+    _terminate_session(session, quit_keys=1)
+
+
+def cleanup_sessions() -> None:
+    """Stop every tracked recording session and the private tmux server."""
+    for session in list(_ACTIVE_SESSIONS):
+        _terminate_session(session, quit_keys=0)
+    _ACTIVE_SESSIONS.clear()
+    _tmux("kill-server")
 
 
 def capture_screen(session: str, cols: int, rows: int) -> List[List[Cell]]:
@@ -478,7 +525,7 @@ def send_key(session: str, key: str) -> None:
 
 
 def app_argv(*extra: str) -> List[str]:
-    return [sys.executable, str(ROOT / "catflix.py"), *extra]
+    return [sys.executable, str(ROOT / "catflix.py"), "--no-spotlight", *extra]
 
 
 def _wait_until(target: float) -> None:
@@ -669,11 +716,7 @@ def record_trailer(
         frames.extend(capture_frames(session, logo_seconds, fps, cols, rows, renderer))
     finally:
         # Any key skips the logo; the following q exits the channel menu.
-        send_key(session, "q")
-        time.sleep(0.10)
-        send_key(session, "q")
-        time.sleep(0.10)
-        _tmux("kill-session", "-t", session)
+        _terminate_session(session, quit_keys=2)
 
     # 2. Real previews of the configured channels (all 17 in the default
     #    lineup is optional), with real TV-static transitions triggered by
@@ -772,6 +815,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT_DIR), help="Directory for generated GIFs.")
     args = parser.parse_args(argv)
 
+    install_signal_handlers()
     _require_tmux()
     cfg = load_config(Path(args.config))
     term = cfg.get("terminal", {})
@@ -860,7 +904,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"Recording failed: {exc}", file=sys.stderr)
         exit_code = 1
     finally:
-        _tmux("kill-server")
+        cleanup_sessions()
     return exit_code
 
 

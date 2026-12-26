@@ -57,6 +57,31 @@ def drain(fd: int) -> None:
             break
 
 
+def benchmark_env(stats_path: str, state_path: str) -> Dict[str, str]:
+    """Environment that guarantees benchmark children never touch hardware."""
+    env = dict(os.environ)
+    env.update({
+        "TERM": "xterm-256color",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "CATFLIX_STATS_FILE": stats_path,
+        "CATFLIX_STATE_FILE": state_path,
+        "CATFLIX_DISABLE_SPOTLIGHT": "1",
+        "CATFLIX_DISABLE_BATTERY": "1",
+    })
+    return env
+
+
+def benchmark_command(profile: str, channel: str, open_guide: bool = False) -> List[str]:
+    cmd = [
+        sys.executable, CATFLIX_PY, "--channel", channel, "--no-logo",
+        "--no-spotlight", "--mode", profile, "--seed", "5", "--duration", "0",
+    ]
+    if open_guide:
+        cmd.append("--news-offline")
+    return cmd
+
+
 def run_profile(
     profile: str, channel: str, duration: float,
     cols: int = COLS, rows: int = ROWS, open_guide: bool = False,
@@ -64,83 +89,97 @@ def run_profile(
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     stats_path = f"/tmp/catflix-bench-{profile}-{os.getpid()}.json"
-    try:
-        os.unlink(stats_path)
-    except OSError:
-        pass
-    env = dict(os.environ)
-    env.update({
-        "TERM": "xterm-256color",
-        "LANG": "C.UTF-8",
-        "LC_ALL": "C.UTF-8",
-        "CATFLIX_STATS_FILE": stats_path,
-        "CATFLIX_STATE_FILE": f"/tmp/catflix-bench-state-{os.getpid()}.json",
-    })
-    cmd = [
-        sys.executable, CATFLIX_PY, "--channel", channel, "--no-logo",
-        "--mode", profile, "--seed", "5", "--duration", "0",
-    ]
-    if open_guide:
-        cmd.append("--news-offline")
+    state_path = f"/tmp/catflix-bench-state-{os.getpid()}.json"
+    for cleanup_path in (stats_path, state_path):
+        try:
+            os.unlink(cleanup_path)
+        except OSError:
+            pass
+    env = benchmark_env(stats_path, state_path)
+    cmd = benchmark_command(profile, channel, open_guide=open_guide)
     started = time.monotonic()
-    proc = subprocess.Popen(
-        cmd, stdin=slave, stdout=slave, stderr=slave, env=env,
-        cwd=ROOT, start_new_session=True, close_fds=True,
-    )
-    os.close(slave)
-    os.set_blocking(master, False)
-    hz = os.sysconf("SC_CLK_TCK")
+    proc: Optional[subprocess.Popen] = None
     samples: List[Dict[str, int]] = []
-    key_times = () if open_guide else (15.0, 35.0)
-    keys_sent = 0
-    guide_opened = not open_guide
-    sample_next = 0.0
-    last_sample_ticks = 0
-    while True:
-        now = time.monotonic()
-        elapsed = now - started
-        drain(master)
-        if proc.poll() is not None:
-            break
-        if elapsed >= duration:
-            break
-        if not guide_opened and elapsed >= 0.8:
-            # Right arrow opens the real full-screen guide.
+    hz = os.sysconf("SC_CLK_TCK")
+    try:
+        proc = subprocess.Popen(
+            cmd, stdin=slave, stdout=slave, stderr=slave, env=env,
+            cwd=ROOT, start_new_session=True, close_fds=True,
+        )
+        os.close(slave)
+        slave = -1
+        os.set_blocking(master, False)
+        key_times = () if open_guide else (15.0, 35.0)
+        keys_sent = 0
+        guide_opened = not open_guide
+        sample_next = 0.0
+        while True:
+            now = time.monotonic()
+            elapsed = now - started
+            drain(master)
+            if proc.poll() is not None:
+                break
+            if elapsed >= duration:
+                break
+            if not guide_opened and elapsed >= 0.8:
+                # Right arrow opens the real full-screen guide.
+                try:
+                    os.write(master, b"\x1bOC")
+                except OSError:
+                    pass
+                guide_opened = True
+            if keys_sent < len(key_times) and elapsed >= key_times[keys_sent]:
+                try:
+                    os.write(master, b"h")
+                except OSError:
+                    pass
+                keys_sent += 1
+            if now >= sample_next:
+                data = read_proc(proc.pid)
+                if data is not None:
+                    samples.append(data)
+                sample_next = now + 0.25
+            time.sleep(0.02)
+        # Ask CatFlix to exit cleanly and let it restore the terminal / write stats.
+        try:
+            os.write(master, b"q")
+        except OSError:
+            pass
+        deadline = time.monotonic() + 5.0
+        while proc.poll() is None and time.monotonic() < deadline:
+            drain(master)
+            time.sleep(0.02)
+        if proc.poll() is None:
+            proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
             try:
-                os.write(master, b"\x1bOC")
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    pass
+        try:
+            drain(master)
+        except Exception:
+            pass
+        try:
+            os.close(master)
+        except OSError:
+            pass
+        if slave >= 0:
+            try:
+                os.close(slave)
             except OSError:
                 pass
-            guide_opened = True
-        if keys_sent < len(key_times) and elapsed >= key_times[keys_sent]:
-            try:
-                os.write(master, b"h")
-            except OSError:
-                pass
-            keys_sent += 1
-        if now >= sample_next:
-            data = read_proc(proc.pid)
-            if data is not None:
-                samples.append(data)
-            sample_next = now + 0.25
-        time.sleep(0.02)
-    # Ask CatFlix to exit cleanly and let it restore the terminal / write stats.
-    try:
-        os.write(master, b"q")
-    except OSError:
-        pass
-    deadline = time.monotonic() + 5.0
-    while proc.poll() is None and time.monotonic() < deadline:
-        drain(master)
-        time.sleep(0.02)
-    if proc.poll() is None:
-        proc.terminate()
-    try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait(timeout=5)
-    drain(master)
-    os.close(master)
     elapsed = time.monotonic() - started
     total_ticks = samples[-1]["ticks"] if samples else 0
     max_rss = max((s["rss_kb"] for s in samples), default=0)
@@ -152,17 +191,18 @@ def run_profile(
             stats = json.load(handle)
     except (OSError, ValueError):
         pass
-    try:
-        os.unlink(stats_path)
-    except OSError:
-        pass
+    for cleanup_path in (stats_path, state_path):
+        try:
+            os.unlink(cleanup_path)
+        except OSError:
+            pass
     return {
         "profile_requested": profile,
         "channel": channel,
         "open_guide": bool(open_guide),
         "terminal": f"{cols}x{rows}",
         "elapsed_seconds": round(elapsed, 2),
-        "exit_code": proc.returncode,
+        "exit_code": proc.returncode if proc is not None else None,
         "external_cpu_percent": round(external_cpu, 2),
         "peak_rss_kb": max_rss,
         "peak_vmhwm_kb": max_hwm,

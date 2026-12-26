@@ -63,8 +63,174 @@ DEFAULT_DOUBLE_CLICK_MS = 350
 SPOTLIGHT_DOUBLE_CLICK_MIN_MS = 50
 SPOTLIGHT_DOUBLE_CLICK_MAX_MS = 2000
 DEFAULT_DEDUPE_MS = 300
+DEFAULT_OWNERSHIP_LOCK_NAME = "catflix-spotlight.lock"
 _ROLE_LABELS = {"buttons": "Next/Back buttons", "pointer": "Top pointer"}
 _HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
+
+
+def default_ownership_lock_file(env: Optional[Dict[str, str]] = None) -> str:
+    """Return the per-user lock file that allows only one Spotlight owner."""
+    source = os.environ if env is None else env
+    override = (source.get("CATFLIX_SPOTLIGHT_LOCK_FILE") or "").strip()
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+    runtime = source.get("XDG_RUNTIME_DIR") or os.path.join(
+        source.get("HOME", os.path.expanduser("~")), ".cache"
+    )
+    return os.path.join(os.path.expanduser(runtime), DEFAULT_OWNERSHIP_LOCK_NAME)
+
+
+def _proc_cmdline(pid: int, proc_root: str = "/proc") -> str:
+    try:
+        with open(os.path.join(proc_root, str(pid), "cmdline"), "rb") as handle:
+            raw = handle.read()
+    except OSError:
+        return ""
+    return " ".join(
+        part.decode("utf-8", "replace") for part in raw.split(b"\0") if part
+    )
+
+
+def probe_spotlight_ownership(
+    lock_file: Optional[str] = None,
+    proc_root: str = "/proc",
+) -> Dict[str, Any]:
+    """Read-only probe of the Spotlight ownership lock (never grabs devices)."""
+    path = lock_file or default_ownership_lock_file()
+    info: Dict[str, Any] = {
+        "lock_file": path,
+        "held": False,
+        "pid": None,
+        "alive": False,
+        "label": "",
+        "cmdline": "",
+    }
+    if not os.path.exists(path):
+        return info
+    pid: Optional[int] = None
+    label = ""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().splitlines()
+        if lines and lines[0].strip().isdigit():
+            pid = int(lines[0].strip())
+        if len(lines) > 1:
+            label = lines[1].strip()
+    except OSError:
+        pass
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return info
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, OSError):
+            info["held"] = True
+        else:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    info["pid"] = pid
+    info["label"] = label
+    if pid is not None:
+        try:
+            os.kill(pid, 0)
+            info["alive"] = True
+        except OSError:
+            info["alive"] = False
+        info["cmdline"] = _proc_cmdline(pid, proc_root=proc_root)
+    return info
+
+
+class SpotlightOwnershipLock:
+    """Non-blocking per-user lock for exclusive Spotlight device control."""
+
+    def __init__(self, path: str, label: str = "catflix") -> None:
+        self.path = path
+        self.label = label
+        self.error: Optional[str] = None
+        self._fd: Optional[int] = None
+
+    def acquire(self) -> bool:
+        if self._fd is not None:
+            return True
+        directory = os.path.dirname(self.path) or "."
+        try:
+            os.makedirs(directory, exist_ok=True)
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError as exc:
+            self.error = f"cannot open ownership lock {self.path}: {exc}"
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, OSError):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            return False
+        try:
+            payload = f"{os.getpid()}\n{self.label}\n".encode("utf-8")
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.ftruncate(fd, 0)
+            os.write(fd, payload)
+            try:
+                os.fsync(fd)
+            except OSError:
+                pass
+        except OSError:
+            pass
+        self._fd = fd
+        self.error = None
+        return True
+
+    def release(self) -> None:
+        fd = self._fd
+        self._fd = None
+        if fd is None:
+            return
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+    def owner_info(self, proc_root: str = "/proc") -> Dict[str, Any]:
+        info = probe_spotlight_ownership(self.path, proc_root=proc_root)
+        info["owned_by_self"] = self._fd is not None
+        if self._fd is not None:
+            info["held"] = True
+            info["pid"] = os.getpid()
+            info["alive"] = True
+            info["label"] = self.label
+            info["cmdline"] = _proc_cmdline(os.getpid(), proc_root=proc_root)
+        return info
+
+
+def _ownership_status_line(lock_file: Optional[str] = None) -> str:
+    info = probe_spotlight_ownership(lock_file)
+    if not info.get("held"):
+        return f"  spotlight_ownership=free lock_file={info['lock_file']}"
+    owner = f"pid={info.get('pid') if info.get('pid') is not None else 'unknown'}"
+    alive = "yes" if info.get("alive") else "no"
+    cmd = info.get("cmdline") or info.get("label") or "unknown process"
+    if info.get("pid") == os.getpid():
+        return f"  spotlight_ownership=owned_by_this_process {owner} alive={alive} cmd={cmd!r} lock_file={info['lock_file']}"
+    return (
+        f"  spotlight_ownership=owned_by_other {owner} alive={alive} "
+        f"cmd={cmd!r} lock_file={info['lock_file']} "
+        "(a second instance will not open or grab the Spotlight devices)"
+    )
 
 
 def parse_bitmap_words(text: str, word_bits: int = WORD_BITS) -> FrozenSet[int]:
@@ -416,6 +582,8 @@ class SpotlightInput:
         roles: Optional[Sequence[str]] = None,
         press_observer: Optional[Callable[[str, int, float], None]] = None,
         emit_actions: bool = True,
+        lock_file: Optional[str] = None,
+        ownership_label: str = "catflix",
     ) -> None:
         self.double_click_ms = max(
             SPOTLIGHT_DOUBLE_CLICK_MIN_MS,
@@ -438,6 +606,11 @@ class SpotlightInput:
         self._roles = frozenset(roles) if roles else frozenset(("buttons", "pointer"))
         self._press_observer = press_observer
         self._emit_actions = bool(emit_actions)
+        self._ownership_path = lock_file or default_ownership_lock_file()
+        self._ownership = SpotlightOwnershipLock(self._ownership_path, label=ownership_label)
+        self._owns_spotlight = False
+        self._ownership_info: Dict[str, Any] = {}
+        self._ownership_error: Optional[str] = None
 
         self._lock = threading.Lock()
         self._handles: Dict[str, _Handle] = {}
@@ -485,6 +658,8 @@ class SpotlightInput:
         self._connection_state = "scanning"
         self._selected_transport = "none"
         self._transports_available = []
+        self._ownership_info = {}
+        self._ownership_error = None
         self._stop_event.clear()
         try:
             self._stop_r, self._stop_w = os.pipe()
@@ -516,6 +691,9 @@ class SpotlightInput:
         with self._lock:
             for path in list(self._handles):
                 self._close_handle_locked(self._handles.pop(path))
+            self._ownership.release()
+            self._owns_spotlight = False
+            self._ownership_info = {}
             self._thread = None
         for fd_name in ("_stop_r", "_stop_w"):
             fd = getattr(self, fd_name)
@@ -552,6 +730,12 @@ class SpotlightInput:
             self._selected_transport = "none"
 
     def _update_connection_state_locked(self) -> None:
+        if not self._owns_spotlight:
+            if self._ownership_error and "owned by another" in self._ownership_error:
+                self._connection_state = "owned_by_other"
+            else:
+                self._connection_state = "ownership_unavailable"
+            return
         if not self._discovered:
             if self._was_disconnected:
                 self._connection_state = "reconnecting"
@@ -577,6 +761,28 @@ class SpotlightInput:
             self._connection_state = "reconnecting"
         else:
             self._connection_state = "unavailable"
+
+    def _try_acquire_ownership_locked(self) -> bool:
+        if self._owns_spotlight:
+            return True
+        if self._ownership.acquire():
+            self._owns_spotlight = True
+            self._ownership_error = None
+            self._ownership_info = {}
+            return True
+        info = self._ownership.owner_info()
+        self._ownership_info = info
+        if info.get("held") and not info.get("owned_by_self"):
+            pid = info.get("pid") if info.get("pid") is not None else "unknown"
+            owner = info.get("cmdline") or info.get("label") or "another process"
+            self._ownership_error = (
+                "Spotlight input devices are owned by another CatFlix/controller instance "
+                f"(pid {pid}: {owner}); only one instance can control the remote"
+            )
+        else:
+            detail = self._ownership.error or f"lock file {self._ownership_path} is busy"
+            self._ownership_error = f"could not acquire Spotlight ownership lock: {detail}"
+        return False
 
     def _scan_once(self) -> None:
         try:
@@ -618,6 +824,16 @@ class SpotlightInput:
             # Only validated, de-duplicated interfaces participate in
             # connection state and opening/grab decisions.
             self._discovered = list(wanted.values())
+
+            # One process owns the physical remote at a time.  A competing
+            # instance must not keep the same devices open or read them.
+            if not self._try_acquire_ownership_locked():
+                for path in list(self._handles):
+                    self._close_handle_locked(self._handles.pop(path))
+                self._open_errors.clear()
+                self._grab_errors.clear()
+                self._update_connection_state_locked()
+                return
 
             disconnect_reasons: List[str] = []
             for path in list(self._handles):
@@ -887,6 +1103,11 @@ class SpotlightInput:
         without a grab (with terminal-arrow deduplication).
         """
         with self._lock:
+            if not self._owns_spotlight:
+                if self._discovered and self._ownership_error:
+                    return self._ownership_error
+                if self._discovered:
+                    return "Spotlight ownership lock is not held"
             for info in self._discovered:
                 handle = self._handles.get(info.path)
                 if handle is None:
@@ -938,10 +1159,22 @@ class SpotlightInput:
             ) or "none"
             lines = [
                 f"  runtime_selected_transport={self._selected_transport}",
+                f"  runtime_connection_state={self._connection_state}",
                 f"  connection_state={self._connection_state}",
+                f"  spotlight_ownership={'owned_by_this_process' if self._owns_spotlight else 'not_owned'}",
+                f"  ownership_lock={self._ownership_path}",
                 f"  active_devices={roles}",
                 f"  reconnects={self._reconnect_count}",
             ]
+            if self._ownership_error:
+                lines.append(f"  ownership_error={self._ownership_error}")
+            if self._ownership_info.get("held") and not self._owns_spotlight:
+                lines.append(
+                    "  ownership_owner_pid="
+                    f"{self._ownership_info.get('pid')} "
+                    f"alive={'yes' if self._ownership_info.get('alive') else 'no'} "
+                    f"cmd={self._ownership_info.get('cmdline') or self._ownership_info.get('label') or 'unknown'!r}"
+                )
             if self._last_disconnect_reason:
                 lines.append(f"  last_disconnect={self._last_disconnect_reason}")
             for path, error in sorted(self._open_errors.items()):
@@ -974,6 +1207,9 @@ def spotlight_diagnostics_lines(
         f"excluded_receiver={LOGITECH_VENDOR}:{OTHER_RECEIVER_PRODUCT}, "
         f"double_click={double_click_ms}ms"
     ]
+    ownership = probe_spotlight_ownership()
+    lines.append(_ownership_status_line())
+    owner_held_by_other = bool(ownership.get("held")) and ownership.get("pid") != os.getpid()
     available = result.transports_available or []
     if "bluetooth" in available and "usb" in available:
         policy = "bluetooth preferred over usb"
@@ -1005,6 +1241,8 @@ def spotlight_diagnostics_lines(
         openable_by_path[info.path] = openable
     if not result.devices:
         connection_state = "no_devices"
+    elif owner_held_by_other:
+        connection_state = "owned_by_other"
     elif any(not readable_by_path.get(info.path, False) for info in result.devices):
         connection_state = "permission_denied"
     elif any(not openable_by_path.get(info.path, False) for info in result.devices):

@@ -563,6 +563,9 @@ class SpotlightInputTests(unittest.TestCase):
     def _make(self, **kwargs):
         spec = FakeSpec()
         self.cleanups.append(spec.cleanup)
+        lock_dir = tempfile.mkdtemp(prefix="catflix-spotlight-lock-")
+        self.cleanups.append(lambda: __import__("shutil").rmtree(lock_dir, ignore_errors=True))
+        kwargs.setdefault("lock_file", os.path.join(lock_dir, "spotlight.lock"))
         instance = spotlight.SpotlightInput(
             double_click_ms=120,
             rescan_seconds=0.03,

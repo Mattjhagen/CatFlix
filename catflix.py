@@ -3146,7 +3146,10 @@ class CatFlixApp:
     def _start_spotlight(self) -> None:
         spot = self.spotlight
         if spot is None and self.spotlight_enabled:
-            spot = SpotlightInput(double_click_ms=self.spotlight_double_click_ms)
+            spot = SpotlightInput(
+                double_click_ms=self.spotlight_double_click_ms,
+                ownership_label="catflix",
+            )
             self.spotlight = spot
         if spot is None:
             return
@@ -3338,6 +3341,14 @@ def _spotlight_enabled_for_args(args: argparse.Namespace) -> bool:
     return disabled not in ("1", "true", "yes", "on")
 
 
+def _battery_enabled_for_args(args: argparse.Namespace) -> bool:
+    """Battery monitoring is off when Spotlight or battery is disabled."""
+    if not _spotlight_enabled_for_args(args):
+        return False
+    disabled = os.environ.get("CATFLIX_DISABLE_BATTERY", "").strip().lower()
+    return disabled not in ("1", "true", "yes", "on")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="CatFlix",
@@ -3515,7 +3526,7 @@ def _diagnostics_report(args: argparse.Namespace) -> str:
             enabled=_spotlight_enabled_for_args(args),
         )
     )
-    lines.extend(battery_diagnostics_lines(enabled=_spotlight_enabled_for_args(args)))
+    lines.extend(battery_diagnostics_lines(enabled=_battery_enabled_for_args(args)))
     return "\n".join(lines)
 
 
@@ -3533,6 +3544,7 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
             duration_seconds=duration, fps=fps, jokes=False,
             laser_color=args.laser_color, seed=args.seed, profile=profile,
             spotlight_enabled=_spotlight_enabled_for_args(args),
+            battery_enabled=_battery_enabled_for_args(args),
             spotlight_double_click_ms=int(getattr(args, "spotlight_double_click_ms", DEFAULT_DOUBLE_CLICK_MS)),
             news_service=news_service,
             news_in_shuffle=bool(getattr(args, "news_in_shuffle", True)),
@@ -3584,6 +3596,7 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
         hud_diagnostics=bool(getattr(args, "hud_diagnostics", False)),
         state=ui_state, state_path=state_file(),
         spotlight_enabled=_spotlight_enabled_for_args(args),
+        battery_enabled=_battery_enabled_for_args(args),
         spotlight_double_click_ms=int(getattr(args, "spotlight_double_click_ms", DEFAULT_DOUBLE_CLICK_MS)),
         news_service=news_service,
         news_in_shuffle=bool(getattr(args, "news_in_shuffle", True)),
