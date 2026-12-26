@@ -31,6 +31,16 @@ class ControllerCommandTests(unittest.TestCase):
         self.assertEqual(
             cmd,
             [
+                "/usr/bin/ssh", "-t", "r510",
+                "tmux", "attach-session", "-t", "vulnwatch",
+            ],
+        )
+        legacy = controller.build_ssh_command(
+            host="r510", remote_bin="vulnwatch", ssh_bin="/usr/bin/ssh", tmux_session=""
+        )
+        self.assertEqual(
+            legacy,
+            [
                 "/usr/bin/ssh", "-t", "r510", "env",
                 "VULNWATCH_CATFLIX_HANDOFF=signal", "vulnwatch", "tui",
             ],
@@ -52,7 +62,8 @@ class ControllerCommandTests(unittest.TestCase):
             [
                 "python3", "/home/matt/CatFlix/catflix.py", "--no-logo", "--vulnwatch",
                 "--open-guide", "--mode", "eco", "--vulnwatch-status",
-                "R510 r510 CONNECTED - C handoff",
+                "R510 r510 CONNECTED - read-only CH 00", "--vulnwatch-host", "r510",
+                "--vulnwatch-tmux-session", "vulnwatch",
             ],
         )
         offline = controller.catflix_command("/home/matt/CatFlix/catflix.py", host="r510", offline=True, python="python3")
@@ -126,7 +137,8 @@ class ControllerLoopTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(len(calls), 3)
         self.assertEqual(calls[0][0], "ssh")
-        self.assertIn("VULNWATCH_CATFLIX_HANDOFF=signal", calls[0])
+        self.assertIn("tmux", calls[0])
+        self.assertIn("attach-session", calls[0])
         self.assertEqual(calls[1][0], sys.executable)
         self.assertIn("--open-guide", calls[1])
         self.assertIn("CONNECTED", " ".join(calls[1]))

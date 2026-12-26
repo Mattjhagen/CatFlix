@@ -48,7 +48,7 @@ class StoryRegistryTests(unittest.TestCase):
         self.assertIn("bible", manual)
         self.assertIn("classics", manual)
         self.assertNotIn("shuffle", manual)
-        self.assertNotIn("vulnwatch", manual)
+        self.assertIn("vulnwatch", manual)
         self.assertEqual([c["key"] for c in CHANNELS][-1], "news")
 
     def test_channel_objects_and_episode_titles(self) -> None:

@@ -28,27 +28,27 @@ class CircularNavigationTests(unittest.TestCase):
     def test_keyboard_and_spotlight_wrap_both_directions(self) -> None:
         app, ctrl, _renderer, _screen = make_app(start="mice")
         keys = manual_channel_keys()
-        self.assertEqual(keys[0], "mice")
+        self.assertEqual(keys[0], "vulnwatch")
         last = keys[-1]
-        # Spotlight Back from the first channel wraps to the last channel.
+        # Spotlight Back from CH 01 wraps to CH 00; Next wraps through CH 01.
         app._handle_spotlight_action(SimpleNamespace(kind="back"))
-        self.assertEqual(ctrl.channel_key, last)
+        self.assertEqual(ctrl.channel_key, "vulnwatch")
         self.assertIsNotNone(ctrl.transition)
         ctrl.update(0.7)
-        self.assertEqual(ctrl.current.id, last)
-        # Spotlight Next from the last channel wraps to the first channel.
+        self.assertEqual(ctrl.current.id, "vulnwatch")
         app._handle_spotlight_action(SimpleNamespace(kind="next"))
         self.assertEqual(ctrl.channel_key, "mice")
         self.assertIsNotNone(ctrl.transition)
         ctrl.update(0.7)
-        # Keyboard Up from the first channel wraps to the last channel.
-        app.handle_key(curses.KEY_UP)
-        self.assertEqual(ctrl.channel_key, last)
-        ctrl.update(0.7)
-        # Keyboard Down from the last channel wraps to the first channel.
-        app.handle_key(curses.KEY_DOWN)
-        self.assertEqual(ctrl.channel_key, "mice")
-        ctrl.update(0.7)
+        # Last channel wraps to first (CH 00) and back again.
+        app2, ctrl2, _r2, _s2 = make_app(start=last)
+        app2._handle_spotlight_action(SimpleNamespace(kind="next"))
+        self.assertEqual(ctrl2.channel_key, "vulnwatch")
+        ctrl2.update(0.7)
+        app2.handle_key(curses.KEY_UP)
+        self.assertEqual(ctrl2.channel_key, last)
+        ctrl2.update(0.7)
+        app2.handle_key(ord("q"))
         app.handle_key(ord("q"))
 
     def test_sparse_channel_numbers_follow_registered_order(self) -> None:
@@ -56,8 +56,8 @@ class CircularNavigationTests(unittest.TestCase):
         # Gaps such as CH 20-24, 27-96 and 00 are skipped naturally.
         self.assertEqual(keys[keys.index("news") + 1], "fireplace247")
         self.assertIn("dailybrief", keys)
+        self.assertIn("vulnwatch", keys)
         self.assertNotIn("shuffle", keys)
-        self.assertNotIn("vulnwatch", keys)
         app, ctrl, _renderer, _screen = make_app(start="news")
         app.handle_key(curses.KEY_DOWN)
         self.assertEqual(ctrl.channel_key, "fireplace247")
@@ -92,7 +92,7 @@ class CircularNavigationTests(unittest.TestCase):
             self.assertEqual(app.guide_items()[app.guide_selected]["key"], "tasks")
             app.handle_key(curses.KEY_DOWN)
             self.assertEqual(app.guide_selected, 0)
-            self.assertEqual(app.guide_items()[0]["key"], "mice")
+            self.assertEqual(app.guide_items()[0]["key"], "vulnwatch")
             app.handle_key(ord("q"))
 
     def test_disabled_item_flag_is_skipped(self) -> None:
@@ -191,23 +191,24 @@ class CircularNavigationTests(unittest.TestCase):
             app.handle_key(ord("q"))
 
     def test_ch00_vulnwatch_rules_preserved(self) -> None:
-        self.assertNotIn("vulnwatch", manual_channel_keys())
+        self.assertIn("vulnwatch", manual_channel_keys())
         app, ctrl, _renderer, _screen = make_app(start="mice", vulnwatch=True)
         items = app.guide_items()
         self.assertEqual(items[0]["key"], "vulnwatch")
-        # Guide navigation includes CH 00 only in VulnWatch integration mode.
+        # Guide navigation includes CH 00 and wraps last -> first.
         app.handle_key(curses.KEY_LEFT)
         app.guide_selected = len(items) - 1
         app.handle_key(curses.KEY_DOWN)
         self.assertEqual(app.guide_selected, 0)
         self.assertEqual(items[0]["key"], "vulnwatch")
-        # Playback navigation wraps across real channels and never tunes CH 00.
+        # Playback navigation reaches CH 00 as a read-only channel.
         app.handle_key(27)
         ctrl.update(0.7)
         app._handle_spotlight_action(SimpleNamespace(kind="back"))
-        self.assertNotEqual(ctrl.channel_key, "vulnwatch")
-        self.assertEqual(ctrl.channel_key, manual_channel_keys()[-1])
-        # Enter on CH 00 still returns to the remote VulnWatch controller.
+        self.assertEqual(ctrl.channel_key, "vulnwatch")
+        ctrl.update(0.7)
+        self.assertFalse(app.return_to_vulnwatch)
+        # Enter on CH 00 still requests interactive VulnWatch.
         app.handle_key(curses.KEY_LEFT)
         app.guide_selected = 0
         app.handle_key(10)
@@ -222,7 +223,7 @@ class CircularNavigationTests(unittest.TestCase):
         self.assertIsNone(ctrl.transition)
         # Confirming the current channel in the guide changes no channel.
         app.handle_key(curses.KEY_LEFT)
-        app.guide_selected = 0
+        app.guide_selected = [i["key"] for i in app.guide_items()].index("mice")
         app.handle_key(10)
         self.assertFalse(app.guide_open)
         self.assertIsNone(ctrl.transition)

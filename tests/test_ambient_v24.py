@@ -53,7 +53,8 @@ class AmbientRegistryTests(unittest.TestCase):
         self.assertEqual(normalize_channel("ocean sunset"), "ocean_sunset")
         self.assertEqual(normalize_channel("33"), "ocean_sunset")
         self.assertNotIn("shuffle", manual_channel_keys())
-        self.assertNotIn("vulnwatch", manual_channel_keys())
+        # CH 00 participates as the first read-only broadcast channel.
+        self.assertEqual(manual_channel_keys()[0], "vulnwatch")
 
 
 class AmbientSceneTests(unittest.TestCase):
@@ -205,7 +206,7 @@ class AmbientModeTests(unittest.TestCase):
         app, ctrl, renderer, _screen = make_app(start="rainy_night")
         app.handle_key(curses.KEY_LEFT)
         self.assertTrue(app.guide_open)
-        self.assertEqual(len(app.guide_items()), 36)
+        self.assertEqual(len(app.guide_items()), 37)
         app.handle_key(ord("A"))
         self.assertEqual(app.guide_category, "ambient")
         self.assertEqual([i["key"] for i in app.guide_items()], ALL_AMBIENT_KEYS)
@@ -232,7 +233,7 @@ class AmbientModeTests(unittest.TestCase):
         self.assertEqual(app2.guide_category, "ambient")
         app2.handle_key(ord("A"))
         self.assertIsNone(app2.guide_category)
-        self.assertEqual(len(app2.guide_items()), 36)
+        self.assertEqual(len(app2.guide_items()), 37)
         app2.handle_key(ord("q"))
 
     def test_ambient_hidden_hud_still_renders_scene_and_quick_guide(self) -> None:

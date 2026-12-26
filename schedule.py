@@ -201,7 +201,7 @@ def _placeholder_cached(
     item = {"key": key, "name": name, "tagline": tagline}
     title = _title_for(item, slot_index, slot_ts)
     if key == "vulnwatch":
-        description = "Informational preview only. Remote VulnWatch dashboard gateway; no session is started."
+        description = "Placeholder programming: read-only VulnWatch broadcast only. Select CH 00 in the guide for interactive mode; no session is started."
     elif key == "shuffle":
         description = "Random CatFlix scenes every 30 to 90 seconds. Placeholder schedule entry."
     elif tagline:

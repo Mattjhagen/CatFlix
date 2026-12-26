@@ -108,6 +108,7 @@ from engine import (
     YELLOW,
 )
 from story import draw_story_preview
+from vulnwatch import ReadOnlyVulnWatchFeed, VulnWatchSnapshot, feed_from_args
 from sprites import (
     draw_beetle,
     draw_bird,
@@ -681,16 +682,16 @@ def _draw_preview(
     elif key == "customerinfo":
         draw_info_preview(frame, px, py, 27, 5, t, ascii_only=frame.ascii_only)
     elif key == "vulnwatch":
-        # Safe informational preview only.  It never opens SSH, starts
+        # Read-only preview only.  It never opens SSH, forwards input, starts
         # monitoring, or runs a second VulnWatch session.
+        snap = ReadOnlyVulnWatchFeed(capture_enabled=False, status_text=vulnwatch_status).snapshot()
         blink = int(t * 2.0) % 2 == 0
         frame.put(px + 1, py, "●" if blink else "○", GREEN if blink else DIM)
-        frame.text(px + 3, py, "CH 00 INFO PREVIEW", GREEN)
+        frame.text(px + 3, py, "CH 00 VULNWATCH", GREEN)
         frame.text(px + 4, py + 1, "/##\\", GREEN)
         frame.text(px + 3, py + 2, "|####|", GREEN)
         frame.text(px + 4, py + 3, "\\##/", GREEN)
-        status = sanitize_text(vulnwatch_status.strip() or "REMOTE DASHBOARD · SAFE PREVIEW", 80)
-        frame.text(px + 1, py + 4, status, WHITE)
+        frame.text(px + 1, py + 4, sanitize_text(snap.connection_text + " | " + snap.freshness_text, 80), WHITE)
 
 
 def _draw_knob(frame: Frame, x: int, y: int, marker: str, style: int = YELLOW) -> None:
@@ -1306,6 +1307,7 @@ def _draw_guide_preview(
     ascii_only: bool,
     vulnwatch_status: str = "",
     news_snapshot: Optional[Dict[str, Any]] = None,
+    vulnwatch_snapshot: Optional[VulnWatchSnapshot] = None,
 ) -> None:
     """Render a live animated preview clipped to its own inner viewport."""
     inner_w = max(0, int(pw) - 2)
@@ -1315,7 +1317,7 @@ def _draw_guide_preview(
     inner = Frame(inner_w, inner_h, ascii_only)
     inner.clear()
     if key == "vulnwatch":
-        _draw_vulnwatch_preview_inner(inner, t, vulnwatch_status)
+        _draw_vulnwatch_preview_inner(inner, t, vulnwatch_status, vulnwatch_snapshot)
     elif key == "news":
         _draw_news_preview_inner(inner, t, news_snapshot)
     elif key == "customerinfo":
@@ -1352,29 +1354,39 @@ def _draw_guide_preview(
             frame.put(x + 1 + xx, y + 1 + yy, inner.chars[idx], inner.styles[idx])
 
 
-def _draw_vulnwatch_preview_inner(inner: Frame, t: float, vulnwatch_status: str) -> None:
+def _draw_vulnwatch_preview_inner(
+    inner: Frame,
+    t: float,
+    vulnwatch_status: str,
+    vulnwatch_snapshot: Optional[VulnWatchSnapshot] = None,
+) -> None:
     inner.clear()
     w, h = inner.w, inner.h
     if w <= 0 or h <= 0:
         return
     inner.fill(0, 0, w, h, " ", NAVY)
+    snap = vulnwatch_snapshot or ReadOnlyVulnWatchFeed(
+        capture_enabled=False, status_text=vulnwatch_status
+    ).snapshot()
     blink = int(t * 2.0) % 2 == 0
     inner.put(0, 0, "●" if blink else "○", NAVY_RED if blink else NAVY_DIM)
-    inner.text(2, 0, "CH 00 VULNWATCH", NAVY_GOLD, max_width=max(0, w - 2))
+    inner.text(2, 0, "CH 00 · VULNWATCH", NAVY_GOLD, max_width=max(0, w - 2))
     if h >= 3 and w >= 12:
         sx = max(1, w // 2 - 3)
         inner.text(sx, 1, "/####\\", NAVY_CYAN, max_width=w - sx)
-        inner.text(sx, 2, "|INFO|", NAVY_CYAN, max_width=w - sx)
+        inner.text(sx, 2, "|####|", NAVY_CYAN, max_width=w - sx)
         if h >= 4:
             inner.text(sx, 3, "\\####/", NAVY_CYAN, max_width=w - sx)
-    status = sanitize_text(vulnwatch_status.strip() or "SAFE INFORMATIONAL PREVIEW", 80)
-    status_y = max(0, h - 1)
+        sweep_x = sx + 1 + (int(t * 2.0) % 4)
+        inner.put(sweep_x, 2, "o" if inner.ascii_only else "·", YELLOW)
+    status = snap.connection_text + " | " + snap.freshness_text
     if h >= 5:
-        inner.fill(0, status_y - 1, w, 1, " ", NAVY)
-        inner.text(0, status_y - 1, "SAFE PREVIEW - NO SESSION", NAVY_DIM, max_width=w)
-    inner.fill(0, status_y, w, 1, " ", NAVY)
-    inner.text(0, status_y, status, NAVY, max_width=w)
-
+        inner.fill(0, max(1, h - 2), w, 1, " ", NAVY)
+        inner.text(0, max(1, h - 2), "SAFE PREVIEW - NO SESSION", NAVY_DIM, max_width=w)
+    if h >= 6:
+        inner.text(0, max(1, h - 3), sanitize_text(status, 80), WHITE, max_width=w)
+    inner.fill(0, h - 1, w, 1, " ", NAVY)
+    inner.text(0, h - 1, sanitize_text("READ-ONLY · INFORMATIONAL PREVIEW ONLY", 80), NAVY_CYAN, max_width=w)
 
 def _draw_news_preview_inner(inner: Frame, t: float, news_snapshot: Optional[Dict[str, Any]]) -> None:
     inner.clear()
@@ -1441,6 +1453,7 @@ def _guide_selected_lines(
     program: Optional[Program] = None,
     selected_slot: int = 0,
     vulnwatch_status: str = "",
+    vulnwatch_snapshot: Optional[VulnWatchSnapshot] = None,
 ) -> List[Tuple[str, int]]:
     """Return selected-program title, description, duration and status lines."""
     key = item.get("key", "")
@@ -1455,13 +1468,14 @@ def _guide_selected_lines(
     title_style = NAVY_GOLD if program.actual else NAVY
 
     if key == "vulnwatch":
+        snap = vulnwatch_snapshot or ReadOnlyVulnWatchFeed(
+            capture_enabled=False, status_text=vulnwatch_status
+        ).snapshot()
         lines.append((title_line, NAVY_CYAN))
-        status = sanitize_text(vulnwatch_status.strip() or "REMOTE DASHBOARD - SAFE PREVIEW", 80)
-        lines.append((status, NAVY if vulnwatch_status.strip() else NAVY_CYAN))
-        lines.append(("INFORMATIONAL PREVIEW ONLY", NAVY_CYAN))
+        lines.append((sanitize_text(snap.headline(), 180), NAVY_CYAN))
+        lines.append((sanitize_text(snap.connection_text + " | " + snap.freshness_text, 80), NAVY))
+        lines.append(("READ-ONLY BROADCAST - ENTER FOR INTERACTIVE MODE", NAVY_GOLD))
         lines.append((status_line, status_style))
-        for line in textwrap.wrap(program.description, width=width)[:3]:
-            lines.append((line, NAVY))
         return lines
 
     if key == "customerinfo":
@@ -1541,6 +1555,7 @@ def draw_guide(
     category_label: str = "",
     ambient_mode: bool = False,
     ambient_interval: int = 30,
+    vulnwatch_snapshot: Optional[VulnWatchSnapshot] = None,
 ) -> None:
     """Draw the classic satellite-receiver program guide."""
     ascii_only = bool(ascii_only or frame.ascii_only)
@@ -1679,6 +1694,7 @@ def draw_guide(
         frame, item["key"], px, py, pw, ph, t, ascii_only,
         vulnwatch_status=vulnwatch_status,
         news_snapshot=news_snapshot if item["key"] == "news" else None,
+        vulnwatch_snapshot=vulnwatch_snapshot,
     )
     if pw >= 14:
         tag = "LIVE PREVIEW" if item["key"] != "vulnwatch" else "SAFE PREVIEW"
@@ -1709,6 +1725,7 @@ def draw_guide(
                 item, max(4, iw), news_snapshot,
                 program=selected_program, selected_slot=selected_slot,
                 vulnwatch_status=vulnwatch_status,
+                vulnwatch_snapshot=vulnwatch_snapshot,
             )
             max_lines = ih - header_drawn
             for row_i, (text, style) in enumerate(lines[:max_lines]):
@@ -2207,6 +2224,12 @@ class CatFlixApp:
         schedule_provider: Any = None,
         ambient_mode: bool = False,
         ambient_rotate_minutes: int = 30,
+        vulnwatch_feed: Any = None,
+        vulnwatch_host: str = "r510",
+        vulnwatch_tmux_session: str = "",
+        vulnwatch_status_file: str = "",
+        guide_channel: Optional[str] = None,
+        interactive_notice: float = 0.0,
     ) -> None:
         self.renderer = renderer
         self.stdscr = stdscr
@@ -2230,6 +2253,15 @@ class CatFlixApp:
         self.news = news_service or NewsService(network_enabled=not bool(news_offline))
         self.news_in_shuffle = bool(news_in_shuffle)
         self.ci_in_shuffle = bool(ci_in_shuffle)
+        self.vulnwatch = bool(vulnwatch)
+        self.vulnwatch_status = str(vulnwatch_status or "")
+        self.vulnwatch_feed = vulnwatch_feed or ReadOnlyVulnWatchFeed(
+            host=str(vulnwatch_host or "r510"),
+            tmux_session=str(vulnwatch_tmux_session or ""),
+            capture_enabled=bool(vulnwatch_tmux_session),
+            status_text=self.vulnwatch_status,
+            status_file=str(vulnwatch_status_file or ""),
+        )
         self.controller = ShowController(
             renderer.w,
             renderer.h,
@@ -2243,9 +2275,11 @@ class CatFlixApp:
             news_service=self.news,
             news_in_shuffle=self.news_in_shuffle,
             ci_in_shuffle=self.ci_in_shuffle,
+            vulnwatch_feed=self.vulnwatch_feed,
+            vulnwatch_status=self.vulnwatch_status,
         )
-        self.vulnwatch = bool(vulnwatch)
-        self.vulnwatch_status = str(vulnwatch_status or "")
+        self.guide_channel = str(guide_channel or "").strip().lower() or None
+        self.interactive_notice_timer = max(0.0, float(interactive_notice or 0.0))
         self.guide_open = False
         self.guide_selected = 0
         self.guide_program_col = 0
@@ -2427,7 +2461,7 @@ class CatFlixApp:
             return
         items = self.guide_items()
         if initial:
-            target = self.last_guide_key or ("vulnwatch" if self.vulnwatch else self.controller.channel_key)
+            target = self.guide_channel or self.last_guide_key or ("vulnwatch" if self.vulnwatch else self.controller.channel_key)
             self.guide_from_key = None
             self.guide_from_startup = True
         else:
@@ -2483,7 +2517,10 @@ class CatFlixApp:
                 self.last_channel_key = key
                 self._persist_state()
             try:
-                self.notify("Tuned to " + channel_info(key)["name"])
+                if key == "vulnwatch":
+                    self.notify("CH 00 VULNWATCH - READ-ONLY")
+                else:
+                    self.notify("Tuned to " + channel_info(key)["name"])
             except KeyError:
                 pass
         try:
@@ -2643,20 +2680,21 @@ class CatFlixApp:
             self._resolve_number(number)
             return
         if digit == "0":
-            # CH 00 is reserved for VulnWatch. It never selects shuffle.
+            # CH 00 is VulnWatch: read-only while surfing, interactive only
+            # when explicitly selected in the guide.
             if self._digit_buffer is not None:
                 previous = self._digit_buffer
                 self._digit_buffer = None
                 self._resolve_number(previous)
-            if self.vulnwatch and self.guide_open:
+            if self.guide_open:
                 items = self.guide_items()
                 for idx, item in enumerate(items):
                     if item["key"] == "vulnwatch":
                         self.guide_selected = idx
                         self._remember_guide()
                         break
-            elif self.vulnwatch:
-                self._return_to_vulnwatch()
+            else:
+                self._tune("vulnwatch")
             return
         if digit in "129":
             # 1 may become 10-18; 2 may become 25/26; 9 may become 97-99.
@@ -2963,6 +3001,25 @@ class CatFlixApp:
 
     # -- rendering -----------------------------------------------------------
 
+    def _vulnwatch_active(self) -> bool:
+        """CH 00 feed refreshes only while CH 00 is playing or previewed."""
+        if self.controller.channel_key == "vulnwatch":
+            return True
+        if self.guide_open:
+            items = self.guide_items()
+            if 0 <= self.guide_selected < len(items) and items[self.guide_selected]["key"] == "vulnwatch":
+                return True
+        return False
+
+    def _update_vulnwatch_feed(self) -> None:
+        feed = self.vulnwatch_feed
+        if feed is None:
+            return
+        try:
+            feed.set_active(self._vulnwatch_active())
+        except Exception:
+            pass
+
     def _news_active(self) -> bool:
         """News should fetch only while CH18 is playing or previewed."""
         if self.controller.channel_key == "news":
@@ -2975,6 +3032,7 @@ class CatFlixApp:
 
     def render(self, frame: Frame) -> None:
         if self.guide_open and self.ui_visible and not self.cat_mode:
+            vulnwatch_snapshot = self.vulnwatch_feed.snapshot() if self.vulnwatch_feed is not None else None
             draw_guide(
                 frame, self.guide_selected, self.controller.channel_key, time.monotonic(),
                 ascii_only=getattr(self.renderer, "ascii_only", False),
@@ -2989,7 +3047,10 @@ class CatFlixApp:
                 category_label=self.guide_category or "",
                 ambient_mode=self.ambient_mode,
                 ambient_interval=self.ambient_rotate_minutes,
+                vulnwatch_snapshot=vulnwatch_snapshot,
             )
+            if self.interactive_notice_timer > 0:
+                draw_toast(frame, "VULNWATCH INTERACTIVE MODE - SELECT CH 00 OR ANOTHER CHANNEL")
             notification = self.current_battery_notification()
             if notification is not None and self.ui_visible and not self.cat_mode:
                 draw_battery_notification(
@@ -3142,6 +3203,7 @@ class CatFlixApp:
                     self.news.activate()
                 else:
                     self.news.deactivate()
+                self._update_vulnwatch_feed()
                 self._update_guide_scroll(real_dt)
 
                 # Drain all pending keys without blocking the animation.
@@ -3201,6 +3263,8 @@ class CatFlixApp:
                 self._update_banner(raw_dt)
                 if self.ambient_brand_timer > 0:
                     self.ambient_brand_timer = max(0.0, self.ambient_brand_timer - real_dt)
+                if self.interactive_notice_timer > 0:
+                    self.interactive_notice_timer = max(0.0, self.interactive_notice_timer - real_dt)
                 self._rotate_ambient_if_due(real_dt)
 
                 frame = self.renderer.frame
@@ -3216,6 +3280,11 @@ class CatFlixApp:
         finally:
             self._stop_spotlight()
             self._stop_battery()
+            if self.vulnwatch_feed is not None:
+                try:
+                    self.vulnwatch_feed.stop()
+                except Exception:
+                    pass
             self.news.deactivate()
             stopper = getattr(self.news, "stop", None)
             if callable(stopper):
@@ -3291,8 +3360,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-logo", action="store_true", help="Skip the animated startup logo.")
     parser.add_argument("--no-jokes", action="store_true", help="Do not show the 'Previously on CatFlix...' banner.")
     parser.add_argument("--seed", type=int, default=None, help="Random seed for repeatable scenes.")
-    parser.add_argument("--vulnwatch", action="store_true", help="Integration mode: show the reserved CH 00 VulnWatch gateway row in the guide. Does not connect to R510.")
-    parser.add_argument("--vulnwatch-status", default="", metavar="TEXT", help="Status text shown on the CH 00 guide row when --vulnwatch is set.")
+    parser.add_argument("--vulnwatch", action="store_true", help="Integration mode: mark CatFlix as launched by the VulnWatch controller. CH 00 is always available as a read-only broadcast.")
+    parser.add_argument("--vulnwatch-status", default="", metavar="TEXT", help="Read-only status text for CH 00 (never invented; supplied by the controller).")
+    parser.add_argument("--vulnwatch-status-file", default="", metavar="PATH", help="Read-only local JSON/text status file for CH 00.")
+    parser.add_argument("--vulnwatch-host", default=os.environ.get("VULNWATCH_SSH_HOST", "r510"), metavar="HOST", help="SSH host alias used for read-only CH 00 capture (default: r510).")
+    parser.add_argument("--vulnwatch-tmux-session", default=os.environ.get("VULNWATCH_TMUX_SESSION", ""), metavar="NAME", help="Existing remote tmux session to capture read-only for CH 00 (disabled when empty).")
+    parser.add_argument("--vulnwatch-guide-channel", default="", metavar="KEY", help="Start the guide on this channel row (used after detaching interactive VulnWatch).")
+    parser.add_argument("--vulnwatch-interactive-notice", type=float, default=0.0, metavar="SECONDS", help="Show a brief interactive-mode indicator for this many seconds when the guide opens.")
     parser.add_argument("--open-guide", action="store_true", help="Start with the channel guide open (used by the VulnWatch C handoff).")
     parser.add_argument("--resume-last", action="store_true", help="Start on the last watched entertainment channel from the state file (menu if none).")
     parser.add_argument("--hud-diagnostics", action="store_true", help="Show measured FPS and estimated CPU use in the HUD telemetry.")
@@ -3316,8 +3390,6 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     if args.channel is not None:
         key = normalize_channel(args.channel)
         if key is None:
-            if str(args.channel).strip() == "0":
-                parser.error("CH 00 is reserved for the remote VulnWatch dashboard. Use S or --channel shuffle for shuffle.")
             parser.error("unknown channel %r. Choose from: %s." % (args.channel, ", ".join(ALL_KEYS)))
     if args.spotlight_double_click_ms is None:
         raw_window = (os.environ.get("CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS") or "").strip()
@@ -3352,7 +3424,7 @@ def list_channels_text() -> str:
         lines.append(f"  {int(item['number']):02d}  {item['name']:<20} {item['key']:<10} {item['tagline']}")
     lines.append(f"   S  {SHUFFLE_INFO['name']:<20} {'shuffle':<10} {SHUFFLE_INFO['tagline']}")
     lines.append("")
-    lines.append("  CH 00 is reserved for the remote VulnWatch dashboard (not part of shuffle or standalone).")
+    lines.append("  CH 00 is VulnWatch: read-only broadcast while surfing; select it in the guide (Enter/Spotlight) for interactive mode; never in shuffle.")
     lines.append("  CH 97 is Daily Briefing Broadcast (tasks, appointments, weather and headlines from the private catflix-tasks repo).")
     lines.append("  CH 98 is Interactive Daily Dashboard; it reads tasks.json and weather.json from the private catflix-tasks repo (~/.local/share/catflix-tasks).")
     lines.append("  CH 99 is Customer Information Network; it is excluded from automatic shuffle by default (enable with --ci-in-shuffle).")
@@ -3456,6 +3528,7 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
     renderer = CursesRenderer(stdscr, ascii_only=bool(args.ascii))
     profile, fps = resolve_performance(args)
     news_service = NewsService(network_enabled=not bool(getattr(args, "news_offline", False)))
+    vulnwatch_feed = feed_from_args(args)
     setattr(args, "effective_profile", profile)
     setattr(args, "effective_fps", fps)
     if args.cat_mode:
@@ -3502,6 +3575,12 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
         laser_color=args.laser_color, seed=args.seed,
         vulnwatch=bool(getattr(args, "vulnwatch", False)),
         vulnwatch_status=str(getattr(args, "vulnwatch_status", "") or ""),
+        vulnwatch_feed=vulnwatch_feed,
+        vulnwatch_host=str(getattr(args, "vulnwatch_host", "r510") or "r510"),
+        vulnwatch_tmux_session=str(getattr(args, "vulnwatch_tmux_session", "") or ""),
+        vulnwatch_status_file=str(getattr(args, "vulnwatch_status_file", "") or ""),
+        guide_channel=str(getattr(args, "vulnwatch_guide_channel", "") or "") or None,
+        interactive_notice=float(getattr(args, "vulnwatch_interactive_notice", 0.0) or 0.0),
         profile=profile, open_guide=guide_startup,
         hud_diagnostics=bool(getattr(args, "hud_diagnostics", False)),
         state=ui_state, state_path=state_file(),

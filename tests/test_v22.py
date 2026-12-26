@@ -184,7 +184,7 @@ class GuideLayoutV22Tests(unittest.TestCase):
                                 self.assertTrue(all(ord(ch) < 128 for ch in frame.chars))
                             if w >= 50:
                                 self.assertIn("CHANNEL GUIDE", text)
-                            if vulnwatch and selected == 0:
+                            if selected == 0:
                                 self.assertIn("VULNWATCH", text)
                                 self.assertIn("CH 00", text)
                                 self.assertIn("SAFE PREVIEW", text)
@@ -192,9 +192,6 @@ class GuideLayoutV22Tests(unittest.TestCase):
                                     self.assertIn("ONLINE - 2 OPEN", text)
                                 else:
                                     self.assertIn("ONLINE - 2", text)
-                            if not vulnwatch:
-                                self.assertNotIn("VULNWATCH", text)
-                                self.assertNotIn("CH 00", text)
 
     def test_physical_80x30_guide_is_prioritized(self) -> None:
         items = guide_items(True)

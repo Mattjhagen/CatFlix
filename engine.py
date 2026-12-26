@@ -1177,11 +1177,15 @@ class ShowController:
         news_service: Any = None,
         news_in_shuffle: bool = True,
         ci_in_shuffle: bool = False,
+        vulnwatch_feed: Any = None,
+        vulnwatch_status: str = "",
     ) -> None:
         self.w = max(1, int(width))
         self.h = max(1, int(height))
         self.viewport = Viewport(self.w, self.h)
         self.news_service = news_service
+        self.vulnwatch_feed = vulnwatch_feed
+        self.vulnwatch_status = str(vulnwatch_status or "")
         self.news_in_shuffle = bool(news_in_shuffle)
         self.ci_in_shuffle = bool(ci_in_shuffle)
         self.ascii_only = bool(ascii_only)
@@ -1219,6 +1223,8 @@ class ShowController:
         channel = create_channel(
             key, self.w, self.h, ascii_only=self.ascii_only, rng=self.rng,
             ui_visible=self.ui_visible, news_service=self.news_service,
+            vulnwatch_feed=self.vulnwatch_feed,
+            vulnwatch_status=self.vulnwatch_status,
         )
         if hasattr(channel, "set_laser_color"):
             channel.set_laser_color(self.laser_color)

@@ -126,7 +126,6 @@ class ParserTests(unittest.TestCase):
     def test_invalid_arguments_are_rejected(self) -> None:
         for argv in (
             ["--channel", "nope"],
-            ["--channel", "0"],
             ["--fps", "0"],
             ["--fps", "61"],
             ["--fps", "abc"],
@@ -434,8 +433,8 @@ class AppControlTests(unittest.TestCase):
         self.assertEqual(ctrl.channel_key, "mice")
         app.handle_key(curses.KEY_UP)
         ctrl.update(0.7)
-        # Wraps past CH 01 to the end of the guide: CH 99 Customer Info.
-        self.assertEqual(ctrl.channel_key, "customerinfo")
+        # CH 00 precedes CH 01 in manual surfing; CH 99 wraps back to CH 00.
+        self.assertEqual(ctrl.channel_key, "vulnwatch")
         # Left/Right open the guide instead of switching channels.
         app.handle_key(curses.KEY_LEFT)
         self.assertTrue(app.guide_open)
@@ -446,7 +445,7 @@ class AppControlTests(unittest.TestCase):
         app.handle_key(27)
         self.assertFalse(app.guide_open)
         self.assertTrue(app.running)
-        self.assertEqual(ctrl.channel_key, "customerinfo")
+        self.assertEqual(ctrl.channel_key, "vulnwatch")
         app.handle_key(curses.KEY_RIGHT)
         self.assertTrue(app.guide_open)
         app.handle_key(27)

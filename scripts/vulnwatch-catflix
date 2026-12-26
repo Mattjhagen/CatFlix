@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """Kali-owned terminal controller for VulnWatch (R510) and local CatFlix.
 
-One foreground SSH session presents the real VulnWatch TUI on R510.  The TUI
-is started with VULNWATCH_CATFLIX_HANDOFF=signal, which turns C (and the guide
-keys) into a scoped exit status 42 instead of running anything on the server.
-This controller sees that status, runs local CatFlix on Kali with --open-guide,
-then reconnects to VulnWatch when CatFlix exits.  If R510 is unavailable, the
-controller says so and opens local CatFlix in offline entertainment mode.
+CH 00 has two modes:
+
+* Read-only broadcast: local CatFlix shows a background non-interactive
+  capture/status of an existing remote tmux session.  It never accepts
+  remote input and never creates a duplicate interactive session.
+* Interactive VulnWatch: launched/attached only when CH 00 is selected in
+  the CatFlix guide (Enter or Spotlight select).  The interactive display is
+  an SSH attach to the existing remote tmux session.  A double press of the
+  Spotlight Top pointer is intercepted locally: the controller sends SIGTERM
+  to its local SSH client only (never Escape/Ctrl+C to R510), which detaches
+  the display while the remote tmux session and monitoring stay alive.  CatFlix
+  then reopens the local guide with CH 00 highlighted.
 
 No credentials are stored here and no SSH host-key checking is disabled.
 """
@@ -41,6 +47,8 @@ REMOTE_BIN_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
 DEFAULT_HOST = "r510"
 DEFAULT_REMOTE_BIN = "vulnwatch"
 DEFAULT_SSH_BIN = "ssh"
+DEFAULT_TMUX_SESSION = "vulnwatch"
+SESSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 
 def spotlight_double_click_type(value: str) -> int:
@@ -119,23 +127,66 @@ def validate_remote_bin(remote_bin: str) -> Optional[str]:
     return None
 
 
+def validate_tmux_session(session: str) -> Optional[str]:
+    text = str(session or "").strip()
+    if not text:
+        return None
+    if text.startswith("-") or not SESSION_RE.match(text):
+        return f"Invalid remote tmux session {session!r}; use a plain session name."
+    return None
+
+
+def build_capture_command(
+    host: str = DEFAULT_HOST,
+    tmux_session: str = DEFAULT_TMUX_SESSION,
+    ssh_bin: str = DEFAULT_SSH_BIN,
+) -> List[str]:
+    """Build the fixed non-interactive read-only tmux capture command."""
+    host_error = validate_host(host)
+    if host_error:
+        raise ValueError(host_error)
+    session_error = validate_tmux_session(tmux_session)
+    if session_error:
+        raise ValueError(session_error)
+    return [
+        ssh_bin, "-T",
+        "-o", "BatchMode=yes",
+        "-o", "ConnectTimeout=4",
+        host,
+        "tmux", "capture-pane", "-p", "-t", tmux_session,
+    ]
+
+
 def build_ssh_command(
     host: str = DEFAULT_HOST,
     remote_bin: str = DEFAULT_REMOTE_BIN,
     ssh_bin: str = DEFAULT_SSH_BIN,
+    tmux_session: str = DEFAULT_TMUX_SESSION,
 ) -> List[str]:
-    """Build the fixed, scoped SSH command.
+    """Build the interactive SSH command.
 
-    The only remote action is starting the VulnWatch TUI with the handoff
-    signal environment variable.  No key press can supply a remote command,
-    and no SSH options weaken host-key verification.
+    With a tmux session name (default) this attaches to the existing remote
+    session.  It never creates a tmux session.  An empty session name keeps
+    the legacy direct ``vulnwatch tui`` command as an explicit fallback.
+    No SSH option weakens host-key verification.
     """
     host_error = validate_host(host)
     if host_error:
         raise ValueError(host_error)
+    session_error = validate_tmux_session(tmux_session)
+    if session_error:
+        raise ValueError(session_error)
     bin_error = validate_remote_bin(remote_bin)
     if bin_error:
         raise ValueError(bin_error)
+    session = str(tmux_session or "").strip()
+    if session:
+        return [
+            ssh_bin,
+            "-t",
+            host,
+            "tmux", "attach-session", "-t", session,
+        ]
     return [
         ssh_bin,
         "-t",
@@ -146,19 +197,22 @@ def build_ssh_command(
         "tui",
     ]
 
-
 def catflix_command(
     script_path: str,
     host: str = DEFAULT_HOST,
     offline: bool = False,
     python: str = sys.executable,
+    tmux_session: str = DEFAULT_TMUX_SESSION,
+    guide_channel: str = "",
+    interactive_notice: float = 0.0,
+    status_file: str = "",
 ) -> List[str]:
     """Build the local Kali CatFlix command for live handoff or offline mode."""
     if offline:
         status = f"R510 {host} OFFLINE - local entertainment only"
     else:
-        status = f"R510 {host} CONNECTED - C handoff"
-    return [
+        status = f"R510 {host} CONNECTED - read-only CH 00"
+    cmd = [
         python,
         script_path,
         "--no-logo",
@@ -168,8 +222,18 @@ def catflix_command(
         "eco",
         "--vulnwatch-status",
         status,
+        "--vulnwatch-host",
+        host,
     ]
-
+    if not offline and tmux_session:
+        cmd.extend(["--vulnwatch-tmux-session", str(tmux_session)])
+    if status_file:
+        cmd.extend(["--vulnwatch-status-file", str(status_file)])
+    if guide_channel:
+        cmd.extend(["--vulnwatch-guide-channel", str(guide_channel)])
+    if interactive_notice and float(interactive_notice) > 0:
+        cmd.extend(["--vulnwatch-interactive-notice", f"{float(interactive_notice):g}"])
+    return cmd
 
 def default_catflix_script() -> str:
     override = (os.environ.get("CATFLIX_SCRIPT") or "").strip()
@@ -180,7 +244,11 @@ def default_catflix_script() -> str:
 
 
 def _stop_process(process: Any, timeout: float = 1.0) -> None:
-    """Ask SSH to leave cleanly, then terminate/kill if it does not exit."""
+    """Detach only the local SSH display, then kill the local client if needed.
+
+    Sends SIGTERM to the local SSH client, never SIGINT/Ctrl+C/Escape to the
+    remote side.  The remote tmux session and monitoring keep running.
+    """
     try:
         if process.poll() is not None:
             return
@@ -189,7 +257,7 @@ def _stop_process(process: Any, timeout: float = 1.0) -> None:
     sender = getattr(process, "send_signal", None)
     if callable(sender):
         try:
-            sender(signal.SIGINT)
+            sender(signal.SIGTERM)
             process.wait(timeout=timeout)
             return
         except Exception:
@@ -224,11 +292,13 @@ def _run_ssh_with_spotlight(
     popen: Callable[..., Any] = subprocess.Popen,
     poll_interval: float = 0.05,
 ) -> int:
-    """Run the remote TUI while owning Spotlight; Top hands off to CatFlix.
+    """Run the interactive SSH attach while owning Spotlight.
 
-    All other Spotlight events are consumed and dropped.  They are never sent
-    to the remote VulnWatch TUI.  If the devices cannot be grabbed, the remote
-    session is stopped so ungrabbed Spotlight keys cannot reach VulnWatch.
+    Double-press Top is intercepted locally and detaches only the local SSH
+    display (SIGTERM to the local client), preserving the remote tmux session.
+    A single Top press, Next/Back and all other Spotlight events are consumed
+    and dropped; they are never sent to the remote VulnWatch TUI.  Single-click
+    actions are not emitted until the double-click window expires.
     """
     safety = spotlight.safety_error() if hasattr(spotlight, "safety_error") else None
     if safety:
@@ -246,15 +316,17 @@ def _run_ssh_with_spotlight(
             action = spotlight.pop_action(timeout=poll_interval)
             if action is not None:
                 kind = getattr(action, "kind", "")
-                if kind in ("pointer_single", "pointer_double"):
+                if kind == "pointer_double":
                     print(
-                        "Spotlight Top: opening local CatFlix guide on Kali.",
+                        "Spotlight Top double-press: detaching local SSH display "
+                        "(remote VulnWatch tmux session preserved).",
                         file=stream,
                     )
                     _stop_process(process)
                     return HANDOFF_EXIT_CODE
-                # Next/Back and any other Spotlight events are intentionally
-                # dropped, never forwarded to VulnWatch controls.
+                # pointer_single waits for double-click recognition and is then
+                # dropped here; Next/Back and other events are dropped too.
+                # None are ever forwarded to VulnWatch controls.
                 continue
             safety = spotlight.safety_error() if hasattr(spotlight, "safety_error") else None
             if safety:
@@ -275,17 +347,21 @@ def controller_diagnostics(
     remote_bin: str = DEFAULT_REMOTE_BIN,
     catflix_script: Optional[str] = None,
     double_click_ms: int = DEFAULT_DOUBLE_CLICK_MS,
+    tmux_session: str = DEFAULT_TMUX_SESSION,
 ) -> str:
     script_path = catflix_script or default_catflix_script()
+    session = tmux_session or ""
     lines = [
         "VulnWatch + CatFlix controller diagnostics",
         f"SSH client: {ssh_bin}",
         f"SSH host/alias: {host}",
-        f"Remote command: {ssh_bin} -t {host} env VULNWATCH_CATFLIX_HANDOFF=signal {remote_bin} tui",
+        f"Interactive attach: {ssh_bin} -t {host} tmux attach-session -t {session}" if session else "Interactive mode: direct legacy VulnWatch TUI (no tmux detach safety)",
+        f"Read-only capture: {ssh_bin} -T -o BatchMode=yes -o ConnectTimeout=4 {host} tmux capture-pane -p -t {session}" if session else "Read-only capture: disabled (no tmux session)",
+        f"Legacy direct fallback (explicit --tmux-session ''): {ssh_bin} -t {host} env VULNWATCH_CATFLIX_HANDOFF=signal {remote_bin} tui",
         "SSH host-key checking: normal SSH defaults (not disabled)",
         f"CatFlix script: {script_path} ({'found' if os.path.isfile(script_path) else 'missing'})",
         f"Local double-click window: {double_click_ms}ms",
-        "Spotlight isolation: controller grabs Bluetooth 046d:b503 (preferred) or USB 046d:c53e while VulnWatch is shown; Top opens local CatFlix guide; fail closed if grab is unavailable",
+        "Spotlight isolation: controller grabs Bluetooth 046d:b503 (preferred) or USB 046d:c53e while VulnWatch is shown; double-press Top detaches the local SSH display with SIGTERM and opens the local CatFlix guide with CH 00 highlighted; fail closed if grab is unavailable",
     ]
     lines.extend(spotlight_diagnostics_lines(double_click_ms=double_click_ms, enabled=True))
     return "\n".join(lines)
@@ -295,6 +371,7 @@ def run_controller(
     host: str = DEFAULT_HOST,
     ssh_bin: str = DEFAULT_SSH_BIN,
     remote_bin: str = DEFAULT_REMOTE_BIN,
+    tmux_session: str = DEFAULT_TMUX_SESSION,
     catflix_script: Optional[str] = None,
     runner: Optional[Callable[[Sequence[str]], int]] = None,
     out: Optional[TextIO] = None,
@@ -310,6 +387,10 @@ def run_controller(
     if host_error:
         print(f"VulnWatch CatFlix controller: {host_error}", file=stream)
         return 2
+    session_error = validate_tmux_session(tmux_session)
+    if session_error:
+        print(f"VulnWatch CatFlix controller: {session_error}", file=stream)
+        return 2
     bin_error = validate_remote_bin(remote_bin)
     if bin_error:
         print(f"VulnWatch CatFlix controller: {bin_error}", file=stream)
@@ -321,7 +402,9 @@ def run_controller(
     if not os.path.isfile(script_path):
         print(f"VulnWatch CatFlix controller: CatFlix was not found at {script_path}.", file=stream)
         return 2
-    ssh_cmd = build_ssh_command(host=host, remote_bin=remote_bin, ssh_bin=ssh_bin)
+    ssh_cmd = build_ssh_command(
+        host=host, remote_bin=remote_bin, ssh_bin=ssh_bin, tmux_session=tmux_session
+    )
 
     spot: Any = None
     if enable_spotlight:
@@ -368,6 +451,13 @@ def run_controller(
     offline_used = False
     try:
         while True:
+            if tmux_session:
+                print(
+                    f"VULNWATCH INTERACTIVE MODE - attaching to existing tmux session "
+                    f"{tmux_session!r} on {host}. Double-press Spotlight Top to return "
+                    "to the CatFlix guide; the remote session keeps running.",
+                    file=stream,
+                )
             print(f"Connecting to VulnWatch on {host}...", file=stream)
             try:
                 if enable_spotlight and spot is not None:
@@ -404,10 +494,15 @@ def run_controller(
                 stop_spotlight()
                 guard.restore()
                 print(
-                    f"Opening local CatFlix guide on Kali (CH 01-17 entertainment; CH 00 returns to VulnWatch on {host}).",
+                    "Interactive VulnWatch display detached. Remote VulnWatch and its "
+                    "tmux/monitoring session are preserved. Opening local CatFlix guide "
+                    "with CH 00 highlighted.",
                     file=stream,
                 )
-                local = catflix_command(script_path, host=host, offline=False)
+                local = catflix_command(
+                    script_path, host=host, offline=False, tmux_session=tmux_session,
+                    guide_channel="vulnwatch", interactive_notice=3.0,
+                )
                 try:
                     local_status = runner(local)
                 except KeyboardInterrupt:
@@ -430,7 +525,7 @@ def run_controller(
             if offline_used:
                 return 1
             offline_used = True
-            offline_cmd = catflix_command(script_path, host=host, offline=True)
+            offline_cmd = catflix_command(script_path, host=host, offline=True, tmux_session=tmux_session)
             try:
                 offline_status = runner(offline_cmd)
             except KeyboardInterrupt:
@@ -451,8 +546,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vulnwatch-catflix",
         description=(
-            "Open the real VulnWatch dashboard on R510 over SSH, with C opening "
-            "the local Kali CatFlix guide and Esc/0 returning to VulnWatch."
+            "Show CH 00 VulnWatch as a read-only broadcast in local CatFlix, "
+            "attach to the existing remote tmux session from the guide, and "
+            "detach with a double-press of Spotlight Top."
         ),
     )
     parser.add_argument("--host", default=os.environ.get("VULNWATCH_SSH_HOST", DEFAULT_HOST),
@@ -461,6 +557,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Remote VulnWatch binary path (default: vulnwatch, env VULNWATCH_REMOTE_BIN).")
     parser.add_argument("--ssh", dest="ssh_bin", default=os.environ.get("VULNWATCH_SSH_BIN", DEFAULT_SSH_BIN),
                         help="SSH client binary (default: ssh).")
+    parser.add_argument("--tmux-session", default=os.environ.get("VULNWATCH_TMUX_SESSION", DEFAULT_TMUX_SESSION),
+                        help=f"Existing remote VulnWatch tmux session to attach to and capture read-only (default: {DEFAULT_TMUX_SESSION}; empty string uses direct legacy TUI without safe tmux detach).")
     parser.add_argument("--catflix-script", default=None,
                         help="Path to Kali's catflix.py (default: repository catflix.py or env CATFLIX_SCRIPT).")
     parser.add_argument("--spotlight-double-click-ms", type=spotlight_double_click_type, default=None, metavar="MS",
@@ -485,6 +583,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 remote_bin=args.remote_bin,
                 catflix_script=args.catflix_script,
                 double_click_ms=double_click_ms,
+                tmux_session=args.tmux_session,
             )
         )
         return 0
@@ -493,6 +592,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             host=args.host,
             ssh_bin=args.ssh_bin,
             remote_bin=args.remote_bin,
+            tmux_session=args.tmux_session,
             catflix_script=args.catflix_script,
             enable_spotlight=True,
             spotlight_double_click_ms=double_click_ms,

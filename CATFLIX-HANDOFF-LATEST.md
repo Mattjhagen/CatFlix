@@ -1,5 +1,14 @@
 # CatFlix — Development Handoff (Latest)
 
+
+## Addendum — CH 00 VulnWatch Dual Mode (v2.4, 2026-12-25)
+
+See `VULNWATCH-DUAL-MODE-HANDOFF.md` for the current CH 00 implementation:
+read-only broadcast during surfing, interactive guide selection, local
+double-Top SIGTERM detach preserving the remote tmux session, re-entry to the
+guide with CH 00 highlighted, and the configurable remote tmux session
+limitation. Historical v2.1 notes below are preserved.
+
 Date: 2026-12-24
 Repository: `/home/matt/CatFlix`
 Branch: `feature/catflix-v2.1-eco-viewport` (base: `d4f5e3c`; previous v2.0 PR

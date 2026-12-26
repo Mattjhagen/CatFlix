@@ -3,8 +3,9 @@
 Numbered channels are CH 01-CH 18 (entertainment and news), CH 19 Fireplace
 24/7, CH 25 Bible Stories TV, CH 26 The Classics, plus the utility channels
 CH 97 Daily Briefing Broadcast, CH 98 Interactive Daily Dashboard and CH 99
-Customer Information Network.  Shuffle is a mode, not a numbered channel, and
-CH 00 is reserved for the remote VulnWatch dashboard.  Extra, story and
+Customer Information Network.  Shuffle is a mode, not a numbered channel.
+CH 00 is VulnWatch: a read-only broadcast during normal surfing and an
+interactive gateway when explicitly selected in the guide.  Extra, story and
 utility channels are excluded from entertainment shuffle; all registered
 channels appear in the guide and manual navigation.  The registry is
 data-driven so a guide can scroll through ninety-nine or more channels in the
@@ -81,15 +82,16 @@ SHUFFLE_INFO: Dict[str, str] = {
     "tagline": "A new random scene every 30 to 90 seconds. Never the same show twice.",
 }
 
-# CH 00 is reserved for the actual remote VulnWatch dashboard.  It is shown
-# only in VulnWatch integration mode, never assigned to shuffle, and never
-# included in automatic shuffle.
+# CH 00 is VulnWatch.  It is a read-only broadcast during channel surfing and
+# manual navigation, and interactive only when selected explicitly in the
+# guide.  It is never included in automatic shuffle.
 VULNWATCH_INFO: Dict[str, str] = {
     "key": "vulnwatch",
     "number": "0",
     "station": "VULN",
     "name": "VulnWatch",
-    "tagline": "Reserved for the remote VulnWatch dashboard. Shown only in integration mode.",
+    "category": "utility",
+    "tagline": "Read-only VulnWatch broadcast during surfing. Select CH 00 in the guide for interactive mode.",
 }
 
 # Utility channels: in the guide and directly tunable, but never in automatic
@@ -117,11 +119,13 @@ STORY_KEYS: List[str] = [item["key"] for item in STORY_CHANNELS]
 AMBIENT_KEYS: List[str] = [item["key"] for item in AMBIENT_CHANNELS]
 AMBIENT_ALL_KEYS: List[str] = ["fireplace", "fireplace247"] + AMBIENT_KEYS
 # Every registered, directly tunable channel in guide order.
-TUNABLE_CHANNELS: List[Dict[str, str]] = CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + UTILITY_CHANNELS
+TUNABLE_CHANNELS: List[Dict[str, str]] = [VULNWATCH_INFO] + CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + UTILITY_CHANNELS
 TUNABLE_KEYS: List[str] = [item["key"] for item in TUNABLE_CHANNELS]
+VULNWATCH_KEYS: List[str] = ["vulnwatch"]
 ALL_KEYS: List[str] = TUNABLE_KEYS + ["shuffle"]
 
 _MODULES: Dict[str, str] = {
+    "vulnwatch": "channels.vulnwatch",
     "mice": "channels.mice",
     "aquarium": "channels.aquarium",
     "birds": "channels.birds",
@@ -230,6 +234,9 @@ _ALIASES: Dict[str, str] = {
     "customer information network": "customerinfo", "customer_information_network": "customerinfo",
     "customer-information-network": "customerinfo", "ci": "customerinfo", "cin": "customerinfo",
     "info": "customerinfo", "help": "customerinfo", "whiskers": "customerinfo",
+    # CH 00 is VulnWatch; never shuffle.
+    "0": "vulnwatch", "00": "vulnwatch", "ch0": "vulnwatch", "channel0": "vulnwatch",
+    "vulnwatch": "vulnwatch", "vuln watch": "vulnwatch", "ch00": "vulnwatch",
     # Shuffle is selected by name or by the S key, never by a channel number.
     "shuffle": "shuffle", "random": "shuffle", "mix": "shuffle",
 }
@@ -238,8 +245,8 @@ _ALIASES: Dict[str, str] = {
 def normalize_channel(value: Optional[str]) -> Optional[str]:
     """Return the canonical channel key for a CLI name or alias.
 
-    ``0`` is intentionally not an alias: CH 00 is reserved for the remote
-    VulnWatch dashboard and must never select shuffle.
+    ``0`` selects CH 00 VulnWatch (read-only broadcast during surfing), never
+    shuffle.
     """
     if value is None:
         return None
@@ -284,8 +291,9 @@ def is_channel_registered(item: Dict[str, Any]) -> bool:
 def manual_channel_items() -> List[Dict[str, str]]:
     """Actual enabled registered channels for manual playback navigation.
 
-    CH 00 VulnWatch, shuffle and disabled entries are excluded.  Automatic
-    shuffle eligibility is never used here.
+    CH 00 VulnWatch participates as a read-only broadcast.  Shuffle and
+    disabled entries are excluded.  Automatic shuffle eligibility is never
+    used here.
     """
     disabled = disabled_channel_keys()
     return [
@@ -315,8 +323,11 @@ def guide_items(vulnwatch: bool = False, category: Optional[str] = None) -> List
     """Return guide rows, optionally filtered to one category (for example ambient)."""
     items: List[Dict[str, str]] = []
     disabled = disabled_channel_keys()
-    if vulnwatch:
-        items.append(VULNWATCH_INFO)
+    if not category:
+        # CH 00 is always available as a guide row/read-only channel.  The
+        # parameter is retained for backwards-compatible callers.
+        if is_channel_enabled(VULNWATCH_INFO, disabled):
+            items.append(VULNWATCH_INFO)
     for item in CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + UTILITY_CHANNELS:
         if not is_channel_enabled(item, disabled):
             continue
@@ -348,12 +359,19 @@ def create_channel(
     rng: Optional[random.Random] = None,
     ui_visible: bool = True,
     news_service: Any = None,
+    vulnwatch_feed: Any = None,
+    vulnwatch_status: str = "",
 ) -> Any:
     """Create one of the scripted scene channels (accepts names and aliases)."""
     key = normalize_channel(key) or key
     if key not in _MODULES:
         raise KeyError(f"Unknown scene channel: {key!r}")
     module = importlib.import_module(_MODULES[key])
+    if key == "vulnwatch":
+        return module.create(
+            width, height, ascii_only=ascii_only, rng=rng, ui_visible=ui_visible,
+            vulnwatch_feed=vulnwatch_feed, vulnwatch_status=vulnwatch_status,
+        )
     if key == "news":
         return module.create(
             width, height, ascii_only=ascii_only, rng=rng, ui_visible=ui_visible,

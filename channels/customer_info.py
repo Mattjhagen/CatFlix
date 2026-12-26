@@ -68,7 +68,7 @@ SEGMENTS: Tuple[InstructionSegment, ...] = (
         subtitle="OFFLINE HELP CHANNEL",
         duration=12.0,
         captions=(
-            "Welcome to CatFlix. CH 01-18 are entertainment and news. CH 99 is Customer Information. VulnWatch stays on its safe gateway only.",
+            "Welcome to CatFlix. CH 01-18 are entertainment and news. CH 99 is Customer Information. CH 00 VulnWatch is a read-only broadcast while surfing; select it in the guide for interactive mode.",
             "Eco 12 FPS is the default. Entertainment channels work offline. CH 18 news is optional and reads public feeds only while active.",
         ),
         hint="CH 99: CUSTOMER INFORMATION | OFFLINE | MR. WHISKERS",
@@ -203,7 +203,7 @@ ANNOUNCEMENTS: Tuple[str, ...] = (
     "TOP DOUBLE-CLICK PAUSES OR RESUMES DURING PLAYBACK",
     "ECO 12 FPS IS THE DEFAULT; PRESS E FOR BALANCED OR SMOOTH",
     "CH 99 IS EXCLUDED FROM AUTOMATIC SHUFFLE BY DEFAULT",
-    "CH 00 IS RESERVED FOR THE SAFE VULNWATCH GATEWAY",
+    "CH 00 IS VULNWATCH: READ-ONLY OR INTERACTIVE",
     "SPOTLIGHT BATTERY IS READ-ONLY OVER BLUEZ D-BUS",
     "QUICKLAUNCH IS OPTIONAL AND DISABLED BY DEFAULT",
     "CH 18 NEWS WORKS OFFLINE FROM ITS LOCAL CACHE",
