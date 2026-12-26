@@ -33,11 +33,11 @@ from channels.news import (
 from engine import (
     Frame,
     HeadlessRenderer,
-    NAVY,
-    NAVY_CYAN,
-    NAVY_DIM,
-    NAVY_GOLD,
-    NAVY_RED,
+    GUIDE,
+    GUIDE_CYAN,
+    GUIDE_DIM,
+    GUIDE_GOLD,
+    GUIDE_RED,
     SELECT_BAR,
     ShowController,
     display_width,
@@ -45,7 +45,7 @@ from engine import (
 from news import NewsService, dedupe_items, format_published, parse_feed, sanitize_text
 from tests.test_cli import FakeScreen, _can_pty, _restored, _run_pty
 
-GUIDE_GUIDE_STYLES = {NAVY, NAVY_CYAN, NAVY_DIM, NAVY_GOLD, NAVY_RED, SELECT_BAR}
+GUIDE_GUIDE_STYLES = {GUIDE, GUIDE_CYAN, GUIDE_DIM, GUIDE_GOLD, GUIDE_RED, SELECT_BAR}
 GUIDE_SIZES = (
     (40, 12), (80, 24), (80, 30), (120, 40),
     (128, 48), (160, 50), (240, 67),
@@ -219,7 +219,7 @@ class GuideLayoutV22Tests(unittest.TestCase):
             for pw, ph in ((16, 4), (24, 6), (40, 9)):
                 with self.subTest(key=key, size=(pw, ph)):
                     frame = Frame(60, 20)
-                    frame.clear(NAVY)
+                    frame.clear(GUIDE)
                     x, y = 5, 3
                     catflix._draw_guide_preview(
                         frame, key, x, y, pw, ph, 1.3, False,
@@ -230,7 +230,7 @@ class GuideLayoutV22Tests(unittest.TestCase):
                     for yy in range(y + 1, y + ph - 1):
                         for xx in range(x + 1, x + pw - 1):
                             inner.add(yy * frame.w + xx)
-                    changed = [i for i, (ch, st) in enumerate(zip(frame.chars, frame.styles)) if ch != " " or st != NAVY]
+                    changed = [i for i, (ch, st) in enumerate(zip(frame.chars, frame.styles)) if ch != " " or st != GUIDE]
                     self.assertTrue(changed, "preview must draw inside its viewport")
                     self.assertTrue(all(i in inner for i in changed), "preview leaked outside its viewport")
                     self.assertGreater(frame.nonblank(), 0)
