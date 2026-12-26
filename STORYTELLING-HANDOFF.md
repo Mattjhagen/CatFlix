@@ -44,3 +44,8 @@ Standard-library only, importing engine primitives. Independent of any one chann
 - Content libraries are initial episodes only (3 Bible, 5 Classics); adding episodes only needs `StoryEpisode` data in the channel modules.
 - ASCII art is used throughout; `ascii_only` frames are tested at 80×30 and compact sizes.
 - No changes were made to `/home/matt/CatFlix`, the physical console, R510, private task repositories, display services or `main`. Not deployed.
+
+
+## Ambient Collection continuation
+
+See `AMBIENT-HANDOFF.md` for the v2.4 Ambient Collection (14 ambient channels, shared `ambient.py` engine, guide Ambient category, Ambient Mode, previews, GIFs and tests). No production/main changes.

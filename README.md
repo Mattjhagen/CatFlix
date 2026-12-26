@@ -2,11 +2,11 @@
 
 ### All the entertainment. None of the subscription fees. Just paws.
 
-CatFlix turns a terminal into a full-screen television for cats: twenty-four numbered channels, a classic early-2000s satellite-receiver program guide, a golden TV overlay, bright moving objects, layered ASCII scenery, and smooth, gentle animation. It is built for a real cat watching from across the room — and for the humans who enjoy the show too.
+CatFlix turns a terminal into a full-screen television for cats: thirty-six numbered channels, a classic early-2000s satellite-receiver program guide, a golden TV overlay, bright moving objects, layered ASCII scenery, relaxing Ambient Collection programming for humans, and smooth, gentle animation. It is built for a real cat watching from across the room — and for the humans who enjoy the show too.
 
 - Python 3 and `curses`; **no runtime dependencies beyond the standard library**.
 - Works on Linux and macOS. No accounts, paid services, API keys, root access, or extra packages. Entertainment channels stay offline; CH 18 optionally fetches public RSS/Atom headlines asynchronously and works offline from a local cache.
-- Twenty-four numbered channels: CH 01–CH 18 entertainment and news, **CH 19 Fireplace 24/7**, story channels **CH 25 Bible Stories TV** and **CH 26 The Classics**, plus utility channels **CH 97 Daily Briefing Broadcast**, **CH 98 Interactive Daily Dashboard**, and **CH 99 Customer Information Network**.
+- Thirty-six numbered channels: CH 01–CH 18 entertainment and news, **CH 19 Fireplace 24/7**, story channels **CH 25 Bible Stories TV** and **CH 26 The Classics**, the 14-channel **Ambient Collection** (CH 06, CH 19–CH 24, CH 27–CH 33), plus utility channels **CH 97 Daily Briefing Broadcast**, **CH 98 Interactive Daily Dashboard**, and **CH 99 Customer Information Network**.
 - Shuffle is a non-numbered mode (`S` key) and never occupies a numbered channel. Automatic shuffle rotates CH 01–CH 18 by default; CH 18 is optional with `--no-news-in-shuffle`. CH 97 and CH 98 are never part of shuffle; CH 99 is excluded by default and can be opted in with `--ci-in-shuffle`.
 - **CH 00 is reserved** for the remote VulnWatch dashboard and is never included in standalone shuffle.
 - **v2.2 CH 99:** a looping, five-minute, completely offline Customer Information Network with Mr. Whiskers, an animated three-button Spotlight remote, retro title cards, scrolling announcements, TV-style transitions, lower-third captions and an animated guide preview. It fits 80×30, works in ASCII mode, and tunes with `9` then `9`.
@@ -29,6 +29,7 @@ CatFlix turns a terminal into a full-screen television for cats: twenty-four num
 
 - **v2.4 — Cozy Fireplace, Fireplace 24/7 and storytelling:** CH 06 is now the year-round **Cozy Fireplace** (cabin hearth, sleeping cat, seasonal window themes; optional Christmas theme via `T` manual selection or `CATFLIX_FIREPLACE_THEME=christmas`). **CH 19 Fireplace 24/7** fills the whole terminal with a layered procedural fire and fades its tune-in brand. Circular channel navigation now wraps in both directions across the actual enabled registered channel list. **CH 25 Bible Stories TV** and **CH 26 The Classics** launch the shared animated graphic-novel storytelling engine with character movement and gestures, cinematic transitions, character-coloured speech bubbles, typewriter dialogue, narration boxes, adjustable reading speed, pause/replay/advance controls, and clearly labelled scripture and literary references.
 - **v2.4 story controls (CH 25/26):** `Space` pauses/resumes, `N` or `Enter` advances, `B` replays the previous beat, `R` restarts the scene, `[`/`]` adjust reading speed (or set `CATFLIX_STORY_WPM`), and `Left`/`Right` opens the guide. Dial `25`/`26` or use `--channel bible` / `--channel classics`. Both channels use 80×30 ASCII, Eco mode, Spotlight navigation, offline playback and animated guide previews.
+- **v2.4 — Ambient Collection and Ambient Mode:** a shared deterministic ambient engine (`ambient.py`) drives rain and snow particles, water ripples and reflections, flickering light, drifting clouds and stars, parallax scenery, slow sunrise/sunset arcs and seasonal variations. Fourteen ambient channels live in a dedicated **Ambient** guide category: **CH 06 Cozy Fireplace**, **CH 19 Fireplace 24/7**, **CH 20 Rainy Night**, **CH 21 The Old Library**, **CH 22 Midnight Express**, **CH 23 Mountain Retreat**, **CH 24 Late Night Cafe**, **CH 27 Lighthouse**, **CH 28 Zen Garden**, **CH 29 Northern Lights**, **CH 30 Orbital Observatory**, **CH 31 Back to 2002**, **CH 32 Quiet Sanctuary** and **CH 33 Ocean Sunset**. In the live view, `A` toggles Ambient Mode and `I` cycles rotation (15 min / 30 min / 60 min / never). In the guide, `A` toggles the Ambient category and `M` starts Ambient Mode on the selected ambient channel. Ambient Mode hides the HUD and branding after the short tuning indicator and keeps guide access, remote navigation and circular channel wrap; CLI options are `--ambient-mode`, `--ambient-rotate {15,30,60,never}`. All scenes work offline in Eco mode and 80×30 ASCII.
 
 ## What's new in v2.2 — The Broadcast Update
 
@@ -471,6 +472,97 @@ These three channels use the same real-app recorder and golden TV overlay. Every
   </tr>
 </table>
 
+### New in v2.4: Ambient Collection
+
+These fourteen relaxing channels use the shared deterministic ambient scene engine and the same real-app recorder. Every GIF is a full-screen capture of the running app at 120×36. Each scene uses layered ASCII environments, slow natural movement, atmospheric lighting, procedural weather and no persistent on-channel text.
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="assets/gifs/fireplace-247.gif"><img src="assets/gifs/fireplace-247.gif" alt="CH 19 Fireplace 24/7 — full-screen layered procedural hearth fire" width="100%"></a>
+      <br><strong>CH 19 · Fireplace 24/7</strong><br>
+      Full-screen burning fireplace: layered flames, logs, embers, ash and rising sparks with a brief fading tune-in brand.
+    </td>
+    <td align="center" width="50%">
+      <a href="assets/gifs/rainy-night.gif"><img src="assets/gifs/rainy-night.gif" alt="CH 20 Rainy Night — soft rain, wet city lights, puddles and a warm window" width="100%"></a>
+      <br><strong>CH 20 · Rainy Night</strong><br>
+      Soft rain on the roof, wet city reflections, puddles, drifting clouds and a warm glowing window in the dark.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="assets/gifs/old-library.gif"><img src="assets/gifs/old-library.gif" alt="CH 21 The Old Library — tall bookshelves, rainy window, warm lamp and drifting dust" width="100%"></a>
+      <br><strong>CH 21 · The Old Library</strong><br>
+      Tall bookshelves, a rain-streaked window, a warm reading lamp, an open book and slow drifting dust motes.
+    </td>
+    <td align="center" width="50%">
+      <a href="assets/gifs/midnight-express.gif"><img src="assets/gifs/midnight-express.gif" alt="CH 22 Midnight Express — quiet night train with rain on the glass and passing town lights" width="100%"></a>
+      <br><strong>CH 22 · Midnight Express</strong><br>
+      A quiet night train carriage with rain on the glass, warm interior lamps and town lights passing outside.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="assets/gifs/mountain-retreat.gif"><img src="assets/gifs/mountain-retreat.gif" alt="CH 23 Mountain Retreat — parallax ridges, pines, lake and cabin" width="100%"></a>
+      <br><strong>CH 23 · Mountain Retreat</strong><br>
+      Parallax mountain ridges, pine forest, a still lake, cabin light and a slowly turning sky.
+    </td>
+    <td align="center" width="50%">
+      <a href="assets/gifs/late-night-cafe.gif"><img src="assets/gifs/late-night-cafe.gif" alt="CH 24 Late Night Cafe — warm pendant lamps, rainy window, coffee and steam" width="100%"></a>
+      <br><strong>CH 24 · Late Night Cafe</strong><br>
+      A warm all-night cafe with pendant lamps, rainy window, a cup of coffee and slow rising steam.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="assets/gifs/lighthouse.gif"><img src="assets/gifs/lighthouse.gif" alt="CH 27 Lighthouse — slow sweeping beam over rocks, stars and rippling sea" width="100%"></a>
+      <br><strong>CH 27 · Lighthouse</strong><br>
+      A lighthouse on the rocks with a slow sweeping beam, stars and rippling sea reflections.
+    </td>
+    <td align="center" width="50%">
+      <a href="assets/gifs/zen-garden.gif"><img src="assets/gifs/zen-garden.gif" alt="CH 28 Zen Garden — raked sand, bamboo, stone lantern, drifting leaves and koi" width="100%"></a>
+      <br><strong>CH 28 · Zen Garden</strong><br>
+      Raked sand, bamboo, a stone lantern, drifting leaves and koi moving in a quiet pond.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="assets/gifs/northern-lights.gif"><img src="assets/gifs/northern-lights.gif" alt="CH 29 Northern Lights — slow aurora curtains above snowy pines and a frozen lake" width="100%"></a>
+      <br><strong>CH 29 · Northern Lights</strong><br>
+      Slow aurora curtains above snowy pines and a frozen reflecting lake under a clear starfield.
+    </td>
+    <td align="center" width="50%">
+      <a href="assets/gifs/orbital-observatory.gif"><img src="assets/gifs/orbital-observatory.gif" alt="CH 30 Orbital Observatory — observatory dome, drifting starfield, slow orbits and ringed planet" width="100%"></a>
+      <br><strong>CH 30 · Orbital Observatory</strong><br>
+      A quiet observatory dome under a drifting starfield, slow orbits and a ringed planet.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="assets/gifs/back-to-2002.gif"><img src="assets/gifs/back-to-2002.gif" alt="CH 31 Back to 2002 — retro desk with glowing CRT, spinning CD, PC tower and city window" width="100%"></a>
+      <br><strong>CH 31 · Back to 2002</strong><br>
+      A warm retro bedroom desk with a glowing CRT, spinning CD, PC tower and city window.
+    </td>
+    <td align="center" width="50%">
+      <a href="assets/gifs/quiet-sanctuary.gif"><img src="assets/gifs/quiet-sanctuary.gif" alt="CH 32 Quiet Sanctuary — stone arches, stained-glass light, candles and still pews" width="100%"></a>
+      <br><strong>CH 32 · Quiet Sanctuary</strong><br>
+      Stone arches, stained-glass light beams, flickering candles and still rows of pews.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="assets/gifs/ocean-sunset.gif"><img src="assets/gifs/ocean-sunset.gif" alt="CH 33 Ocean Sunset — slow sun arc over layered waves, glitter, clouds and a distant sail" width="100%"></a>
+      <br><strong>CH 33 · Ocean Sunset</strong><br>
+      A slow sun arc over layered ocean waves, sun glitter, drifting clouds and a distant sail.
+    </td>
+    <td align="center" width="50%">
+      <a href="assets/gifs/cozy-fireplace.gif"><img src="assets/gifs/cozy-fireplace.gif" alt="CH 06 Cozy Fireplace — year-round cabin hearth with sleeping cat and seasonal window" width="100%"></a>
+      <br><strong>CH 06 · Cozy Fireplace</strong><br>
+      The original year-round cabin hearth, now part of the Ambient category alongside the new collection.
+    </td>
+  </tr>
+</table>
+
 ### New in v2.0: CH 10–CH 17
 
 These eight channels use the same real-app recorder and golden TV overlay. Every GIF is a full-screen capture of the running app at 120×36.
@@ -551,12 +643,24 @@ These eight channels use the same real-app recorder and golden TV overlay. Every
 | `19` | CH 19 | **Fireplace 24/7** | Full-screen physical-fireplace look: layered procedural flames, large logs, glowing charcoal, embers, ash and sparks; brief tune-in brand fades; no cats, furniture, windows or persistent captions. |
 | `25` | CH 25 | **Bible Stories TV** | Animated read-along episodes <em>The Birth of Jesus</em>, <em>David and Goliath</em> and <em>The Sermon on the Mount</em>; KJV quotations labelled with references and original narration marked separately. |
 | `26` | CH 26 | **The Classics** | Animated read-along episodes <em>Plato's Allegory of the Cave</em>, <em>The Trial of Socrates</em>, <em>Plato's Sophist</em>, <em>Augustine's City of God</em> and <em>The Pilgrim's Progress</em>; public-domain quotations with references. |
+| `20` | CH 20 | **Rainy Night** | Soft roof rain, wet city lights, puddles, clouds and a warm window in the dark. Ambient category. |
+| `21` | CH 21 | **The Old Library** | Tall bookshelves, rain-streaked window, warm reading lamp, open book and drifting dust motes. Ambient category. |
+| `22` | CH 22 | **Midnight Express** | Quiet night train carriage with rain on the glass, warm lamps and passing town lights. Ambient category. |
+| `23` | CH 23 | **Mountain Retreat** | Parallax mountain ridges, pines, still lake, cabin light and a slowly turning sky. Ambient category. |
+| `24` | CH 24 | **Late Night Cafe** | Warm pendant lamps, rainy window, coffee cup and slow rising steam. Ambient category. |
+| `27` | CH 27 | **Lighthouse** | Lighthouse on the rocks with a slow sweeping beam, stars and rippling sea reflections. Ambient category. |
+| `28` | CH 28 | **Zen Garden** | Raked sand, bamboo, stone lantern, drifting leaves and koi in a quiet pond. Ambient category. |
+| `29` | CH 29 | **Northern Lights** | Slow aurora curtains above snowy pines and a frozen reflecting lake. Ambient category. |
+| `30` | CH 30 | **Orbital Observatory** | Quiet observatory dome under a drifting starfield, slow orbits and a ringed planet. Ambient category. |
+| `31` | CH 31 | **Back to 2002** | Retro bedroom desk with glowing CRT, spinning CD, PC tower and city window. Ambient category. |
+| `32` | CH 32 | **Quiet Sanctuary** | Stone arches, stained-glass light beams, flickering candles and still rows of pews. Ambient category. |
+| `33` | CH 33 | **Ocean Sunset** | Slow sun arc over layered waves, sun glitter, clouds and a distant sail. Ambient category. |
 | `98` | CH 98 | **Daily Tasks** | Mr. Whiskers presents today's task list from Lyra (private `catflix-tasks` repo). Check items off with the remote; state syncs back. Never in shuffle. |
 | `99` | CH 99 | **Customer Information Network** | Looping offline five-minute help channel: Mr. Whiskers, animated Spotlight remote, classic guide, modes, battery, QuickLaunch, troubleshooting, promos and planned-feature roadmap. Excluded from automatic shuffle by default. |
 | `S` (not numbered) | — | **CatFlix Shuffle** | A new random scene every 30–90 seconds from CH 01–CH 18 (CH 18 optional with `--no-news-in-shuffle`; CH 99 excluded by default, opt in with `--ci-in-shuffle`). Shuffle never occupies a channel number. |
 | — | CH 00 | **VulnWatch** *(reserved)* | Reserved for the actual remote VulnWatch dashboard. Never assigned to shuffle and never included in automatic shuffle. Shown in the guide only with `--vulnwatch`. |
 
-The six original channels, the eight v2.0 channels, CH 18, CH 19, CH 25, CH 26 and CH 99 make up the lineup. The three bonus scenes remain available on keys `7`–`9` and in automatic shuffle. CH 19, CH 25, CH 26 and CH 99 are excluded from automatic shuffle. CLI aliases include `19`/`fireplace247`/`24/7`/`flame`, `25`/`ch25`/`bible`/`bible stories`/`scripture`, `26`/`ch26`/`classics`/`the classics`/`plato`, `fish`, `fish tank`, `aquarium`, `bird`, `bug`, `space`, `space cats`, `fire`, `xmas`, `christmas`, `snow`, `cats`, `rainforest`/`rain`/`jungle`, `deepsea`/`deep sea`/`ocean`, `farm`/`farm life`, `maze`/`mouse maze`, `haunted`/`haunted house`, `dinosaur`/`dino`, `duckpond`/`duck pond`/`pond`, `arcade`/`game`, `news`/`catflix news`/`cfnn`, `99`/`ch99`/`customerinfo`/`customer info`/`info`/`ci`/`cin`, and `shuffle` for shuffle. `--channel 0` is rejected because CH 00 is reserved.
+The six original channels, the eight v2.0 channels, CH 18, the 14-channel Ambient Collection (CH 06, CH 19–CH 24, CH 27–CH 33), CH 25, CH 26 and CH 99 make up the lineup. The three bonus scenes remain available on keys `7`–`9` and in automatic shuffle. CH 19, CH 25, CH 26, the Ambient Collection channels and CH 99 are excluded from automatic shuffle. CLI aliases include `19`/`fireplace247`/`24/7`/`flame`, `25`/`ch25`/`bible`/`bible stories`/`scripture`, `26`/`ch26`/`classics`/`the classics`/`plato`, `20`/`rainy`/`rainy night`, `21`/`library`/`old library`, `22`/`midnight`/`train`, `23`/`mountain`, `24`/`cafe`, `27`/`lighthouse`, `28`/`zen`, `29`/`aurora`/`northern lights`, `30`/`orbit`/`observatory`, `31`/`2002`/`back to 2002`, `32`/`sanctuary`, `33`/`sunset`, `fish`, `fish tank`, `aquarium`, `bird`, `bug`, `space`, `space cats`, `fire`, `xmas`, `christmas`, `snow`, `cats`, `rainforest`/`rain`/`jungle`, `deepsea`/`deep sea`/`ocean`, `farm`/`farm life`, `maze`/`mouse maze`, `haunted`/`haunted house`, `dinosaur`/`dino`, `duckpond`/`duck pond`/`pond`, `arcade`/`game`, `news`/`catflix news`/`cfnn`, `99`/`ch99`/`customerinfo`/`customer info`/`info`/`ci`/`cin`, and `shuffle` for shuffle. `--channel 0` is rejected because CH 00 is reserved.
 
 ### Golden television interface
 
@@ -618,6 +722,10 @@ python3 catflix.py --channel 19           # CH 19 · Fireplace 24/7
 python3 catflix.py --channel fireplace247 # CH 19 · Fireplace 24/7
 python3 catflix.py --channel bible        # CH 25 · Bible Stories TV
 python3 catflix.py --channel classics     # CH 26 · The Classics
+python3 catflix.py --channel rainy_night  # CH 20 · Rainy Night
+python3 catflix.py --channel 33           # CH 33 · Ocean Sunset
+python3 catflix.py --channel rainy_night --ambient-mode --ambient-rotate 15  # Ambient Mode, rotate every 15 min
+python3 catflix.py --ambient-mode --ambient-rotate never                      # Ambient Mode, no auto-rotation
 python3 catflix.py --channel 10           # CH 10 · Rainforest
 python3 catflix.py --channel rainforest   # CH 10 · Rainforest
 python3 catflix.py --channel deepsea      # CH 11 · Deep Sea
@@ -763,6 +871,16 @@ Both story channels use the shared animated graphic-novel engine: layered ASCII 
 - **CH 26 The Classics** (`classics`, `26`, `plato`): *Plato's Allegory of the Cave*, *The Trial of Socrates*, *Plato's Sophist*, *Augustine's City of God* and *The Pilgrim's Progress*. Quotations name the public-domain work, translator or edition, and reference; connecting narration and original dialogue are labelled separately.
 - **Controls:** `Space` pause/resume, `N` or `Enter` next beat, `B` replay previous beat, `R` restart scene, `[` / `]` adjust reading speed (or `CATFLIX_STORY_WPM`), `Left`/`Right` opens the guide. Spotlight Next/Back switch channels and wrap; Up/Down on the keyboard do the same.
 
+## Ambient Collection and Ambient Mode (v2.4)
+
+The Ambient Collection adds relaxing ambient television for humans while preserving every existing CatFlix feature. All fourteen ambient channels share a dedicated **Ambient** category in the guide and a deterministic scene engine (`ambient.py`) with rain and snow particles, water reflections and ripples, flickering lights, moving clouds and stars, parallax layers, slow sunrise/sunset arcs and seasonal variations. Scene drawing is seeded and time-based, so tests are deterministic and animation stays slow without rapid flashing.
+
+- **Channels:** CH 06 Cozy Fireplace, CH 19 Fireplace 24/7, CH 20 Rainy Night, CH 21 The Old Library, CH 22 Midnight Express, CH 23 Mountain Retreat, CH 24 Late Night Cafe, CH 27 Lighthouse, CH 28 Zen Garden, CH 29 Northern Lights, CH 30 Orbital Observatory, CH 31 Back to 2002, CH 32 Quiet Sanctuary and CH 33 Ocean Sunset. New channels use available channel-number gaps without renumbering existing channels.
+- **Guide:** `Left`/`Right` opens the full guide; `A` toggles the dedicated Ambient category and `M` starts Ambient Mode on the selected ambient channel (or the current/first ambient channel). The guide title and status show `AMBIENT GUIDE` and the active rotation interval. `Esc` closes the guide and clears the category filter.
+- **Live Ambient Mode:** `A` toggles Ambient Mode. `I` cycles rotation: 15 minutes, 30 minutes, 60 minutes or never. Continuous playback is the default when rotation is set to never. Rotation moves circularly through enabled ambient channels, skips disabled channels, and pauses while the guide is open or playback is paused.
+- **Branding:** tuning an ambient channel briefly shows the normal tuning indicator and banner; in Ambient Mode the HUD and branding hide automatically after about four seconds. Pressing `A` again turns Ambient Mode off and restores the normal interface. Guide access, remote/Spotlight navigation, quick channel digits, circular wrap, pause, Eco mode, ASCII mode and offline operation all remain available.
+- **CLI:** `--ambient-mode`, `--ambient-rotate {15,30,60,never}`. Starting with `--ambient-mode` and a non-ambient channel tunes the first enabled ambient channel. All 14 ambient entries show animated guide previews.
+
 ### Mouse Hunt reference screenshot
 
 ![CatFlix — Mouse Hunt](assets/catflix-mouse-hunt.png)
@@ -784,6 +902,18 @@ All GIFs in `assets/gifs/` are recorded **directly from the real running applica
 | `fireplace-247.gif` (v2.4, CH 19) | 9.0 s | 135 | 2.37 MB |
 | `bible-stories.gif` (v2.4, CH 25) | 11.0 s | 165 | 0.32 MB |
 | `classics.gif` (v2.4, CH 26) | 11.0 s | 165 | 0.26 MB |
+| `rainy-night.gif` (v2.4, CH 20) | 8.0 s | 120 | 0.59 MB |
+| `old-library.gif` (v2.4, CH 21) | 8.0 s | 120 | 0.39 MB |
+| `midnight-express.gif` (v2.4, CH 22) | 8.0 s | 120 | 0.48 MB |
+| `mountain-retreat.gif` (v2.4, CH 23) | 8.0 s | 120 (119 optimized) | 0.28 MB |
+| `late-night-cafe.gif` (v2.4, CH 24) | 8.0 s | 120 | 0.42 MB |
+| `lighthouse.gif` (v2.4, CH 27) | 8.0 s | 120 | 0.25 MB |
+| `zen-garden.gif` (v2.4, CH 28) | 8.0 s | 120 (110 optimized) | 0.18 MB |
+| `northern-lights.gif` (v2.4, CH 29) | 8.0 s | 120 | 0.46 MB |
+| `orbital-observatory.gif` (v2.4, CH 30) | 8.0 s | 120 (91 optimized) | 0.12 MB |
+| `back-to-2002.gif` (v2.4, CH 31) | 8.0 s | 120 (68 optimized) | 0.09 MB |
+| `quiet-sanctuary.gif` (v2.4, CH 32) | 8.0 s | 120 (90 optimized) | 0.12 MB |
+| `ocean-sunset.gif` (v2.4, CH 33) | 8.0 s | 120 | 0.34 MB |
 | `rainforest.gif` | 8.1 s | 135 | 2.82 MB |
 | `deep-sea.gif` | 8.1 s | 135 | 1.47 MB |
 | `farm-life.gif` | 8.1 s | 135 | 1.43 MB |
@@ -897,8 +1027,12 @@ CatFlix/
 ├── story.py                     Shared storytelling engine (StoryChannel, dialogue queue, speaker bubbles, narration, layered backdrops, transitions, movable actors, previews)
 ├── spotlight.py                 Logitech Spotlight USB 046d:c53e / Bluetooth 046d:b503 discovery, reconnect, grab/dedupe, diagnostics
 ├── sprites.py                   Sprite art, ASCII fallbacks, mirroring, drawing helpers
+├── ambient.py                   Shared deterministic ambient scene engine, 12 new scene drawers, previews, AmbientChannel base
 ├── channels/
-│   ├── __init__.py              Channel registry (CH 01–18, CH 97–99, non-numbered shuffle, CH 00 reservation), SHUFFLE_KEYS, aliases, factory
+│   ├── __init__.py              Channel registry (CH 01–18, Ambient Collection CH 20–24/27–33, CH 97–99, non-numbered shuffle, CH 00 reservation), SHUFFLE_KEYS, aliases, factory
+│   ├── ambient_collection.py    Ambient Collection factory and specs (CH 20–24, CH 27–33)
+│   ├── rainy_night.py           CH 20 · Rainy Night (pilot)
+│   ├── old_library.py           CH 21 · The Old Library (pilot)
 │   ├── mice.py                  CH 01 · Mouse Hunt
 │   ├── aquarium.py              CH 02 · Fish Tank
 │   ├── birds.py                 CH 03 · Bird Watch

@@ -178,3 +178,12 @@ Validation for these milestones: full suite 300 tests OK before the navigation f
 - No credentials, calendar secrets, addresses, real appointments, raw conversations or real insight profiles are in this public repository.
 - The reader never logs private content or sends it to external services.
 - Private audit clone removed; tests set `CATFLIX_INSIGHTS_DIR` to a nonexistent path by default in `tests/__init__.py` so running the public suite cannot read a real private checkout unless explicitly configured.
+
+## v2.4 Ambient Collection (2026-12-25)
+
+- Added the 14-channel Ambient Collection: existing CH 06 Cozy Fireplace and CH 19 Fireplace 24/7 plus new CH 20 Rainy Night, CH 21 The Old Library, CH 22 Midnight Express, CH 23 Mountain Retreat, CH 24 Late Night Cafe, CH 27 Lighthouse, CH 28 Zen Garden, CH 29 Northern Lights, CH 30 Orbital Observatory, CH 31 Back to 2002, CH 32 Quiet Sanctuary and CH 33 Ocean Sunset. No existing channel numbers changed.
+- Added `ambient.py` shared deterministic scene engine (weather particles, water ripples/reflections, flickering lights, clouds/stars, parallax, slow sky arcs, seasonal hooks) and `channels/ambient_collection.py` with pilot modules `channels/rainy_night.py` and `channels/old_library.py`.
+- Added dedicated Ambient category in the guide, animated previews, schedule station IDs/titles and aliases. Guide `A` toggles Ambient category; guide `M` starts Ambient Mode. Live `A` toggles Ambient Mode; live `I` cycles 15/30/60/never rotation. CLI: `--ambient-mode`, `--ambient-rotate`. Branding/HUD auto-hides after the tuning indicator; guide access, circular navigation, Eco mode, ASCII 80×30 and offline operation preserved.
+- Added `tests/test_ambient_v24.py` (13 tests) and updated guide-count/order expectations; full suite 334 tests OK.
+- Added original real-app GIFs for all 12 new ambient channels and updated README gallery, channel table, controls and feature tree. Detailed notes: `AMBIENT-HANDOFF.md`.
+- No merge to `main`; no R510, production launcher, physical console or deployment changes.
