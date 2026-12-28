@@ -49,7 +49,7 @@ The new launch commands are `mattflix` and `MattFlix` (repo wrappers and the opt
 
 ## V2.5 — Live Television, Personal Cinema and ASCII Video (feature branch)
 
-V2.5 adds a reusable live ASCII video engine, four live channels (CH 34–CH 37), **CH 47 Aviation Live** (one silent authorized camera image feed), the **Personal Cinema Network** on CH 38, and **Virtual Linear TV** on CH 40–CH 46 and CH 48–CH 52 (with CH 39 reserved) on the separate branch `feature/catflix-v2.5-live-tv` (created from approved V2.4.1). It does not modify R510 or VulnWatch. This branch is not merged into `main` and is not deployed; physical-console and real-R510 acceptance are still required.
+V2.5 adds a reusable live ASCII video engine, four live channels (CH 34–CH 37), **CH 47 Aviation Live** (one silent authorized camera image feed), the **Personal Cinema Network** on CH 38, and **Virtual Linear TV** on CH 40–CH 46 and CH 48–CH 52 (with CH 39 reserved) on the separate branch `feature/catflix-v2.5-live-tv` (created from approved V2.4.1). It does not modify R510 or VulnWatch. This branch is not merged into `main` and is not deployed; physical-console and real-R510 acceptance are still required. See [`V2.5-INTEGRATION-AUDIT.md`](V2.5-INTEGRATION-AUDIT.md) for the phase 1–4 integration audit, preserved behavior, validation and owner-approved launcher install/rollback instructions.
 
 ### Live channels and verified public sources
 
