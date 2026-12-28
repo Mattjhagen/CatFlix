@@ -76,10 +76,11 @@ class LifecycleAndFallbackTests(unittest.TestCase):
             self.assertNotIn(key, SHUFFLE_KEYS)
             self.assertEqual(create_channel(str(number), 80, 30).id, key)
         keys = manual_channel_keys()
-        # Circular channel navigation includes CH 34-37 and CH 38 before utility channels.
+        # Circular channel navigation includes CH 34-37, CH 38 and CH 47 before utility channels.
         self.assertLess(keys.index("omaha_live"), keys.index("cinema"))
         self.assertEqual(keys[keys.index("omaha_live") + 1], "cinema")
-        self.assertEqual(keys[keys.index("cinema") + 1], "dailybrief")
+        self.assertEqual(keys[keys.index("cinema") + 1], "aviation_live")
+        self.assertEqual(keys[keys.index("aviation_live") + 1], "dailybrief")
         self.assertNotIn("shuffle", keys)
 
     def test_live_channel_does_not_start_decoder_on_construction_or_update(self) -> None:
@@ -242,11 +243,13 @@ class LifecycleAndFallbackTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CATFLIX_LIVE_TEST_SOURCE": "1"}, clear=False):
             app, ctrl, renderer, _screen = make_live_app("mice")
             from types import SimpleNamespace
-            # Numeric two-digit entry resolves CH 34-37.
-            for digit, key in (("3", "capitol_live"),):
-                app._digit_press(digit)
+            # Numeric two-digit entry resolves CH 34-37 and CH 47.
+            app._digit_press("3")
             app._digit_press("4")
             self.assertEqual(ctrl.channel_key, "capitol_live")
+            app._digit_press("4")
+            app._digit_press("7")
+            self.assertEqual(ctrl.channel_key, "aviation_live")
             ctrl.update(0.7)
             frame = renderer.frame
             frame.clear()

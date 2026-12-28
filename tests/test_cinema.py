@@ -225,7 +225,8 @@ class CinemaRegistryScheduleTests(unittest.TestCase):
         self.assertNotIn("cinema", SHUFFLE_KEYS)
         keys = manual_channel_keys()
         self.assertLess(keys.index("omaha_live"), keys.index("cinema"))
-        self.assertEqual(keys[keys.index("cinema") + 1], "dailybrief")
+        self.assertEqual(keys[keys.index("cinema") + 1], "aviation_live")
+        self.assertEqual(keys[keys.index("aviation_live") + 1], "dailybrief")
         self.assertEqual(create_channel("38", 80, 30).id, "cinema")
 
     def test_scheduler_deterministic_wall_clock_offsets_and_upcoming(self) -> None:

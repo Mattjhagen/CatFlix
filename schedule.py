@@ -66,6 +66,7 @@ STATION_IDS: Dict[str, str] = {
     "wildlife_live": "WILD",
     "omaha_live": "OMAH",
     "cinema": "CINE",
+    "aviation_live": "AVIA",
     "cinema_action": "ACTN",
     "cinema_comedy": "COM",
     "cinema_scifi": "SCFI",
@@ -113,6 +114,7 @@ _PLACEHOLDER_TITLES: Dict[str, Sequence[str]] = {
     "duckpond": ("Duck Pond", "Duckling Swim", "Pond Ripples", "Lily Pads"),
     "arcade": ("CatFlix Arcade", "High Score", "Pixel Pounce", "Bonus Round"),
     "news": ("CatFlix News", "News Brief", "The Daily Purr", "Headline Hour"),
+    "aviation_live": ("Aviation Live", "Airport Camera", "Silent Approach", "Weather at the Field"),
     "dailybrief": ("Daily Briefing", "Morning Briefing", "Weather Watch", "Headlines"),
     "tasks": ("Daily Dashboard", "Today's Tasks", "Task Check-In", "Up Next"),
     "customerinfo": (

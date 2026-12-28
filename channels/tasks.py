@@ -93,7 +93,7 @@ def draw_whiskers(frame: Frame, x: int, y: int, t: float, caption: str = "MR. WH
 
 
 def draw_info_background(frame: Frame, t: float) -> None:
-    """Deep-blue field with a slow sparkle drift, early-2000s info-channel style."""
+    """True-black field with a slow sparkle drift, early-2000s info-channel style."""
     frame.bg_style = INFO_BG
     frame.fill(0, 0, frame.w, frame.h, " ", INFO_BG)
     count = max(6, min(60, (frame.w * frame.h) // 55))

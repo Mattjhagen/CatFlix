@@ -1670,6 +1670,10 @@ def draw_guide(
     """Draw the classic satellite-receiver program guide."""
     ascii_only = bool(ascii_only or frame.ascii_only)
     frame.clear(GUIDE)
+    # The guide is the only blue-background surface.  Mark the whole frame so
+    # the curses renderer applies the blue pair via bkgd(), including blank
+    # cells, and restores explicit playback black when the guide closes.
+    frame.bg_style = GUIDE
     vp = frame.viewport
     w, h = vp.width, vp.height
     items = guide_items(vulnwatch, category=category_label or None)
@@ -2877,6 +2881,18 @@ class CatFlixApp:
             self._digit_buffer = None
             self._resolve_number(number)
             return
+        if self._digit_buffer == "4" and digit in "0123456789":
+            if digit == "7":
+                number = "47"  # CH 47 Aviation Live
+                self._digit_buffer = None
+                self._resolve_number(number)
+                return
+            # 4 can only become CH 47; otherwise tune CH 04 and treat this
+            # digit as a fresh entry.
+            self._digit_buffer = None
+            self._resolve_number("4")
+            self._digit_press(digit)
+            return
         if self._digit_buffer == "9" and digit in "789":
             number = "9" + digit  # CH 97 Daily Briefing, CH 98 Tasks, CH 99 Customer Info
             self._digit_buffer = None
@@ -2899,10 +2915,10 @@ class CatFlixApp:
             else:
                 self._tune("vulnwatch")
             return
-        if digit in "1239":
+        if digit in "12349":
             # 1 may become 10-19; 2 may become 20-26; 3 may become 30-33;
-            # 9 may become 97-99. Wait briefly, then resolve to CH 01 /
-            # CH 02 / CH 03 / CH 09 if no second digit arrives.
+            # 4 may become 47; 9 may become 97-99. Wait briefly, then resolve
+            # to CH 01 / CH 02 / CH 03 / CH 04 / CH 09 if no second digit arrives.
             if self._digit_buffer is not None:
                 previous = self._digit_buffer
                 self._digit_buffer = None
@@ -3704,6 +3720,7 @@ def list_channels_text() -> str:
     lines.append("  Live captions are labelled CC BROADCASTER, AI CAPTIONS (WHISPER) or CAPTIONS UNAVAILABLE.")
     lines.append("  CH 38 is CatFlix Cinema: authorized local movies from the private R510 library (read-only SSH, remote FFmpeg preferred, local fallback), deterministic wall-clock schedule, O for on-demand browser; excluded from shuffle.")
     lines.append("  CH 39-46 are reserved for future CatFlix cinema channels (Action, Comedy, Sci-Fi, Classics, Documentary, Late Night, Series, On Demand) and are not enabled yet.")
+    lines.append("  CH 47 is Aviation Live: silent authorized AviationWX.org airport camera images converted to ASCII with Pillow (FFmpeg not required); configurable with CATFLIX_AVIATION_FEED_URL or ~/.config/catflix/aviation_feeds.json; excluded from shuffle.")
     lines.append("  Shuffle is a mode, not a numbered channel: automatic shuffle rotates CH 01-CH 18 (CH 18 optional with --no-news-in-shuffle).")
     return "\n".join(lines)
 

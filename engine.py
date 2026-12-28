@@ -71,40 +71,44 @@ __all__ = [
     "MAGENTA", "ORANGE", "PINK", "RED", "SKY", "STYLE_COUNT", "WHITE", "YELLOW",
     "NAVY", "NAVY_GOLD", "NAVY_CYAN", "NAVY_DIM", "NAVY_RED", "SELECT_BAR",
     "GUIDE", "GUIDE_GOLD", "GUIDE_CYAN", "GUIDE_DIM", "GUIDE_RED",
+    "GUIDE_BACKGROUND_STYLES", "PLAYBACK_STYLE_FALLBACK", "style_background",
     "EASTER_EGG_CHANNEL_KEYS",
     "Frame", "Viewport", "FramePacer", "CursesRenderer", "HeadlessRenderer", "BaseChannel", "ExtraLayer",
     "EasterEggLayer", "ShowController", "LASER_COLORS", "LASER_STYLES", "JOKES",
     "display_width", "glyph_width", "terminal_winsize",
 ]
 
-# (base curses colour, use bright variant when available, bold, dim[, bg colour])
+# (base curses colour, use bright variant when available, bold, dim, bg colour)
+# Every playback style names COLOR_BLACK explicitly.  The nostalgic guide is the
+# only blue-background surface; the gold selection/highlight bars are the only
+# other non-black backgrounds.
 STYLE_SPECS: Dict[int, Tuple[Any, ...]] = {
-    DEFAULT: (curses.COLOR_WHITE, False, False, False),
-    BLUE: (curses.COLOR_BLUE, True, True, False),
-    CYAN: (curses.COLOR_CYAN, True, True, False),
-    YELLOW: (curses.COLOR_YELLOW, True, True, False),
-    WHITE: (curses.COLOR_WHITE, True, True, False),
-    RED: (curses.COLOR_RED, True, True, False),
-    GREEN: (curses.COLOR_GREEN, True, False, False),
-    MAGENTA: (curses.COLOR_MAGENTA, True, True, False),
-    ORANGE: (curses.COLOR_YELLOW, False, False, False),
-    DIM: (curses.COLOR_CYAN, False, False, True),
-    PINK: (curses.COLOR_MAGENTA, False, False, False),
-    SKY: (curses.COLOR_CYAN, False, False, False),
-    BROWN: (curses.COLOR_YELLOW, False, False, True),
+    DEFAULT: (curses.COLOR_WHITE, False, False, False, curses.COLOR_BLACK),
+    BLUE: (curses.COLOR_BLUE, True, True, False, curses.COLOR_BLACK),
+    CYAN: (curses.COLOR_CYAN, True, True, False, curses.COLOR_BLACK),
+    YELLOW: (curses.COLOR_YELLOW, True, True, False, curses.COLOR_BLACK),
+    WHITE: (curses.COLOR_WHITE, True, True, False, curses.COLOR_BLACK),
+    RED: (curses.COLOR_RED, True, True, False, curses.COLOR_BLACK),
+    GREEN: (curses.COLOR_GREEN, True, False, False, curses.COLOR_BLACK),
+    MAGENTA: (curses.COLOR_MAGENTA, True, True, False, curses.COLOR_BLACK),
+    ORANGE: (curses.COLOR_YELLOW, False, False, False, curses.COLOR_BLACK),
+    DIM: (curses.COLOR_CYAN, False, False, True, curses.COLOR_BLACK),
+    PINK: (curses.COLOR_MAGENTA, False, False, False, curses.COLOR_BLACK),
+    SKY: (curses.COLOR_CYAN, False, False, False, curses.COLOR_BLACK),
+    BROWN: (curses.COLOR_YELLOW, False, False, True, curses.COLOR_BLACK),
     # Playback palette: true terminal black background with bright foreground.
-    NAVY: (curses.COLOR_WHITE, True, False, False),
-    NAVY_GOLD: (curses.COLOR_YELLOW, True, True, False),
-    NAVY_CYAN: (curses.COLOR_CYAN, True, False, False),
-    NAVY_DIM: (curses.COLOR_CYAN, False, False, False),
-    NAVY_RED: (curses.COLOR_RED, True, True, False),
+    NAVY: (curses.COLOR_WHITE, True, False, False, curses.COLOR_BLACK),
+    NAVY_GOLD: (curses.COLOR_YELLOW, True, True, False, curses.COLOR_BLACK),
+    NAVY_CYAN: (curses.COLOR_CYAN, True, False, False, curses.COLOR_BLACK),
+    NAVY_DIM: (curses.COLOR_CYAN, False, False, False, curses.COLOR_BLACK),
+    NAVY_RED: (curses.COLOR_RED, True, True, False, curses.COLOR_BLACK),
     SELECT_BAR: (curses.COLOR_BLACK, False, True, False, curses.COLOR_YELLOW),
     # CH 97-99 utility palette: true black field, gold headings, white text,
     # and a gold highlight bar with black text.
-    INFO_BG: (curses.COLOR_WHITE, False, False, False),
-    INFO_GOLD: (curses.COLOR_YELLOW, True, True, False),
-    INFO_WHITE: (curses.COLOR_WHITE, True, True, False),
-    INFO_DIM: (curses.COLOR_CYAN, False, False, False),
+    INFO_BG: (curses.COLOR_WHITE, False, False, False, curses.COLOR_BLACK),
+    INFO_GOLD: (curses.COLOR_YELLOW, True, True, False, curses.COLOR_BLACK),
+    INFO_WHITE: (curses.COLOR_WHITE, True, True, False, curses.COLOR_BLACK),
+    INFO_DIM: (curses.COLOR_CYAN, False, False, False, curses.COLOR_BLACK),
     INFO_HIGHLIGHT: (curses.COLOR_BLACK, False, True, False, curses.COLOR_YELLOW),
     # Nostalgic satellite TV guide palette: blue background, gold/cyan text.
     GUIDE: (curses.COLOR_WHITE, True, False, False, curses.COLOR_BLUE),
@@ -113,6 +117,24 @@ STYLE_SPECS: Dict[int, Tuple[Any, ...]] = {
     GUIDE_DIM: (curses.COLOR_CYAN, False, False, False, curses.COLOR_BLUE),
     GUIDE_RED: (curses.COLOR_RED, True, True, False, curses.COLOR_BLUE),
 }
+
+# Guide styles are allowed to paint blue ONLY while rendering the guide.
+GUIDE_BACKGROUND_STYLES = frozenset({GUIDE, GUIDE_GOLD, GUIDE_CYAN, GUIDE_DIM, GUIDE_RED})
+# If a guide style ever reaches a playback/transition frame, render it with the
+# equivalent black-background style instead of leaking blue into playback.
+PLAYBACK_STYLE_FALLBACK: Dict[int, int] = {
+    GUIDE: DEFAULT,
+    GUIDE_GOLD: YELLOW,
+    GUIDE_CYAN: CYAN,
+    GUIDE_DIM: DIM,
+    GUIDE_RED: RED,
+}
+
+
+def style_background(style: int) -> int:
+    """Return the explicit curses background colour for a style."""
+    spec = STYLE_SPECS.get(style, ())
+    return spec[4] if len(spec) > 4 else curses.COLOR_BLACK
 
 LASER_COLORS = ("blue", "yellow", "white", "red")
 LASER_STYLES = {"blue": BLUE, "yellow": YELLOW, "white": WHITE, "red": RED}
@@ -340,6 +362,11 @@ class FramePacer:
         self._last_frame = None
 
 
+# Sentinel so the first present() always applies the explicit playback black
+# background instead of inheriting an old terminal/guide background.
+_UNSET_BG = object()
+
+
 # ---------------------------------------------------------------------------
 # Frame buffer
 # ---------------------------------------------------------------------------
@@ -357,9 +384,10 @@ class Frame:
         size = self.w * self.h
         self.chars: List[str] = [" "] * size
         self.styles: List[int] = [DEFAULT] * size
-        # Optional full-screen background style (CH 98/99 deep blue).  The
-        # curses renderer applies it via bkgd(), because curses otherwise
-        # skips blank cells and the background colour never paints.
+        # Optional full-screen background style.  None means the playback
+        # default: explicit terminal black.  The curses renderer applies it via
+        # bkgd(), because curses otherwise skips blank cells and the
+        # background colour never paints.  Only the classic guide uses GUIDE.
         self.bg_style: Optional[int] = None
 
     @property
@@ -559,7 +587,7 @@ class CursesRenderer:
         self._need_clear = True
         self._prev_chars: Optional[List[str]] = None
         self._prev_styles: Optional[List[int]] = None
-        self._bg_style: Optional[int] = None
+        self._bg_style: Any = _UNSET_BG
         try:
             self.stdscr.nodelay(True)
             self.stdscr.keypad(True)
@@ -588,15 +616,15 @@ class CursesRenderer:
             except (curses.error, AttributeError, ValueError):
                 total_colors = 8
         for style_id in range(STYLE_COUNT):
-            spec = STYLE_SPECS.get(style_id, (curses.COLOR_WHITE, False, False, False))
+            spec = STYLE_SPECS.get(style_id, (curses.COLOR_WHITE, False, False, False, curses.COLOR_BLACK))
             base, bright, bold, dim = spec[:4]
-            background = spec[4] if len(spec) > 4 else curses.COLOR_BLACK
+            background = style_background(style_id)
             attr = 0
             if self.colors:
                 fg = base + 8 if bright and total_colors >= 16 else base
                 bg = background
-                if bg != curses.COLOR_BLACK and total_colors < 16:
-                    bg = curses.COLOR_BLUE if background != curses.COLOR_YELLOW else curses.COLOR_YELLOW
+                if bg != curses.COLOR_BLACK and total_colors < 16 and bg not in (curses.COLOR_BLUE, curses.COLOR_YELLOW):
+                    bg = curses.COLOR_BLUE
                 try:
                     curses.init_pair(style_id + 1, fg, bg)
                     attr = curses.color_pair(style_id + 1)
@@ -657,22 +685,51 @@ class CursesRenderer:
         self.viewport = Viewport(self.w, self.h)
         self.frame = Frame(self.w, self.h, self.ascii_only)
         self._need_clear = True
+        self._bg_style = _UNSET_BG
         self._prev_chars = None
         self._prev_styles = None
+
+    def _attr_for_style(self, style: int, *, allow_guide_background: bool) -> int:
+        """Return the terminal attribute, never leaking guide blue outside the guide."""
+        if not allow_guide_background and style in PLAYBACK_STYLE_FALLBACK:
+            style = PLAYBACK_STYLE_FALLBACK[style]
+        return self.attrs.get(style, self.attrs.get(DEFAULT, 0))
+
+    def _background_attr(self, bg_style: Optional[int], *, allow_guide_background: bool) -> int:
+        """Return an explicit background pair attribute (black for playback)."""
+        if bg_style is None:
+            return self.attrs.get(DEFAULT, 0)
+        if not allow_guide_background and bg_style in PLAYBACK_STYLE_FALLBACK:
+            bg_style = PLAYBACK_STYLE_FALLBACK[bg_style]
+        if style_background(bg_style) == curses.COLOR_BLUE and not allow_guide_background:
+            return self.attrs.get(DEFAULT, 0)
+        return self.attrs.get(bg_style, self.attrs.get(DEFAULT, 0))
 
     def present(self, frame: Frame) -> None:
         if (frame.w, frame.h) != (self.w, self.h):
             self.resize(frame.w, frame.h)
-        if frame.bg_style != self._bg_style:
-            self._bg_style = frame.bg_style
-            try:
-                if frame.bg_style is None:
-                    self.stdscr.bkgd(" ", 0)
-                else:
-                    self.stdscr.bkgd(" ", self.attrs.get(frame.bg_style, 0))
-            except curses.error:
-                pass
-            self._need_clear = True
+        is_guide = frame.bg_style in GUIDE_BACKGROUND_STYLES
+        if frame.bg_style != self._bg_style or self._need_clear:
+            if frame.bg_style != self._bg_style:
+                self._bg_style = frame.bg_style
+                try:
+                    self.stdscr.bkgd(
+                        " ",
+                        self._background_attr(frame.bg_style, allow_guide_background=is_guide),
+                    )
+                except curses.error:
+                    pass
+                self._need_clear = True
+            elif self._need_clear:
+                # A resize or explicit clear must re-establish the same
+                # explicit background pair, never fall back to terminal default.
+                try:
+                    self.stdscr.bkgd(
+                        " ",
+                        self._background_attr(frame.bg_style, allow_guide_background=is_guide),
+                    )
+                except curses.error:
+                    pass
         if self._need_clear:
             try:
                 self.stdscr.clear()
@@ -725,7 +782,7 @@ class CursesRenderer:
                 if end <= start:
                     continue
                 text = "".join(frame.chars[base + start:base + end])
-                attr = self.attrs.get(style, 0)
+                attr = self._attr_for_style(style, allow_guide_background=is_guide)
                 try:
                     self.stdscr.addnstr(y, start, text, len(text), attr)
                 except curses.error:
@@ -1530,6 +1587,10 @@ class ShowController:
 
     def _blend(self, old: Frame, new: Frame, progress: float, dst: Frame) -> None:
         """Vertical TV-static wipe.  There is never an empty frame."""
+        # A transition is playback, never the guide: force the explicit black
+        # playback background and map any stale guide style to its black-
+        # background playback equivalent before it reaches the renderer.
+        dst.bg_style = None
         fw, fh = dst.w, dst.h
         p = max(0.0, min(1.0, progress))
         band = max(1, int(fh * 0.12))
@@ -1537,11 +1598,15 @@ class ShowController:
         tick = int(self.transition["elapsed"] * 30.0) if self.transition else 0
         static_chars = " .:-=+*#%@"
         static_styles = (WHITE, SKY, BLUE, DIM)
+
+        def playback_styles(styles: Sequence[int]) -> List[int]:
+            return [PLAYBACK_STYLE_FALLBACK.get(style, style) for style in styles]
+
         for y in range(fh):
             base = y * fw
             if p >= 1.0 or y < edge - band:
                 dst.chars[base:base + fw] = new.chars[base:base + fw]
-                dst.styles[base:base + fw] = new.styles[base:base + fw]
+                dst.styles[base:base + fw] = playback_styles(new.styles[base:base + fw])
             elif y < edge + band:
                 for x in range(fw):
                     ch = static_chars[(x * 7 + y * 13 + tick * 5) % len(static_chars)]
@@ -1550,7 +1615,7 @@ class ShowController:
                     dst.styles[base + x] = style
             else:
                 dst.chars[base:base + fw] = old.chars[base:base + fw]
-                dst.styles[base:base + fw] = old.styles[base:base + fw]
+                dst.styles[base:base + fw] = playback_styles(old.styles[base:base + fw])
 
     def resize(self, w: int, h: int) -> None:
         self.w = max(1, int(w))

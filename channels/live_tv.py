@@ -477,6 +477,24 @@ class LiveTVChannel(BaseChannel):
             frame.chars[dst:dst + cols] = rendered.chars[src:src + cols]
             frame.styles[dst:dst + cols] = rendered.styles[src:src + cols]
 
+    def _draw_footer_area(
+        self,
+        frame: Frame,
+        content_rows: int,
+        cap_rows: int,
+        state: str,
+        source: Optional[ResolvedSource],
+    ) -> None:
+        draw_caption_area(
+            frame,
+            self.caption_manager,
+            self._video_t,
+            start_row=content_rows,
+            rows=cap_rows,
+            ascii_only=frame.ascii_only,
+            source_text=state.upper() if state == "live" else "RECONNECTING",
+        )
+
     def _draw_scene(self, frame: Frame) -> None:
         if self._closed:
             return
@@ -522,14 +540,9 @@ class LiveTVChannel(BaseChannel):
                     tag = "RECONNECTING"
                     frame.fill(max(0, frame.w - len(tag) - 2), 0, len(tag) + 2, 1, " ", DEFAULT)
                     frame.text(frame.w - len(tag) - 1, 0, tag, YELLOW, max_width=len(tag) + 1)
-                draw_caption_area(
-                    frame,
-                    self.caption_manager,
-                    self._video_t,
-                    start_row=content_rows,
-                    rows=cap_rows,
-                    ascii_only=frame.ascii_only,
-                    source_text=state.upper() if state == "live" else "RECONNECTING",
+                self._draw_footer_area(
+                    frame, content_rows, cap_rows, state,
+                    player.active_source if player is not None else None,
                 )
                 return
 

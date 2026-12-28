@@ -34,6 +34,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from aviation import AVIATION_CHANNEL_META, resolve_aviation_source
 from live_video import ResolvedSource, SourceResolution, parse_captions
 
 USER_AGENT = "CatFlix/2.5 (live ASCII television; public-source resolver)"
@@ -501,13 +502,16 @@ LIVE_CHANNEL_META: List[Dict[str, str]] = [
     },
 ]
 
-LIVE_CHANNEL_META_BY_KEY: Dict[str, Dict[str, str]] = {item["key"]: item for item in LIVE_CHANNEL_META}
+LIVE_CHANNEL_META_BY_KEY: Dict[str, Dict[str, str]] = {
+    item["key"]: item for item in (list(LIVE_CHANNEL_META) + list(AVIATION_CHANNEL_META))
+}
 
 _RESOLVERS = {
     "capitol_live": resolve_capitol_live,
     "earth_from_space": resolve_earth_from_space,
     "wildlife_live": resolve_wildlife_live,
     "omaha_live": resolve_omaha_live,
+    "aviation_live": resolve_aviation_source,
 }
 
 SYNTHETIC_CAPTION_VTT = """WEBVTT

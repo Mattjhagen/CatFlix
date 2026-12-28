@@ -15,10 +15,23 @@ if ROOT not in sys.path:
 import catflix
 import story
 from channels import AMBIENT_ALL_KEYS, manual_channel_keys
+from channels import create_channel
 from engine import (
+    BLUE,
+    BROWN,
+    CYAN,
     DEFAULT,
     DIM,
+    GREEN,
+    MAGENTA,
+    ORANGE,
+    PINK,
+    RED,
+    SKY,
+    WHITE,
+    YELLOW,
     GUIDE,
+    GUIDE_BACKGROUND_STYLES,
     GUIDE_CYAN,
     GUIDE_DIM,
     GUIDE_GOLD,
@@ -33,10 +46,13 @@ from engine import (
     NAVY_DIM,
     NAVY_GOLD,
     NAVY_RED,
+    PLAYBACK_STYLE_FALLBACK,
     SELECT_BAR,
     STYLE_SPECS,
+    CursesRenderer,
     Frame,
     ShowController,
+    style_background,
 )
 from tests.test_battery import _snap
 
@@ -45,6 +61,9 @@ PLAYBACK_STYLES = (
     INFO_BG, INFO_GOLD, INFO_WHITE, INFO_DIM, INFO_HIGHLIGHT,
 )
 GUIDE_STYLES = (GUIDE, GUIDE_GOLD, GUIDE_CYAN, GUIDE_DIM, GUIDE_RED, SELECT_BAR)
+AMBIENT_OR_UTILITY = (
+    BLUE, CYAN, YELLOW, WHITE, RED, GREEN, MAGENTA, ORANGE, DIM, PINK, SKY, BROWN,
+)
 
 
 def _bg(style: int):
@@ -72,16 +91,34 @@ class BlackBackgroundStyleTests(unittest.TestCase):
         self.assertEqual(_bg(INFO_HIGHLIGHT), curses.COLOR_YELLOW)
         self.assertEqual(_fg(INFO_HIGHLIGHT), curses.COLOR_BLACK)
 
+    def test_every_playback_style_declares_explicit_black_background(self) -> None:
+        for style in STYLE_SPECS:
+            if style in (GUIDE, GUIDE_GOLD, GUIDE_CYAN, GUIDE_DIM, GUIDE_RED, SELECT_BAR, INFO_HIGHLIGHT):
+                continue
+            with self.subTest(style=style):
+                spec = STYLE_SPECS[style]
+                self.assertEqual(len(spec), 5, f"style {style} must declare an explicit background")
+                self.assertEqual(style_background(style), curses.COLOR_BLACK)
+        self.assertEqual(style_background(GUIDE), curses.COLOR_BLUE)
+        self.assertEqual(style_background(SELECT_BAR), curses.COLOR_YELLOW)
+        for style in AMBIENT_OR_UTILITY:
+            self.assertEqual(style_background(style), curses.COLOR_BLACK)
+
     def test_guide_keeps_blue_and_gold_background_palette(self) -> None:
         for style in (GUIDE, GUIDE_GOLD, GUIDE_CYAN, GUIDE_DIM, GUIDE_RED):
             with self.subTest(style=style):
                 self.assertEqual(_bg(style), curses.COLOR_BLUE)
         self.assertEqual(_bg(SELECT_BAR), curses.COLOR_YELLOW)
+        self.assertEqual(GUIDE_BACKGROUND_STYLES, frozenset({GUIDE, GUIDE_GOLD, GUIDE_CYAN, GUIDE_DIM, GUIDE_RED}))
+        self.assertEqual(PLAYBACK_STYLE_FALLBACK[GUIDE], DEFAULT)
+        for guide_style, safe_style in PLAYBACK_STYLE_FALLBACK.items():
+            self.assertNotEqual(style_background(safe_style), curses.COLOR_BLUE)
         frame = Frame(80, 30)
         catflix.draw_guide(
             frame, 0, "mice", 1.0, now=1766580000.0,
             battery_snapshot=_snap(100),
         )
+        self.assertEqual(frame.bg_style, GUIDE)
         self.assertIn(GUIDE, frame.styles)
         self.assertIn(GUIDE_GOLD, frame.styles)
         blue_cells = sum(
@@ -89,6 +126,44 @@ class BlackBackgroundStyleTests(unittest.TestCase):
             if _bg(style) == curses.COLOR_BLUE
         )
         self.assertGreater(blue_cells, 500, "guide must retain its blue background")
+        frame.clear()
+        self.assertIsNone(frame.bg_style)
+        self.assertNotIn(GUIDE, frame.styles)
+
+    def test_renderer_never_maps_guide_blue_onto_playback(self) -> None:
+        renderer = CursesRenderer.__new__(CursesRenderer)
+        renderer.attrs = {style: 1000 + style for style in STYLE_SPECS}
+        for style in GUIDE_BACKGROUND_STYLES:
+            fallback = PLAYBACK_STYLE_FALLBACK[style]
+            self.assertEqual(
+                renderer._attr_for_style(style, allow_guide_background=False),
+                renderer.attrs[fallback],
+            )
+            self.assertEqual(
+                renderer._attr_for_style(style, allow_guide_background=True),
+                renderer.attrs[style],
+            )
+            self.assertEqual(
+                renderer._background_attr(style, allow_guide_background=False),
+                renderer.attrs[fallback],
+            )
+        self.assertEqual(
+            renderer._background_attr(None, allow_guide_background=False),
+            renderer.attrs[DEFAULT],
+        )
+        self.assertEqual(
+            renderer._background_attr(GUIDE, allow_guide_background=True),
+            renderer.attrs[GUIDE],
+        )
+        # Gold selection/highlight bars remain intact in both modes.
+        self.assertEqual(
+            renderer._attr_for_style(SELECT_BAR, allow_guide_background=False),
+            renderer.attrs[SELECT_BAR],
+        )
+        self.assertEqual(
+            renderer._background_attr(INFO_HIGHLIGHT, allow_guide_background=False),
+            renderer.attrs[INFO_HIGHLIGHT],
+        )
 
 
 class PlaybackChannelBlackBackgroundTests(unittest.TestCase):
@@ -129,6 +204,57 @@ class PlaybackChannelBlackBackgroundTests(unittest.TestCase):
                     self.assertGreater(frame.nonblank(), 0)
                     self._assert_frame_black(key, frame)
 
+    def test_all_channels_resize_ascii_and_unicode_frames(self) -> None:
+        for key in manual_channel_keys():
+            for w, h in ((40, 12), (80, 30), (100, 32)):
+                for ascii_only in (False, True):
+                    with self.subTest(key=key, size=(w, h), ascii_only=ascii_only):
+                        ctrl = ShowController(
+                            w, h, ascii_only=ascii_only, rng=random.Random(11),
+                            start_channel=key,
+                        )
+                        frame = Frame(w, h, ascii_only)
+                        for dt in (0.2, 0.9):
+                            ctrl.update(dt)
+                            ctrl.render(frame)
+                        if frame.bg_style is not None:
+                            self.assertNotEqual(style_background(frame.bg_style), curses.COLOR_BLUE)
+                        self._assert_frame_black(key, frame)
+
+    def test_dailybrief_all_segments_use_explicit_black_field(self) -> None:
+        channel = create_channel("dailybrief", 80, 30, ascii_only=False)
+        frame = Frame(80, 30, False)
+        seen = set()
+        for t in (0.5, 12.5, 24.5, 36.5):
+            frame.clear()
+            channel.time = t
+            channel.draw(frame)
+            expected = channel.time % 48.0 // 12.0
+            seen.add(int(expected))
+            self.assertEqual(frame.bg_style, INFO_BG)
+            self.assertGreater(frame.nonblank(), 100)
+            self._assert_frame_black("dailybrief", frame)
+        self.assertEqual(seen, {0, 1, 2, 3})
+
+    def test_transition_sanitizes_guide_styles_and_resets_background(self) -> None:
+        ctrl = ShowController(80, 30, ascii_only=True, rng=random.Random(5), start_channel="mice")
+        old = Frame(80, 30, True)
+        old.fill(0, 0, 80, 30, "#", GUIDE)
+        old.bg_style = GUIDE
+        old.put(0, 0, "X", GUIDE_GOLD)
+        new = Frame(80, 30, True)
+        new.fill(0, 0, 80, 30, ".", NAVY)
+        new.bg_style = INFO_BG
+        for progress in (0.0, 0.25, 0.5, 0.75, 1.0):
+            dst = Frame(80, 30, True)
+            ctrl.transition = {"elapsed": progress * 0.4}
+            ctrl._blend(old, new, progress, dst)
+            self.assertIsNone(dst.bg_style)
+            self.assertFalse(
+                any(style in GUIDE_BACKGROUND_STYLES for style in dst.styles),
+                f"guide style leaked into transition at {progress}",
+            )
+
     def test_story_bubbles_use_high_contrast_text_and_highlight_headers(self) -> None:
         self.assertEqual(story.bubble_header_style("scripture"), SELECT_BAR)
         self.assertEqual(story.bubble_header_style("narration"), SELECT_BAR)
@@ -140,7 +266,7 @@ class PlaybackChannelBlackBackgroundTests(unittest.TestCase):
             bounds=(0, 0, 60, 12),
         )
         self.assertEqual(placement.text_style, NAVY)
-        self.assertEqual(_bg(placement.text_style), None)
+        self.assertIn(_bg(placement.text_style), (None, curses.COLOR_BLACK))
         self.assertEqual(_fg(placement.text_style), curses.COLOR_WHITE)
         self.assertEqual(placement.header_style, SELECT_BAR)
         for key in ("bible", "classics"):
