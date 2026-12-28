@@ -30,18 +30,18 @@ from channels import guide_items
 from engine import (
     Frame,
     HeadlessRenderer,
-    NAVY,
-    NAVY_CYAN,
-    NAVY_DIM,
-    NAVY_GOLD,
-    NAVY_RED,
+    GUIDE,
+    GUIDE_CYAN,
+    GUIDE_DIM,
+    GUIDE_GOLD,
+    GUIDE_RED,
     RED,
     SELECT_BAR,
 )
 from tests.test_cli import FakeScreen
 
 FIXED_NOW = 1766580000.0
-GUIDE_STYLES = {NAVY, NAVY_CYAN, NAVY_DIM, NAVY_GOLD, NAVY_RED, SELECT_BAR}
+GUIDE_STYLES = {GUIDE, GUIDE_CYAN, GUIDE_DIM, GUIDE_GOLD, GUIDE_RED, SELECT_BAR}
 
 
 def _snap(
@@ -652,12 +652,12 @@ class BatteryDrawingTests(unittest.TestCase):
 
         # Visual status colors remain in the guide palette.
         for snapshot, expected_style in (
-            (_snap(100), NAVY_CYAN),
-            (_snap(15), NAVY_GOLD),
-            (_snap(5), NAVY_RED),
-            (_snap(80, charging=True), NAVY_CYAN),
-            (_snap(100, connected=False), NAVY_DIM),
-            (BatterySnapshot.unavailable("none"), NAVY_DIM),
+            (_snap(100), GUIDE_CYAN),
+            (_snap(15), GUIDE_GOLD),
+            (_snap(5), GUIDE_RED),
+            (_snap(80, charging=True), GUIDE_CYAN),
+            (_snap(100, connected=False), GUIDE_DIM),
+            (BatterySnapshot.unavailable("none"), GUIDE_DIM),
         ):
             frame = Frame(80, 30, True)
             catflix.draw_guide(frame, 0, "mice", 1.0, ascii_only=True, now=FIXED_NOW, battery_snapshot=snapshot)

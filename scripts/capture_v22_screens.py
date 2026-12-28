@@ -58,8 +58,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default=str(DEFAULT_OUT))
     args = parser.parse_args(argv)
     out_dir = Path(args.out)
+    rg.install_signal_handlers()
     rg._require_tmux()
     captured = []
+    exit_code = 0
     try:
         for cols, rows in ((80, 30), (120, 40)):
             captured.append(
@@ -98,8 +100,13 @@ def main(argv: list[str] | None = None) -> int:
                 80, 30, out_dir, keys=("Down",), wait=0.25, pause_news=False,
             )
         )
+    except KeyboardInterrupt:
+        print("Interrupted.", file=sys.stderr)
+        exit_code = 130
     finally:
-        rg._tmux("kill-server")
+        rg.cleanup_sessions()
+    if exit_code:
+        return exit_code
     for path in captured:
         print(f"wrote {path}")
     return 0

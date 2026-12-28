@@ -45,6 +45,11 @@ from sprites import (
     NAVY_CYAN,
     NAVY_DIM,
     NAVY_RED,
+    GUIDE,
+    GUIDE_GOLD,
+    GUIDE_CYAN,
+    GUIDE_DIM,
+    GUIDE_RED,
     SELECT_BAR,
     ascii_char,
     draw_ant,
@@ -65,6 +70,8 @@ __all__ = [
     "INFO_BG", "INFO_DIM", "INFO_GOLD", "INFO_HIGHLIGHT", "INFO_WHITE",
     "MAGENTA", "ORANGE", "PINK", "RED", "SKY", "STYLE_COUNT", "WHITE", "YELLOW",
     "NAVY", "NAVY_GOLD", "NAVY_CYAN", "NAVY_DIM", "NAVY_RED", "SELECT_BAR",
+    "GUIDE", "GUIDE_GOLD", "GUIDE_CYAN", "GUIDE_DIM", "GUIDE_RED",
+    "EASTER_EGG_CHANNEL_KEYS",
     "Frame", "Viewport", "FramePacer", "CursesRenderer", "HeadlessRenderer", "BaseChannel", "ExtraLayer",
     "EasterEggLayer", "ShowController", "LASER_COLORS", "LASER_STYLES", "JOKES",
     "display_width", "glyph_width", "terminal_winsize",
@@ -81,27 +88,42 @@ STYLE_SPECS: Dict[int, Tuple[Any, ...]] = {
     GREEN: (curses.COLOR_GREEN, True, False, False),
     MAGENTA: (curses.COLOR_MAGENTA, True, True, False),
     ORANGE: (curses.COLOR_YELLOW, False, False, False),
-    DIM: (curses.COLOR_BLUE, False, False, False),
+    DIM: (curses.COLOR_CYAN, False, False, True),
     PINK: (curses.COLOR_MAGENTA, False, False, False),
     SKY: (curses.COLOR_CYAN, False, False, False),
     BROWN: (curses.COLOR_YELLOW, False, False, True),
-    NAVY: (curses.COLOR_WHITE, True, False, False, curses.COLOR_BLUE),
-    NAVY_GOLD: (curses.COLOR_YELLOW, True, True, False, curses.COLOR_BLUE),
-    NAVY_CYAN: (curses.COLOR_CYAN, True, False, False, curses.COLOR_BLUE),
-    NAVY_DIM: (curses.COLOR_CYAN, False, False, False, curses.COLOR_BLUE),
-    NAVY_RED: (curses.COLOR_RED, True, True, False, curses.COLOR_BLUE),
+    # Playback palette: true terminal black background with bright foreground.
+    NAVY: (curses.COLOR_WHITE, True, False, False),
+    NAVY_GOLD: (curses.COLOR_YELLOW, True, True, False),
+    NAVY_CYAN: (curses.COLOR_CYAN, True, False, False),
+    NAVY_DIM: (curses.COLOR_CYAN, False, False, False),
+    NAVY_RED: (curses.COLOR_RED, True, True, False),
     SELECT_BAR: (curses.COLOR_BLACK, False, True, False, curses.COLOR_YELLOW),
-    # CH 97-99 utility palette: deep blue field, gold headings, white text,
-    # and a gold highlight bar with dark-blue text.
-    INFO_BG: (curses.COLOR_BLUE, False, False, False, curses.COLOR_BLUE),
-    INFO_GOLD: (curses.COLOR_YELLOW, True, True, False, curses.COLOR_BLUE),
-    INFO_WHITE: (curses.COLOR_WHITE, True, True, False, curses.COLOR_BLUE),
-    INFO_DIM: (curses.COLOR_CYAN, False, False, False, curses.COLOR_BLUE),
-    INFO_HIGHLIGHT: (curses.COLOR_BLUE, False, True, False, curses.COLOR_YELLOW),
+    # CH 97-99 utility palette: true black field, gold headings, white text,
+    # and a gold highlight bar with black text.
+    INFO_BG: (curses.COLOR_WHITE, False, False, False),
+    INFO_GOLD: (curses.COLOR_YELLOW, True, True, False),
+    INFO_WHITE: (curses.COLOR_WHITE, True, True, False),
+    INFO_DIM: (curses.COLOR_CYAN, False, False, False),
+    INFO_HIGHLIGHT: (curses.COLOR_BLACK, False, True, False, curses.COLOR_YELLOW),
+    # Nostalgic satellite TV guide palette: blue background, gold/cyan text.
+    GUIDE: (curses.COLOR_WHITE, True, False, False, curses.COLOR_BLUE),
+    GUIDE_GOLD: (curses.COLOR_YELLOW, True, True, False, curses.COLOR_BLUE),
+    GUIDE_CYAN: (curses.COLOR_CYAN, True, False, False, curses.COLOR_BLUE),
+    GUIDE_DIM: (curses.COLOR_CYAN, False, False, False, curses.COLOR_BLUE),
+    GUIDE_RED: (curses.COLOR_RED, True, True, False, curses.COLOR_BLUE),
 }
 
 LASER_COLORS = ("blue", "yellow", "white", "red")
 LASER_STYLES = {"blue": BLUE, "yellow": YELLOW, "white": WHITE, "red": RED}
+
+# Playful, manually triggered Easter eggs belong only on the cat-entertainment
+# and arcade channels.  Ambient, fireplace, story, news, VulnWatch and utility
+# channels never display them.
+EASTER_EGG_CHANNEL_KEYS = frozenset({
+    "mice", "aquarium", "birds", "bugs", "laser", "winter", "city",
+    "farm", "maze", "haunted", "dinosaur", "duckpond", "arcade",
+})
 
 JOKES = (
     "the red dot got away. Again. Nobody knows where it went.",
@@ -925,6 +947,9 @@ class EasterEggLayer:
         self.rng: random.Random = owner.rng
         self.active: Optional[Dict[str, Any]] = None
         self.last_kind: Optional[str] = None
+        # Automatic timers are off by default.  Manual triggers are still
+        # gated by the active channel's visual identity.
+        self.automatic = False
         self.cooldown = self.rng.uniform(35.0, 80.0)
 
     def resize(self) -> None:
@@ -932,6 +957,15 @@ class EasterEggLayer:
             return
         w, h = self.owner.w, self.owner.h
         self.active["y"] = min(max(0, int(self.active.get("y", 2))), max(0, h - 10))
+
+    def is_allowed(self, key: Optional[str] = None) -> bool:
+        channel = self.owner.channel_key if key is None else key
+        return str(channel or "").strip().lower() in EASTER_EGG_CHANNEL_KEYS
+
+    def cancel(self) -> None:
+        """Clear any active overlay and pending automatic timer immediately."""
+        self.active = None
+        self.cooldown = self.rng.uniform(35.0, 80.0)
 
     def update(self, dt: float) -> None:
         if dt <= 0:
@@ -942,12 +976,24 @@ class EasterEggLayer:
                 self.active = None
                 self.cooldown = self.rng.uniform(45.0, 95.0)
             return
+        if not self.automatic:
+            return
+        if not self.is_allowed():
+            self.active = None
+            return
         self.cooldown -= dt
         if self.cooldown <= 0:
             self.trigger()
 
-    def trigger(self, kind: Optional[str] = None) -> str:
-        """Start an Easter egg now.  Returns the kind that started."""
+    def trigger(self, kind: Optional[str] = None) -> Optional[str]:
+        """Start an Easter egg now when the channel allows it.
+
+        Returns the kind that started, or ``None`` when the active channel
+        must keep its own independent visual identity.
+        """
+        if not self.is_allowed():
+            self.active = None
+            return None
         if kind in (None, "random"):
             choices = [k for k in self.KINDS if k != self.last_kind] or list(self.KINDS)
             kind = self.rng.choice(choices)
@@ -973,6 +1019,9 @@ class EasterEggLayer:
 
     def draw(self, frame: Frame) -> None:
         if not self.active:
+            return
+        if not self.is_allowed():
+            self.active = None
             return
         kind = self.active["kind"]
         if kind == "nyan":
@@ -1343,6 +1392,7 @@ class ShowController:
         base = self._last_frame
         if base is None or (base.w, base.h) != (self.w, self.h):
             base = Frame(self.w, self.h, self.ascii_only)
+        self.easter.cancel()
         self.pending = self._create(key)
         self.transition = {
             "old_frame": base.copy(),
@@ -1533,7 +1583,7 @@ class ShowController:
         idx = LASER_COLORS.index(self.laser_color)
         return self.set_laser_color(LASER_COLORS[(idx + 1) % len(LASER_COLORS)])
 
-    def trigger_easter_egg(self, kind: Optional[str] = None) -> str:
+    def trigger_easter_egg(self, kind: Optional[str] = None) -> Optional[str]:
         return self.easter.trigger(kind)
 
     def set_ui_visible(self, visible: bool) -> None:

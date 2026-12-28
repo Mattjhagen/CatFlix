@@ -223,6 +223,8 @@ class SpotlightListenerTests(unittest.TestCase):
                 events.append(("grab", enable))
                 return spec.grabber(fd, enable)
 
+            lock_path = os.path.join(tmp, "spotlight.lock")
+
             def factory(observer):
                 return spotlight.SpotlightInput(
                     double_click_ms=120,
@@ -234,6 +236,7 @@ class SpotlightListenerTests(unittest.TestCase):
                     roles=("pointer",),
                     emit_actions=False,
                     press_observer=observer,
+                    lock_file=lock_path,
                 )
 
             listener = self._listener(tmp, factory, proc_root=empty_proc)

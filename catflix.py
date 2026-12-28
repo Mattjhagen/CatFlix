@@ -99,6 +99,11 @@ from engine import (
     NAVY_DIM,
     NAVY_GOLD,
     NAVY_RED,
+    GUIDE,
+    GUIDE_GOLD,
+    GUIDE_CYAN,
+    GUIDE_DIM,
+    GUIDE_RED,
     ORANGE,
     PINK,
     RED,
@@ -108,7 +113,7 @@ from engine import (
     YELLOW,
 )
 from story import draw_story_preview
-from vulnwatch import ReadOnlyVulnWatchFeed, VulnWatchSnapshot, feed_from_args
+from vulnwatch import INTERACTIVE_REQUEST_EXIT_CODE, ReadOnlyVulnWatchFeed, VulnWatchSnapshot, feed_from_args
 from sprites import (
     draw_beetle,
     draw_bird,
@@ -1364,43 +1369,43 @@ def _draw_vulnwatch_preview_inner(
     w, h = inner.w, inner.h
     if w <= 0 or h <= 0:
         return
-    inner.fill(0, 0, w, h, " ", NAVY)
+    inner.fill(0, 0, w, h, " ", GUIDE)
     snap = vulnwatch_snapshot or ReadOnlyVulnWatchFeed(
         capture_enabled=False, status_text=vulnwatch_status
     ).snapshot()
     blink = int(t * 2.0) % 2 == 0
-    inner.put(0, 0, "●" if blink else "○", NAVY_RED if blink else NAVY_DIM)
-    inner.text(2, 0, "CH 00 · VULNWATCH", NAVY_GOLD, max_width=max(0, w - 2))
+    inner.put(0, 0, "●" if blink else "○", GUIDE_RED if blink else GUIDE_DIM)
+    inner.text(2, 0, "CH 00 · VULNWATCH", GUIDE_GOLD, max_width=max(0, w - 2))
     if h >= 3 and w >= 12:
         sx = max(1, w // 2 - 3)
-        inner.text(sx, 1, "/####\\", NAVY_CYAN, max_width=w - sx)
-        inner.text(sx, 2, "|####|", NAVY_CYAN, max_width=w - sx)
+        inner.text(sx, 1, "/####\\", GUIDE_CYAN, max_width=w - sx)
+        inner.text(sx, 2, "|####|", GUIDE_CYAN, max_width=w - sx)
         if h >= 4:
-            inner.text(sx, 3, "\\####/", NAVY_CYAN, max_width=w - sx)
+            inner.text(sx, 3, "\\####/", GUIDE_CYAN, max_width=w - sx)
         sweep_x = sx + 1 + (int(t * 2.0) % 4)
         inner.put(sweep_x, 2, "o" if inner.ascii_only else "·", YELLOW)
     status = snap.connection_text + " | " + snap.freshness_text
     if h >= 5:
-        inner.fill(0, max(1, h - 2), w, 1, " ", NAVY)
-        inner.text(0, max(1, h - 2), "SAFE PREVIEW - NO SESSION", NAVY_DIM, max_width=w)
+        inner.fill(0, max(1, h - 2), w, 1, " ", GUIDE)
+        inner.text(0, max(1, h - 2), "SAFE PREVIEW - NO SESSION", GUIDE_DIM, max_width=w)
     if h >= 6:
         inner.text(0, max(1, h - 3), sanitize_text(status, 80), WHITE, max_width=w)
-    inner.fill(0, h - 1, w, 1, " ", NAVY)
-    inner.text(0, h - 1, sanitize_text("READ-ONLY · INFORMATIONAL PREVIEW ONLY", 80), NAVY_CYAN, max_width=w)
+    inner.fill(0, h - 1, w, 1, " ", GUIDE)
+    inner.text(0, h - 1, sanitize_text("READ-ONLY · INFORMATIONAL PREVIEW ONLY", 80), GUIDE_CYAN, max_width=w)
 
 def _draw_news_preview_inner(inner: Frame, t: float, news_snapshot: Optional[Dict[str, Any]]) -> None:
     inner.clear()
     w, h = inner.w, inner.h
     if w <= 0 or h <= 0:
         return
-    inner.fill(0, 0, w, h, " ", NAVY)
+    inner.fill(0, 0, w, h, " ", GUIDE)
     snap = news_snapshot or {}
     items = snap.get("items") or []
     blink = int(t * 2.0) % 2 == 0
     label = "NEWS" if w < 14 else "CATFLIX NEWS"
-    inner.text(0, 0, ("● " if not inner.ascii_only else "O ") + "ON AIR", NAVY_RED if blink else NAVY_DIM, max_width=max(0, w // 2))
+    inner.text(0, 0, ("● " if not inner.ascii_only else "O ") + "ON AIR", GUIDE_RED if blink else GUIDE_DIM, max_width=max(0, w // 2))
     if w >= len(label) + 10:
-        inner.text(w - len(label), 0, label, NAVY_GOLD, max_width=len(label))
+        inner.text(w - len(label), 0, label, GUIDE_GOLD, max_width=len(label))
     headline = ""
     if items:
         headline = sanitize_text(items[0].get("title", ""), 120)
@@ -1411,11 +1416,11 @@ def _draw_news_preview_inner(inner: Frame, t: float, news_snapshot: Optional[Dic
     if h >= 4:
         ay = max(1, h - 4)
         if w >= 16:
-            inner.text(1, ay, "(o.o) ", NAVY_GOLD)
-            inner.text(max(8, w - 8), ay, "(o.o)", NAVY_CYAN)
+            inner.text(1, ay, "(o.o) ", GUIDE_GOLD)
+            inner.text(max(8, w - 8), ay, "(o.o)", GUIDE_CYAN)
             if h >= 5:
-                inner.text(1, ay + 1, " >^< ", NAVY_GOLD)
-                inner.text(max(8, w - 8), ay + 1, " >^< ", NAVY_CYAN)
+                inner.text(1, ay + 1, " >^< ", GUIDE_GOLD)
+                inner.text(max(8, w - 8), ay + 1, " >^< ", GUIDE_CYAN)
     # Scrolling ticker is always animating, even in tiny boxes.
     line = (ticker_text + " +++ " + ticker_text + " +++ ")[: max(60, len(ticker_text) * 2 + 12)]
     offset = int(t * 9.0) % max(1, len(ticker_text) + 5)
@@ -1425,16 +1430,16 @@ def _draw_news_preview_inner(inner: Frame, t: float, news_snapshot: Optional[Dic
     while display_width(chunk) < w:
         chunk += " "
     if h >= 2:
-        inner.fill(0, h - 1, w, 1, " ", NAVY)
-        inner.text(0, h - 1, chunk, NAVY_GOLD, max_width=w)
+        inner.fill(0, h - 1, w, 1, " ", GUIDE)
+        inner.text(0, h - 1, chunk, GUIDE_GOLD, max_width=w)
     else:
-        inner.text(0, 0, chunk[: max(0, w - 8)], NAVY_GOLD, max_width=max(0, w - 8))
+        inner.text(0, 0, chunk[: max(0, w - 8)], GUIDE_GOLD, max_width=max(0, w - 8))
 
 
 def _guide_header_lines(item: Dict[str, str], num: str, width: int) -> List[Tuple[str, int]]:
     """Return selected-channel header lines, splitting on very narrow guides."""
     key = item.get("key", "")
-    style = NAVY_GOLD if key != "vulnwatch" else NAVY_CYAN
+    style = GUIDE_GOLD if key != "vulnwatch" else GUIDE_CYAN
     width = max(4, int(width))
     full = f"CH {num} · {item.get('name', '').upper()}"
     if display_width(full) <= width:
@@ -1464,26 +1469,26 @@ def _guide_selected_lines(
     marker = program.marker
     title_line = f"{marker} {program.title.upper()}"
     status_line = program_status_text(program, selected_slot)
-    status_style = NAVY_CYAN if program.actual else NAVY_DIM
-    title_style = NAVY_GOLD if program.actual else NAVY
+    status_style = GUIDE_CYAN if program.actual else GUIDE_DIM
+    title_style = GUIDE_GOLD if program.actual else GUIDE
 
     if key == "vulnwatch":
         snap = vulnwatch_snapshot or ReadOnlyVulnWatchFeed(
             capture_enabled=False, status_text=vulnwatch_status
         ).snapshot()
-        lines.append((title_line, NAVY_CYAN))
-        lines.append((sanitize_text(snap.headline(), 180), NAVY_CYAN))
-        lines.append((sanitize_text(snap.connection_text + " | " + snap.freshness_text, 80), NAVY))
-        lines.append(("READ-ONLY BROADCAST - ENTER FOR INTERACTIVE MODE", NAVY_GOLD))
+        lines.append((title_line, GUIDE_CYAN))
+        lines.append((sanitize_text(snap.headline(), 180), GUIDE_CYAN))
+        lines.append((sanitize_text(snap.connection_text + " | " + snap.freshness_text, 80), GUIDE))
+        lines.append(("READ-ONLY BROADCAST - ENTER FOR INTERACTIVE MODE", GUIDE_GOLD))
         lines.append((status_line, status_style))
         return lines
 
     if key == "customerinfo":
         lines.append((title_line, title_style))
         lines.append((status_line, status_style))
-        lines.append(("OFFLINE INSTRUCTIONAL LOOP - 5 MIN", NAVY_GOLD))
+        lines.append(("OFFLINE INSTRUCTIONAL LOOP - 5 MIN", GUIDE_GOLD))
         for line in textwrap.wrap(program.description, width=width)[:2]:
-            lines.append((line, NAVY_CYAN))
+            lines.append((line, GUIDE_CYAN))
         return lines
 
     if key == "news":
@@ -1493,18 +1498,18 @@ def _guide_selected_lines(
         news_items = snap.get("items") or []
         desc = sanitize_text(program.description, 180)
         for line in textwrap.wrap(desc, width=width)[:1]:
-            lines.append((line, NAVY_CYAN))
+            lines.append((line, GUIDE_CYAN))
         if news_items:
             stale = bool(snap.get("stale"))
             first = news_items[0]
             tag = "STALE CACHED NEWS" if stale else "REAL NEWS FEED"
-            lines.append((tag + " - FICTIONAL CAT ANCHORS", NAVY_RED if stale else NAVY_GOLD))
+            lines.append((tag + " - FICTIONAL CAT ANCHORS", GUIDE_RED if stale else GUIDE_GOLD))
             headline = sanitize_text(first.get("title", ""), 180)
             for line in textwrap.wrap(headline, width=width)[:2] or [headline]:
-                lines.append((line, NAVY))
+                lines.append((line, GUIDE))
             summary = sanitize_text(first.get("summary", ""), 260)
             for line in textwrap.wrap(summary, width=width)[:1]:
-                lines.append((line, NAVY_CYAN))
+                lines.append((line, GUIDE_CYAN))
             bits = [sanitize_text(first.get("source", ""), 40)]
             cat = sanitize_text(first.get("category", ""), 24)
             if cat:
@@ -1514,23 +1519,23 @@ def _guide_selected_lines(
                 bits.append(when)
             bits_text = " · ".join(b for b in bits if b)
             if bits_text:
-                lines.append((bits_text, NAVY_CYAN))
+                lines.append((bits_text, GUIDE_CYAN))
             snap_status = str(snap.get("status_text") or "")
             if snap_status:
-                lines.append((snap_status, NAVY_DIM))
+                lines.append((snap_status, GUIDE_DIM))
         else:
             status_text = str(snap.get("status_text") or "LOADING NEWS")
-            lines.append((status_text, NAVY_GOLD))
-            lines.append(("REAL NEWS FEED - FICTIONAL CAT ANCHORS", NAVY_CYAN))
+            lines.append((status_text, GUIDE_GOLD))
+            lines.append(("REAL NEWS FEED - FICTIONAL CAT ANCHORS", GUIDE_CYAN))
             for line in textwrap.wrap(str(item.get("tagline", "")), width=width)[:2]:
-                lines.append((line, NAVY))
+                lines.append((line, GUIDE))
         return lines
 
     lines.append((title_line, title_style))
     lines.append((status_line, status_style))
     description = sanitize_text(program.description, 220)
     for line in textwrap.wrap(description, width=width)[:3]:
-        lines.append((line, NAVY_CYAN))
+        lines.append((line, GUIDE_CYAN))
     return lines
 
 
@@ -1559,7 +1564,7 @@ def draw_guide(
 ) -> None:
     """Draw the classic satellite-receiver program guide."""
     ascii_only = bool(ascii_only or frame.ascii_only)
-    frame.clear(NAVY)
+    frame.clear(GUIDE)
     vp = frame.viewport
     w, h = vp.width, vp.height
     items = guide_items(vulnwatch, category=category_label or None)
@@ -1578,9 +1583,9 @@ def draw_guide(
     # ---- tiny fallback -------------------------------------------------
     if metrics["tiny"]:
         title = ("▶ AMBIENT" if category_label == "ambient" else "▶ CATFLIX") if w >= 10 else "CATFLIX"[:w]
-        frame.text(0, 0, title, NAVY_GOLD, max_width=w)
+        frame.text(0, 0, title, GUIDE_GOLD, max_width=w)
         if w >= 22 and h >= 2:
-            frame.text(max(len(title) + 1, w - len(clock)), 0, clock, NAVY_CYAN, max_width=w)
+            frame.text(max(len(title) + 1, w - len(clock)), 0, clock, GUIDE_CYAN, max_width=w)
         list_top = int(metrics["list_top"])
         visible = int(metrics["visible"])
         start = _guide_scroll_window(total, visible, selected, scroll_offset)
@@ -1597,10 +1602,10 @@ def draw_guide(
                 frame.fill(0, y, w, 1, " ", SELECT_BAR)
                 frame.text(0, y, text, SELECT_BAR, max_width=w)
             else:
-                frame.text(0, y, text, NAVY if entry["key"] != "vulnwatch" else NAVY_CYAN, max_width=w)
+                frame.text(0, y, text, GUIDE if entry["key"] != "vulnwatch" else GUIDE_CYAN, max_width=w)
         if int(metrics["footer_h"]) and w >= 10:
             hint = "ENTER ESC" if w < 24 else "ENTER WATCH  ESC BACK"
-            frame.text(max(0, (w - len(hint)) // 2), h - 1, hint, NAVY_CYAN, max_width=w)
+            frame.text(max(0, (w - len(hint)) // 2), h - 1, hint, GUIDE_CYAN, max_width=w)
         return
 
     content_left = int(metrics["content_left"])
@@ -1620,30 +1625,30 @@ def draw_guide(
 
     # ---- header: gold CATFLIX brand, guide title, local date/time -------
     brand = "▶ CATFLIX" if not ascii_only else "> CATFLIX"
-    frame.text(1, 0, brand, NAVY_GOLD, max_width=max(0, w - 2))
+    frame.text(1, 0, brand, GUIDE_GOLD, max_width=max(0, w - 2))
     header_left = 1 + display_width(brand) + 1
     guide_title = "AMBIENT GUIDE" if category_label == "ambient" else "CHANNEL GUIDE"
     gx = max(16, (w - len(guide_title)) // 2)
     title_drawn = w >= 50
     if title_drawn:
-        frame.text(gx, 0, guide_title, NAVY_CYAN, max_width=len(guide_title))
+        frame.text(gx, 0, guide_title, GUIDE_CYAN, max_width=len(guide_title))
         header_left = max(header_left, gx + display_width(guide_title) + 1)
     clock_drawn = w >= len(clock) + 12
     clock_x = w - len(clock) - 1
     if clock_drawn:
-        frame.text(clock_x, 0, clock, NAVY_CYAN, max_width=len(clock))
+        frame.text(clock_x, 0, clock, GUIDE_CYAN, max_width=len(clock))
     if battery_snapshot is not None:
         full_text, compact_text, battery_status = battery_indicator_texts(
             battery_snapshot, ascii_only=ascii_only
         )
         battery_style = {
-            "charging": NAVY_CYAN,
-            "critical": NAVY_RED,
-            "low": NAVY_GOLD,
-            "normal": NAVY_CYAN,
-            "disconnected": NAVY_DIM,
-            "unavailable": NAVY_DIM,
-        }.get(battery_status, NAVY_CYAN)
+            "charging": GUIDE_CYAN,
+            "critical": GUIDE_RED,
+            "low": GUIDE_GOLD,
+            "normal": GUIDE_CYAN,
+            "disconnected": GUIDE_DIM,
+            "unavailable": GUIDE_DIM,
+        }.get(battery_status, GUIDE_CYAN)
         right_exclusive = (clock_x - 1) if clock_drawn else (w - 1)
         available = right_exclusive - header_left
         battery_text = ""
@@ -1656,10 +1661,10 @@ def draw_guide(
             frame.text(bx, 0, battery_text, battery_style, max_width=right_exclusive - bx)
 
     # ---- playback status / mode row -------------------------------------
-    frame.fill(0, 1, w, 1, " ", NAVY)
+    frame.fill(0, 1, w, 1, " ", GUIDE)
     status_x = 1
     state_text = "PAUSED" if paused else "PLAYING"
-    state_style = NAVY_RED if paused else NAVY_GOLD
+    state_style = GUIDE_RED if paused else GUIDE_GOLD
     status_x = frame.text(status_x, 1, "■ " if paused and not ascii_only else ("|| " if paused else "● "), state_style, max_width=w)
     status_x = frame.text(status_x, 1, state_text, state_style, max_width=max(0, w - status_x - 1))
     current_label = ""
@@ -1671,25 +1676,25 @@ def draw_guide(
     elif current_key == "shuffle":
         current_label = "SHUFFLE"
     if current_label and status_x + 3 + len(current_label) < w:
-        status_x = frame.text(status_x + 2, 1, "NOW ", NAVY_DIM, max_width=w)
-        status_x = frame.text(status_x, 1, current_label, NAVY, max_width=max(0, w - status_x - 1))
+        status_x = frame.text(status_x + 2, 1, "NOW ", GUIDE_DIM, max_width=w)
+        status_x = frame.text(status_x, 1, current_label, GUIDE, max_width=max(0, w - status_x - 1))
     if in_shuffle and status_x + 10 < w:
-        status_x = frame.text(status_x + 2, 1, "SHUFFLE", NAVY_CYAN, max_width=8)
+        status_x = frame.text(status_x + 2, 1, "SHUFFLE", GUIDE_CYAN, max_width=8)
     if ambient_mode and status_x + 14 < w:
         rot = "NEVER" if not ambient_interval else f"{ambient_interval}M"
-        status_x = frame.text(status_x + 2, 1, f"AMBIENT {rot}", NAVY_GOLD, max_width=14)
+        status_x = frame.text(status_x + 2, 1, f"AMBIENT {rot}", GUIDE_GOLD, max_width=14)
     elif category_label == "ambient" and status_x + 10 < w:
-        status_x = frame.text(status_x + 2, 1, "AMBIENT", NAVY_CYAN, max_width=8)
+        status_x = frame.text(status_x + 2, 1, "AMBIENT", GUIDE_CYAN, max_width=8)
     profile_x = (w - len(profile_label) - 1) if profile_label else (w - 1)
     legend = "~ PLACEHOLDER  * ACTUAL"
     if status_x + 2 + len(legend) < profile_x:
-        frame.text(status_x + 2, 1, legend, NAVY_DIM, max_width=max(0, profile_x - status_x - 3))
+        frame.text(status_x + 2, 1, legend, GUIDE_DIM, max_width=max(0, profile_x - status_x - 3))
     if profile_label and status_x + 2 + len(profile_label) < w:
-        frame.text(w - len(profile_label) - 1, 1, profile_label, NAVY_GOLD, max_width=len(profile_label))
+        frame.text(w - len(profile_label) - 1, 1, profile_label, GUIDE_GOLD, max_width=len(profile_label))
 
     # ---- upper-left: animated preview clipped to its own viewport -------
     px, py, pw, ph = preview_rect
-    frame.box(px, py, pw, ph, NAVY_GOLD, double=True)
+    frame.box(px, py, pw, ph, GUIDE_GOLD, double=True)
     _draw_guide_preview(
         frame, item["key"], px, py, pw, ph, t, ascii_only,
         vulnwatch_status=vulnwatch_status,
@@ -1705,14 +1710,14 @@ def draw_guide(
         if len(tag_text) <= interior:
             tx = px + 1 + (interior - len(tag_text)) // 2
             # Put the caption on the top border without losing the corners.
-            frame.text(tx, py, tag_text, NAVY_GOLD, max_width=interior)
+            frame.text(tx, py, tag_text, GUIDE_GOLD, max_width=interior)
 
     # ---- upper-right: selected program information ----------------------
     ix, iy, iw, ih = info_rect
     if ix > 0 and iw >= 6 and ih >= 1:
         sep_char = "|" if ascii_only else "│"
         for sy in range(studio_top, min(h, studio_top + studio_h)):
-            frame.put(ix - 1, sy, sep_char, NAVY_DIM)
+            frame.put(ix - 1, sy, sep_char, GUIDE_DIM)
         header_lines = _guide_header_lines(item, num, iw)
         header_drawn = 0
         for hi, (text, style) in enumerate(header_lines):
@@ -1736,7 +1741,7 @@ def draw_guide(
 
     # ---- divider and full-width satellite program grid ------------------
     divider_y = int(metrics["divider_y"])
-    frame.hline(divider_y, 0, w - 1, "═" if not ascii_only else "=", NAVY_CYAN)
+    frame.hline(divider_y, 0, w - 1, "═" if not ascii_only else "=", GUIDE_CYAN)
     list_header_y = int(metrics["list_header_y"])
     list_top = int(metrics["list_top"])
     visible = int(metrics["visible"])
@@ -1753,21 +1758,21 @@ def draw_guide(
     more_below = start + visible < total
 
     # Classic column heading row: CHANNEL on the left, half-hour times across.
-    frame.fill(0, list_header_y, w, 1, " ", NAVY)
+    frame.fill(0, list_header_y, w, 1, " ", GUIDE)
     for sx in sep_positions:
         if 0 <= sx < w:
-            frame.put(sx, list_header_y, vchar, NAVY_CYAN)
+            frame.put(sx, list_header_y, vchar, GUIDE_CYAN)
     if more_above:
         scroll_char = "^" if ascii_only else "▲"
-        scroll_style = NAVY_GOLD
+        scroll_style = GUIDE_GOLD
     elif more_below:
         scroll_char = "v" if ascii_only else "▼"
-        scroll_style = NAVY_CYAN
+        scroll_style = GUIDE_CYAN
     else:
         scroll_char = " "
-        scroll_style = NAVY_DIM
+        scroll_style = GUIDE_DIM
     frame.put(channel_x, list_header_y, scroll_char, scroll_style)
-    frame.text(channel_x + 1, list_header_y, "CHANNEL", NAVY_DIM, max_width=max(0, channel_w - 1))
+    frame.text(channel_x + 1, list_header_y, "CHANNEL", GUIDE_DIM, max_width=max(0, channel_w - 1))
     for c_idx, col in enumerate(columns):
         cx = int(col["x"])
         cw = int(col["width"])
@@ -1777,7 +1782,7 @@ def draw_guide(
         while display_width(label) > cw:
             label = label[:-1]
         lx = cx + max(0, (cw - display_width(label)) // 2)
-        time_style = NAVY_GOLD if c_idx == selected_slot else NAVY_CYAN
+        time_style = GUIDE_GOLD if c_idx == selected_slot else GUIDE_CYAN
         frame.text(lx, list_header_y, label, time_style, max_width=cw)
 
     # Tightly arranged rectangular program cells with vertical grid lines.
@@ -1797,7 +1802,7 @@ def draw_guide(
                 break
             if is_sel:
                 frame.fill(channel_x, y, channel_w, 1, " ", SELECT_BAR)
-            ch_style = SELECT_BAR if is_sel else (NAVY_CYAN if key == "vulnwatch" else (NAVY_GOLD if playing else NAVY))
+            ch_style = SELECT_BAR if is_sel else (GUIDE_CYAN if key == "vulnwatch" else (GUIDE_GOLD if playing else GUIDE))
             if line == 0:
                 marker = " "
                 if is_sel:
@@ -1809,7 +1814,7 @@ def draw_guide(
                 ch_text = f"{marker}{_guide_number(entry):>2} {station_text}"[:channel_w]
                 frame.text(channel_x, y, ch_text, ch_style, max_width=channel_w)
             elif line == 1:
-                name_style = SELECT_BAR if is_sel else NAVY_DIM
+                name_style = SELECT_BAR if is_sel else GUIDE_DIM
                 frame.text(channel_x + 1, y, str(entry.get("name", "")).upper(), name_style, max_width=max(0, channel_w - 1))
             for c_idx, col in enumerate(columns):
                 cx = int(col["x"])
@@ -1821,9 +1826,9 @@ def draw_guide(
                 if highlight:
                     p_style = SELECT_BAR
                 elif prog.actual:
-                    p_style = NAVY_GOLD
+                    p_style = GUIDE_GOLD
                 else:
-                    p_style = NAVY
+                    p_style = GUIDE
                 if line == 0:
                     cell_text = f"{prog.marker} {prog.title}"
                     frame.text(cx + 1, y, cell_text, p_style, max_width=max(0, cw - 1))
@@ -1831,21 +1836,21 @@ def draw_guide(
                     kind_text = "ACTUAL" if prog.actual else "PLACEHOLDER"
                     if cw >= 17:
                         kind_text = f"{kind_text} {int(prog.duration_minutes)}M"
-                    kind_style = SELECT_BAR if highlight else (NAVY_CYAN if prog.actual else NAVY_DIM)
+                    kind_style = SELECT_BAR if highlight else (GUIDE_CYAN if prog.actual else GUIDE_DIM)
                     frame.text(cx + 1, y, kind_text, kind_style, max_width=max(0, cw - 1))
                 elif line == 2:
-                    desc_style = SELECT_BAR if highlight else NAVY_DIM
+                    desc_style = SELECT_BAR if highlight else GUIDE_DIM
                     frame.text(cx + 1, y, sanitize_text(prog.description, 120), desc_style, max_width=max(0, cw - 1))
             for sx in sep_positions:
                 if 0 <= sx < w:
-                    frame.put(sx, y, vchar, NAVY_CYAN)
+                    frame.put(sx, y, vchar, GUIDE_CYAN)
 
     # ---- footer: classic remote hints + position indicator --------------
-    frame.fill(0, footer_y, w, 1, " ", NAVY)
+    frame.fill(0, footer_y, w, 1, " ", GUIDE)
     page = f"{selected + 1}/{total}"
     has_page = w >= len(page) + 12
     if has_page:
-        frame.text(w - len(page) - 1, footer_y, page, NAVY_GOLD, max_width=len(page))
+        frame.text(w - len(page) - 1, footer_y, page, GUIDE_GOLD, max_width=len(page))
     avail = w - (len(page) + 3 if has_page else 2)
     hints = (
         "CH ▲▼ TIME ◄► ENTER WATCH A AMBIENT M AMBIENT MODE ESC BACK DIGITS JUMP S SHUF H HUD Q QUIT",
@@ -1869,7 +1874,7 @@ def draw_guide(
     hint = next((hint for hint in hints if display_width(hint) <= avail), "")
     if hint:
         hx = max(1, (w - display_width(hint) - (len(page) + 1 if has_page else 0)) // 2)
-        frame.text(hx, footer_y, hint, NAVY_CYAN, max_width=max(0, avail))
+        frame.text(hx, footer_y, hint, GUIDE_CYAN, max_width=max(0, avail))
 
 
 # ---------------------------------------------------------------------------
@@ -2806,6 +2811,9 @@ class CatFlixApp:
             return
         if key == ord("e"):
             kind = self.controller.trigger_easter_egg()
+            if kind is None:
+                self.notify("Easter eggs are not available on this channel", seconds=2.2)
+                return
             label = {"nyan": "Nyan Cat", "ufo": "UFO abduction", "duck": "Rubber duck"}.get(kind, kind)
             self.notify("Easter egg: " + label + "!", seconds=2.2)
             return
@@ -2961,14 +2969,9 @@ class CatFlixApp:
                     self.guide_open = False
                     self.guide_from_startup = False
                     self._digit_buffer = None
-                    if self.vulnwatch:
-                        self._return_to_vulnwatch()
-                    else:
-                        self.running = False
+                    self.running = False
                 else:
                     self.close_guide()
-            elif self.vulnwatch:
-                self._return_to_vulnwatch()
             else:
                 self.running = False
             return
@@ -3151,7 +3154,10 @@ class CatFlixApp:
     def _start_spotlight(self) -> None:
         spot = self.spotlight
         if spot is None and self.spotlight_enabled:
-            spot = SpotlightInput(double_click_ms=self.spotlight_double_click_ms)
+            spot = SpotlightInput(
+                double_click_ms=self.spotlight_double_click_ms,
+                ownership_label="catflix",
+            )
             self.spotlight = spot
         if spot is None:
             return
@@ -3343,6 +3349,14 @@ def _spotlight_enabled_for_args(args: argparse.Namespace) -> bool:
     return disabled not in ("1", "true", "yes", "on")
 
 
+def _battery_enabled_for_args(args: argparse.Namespace) -> bool:
+    """Battery monitoring is off when Spotlight or battery is disabled."""
+    if not _spotlight_enabled_for_args(args):
+        return False
+    disabled = os.environ.get("CATFLIX_DISABLE_BATTERY", "").strip().lower()
+    return disabled not in ("1", "true", "yes", "on")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="CatFlix",
@@ -3367,8 +3381,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vulnwatch-tmux-session", default=os.environ.get("VULNWATCH_TMUX_SESSION", ""), metavar="NAME", help="Existing remote tmux session to capture read-only for CH 00 (disabled when empty).")
     parser.add_argument("--vulnwatch-guide-channel", default="", metavar="KEY", help="Start the guide on this channel row (used after detaching interactive VulnWatch).")
     parser.add_argument("--vulnwatch-interactive-notice", type=float, default=0.0, metavar="SECONDS", help="Show a brief interactive-mode indicator for this many seconds when the guide opens.")
-    parser.add_argument("--open-guide", action="store_true", help="Start with the channel guide open (used by the VulnWatch C handoff).")
-    parser.add_argument("--resume-last", action="store_true", help="Start on the last watched entertainment channel from the state file (menu if none).")
+    parser.add_argument("--open-guide", action="store_true", help="Start with the channel guide open (used after VulnWatch detach).")
+    parser.add_argument("--resume-last", action="store_true", help="Start on the last watched channel from the state file, or open the guide if none is saved.")
     parser.add_argument("--hud-diagnostics", action="store_true", help="Show measured FPS and estimated CPU use in the HUD telemetry.")
     parser.add_argument("--news-in-shuffle", action=argparse.BooleanOptionalAction, default=True, help="Include CH 18 CatFlix News Network in automatic shuffle (default: on). Use --no-news-in-shuffle to keep shuffle to CH 01-CH 17. CH 00 is never included.")
     parser.add_argument("--ci-in-shuffle", action=argparse.BooleanOptionalAction, default=False, help="Include CH 99 Customer Information Network in automatic shuffle (default: off; entertainment shuffle uses CH 01-CH 18). CH 00 is never included.")
@@ -3520,7 +3534,7 @@ def _diagnostics_report(args: argparse.Namespace) -> str:
             enabled=_spotlight_enabled_for_args(args),
         )
     )
-    lines.extend(battery_diagnostics_lines(enabled=_spotlight_enabled_for_args(args)))
+    lines.extend(battery_diagnostics_lines(enabled=_battery_enabled_for_args(args)))
     return "\n".join(lines)
 
 
@@ -3538,6 +3552,7 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
             duration_seconds=duration, fps=fps, jokes=False,
             laser_color=args.laser_color, seed=args.seed, profile=profile,
             spotlight_enabled=_spotlight_enabled_for_args(args),
+            battery_enabled=_battery_enabled_for_args(args),
             spotlight_double_click_ms=int(getattr(args, "spotlight_double_click_ms", DEFAULT_DOUBLE_CLICK_MS)),
             news_service=news_service,
             news_in_shuffle=bool(getattr(args, "news_in_shuffle", True)),
@@ -3549,18 +3564,22 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
 
     ui_state = load_ui_state()
     guide_startup = bool(getattr(args, "open_guide", False))
-    if not args.no_logo and not guide_startup:
-        show_startup(stdscr, renderer, fps=fps, duration=2.6)
     selected_key = key
     if guide_startup:
         selected_key = key or ui_state.get("last_channel") or "mice"
-    elif selected_key is None and getattr(args, "resume_last", False) and ui_state.get("last_channel") in TUNABLE_KEYS:
-        selected_key = ui_state["last_channel"]
+    elif selected_key is None and getattr(args, "resume_last", False):
+        last_channel = ui_state.get("last_channel")
+        if last_channel in TUNABLE_KEYS:
+            selected_key = last_channel
+        else:
+            guide_startup = True
+            selected_key = "mice"
     elif selected_key is None:
         selected_key = channel_select_screen(stdscr, renderer, fps=fps)
         if selected_key is None:
             return
-
+    if not args.no_logo and not guide_startup:
+        show_startup(stdscr, renderer, fps=fps, duration=2.6)
     if selected_key == "shuffle":
         start_mode, start_channel = "shuffle", None
     else:
@@ -3585,6 +3604,7 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
         hud_diagnostics=bool(getattr(args, "hud_diagnostics", False)),
         state=ui_state, state_path=state_file(),
         spotlight_enabled=_spotlight_enabled_for_args(args),
+        battery_enabled=_battery_enabled_for_args(args),
         spotlight_double_click_ms=int(getattr(args, "spotlight_double_click_ms", DEFAULT_DOUBLE_CLICK_MS)),
         news_service=news_service,
         news_in_shuffle=bool(getattr(args, "news_in_shuffle", True)),
@@ -3625,6 +3645,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 1
     if getattr(args, "return_to_vulnwatch", False):
         print("Returning to VulnWatch (CH 00).")
+        return INTERACTIVE_REQUEST_EXIT_CODE
     elif not args.cat_mode:
         print("CatFlix signed off. Meow.")
     return 0
