@@ -3291,6 +3291,10 @@ class CatFlixApp:
             self.notify((result.error or "FULLSCREEN PLAYER FAILED") + " - USING ASCII THEATER", seconds=3.0)
             return ok
         if result.status == "completed":
+            next_episode = self.cinema_service.next_episode(movie)
+            if next_episode is not None:
+                self.notify(f"NEXT EPISODE: {next_episode.title}", seconds=2.4)
+                return self._play_cinema_movie(next_episode.movie_id, from_beginning=True)
             self.notify(f"FINISHED: {movie.title}", seconds=2.4)
         elif result.status == "stopped":
             self.notify(f"RETURNED TO CATFLIX · {movie.title}", seconds=2.4)

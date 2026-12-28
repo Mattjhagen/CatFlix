@@ -1101,6 +1101,13 @@ class CinemaChannel(BaseChannel):
                 self.service.record_progress(movie, movie.effective_duration, finished=True, persist=True)
             except Exception:
                 pass
+            # Autoplay the next episode in season/episode order when available.
+            try:
+                next_episode = self.service.next_episode(movie)
+            except Exception:
+                next_episode = None
+            if next_episode is not None and self.start_on_demand(next_episode.movie_id, from_beginning=True):
+                return
             self._ended_on_demand = True
         if self._ended_on_demand:
             self._draw_ended_slate(frame)

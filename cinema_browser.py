@@ -39,8 +39,15 @@ _TABS: Tuple[Tuple[str, str], ...] = (
     ("recent", "RECENT"),
     ("favorites", "FAVORITES"),
     ("search", "SEARCH"),
+    ("added", "ADDED"),
+    ("series", "SERIES"),
+    ("genres", "GENRES"),
 )
 _TAB_KEYS = [key for key, _label in _TABS]
+_TAB_SHORT: Dict[str, str] = {
+    "all": "ALL", "resume": "RES", "recent": "REC", "favorites": "FAV",
+    "search": "FIND", "added": "NEW", "series": "TV", "genres": "GENRE",
+}
 
 
 def _fmt_duration(seconds: float) -> str:
@@ -76,6 +83,7 @@ class CinemaBrowser:
         self.message_until = 0.0
         self.t = 0.0
         self.playback_mode = "ascii"
+        self.genre = ""
         self._whisper_thread: Optional[threading.Thread] = None
         self._whisper_procs: List[Any] = []
         self._whisper_lock = threading.Lock()
@@ -90,6 +98,7 @@ class CinemaBrowser:
         self.scroll = 0
         self.message = ""
         self.message_until = 0.0
+        self.genre = ""
         # Local and synthetic libraries can be loaded immediately without
         # contacting R510.  A remote library uses the cached catalog here.
         if not self.service.movies() and self.service.can_refresh_local():
@@ -191,6 +200,30 @@ class CinemaBrowser:
         self.search_editing = False
         if section != "search":
             self.query = ""
+        if section == "genres":
+            genres = self.service.available_genres()
+            if not self.service.genre_filter and genres:
+                self.service.set_genre_filter(genres[0])
+            self.genre = self.service.genre_filter
+
+    def cycle_genre(self, step: int = 1) -> None:
+        genres = self.service.available_genres()
+        if not genres:
+            self.service.set_genre_filter("")
+            self.genre = ""
+            self._set_message("NO GENRES AVAILABLE - METADATA OR TAGS NEEDED")
+            return
+        current = self.service.genre_filter or self.genre
+        try:
+            index = next(i for i, item in enumerate(genres) if item.lower() == current.lower())
+        except StopIteration:
+            index = 0 if step > 0 else len(genres) - 1
+        else:
+            index = (index + step) % len(genres)
+        self.genre = self.service.set_genre_filter(genres[index])
+        self.selected = 0
+        self.scroll = 0
+        self._set_message("GENRE: " + self.genre.upper())
 
     def _cycle_section(self, step: int) -> None:
         index = _TAB_KEYS.index(self.section) if self.section in _TAB_KEYS else 0
@@ -281,9 +314,21 @@ class CinemaBrowser:
         if key in (curses.KEY_RIGHT,):
             self._cycle_section(1)
             return None
-        if ord("1") <= key <= ord("5"):
+        if ord("1") <= key <= ord("8"):
             self._set_section(_TAB_KEYS[key - ord("1")])
             return None
+        if key in (ord("g"), ord("G")):
+            if self.section != "genres":
+                self._set_section("genres")
+            else:
+                self.cycle_genre(1)
+            return None
+        if key in (ord("d"), ord("D"), ord("i"), ord("I")):
+            movie = self.selected_movie()
+            if movie is None:
+                self._set_message("NO MOVIE SELECTED")
+                return None
+            return {"action": "details", "movie_id": movie.movie_id}
         if key in (ord("/"),):
             self._set_section("search")
             self.search_editing = True
@@ -292,7 +337,7 @@ class CinemaBrowser:
             movie = self.selected_movie()
             if movie is None:
                 return None
-            active = self.service.state.toggle_favorite(movie.movie_id)
+            active = self.service.toggle_favorite(movie)
             self._set_message("FAVORITE ADDED" if active else "FAVORITE REMOVED")
             if self.section == "favorites":
                 self._clamp_selection()
@@ -348,14 +393,22 @@ class CinemaBrowser:
 
     # -- drawing -------------------------------------------------------------
     def _draw_tabs(self, frame: Frame, y: int, width: int, x: int = 1) -> None:
+        labels = [f" {index + 1}:{label} " for index, (_key, label) in enumerate(_TABS)]
+        gap = 1
+        total = sum(len(text) for text in labels) + gap * (len(labels) - 1)
+        if total > width:
+            labels = [
+                f" {index + 1}:{_TAB_SHORT.get(key, label)} "
+                for index, (key, label) in enumerate(_TABS)
+            ]
+            gap = 0
         cx = x
-        for index, (key, label) in enumerate(_TABS):
-            text = f" {index + 1}:{label} "
+        for (key, _label), text in zip(_TABS, labels):
             style = SELECT_BAR if key == self.section else SKY
             if cx + len(text) > x + width:
                 break
             frame.text(cx, y, text, style, max_width=width - (cx - x))
-            cx += len(text) + 1
+            cx += len(text) + gap
 
     def _draw_info_panel(self, frame: Frame, x: int, y: int, width: int, height: int, movie: Optional[MovieEntry]) -> None:
         if width < 8 or height < 2:
@@ -401,10 +454,13 @@ class CinemaBrowser:
             if self.service.whisper_enabled and movie.source != "synthetic":
                 lines.append(("W: LOCAL WHISPER ONE MOVIE", DIM))
             lines.append(("", DEFAULT))
+            if movie.media_kind == "episode" and movie.series:
+                lines.append((_fit(f"S{int(movie.season or 0):02d}E{int(movie.episode or 0):02d} {movie.series.upper()}", inner_w), CYAN))
+            if movie.genres:
+                lines.append((_fit("GENRE: " + ", ".join(movie.genres).upper(), inner_w), SKY))
             lines.append(("PLAYBACK: " + PLAYBACK_LABELS.get(self.playback_mode, self.playback_mode).upper(), CYAN))
-            lines.append(("ENTER: PLAY / RESUME", CYAN))
-            lines.append(("B: PLAY FROM BEGINNING", CYAN))
-            lines.append(("F: FAVORITE  S: SUBTITLES  P: MODE", CYAN))
+            lines.append(("ENTER: PLAY  D: DETAILS", CYAN))
+            lines.append(("B: BEGIN  F: FAV  S: SUBS  P: MODE", CYAN))
         for offset, (text, style) in enumerate(lines):
             if offset >= height - 2:
                 break
@@ -441,6 +497,9 @@ class CinemaBrowser:
             if self.search_editing and w >= 46:
                 hint = "TYPE TITLE  ENTER SHOW  ESC CANCEL"
                 frame.text(w - len(hint) - 1, search_y, hint, DIM, max_width=len(hint))
+        elif self.section == "genres":
+            genre = self.service.genre_filter or "NONE"
+            frame.text(1, search_y, _fit("GENRE: " + genre.upper() + "  (G NEXT GENRE)", w - 2), SKY, max_width=w - 2)
         else:
             source_text = self.service.source_summary
             frame.text(1, search_y, _fit("LIBRARY: " + source_text, w - 2), DIM, max_width=w - 2)
@@ -479,6 +538,12 @@ class CinemaBrowser:
                 message = "NO RECENTLY WATCHED MOVIES YET"
             elif self.section == "favorites":
                 message = "NO FAVORITES YET - PRESS F ON A MOVIE"
+            elif self.section == "added":
+                message = "NO RECENTLY ADDED MEDIA YET"
+            elif self.section == "series":
+                message = "NO TV SERIES OR EPISODES IN THIS LIBRARY"
+            elif self.section == "genres":
+                message = "NO TITLES WITH THIS GENRE YET"
             elif not self.service.library.configured:
                 message = "CINEMA LIBRARY NOT CONFIGURED - SET CATFLIX_CINEMA_REMOTE_ROOT OR CATFLIX_CINEMA_LOCAL_DIR"
             else:
@@ -546,9 +611,9 @@ class CinemaBrowser:
         if self.message:
             frame.text(1, hint_y, _fit(self.message, w - 2), YELLOW, max_width=w - 2)
         else:
-            controls = "UP/DOWN MOVE  ENTER PLAY  P MODE  B BEGIN  F FAV  S SUBS  / SEARCH  ESC CLOSE"
+            controls = "UP/DN MOVE ENTER PLAY D DETAILS F FAV P MODE B BEGIN S SUBS / SEARCH ESC"
             if w < len(controls) + 2:
-                controls = "UP/DN ENTER P MODE B F S / ESC"
+                controls = "UP/DN ENTER D DETAILS F FAV S SUBS / ESC"
             frame.text(1, hint_y, _fit(controls, w - 2), CYAN, max_width=w - 2)
         footer = "SPOTLIGHT: NEXT/BACK MOVE | TOP SELECT | DOUBLE TOP FAVORITE"
         if w < len(footer) + 2:

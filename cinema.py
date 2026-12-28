@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from live_video import Cue, build_remote_ffmpeg_command, find_ffmpeg, find_whisper_command, parse_captions, parse_srt
+from media_catalog import MediaCatalog, is_ignored_part, parse_movie_filename
 
 # Reserved channel numbers CH 38-46.  Only CH 38 is enabled in the registry
 # until the owner enables genre/series/on-demand channels after validating the
@@ -558,6 +559,27 @@ def classify_media(
     parsed_series, parsed_season, parsed_episode, rest = parse_episode_identifier(name)
     if not series and parsed_series:
         series, season, episode = parsed_series, parsed_season, parsed_episode
+    if not series:
+        # The approved library organizes television in Show/Season NN folders;
+        # derive that structure without assuming every file is a movie.
+        path_parts = Path(str(path)).parts
+        for idx in range(len(path_parts) - 2, 0, -1):
+            match = re.match(r"(?i)^(?:season|series|s)[ ._-]*(\d{1,3})$", path_parts[idx].strip())
+            if not match:
+                continue
+            folder_season = max(1, int(match.group(1)))
+            folder_show = parse_movie_filename(path_parts[idx - 1])[0]
+            if not folder_show:
+                folder_show = title_from_filename(path_parts[idx - 1])
+            series, season = folder_show, folder_season
+            if episode <= 0:
+                bare_text = " ".join(re.sub(r"[._]+", " ", stem).split())
+                bare = re.match(r"(?i)^(?:e(?:p(?:isode)?)?[ ._-]*)?(\d{1,3})(?:[ ._-]+(.*))?$", bare_text)
+                if bare:
+                    episode = max(1, int(bare.group(1)))
+                    if not rest:
+                        rest = _clean_title(bare.group(2) or "")
+            break
     if series and season > 0 and episode > 0:
         label = _clean_title(f"{series} S{season:02d}E{episode:02d} {rest}".strip())
         return "episode", series, season, episode, label
@@ -1291,12 +1313,14 @@ class CinemaLibrary:
         entries: List[Tuple[str, int, float]] = []
         try:
             for dirpath, dirnames, filenames in os.walk(root):
-                dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+                dirnames[:] = sorted(
+                    d for d in dirnames if not d.startswith(".") and not is_ignored_part(d, is_dir=True)
+                )
                 rel_depth = os.path.relpath(dirpath, root).count(os.sep)
                 if rel_depth >= 6:
                     dirnames[:] = []
                 for name in sorted(filenames):
-                    if name.startswith("."):
+                    if name.startswith(".") or is_ignored_part(name, is_dir=False):
                         continue
                     full = os.path.join(dirpath, name)
                     if not (self._is_media(full) or self._is_sidecar(full)):
@@ -1680,6 +1704,9 @@ class CinemaService:
         self._refresh_thread: Optional[threading.Thread] = None
         self.whisper_enabled = _env_truthy("CATFLIX_CINEMA_WHISPER")
         self.whisper_cmd = find_whisper_command()
+        self._media_catalog: Optional[MediaCatalog] = None
+        self._catalog_dirty = True
+        self.genre_filter = ""
 
     # -- catalog -------------------------------------------------------------
     @property
@@ -1698,6 +1725,7 @@ class CinemaService:
                 movies, status = self.library.load_cached_catalog()
                 self._movies = list(movies)
                 self._status = status
+                self._catalog_dirty = True
             return list(self._movies)
 
     def refresh_catalog(self) -> Tuple[List[MovieEntry], str]:
@@ -1705,7 +1733,114 @@ class CinemaService:
         with self._lock:
             self._movies = list(movies)
             self._status = status
+            self._catalog_dirty = True
         return movies, status
+
+    # -- Milestone 4 private series/episode catalog ---------------------------
+    @property
+    def media_catalog(self) -> MediaCatalog:
+        if self._media_catalog is None:
+            self._media_catalog = MediaCatalog(state_dir=self.library.state_dir)
+        return self._media_catalog
+
+    def _catalog_mode(self) -> str:
+        mode = self.library.mode
+        return mode if mode in ("local", "ssh") else ""
+
+    def _catalog_root(self) -> str:
+        return str(self.library.local_dir or self.library.remote_root or "")
+
+    def _sync_catalog(self, *, force: bool = False) -> None:
+        mode = self._catalog_mode()
+        if not mode:
+            return
+        if not force and not self._catalog_dirty:
+            return
+        try:
+            self.media_catalog.sync_entries(
+                self.movies(), root=self._catalog_root(), mode=mode,
+                genres_for=lambda entry: entry.genres,
+            )
+            self._catalog_dirty = False
+        except Exception:
+            pass
+
+    def catalog_movies(self) -> List[Any]:
+        self._sync_catalog()
+        mode = self._catalog_mode()
+        return self.media_catalog.movies(mode) if mode else []
+
+    def catalog_series(self) -> List[Any]:
+        self._sync_catalog()
+        mode = self._catalog_mode()
+        return self.media_catalog.series_list(mode) if mode else []
+
+    def catalog_seasons(self, series: str) -> List[Any]:
+        self._sync_catalog()
+        mode = self._catalog_mode()
+        return self.media_catalog.seasons(series, mode) if mode else []
+
+    def catalog_episodes(self, series: str, season: Optional[int] = None) -> List[Any]:
+        self._sync_catalog()
+        mode = self._catalog_mode()
+        return self.media_catalog.episodes(series, season, mode) if mode else []
+
+    def catalog_recently_added(self, limit: int = 50) -> List[Any]:
+        self._sync_catalog()
+        mode = self._catalog_mode()
+        return self.media_catalog.recently_added(limit, mode) if mode else []
+
+    def catalog_duplicates(self) -> List[Any]:
+        self._sync_catalog()
+        mode = self._catalog_mode()
+        return self.media_catalog.duplicates(mode) if mode else []
+
+    def catalog_issues(self) -> Dict[str, List[Any]]:
+        self._sync_catalog()
+        mode = self._catalog_mode()
+        if not mode:
+            return {"missing": [], "incomplete": []}
+        return self.media_catalog.missing_or_incomplete(mode)
+
+    def available_genres(self) -> List[str]:
+        genres: set[str] = set()
+        for movie in self.movies():
+            genres.update(str(g).strip() for g in movie.genres if str(g).strip())
+        self._sync_catalog()
+        mode = self._catalog_mode()
+        if mode:
+            try:
+                genres.update(self.media_catalog.genres(mode))
+            except Exception:
+                pass
+        return sorted(genres, key=str.lower)
+
+    def set_genre_filter(self, genre: str) -> str:
+        value = str(genre or "").strip()
+        genres = self.available_genres()
+        if value and value not in genres:
+            match = next((item for item in genres if item.lower() == value.lower()), "")
+            value = match
+        self.genre_filter = value
+        return value
+
+    def next_episode(self, movie: MovieEntry) -> Optional[MovieEntry]:
+        """Return the next episode in season/episode order for autoplay."""
+        if movie is None or movie.media_kind != "episode" or not movie.series:
+            return None
+        current_key = (int(movie.season or 0), int(movie.episode or 0))
+        episodes = [
+            item for item in self.movies()
+            if item.media_kind == "episode" and item.series.lower() == movie.series.lower()
+            and item.movie_id != movie.movie_id
+        ]
+        episodes.sort(key=lambda m: (int(m.season or 0), int(m.episode or 0), m.title.lower(), m.movie_id))
+        for item in episodes:
+            if (int(item.season or 0), int(item.episode or 0)) > current_key:
+                return item
+        return None
+
+    autoplay_next_episode = next_episode
 
     def refresh_catalog_async(self) -> bool:
         with self._lock:
@@ -1780,6 +1915,38 @@ class CinemaService:
             return self.favorite_movies()
         if section == "search":
             return self.search_movies(query)
+        if section == "added":
+            return sorted(
+                self.movies(),
+                key=lambda m: (-float(m.mtime or 0.0), m.title.lower(), m.movie_id),
+            )
+        if section == "series":
+            episodes = [m for m in self.movies() if m.media_kind == "episode" and m.series]
+            return sorted(
+                episodes,
+                key=lambda m: (m.series.lower(), int(m.season or 0), int(m.episode or 0), m.title.lower(), m.movie_id),
+            )
+        if section == "genres":
+            needle = self.genre_filter.strip().lower()
+            if not needle:
+                return []
+            catalog_ids: set[str] = set()
+            if self._catalog_mode():
+                self._sync_catalog()
+                try:
+                    catalog_ids = {
+                        item.movie_id for item in self.media_catalog.by_genre(needle, self._catalog_mode())
+                    }
+                except Exception:
+                    catalog_ids = set()
+            return sorted(
+                [
+                    m for m in self.movies()
+                    if m.movie_id in catalog_ids
+                    or any(str(g).lower() == needle for g in m.genres)
+                ],
+                key=lambda m: (m.series.lower(), m.season, m.episode, m.title.lower(), m.movie_id),
+            )
         return sorted(
             self.movies(),
             key=lambda m: (m.series.lower(), m.season, m.episode, m.title.lower(), m.movie_id),
@@ -1800,6 +1967,22 @@ class CinemaService:
         self.state.record_progress(
             movie.movie_id, position, movie.effective_duration, finished=finished, save=persist,
         )
+        if self._catalog_mode():
+            try:
+                self.media_catalog.record_progress(
+                    movie.movie_id, position, movie.effective_duration, finished=finished,
+                )
+            except Exception:
+                pass
+
+    def toggle_favorite(self, movie: MovieEntry) -> bool:
+        active = self.state.toggle_favorite(movie.movie_id)
+        if self._catalog_mode():
+            try:
+                self.media_catalog.toggle_favorite(movie.movie_id, active=active)
+            except Exception:
+                pass
+        return active
 
     def progress_fraction(self, movie: MovieEntry) -> float:
         entry = self.state.entry(movie.movie_id)

@@ -1,7 +1,7 @@
 # CatFlix — Midnight Entertainment OS Development Roadmap
 
 Checkpoint date: 2026-12-27/28
-Roadmap status: **Milestone 0 checkpoint approved; Milestones 1 and 2 implemented**
+Roadmap status: **Milestone 0 checkpoint approved; Milestones 1–4 implemented**
 Branch: `feature/catflix-v2.5-live-tv`
 Current worktree: `/home/matt/CatFlix-consolidation`
 Current commit at inventory: `88f8dd4` (`feat: add Aviation Live CH 47 and enforce true-black playback backgrounds`)
@@ -121,11 +121,13 @@ Each milestone will be implemented in order, with focused tests and a separate c
 - Processes run in their own session/process group; `PlaybackSession.stop()` terminates the group, escalates to SIGKILL if needed, reaps it and closes the VLC rc stdin. Tests cover launch/exit, recovery, no orphan, terminal restore, resume, Spotlight return, chooser/settings, availability and existing channels; an isolated Xvfb/Chromium smoke test with synthetic HTML launched, stayed alive, stopped with code 0 and left no process.
 - Not validated here: real VLC launch (snap/apparmor blocked), physical monitor/Spotlight fullscreen VLC/Chromium, and real movie/live URL playback on an owner-approved display. VLC snap repair and optional minimal X session instructions are documented in `README.md`; physical `tty4` deployment remains pending owner approval.
 
-### Milestone 4 — R510 movie and TV library
-- With owner approval, inspect the real library structure read-only rather than assuming filenames; verify canonical path `/srv/storage/MBMovies/MBDownload` or approved equivalent and exclude backups/duplicates.
-- Extend private incremental SQLite catalog for Movies, Series, Seasons, Episodes, Search, Genres, Favorites, Recently Added, Recently Watched, Continue Watching, Resume and Episode autoplay.
-- Keep media private; use existing authenticated SSH or approved read-only transport; never rename/move/delete/duplicate media; do not expose library publicly.
-- Acceptance: parser tests with fixture layouts, incremental cache tests, resume/autoplay tests, read-only path restriction tests, no R510 modification; real R510 scan remains owner-approved pending check.
+### Milestone 4 — R510 movie and TV library (completed)
+- Added private incremental SQLite catalog in `media_catalog.py` (`library.sqlite3`, directory 0700/file 0600): Movies, Series, Seasons, Episodes, season/episode ordering, episode titles, Recently Added, Continue Watching, Favorites, Recently Watched, search, genres, resume positions, autoplay next episode, duplicate detection and missing/incomplete detection.
+- Parsing is derived from the approved library layout: movies outside series folders; television in `Show/Season NN` (or `S#`/`Series N`) folders with `SxxExx`, `NxNN`, `Season N Episode N` and bare-number-in-season fallbacks; year and release tags are stripped from movie titles. Migration/backup/recycle/hidden folders and backup-suffixed files are skipped; partial downloads and zero-byte files are marked incomplete; files missing after a rescan are marked missing rather than deleted.
+- Incremental scans reuse unchanged rows by size/mtime, probe only new/changed files with bounded concurrency (`CATFLIX_MEDIA_SCAN_WORKERS`, clamped 1–4; default 2) and low-priority `nice -n 10` FFprobe. Original media is only read, never renamed/moved/deleted.
+- `CinemaService` syncs the existing read-only library entries into the catalog without double probing, exposes series/seasons/episodes/recently-added/genres/duplicates/issues, mirrors progress/favorites, browses genres, and supplies `next_episode()` for autoplay. `CinemaBrowser` preserves tabs 1–5 (`1:ALL`, `2:RESUME`, `3:RECENT`, `4:FAVORITES`, `5:SEARCH`) and adds `6:ADDED`, `7:SERIES`, `8:GENRES` plus `G` genre cycling and `D` detail-page action. Existing library scanning now ignores backup/migration folders too. `CinemaChannel` and external playback autoplay the next episode in season order.
+- **Live R510 inspection was blocked:** `ssh r510` returned Tailscale SSH's interactive browser-check message and timed out; no read-only scan of `/srv/storage/MBMovies/MBDownload` could be performed in this session. Parsing rules were derived from the owner's approved description and verified with anonymized fixture layouts; no R510 configuration, services, permissions or media were modified.
+- Validation: new `tests/test_media_catalog.py` (10 tests) covers fixture parsing, backup/migration exclusion, series/season/episode ordering, incremental cache reuse and missing detection, concurrency bound/read-only originals, sync mapping, service/browser integration, genre browsing and external autoplay. Full regression run recorded in the handoff.
 
 ### Milestone 5 — Movie metadata and artwork
 - Add optional TMDB integration with owner-provided credentials; retrieve titles, descriptions, posters, backdrops, cast, directors, genres, release dates, ratings, season/episode data and official trailer links.

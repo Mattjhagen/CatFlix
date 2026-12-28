@@ -1523,3 +1523,14 @@ No license file is currently included in this repository. Contact the project ow
 - `TERM` must be set to a terminal type curses knows, such as `xterm-256color`. If curses cannot start, CatFlix prints a short hint instead of a traceback.
 - If you run CatFlix from a script, it needs an interactive terminal; when stdin or stdout is not a TTY it exits with status 2 and a message.
 - The screen is restored with `curses.wrapper` on normal exit and `Ctrl+C`, including alternate-screen exit and cursor visibility.
+
+## Personal media library catalog (Midnight Milestone 4)
+
+CH 38 now uses a private incremental SQLite catalog at `~/.config/catflix/cinema/library.sqlite3` (directory `0700`, database `0600`). The catalog indexes **Movies**, **TV Series**, **Seasons** and **Episodes** from the authorized read-only library, with season/episode ordering, Recently Added, Continue Watching, Favorites, Recently Watched, search, genre browsing, resume positions, autoplay next episode, duplicate detection and missing/incomplete detection. Paths, catalog rows and watch history stay local and are never committed or printed.
+
+- Movies are files outside series folders. Television is read from `Show/Season NN` (also `S01`/`Series 1`) folders using `S01E02`, `1x02`, `Season 1 Episode 2` and a bare-number fallback inside season folders. Migration/backup/recycle/hidden folders and backup-suffixed files are ignored. Partial downloads and zero-byte files are marked incomplete; removed files become missing, not deleted.
+- Scans are incremental: unchanged files (same size and mtime) reuse cached rows. New or changed files are probed with bounded concurrency (`CATFLIX_MEDIA_SCAN_WORKERS`, default 2, maximum 4) and low-priority `nice -n 10` FFprobe. Media is never renamed, moved or deleted.
+- Configure the authorized source with `CATFLIX_CINEMA_REMOTE_ROOT` (read-only R510 SSH) or `CATFLIX_CINEMA_LOCAL_DIR` (local test/fixture directory). The catalog syncs from the existing read-only library scan without probing twice.
+- In the CH 38 browser (`O`), tabs `1:ALL`, `2:RESUME`, `3:RECENT`, `4:FAVORITES` and `5:SEARCH` keep their original keys. New tabs are `6:ADDED`, `7:SERIES` and `8:GENRES`. Press `G` to cycle genres and `D` (or `I`) to request the detail view. Episodes autoplay the next episode in season/episode order when one exists.
+- **Live R510 status:** the approved `/srv/storage/MBMovies/MBDownload` path could not be inspected in this session because `ssh r510` stopped at Tailscale's interactive browser check. All layout rules and checks use anonymized fixtures only. No R510 settings, services, permissions or original media were modified.
+- Tests: `python3 -m unittest tests.test_media_catalog -q`.
