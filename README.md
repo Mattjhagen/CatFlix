@@ -2,12 +2,12 @@
 
 ### All the entertainment. None of the subscription fees. Just paws.
 
-CatFlix turns a terminal into a full-screen television for cats: forty numbered channels, a classic early-2000s satellite-receiver program guide, a golden TV overlay, bright moving objects, layered ASCII scenery, relaxing Ambient Collection programming for humans, live ASCII television on CH 34–CH 37, and smooth, gentle animation. It is built for a real cat watching from across the room — and for the humans who enjoy the show too.
+CatFlix turns a terminal into a full-screen television for cats: forty-one numbered channels, a classic early-2000s satellite-receiver program guide, a golden TV overlay, bright moving objects, layered ASCII scenery, relaxing Ambient Collection programming for humans, live ASCII television on CH 34–CH 37, Personal Cinema on CH 38, and smooth, gentle animation. It is built for a real cat watching from across the room — and for the humans who enjoy the show too.
 
-- Python 3 and `curses`; **no runtime dependencies beyond the standard library**. Live television uses **optional** external FFmpeg (and optionally local Whisper) for live sources; all other channels and the synthetic live test source work without them.
-- Works on Linux and macOS. No accounts, paid services, API keys, root access, or extra packages. Entertainment channels stay offline; CH 18 optionally fetches public RSS/Atom headlines asynchronously and works offline from a local cache. Live channels (CH 34–CH 37) resolve verified public sources only while watched and show an offline slate when unavailable.
-- Forty numbered channels: CH 01–CH 18 entertainment and news, **CH 19 Fireplace 24/7**, story channels **CH 25 Bible Stories TV** and **CH 26 The Classics**, the 14-channel **Ambient Collection** (CH 06, CH 19–CH 24, CH 27–CH 33), **Live Television CH 34 Capitol Live**, **CH 35 Earth from Space**, **CH 36 Wildlife Live**, **CH 37 Omaha Live**, plus utility channels **CH 97 Daily Briefing Broadcast**, **CH 98 Interactive Daily Dashboard**, and **CH 99 Customer Information Network**.
-- Shuffle is a non-numbered mode (`S` key) and never occupies a numbered channel. Automatic shuffle rotates CH 01–CH 18 by default; CH 18 is optional with `--no-news-in-shuffle`. CH 97, CH 98, live channels CH 34–CH 37 and ambient/story channels are never part of shuffle; CH 99 is excluded by default and can be opted in with `--ci-in-shuffle`.
+- Python 3 and `curses`; **no runtime dependencies beyond the standard library**. Live television and Personal Cinema use **optional** external FFmpeg/FFprobe (and optionally local Whisper for live TV); all other channels plus the synthetic live/cinema test sources work without them.
+- Works on Linux and macOS. No accounts, paid services, API keys, root access, or extra packages. Entertainment channels stay offline; CH 18 optionally fetches public RSS/Atom headlines asynchronously and works offline from a local cache. Live channels (CH 34–CH 37) resolve verified public sources only while watched and show an offline slate when unavailable. CH 38 CatFlix Cinema reads authorized local movies from the owner's R510 over the existing passwordless SSH connection, read-only, preferring remote FFmpeg decode with private local state.
+- Forty-one numbered channels: CH 01–CH 18 entertainment and news, **CH 19 Fireplace 24/7**, story channels **CH 25 Bible Stories TV** and **CH 26 The Classics**, the 14-channel **Ambient Collection** (CH 06, CH 19–CH 24, CH 27–CH 33), **Live Television CH 34 Capitol Live**, **CH 35 Earth from Space**, **CH 36 Wildlife Live**, **CH 37 Omaha Live**, **CH 38 CatFlix Cinema**, plus utility channels **CH 97 Daily Briefing Broadcast**, **CH 98 Interactive Daily Dashboard**, and **CH 99 Customer Information Network**. CH 39–CH 46 are reserved for future cinema channels (Action, Comedy, Sci-Fi, Classics, Documentary, Late Night, Series, On Demand) and are not enabled yet.
+- Shuffle is a non-numbered mode (`S` key) and never occupies a numbered channel. Automatic shuffle rotates CH 01–CH 18 by default; CH 18 is optional with `--no-news-in-shuffle`. CH 97, CH 98, live channels CH 34–CH 37, CH 38 Cinema, reserved CH 39–CH 44, and ambient/story channels are never part of shuffle; CH 99 is excluded by default and can be opted in with `--ci-in-shuffle`.
 - **CH 00 is reserved** for the remote VulnWatch dashboard and is never included in standalone shuffle.
 - **v2.2 CH 99:** a looping, five-minute, completely offline Customer Information Network with Mr. Whiskers, an animated three-button Spotlight remote, retro title cards, scrolling announcements, TV-style transitions, lower-third captions and an animated guide preview. It fits 80×30, works in ASCII mode, and tunes with `9` then `9`.
 - A full-screen, navy-and-royal-blue **classic satellite program guide** with a tightly arranged channel/program grid, half-hour columns, gold selected program cells, a clipped live preview, selected-program title/description/duration/status, channel number and station ID column, automatic scrolling, a classic remote-hint footer, and local date/time.
@@ -37,9 +37,9 @@ V2.4.1 is a release-acceptance audit of all 37 tunable channels (CH 00 and CH 01
 
 The production commands are `catflix` and `CatFlix` (both in `~/.local/bin`, which precedes `~/bin` on `PATH`). Installed launchers start the integrated VulnWatch controller with the verified session when called with no arguments, and pass explicit arguments to CatFlix's own CLI. Installation is documented for owner approval and is not applied by this branch.
 
-## V2.5 — Live Television and ASCII Video (feature branch)
+## V2.5 — Live Television, Personal Cinema and ASCII Video (feature branch)
 
-V2.5 adds a reusable live ASCII video engine and four live channels on the separate branch `feature/catflix-v2.5-live-tv` (created from approved V2.4.1). It does not modify R510 or VulnWatch. This branch is not merged into `main` and is not deployed; physical-console acceptance is still required.
+V2.5 adds a reusable live ASCII video engine, four live channels (CH 34–CH 37), and the **Personal Cinema Network** on CH 38 (with CH 39–CH 44 reserved) on the separate branch `feature/catflix-v2.5-live-tv` (created from approved V2.4.1). It does not modify R510 or VulnWatch. This branch is not merged into `main` and is not deployed; physical-console and real-R510 acceptance are still required.
 
 ### Live channels and verified public sources
 
@@ -92,9 +92,75 @@ If FFmpeg is not installed, a real live channel shows its offline slate with **`
 - CH 99 Customer Information Network now mentions CH 34–CH 37, their shuffle exclusion, offline slate, caption labels and guide status-only previews in its existing chapters/announcements without changing its 300-second loop structure.
 - CH 97/98 and all existing channels are preserved. No R510 or VulnWatch code is changed.
 
+### Personal Cinema Network — CH 38 CatFlix Cinema (CH 39–CH 46 reserved)
+
+CH 38 turns the shared ASCII video engine into a private, owner-only movie channel. The movie library stays on the owner's Dell R510. By default CatFlix **prefers decoding on the R510 with its existing FFmpeg/FFprobe** and receives only small RGB frames (via SSH stdout) for Kali to convert to ASCII; Kali still runs the UI, ASCII conversion, subtitle rendering, scheduling and private catalog/state. Local decoding (`CATFLIX_CINEMA_DECODE_MODE=local`) remains available as a fallback. Access uses the existing passwordless SSH connection to the `r510` alias, batch mode, read-only; it never disables host-key checking and never weakens authentication. If Tailscale SSH asks for owner authentication, CatFlix reports that clearly and asks the owner to run `ssh r510` once. No R510 software is installed, no R510 configuration or media is changed, and no new externally accessible service is created. The library is never exposed publicly, no movie is downloaded from the internet and no DRM is bypassed.
+
+| Channel | Name | Station | Status |
+| --- | --- | --- | --- |
+| CH 38 | CatFlix Cinema | CINE | **Enabled working proof of concept** |
+| CH 39 | CatFlix Action | ACTN | Reserved, not tunable/registered yet |
+| CH 40 | CatFlix Comedy | COM | Reserved, not tunable/registered yet |
+| CH 41 | CatFlix Sci-Fi | SCFI | Reserved, not tunable/registered yet |
+| CH 42 | CatFlix Classics | CLSC | Reserved, not tunable/registered yet |
+| CH 43 | CatFlix Documentary | DOC | Reserved, not tunable/registered yet |
+| CH 44 | CatFlix Late Night | LATE | Reserved, not tunable/registered yet |
+| CH 45 | CatFlix Series | SERI | Reserved, not tunable/registered yet |
+| CH 46 | CatFlix On Demand | ONDM | Reserved, not tunable/registered yet |
+
+**Media catalog:** read-only discovery walks the configured library root (max depth 6) and indexes MP4, MKV, AVI, MOV and WebM files into a private local SQLite database on Kali (`~/.config/catflix/cinema/cinema.sqlite3`, owner-only permissions, untracked). It records FFprobe metadata when available: duration, video codec, resolution, audio tracks, embedded subtitle tracks, title tags and episode identifiers. New or changed files (by size/mtime) are probed incrementally with bounded concurrency (`CATFLIX_CINEMA_PROBE_WORKERS`, default 4); unchanged files reuse the SQLite row without another FFprobe or SSH call. Files are classified as movie, episode, clip or incomplete without assuming every video is a unique movie. Series/episode fields are searchable and sorted by series, season and episode. When FFprobe is unavailable or has no metadata, a conservative 90-minute fallback duration is used and playback still works with FFmpeg; no metadata is guessed beyond the filename classification rules.
+
+**Media support:** authorized unencrypted local MP4, MKV, AVI, MOV and WebM. Embedded text subtitle tracks and sidecar SRT, VTT, ASS/SSA files are supported; embedded text subtitles are extracted on the R510 over SSH in remote mode, and sidecars are read read-only. Bitmap subtitle streams are skipped honestly. Audio is always disabled by default (`-an`); there is no audio output path. Rendering supports grayscale or coloured ASCII, high-contrast mode, aspect-ratio correction, letterboxing, true black backgrounds, readable synchronized subtitles labelled **`CC MOVIE SUBTITLES`**, resume positions, favorites, recently watched, and seeking where supported.
+
+**Broadcast scheduler:** each cinema channel has a deterministic wall-clock schedule anchored at 2024-01-01 UTC, cycling through the sorted authorized movie list with each movie's effective duration. Movies logically progress when the user is watching something else because the scheduler is a pure function of wall-clock time; no decoder or SSH fetch runs for an unwatched channel. Tuning back calculates the current movie and its exact playback timestamp and starts at that offset. The classic guide shows actual movie titles (`*`), start/end times, durations and upcoming programming through the cinema schedule provider; guide/menu previews are decoder-free status previews (`CINEMA PREVIEW`).
+
+**On-demand mode:** with CH 38 highlighted in the guide, press `O` to open the on-demand browser (or press `O` while watching CH 38). The browser browses the local catalog, searches titles, resumes playback, shows recently watched and favorites, plays from the beginning, and selects subtitle tracks. Keyboard: `↑`/`↓` move, `PageUp`/`PageDown`/`Home`/`End` jump, `1`–`5` or `Tab`/`←`/`→` choose ALL/RESUME/RECENT/FAVORITES/SEARCH, `/` searches, `Enter`/`Space` plays or resumes, `B` plays from the beginning, `F` toggles favorite, `S` cycles subtitles, `R` refreshes the library, `Esc` closes. Spotlight: Next/Back move, Top single selects/plays, Top double toggles favorite. During CH 38 playback: `T` cycles subtitles, `,`/`.` (or `<`/`>`) seek back/forward 10 seconds, `B` restarts from the beginning in on-demand mode, `R` retries after a fetch error, and `O` opens the library browser. Seeking or playing from the beginning switches that playback to on-demand mode so wall-clock scheduling does not snap the movie back.
+
+**Privacy and local state:** the real movie catalog and filesystem paths stay in the private local SQLite database `~/.config/catflix/cinema/cinema.sqlite3`, and watch history, resume positions, favorites and subtitle choices stay in `~/.config/catflix/cinema/state.json` (override `CATFLIX_CINEMA_STATE_DIR`). Remote mode streams only small RGB frames and does not copy full movies to Kali; if local-decode fallback is enabled, fetched remote copies are cached read-only under `~/.cache/catflix/cinema/` (`CATFLIX_CINEMA_CACHE_DIR`). Private files are created with owner-only permissions where supported. Nothing in this repository contains real movie listings, paths, frames, subtitles, watch history, credentials or copyrighted media; README GIFs and tests use original synthetic test footage only.
+
+**Performance and lifecycle:** target is the physical Kali 80×30 console at 8–12 FPS in Eco mode (Eco start 12 FPS). Only one active movie decoder (local or remote over SSH) runs at a time, only while CH 38 is watched. Remote commands are restricted to the configured library root and every path/argument is safely quoted, including spaces and shell metacharacters; no shell is evaluated locally. Channel change, guide/browser open, resize, suspension and application shutdown terminate decoder, embedded-subtitle FFmpeg and SSH subprocess groups (including remote decoding SSH processes), and subtitle/output workers are joined. Guide thumbnails/previews are decoder-free. The remote client uses non-interactive batch mode with the existing `~/.ssh/config`, never disables host-key checks, and never writes to R510.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CATFLIX_CINEMA_REMOTE_ROOT` | unset | Owner-configured approved R510 movie library directory (read-only); no SSH is attempted until this is set and CH 38 is tuned. Candidate owner paths (not set or tested by default): `/srv/storage/MBMovies/MBDownload` and broader `/srv/storage/MBMovies`; confirm mount aliases/duplicates before indexing. |
+| `CATFLIX_CINEMA_LOCAL_DIR` | unset | Explicit local/development movie directory for synthetic or authorized local testing (read-only) |
+| `CATFLIX_CINEMA_SSH_HOST` | `r510` | Existing passwordless SSH host alias |
+| `CATFLIX_CINEMA_SSH` | `ssh` | SSH executable (tests use a fake script) |
+| `CATFLIX_CINEMA_DECODE_MODE` | `auto` | `auto`/`remote`: decode on R510 with remote FFmpeg; `local`: fetch read-only into private cache and decode on Kali |
+| `CATFLIX_CINEMA_REMOTE_FFMPEG` | `ffmpeg` | FFmpeg executable name on the R510 (existing installation; never installed by CatFlix) |
+| `CATFLIX_CINEMA_REMOTE_FFPROBE` | `ffprobe` | FFprobe executable name on the R510 |
+| `CATFLIX_CINEMA_PROBE_WORKERS` | `4` | Bounded concurrent probe workers during catalog indexing |
+| `CATFLIX_CINEMA_REPROBE` | `0` | `1` re-probes unchanged files on the next refresh; default reuses SQLite catalog rows incrementally |
+| `CATFLIX_CINEMA_STATE_DIR` | `~/.config/catflix/cinema` | Private catalog, metadata cache and watch state |
+| `CATFLIX_CINEMA_CACHE_DIR` | `~/.cache/catflix/cinema` | Private local cache for fetched remote movies |
+| `CATFLIX_CINEMA_TEST_SOURCE` | `0` | `1` uses original synthetic movie footage, no SSH/FFmpeg needed |
+| `CATFLIX_CINEMA_COLOR` | live setting (`1`) | `0` grayscale movie rendering, `1` coloured ASCII |
+| `CATFLIX_CINEMA_HIGH_CONTRAST` | `0` | `1` enables high-contrast rendering |
+| `CATFLIX_FFMPEG` / `CATFLIX_FFPROBE` | auto-detect | Explicit FFmpeg / FFprobe executables |
+
+Synthetic preview without R510 or FFmpeg:
+
+```sh
+CATFLIX_CINEMA_TEST_SOURCE=1 python3 catflix.py --channel 38
+# Guide selected on CH 38, press O to browse the synthetic test library
+```
+
+Real R510 proof of concept (requires owner approval and the actual remote path; not run by this branch):
+
+```sh
+# Do not run until the owner approves and confirms the remote library path.
+CATFLIX_CINEMA_REMOTE_ROOT='/srv/storage/MBMovies/MBDownload' python3 catflix.py --channel 38
+# Optional local-decode fallback:
+CATFLIX_CINEMA_REMOTE_ROOT='/srv/storage/MBMovies/MBDownload' CATFLIX_CINEMA_DECODE_MODE=local python3 catflix.py --channel 38
+```
+
 ### V2.5 README previews (synthetic source)
 
-These GIFs are captured from the real `catflix.py` process at 80×30 using the local synthetic video test source and synthetic test captions only; no public broadcast, webcam or NASA/KETV content is recorded.
+These GIFs are captured from the real `catflix.py` process at 120×36 using the local synthetic video test source and synthetic test captions only; no public broadcast, webcam, NASA/KETV content, real R510 movie, filename, frame or subtitle is recorded.
+
+![CH 38 CatFlix Cinema synthetic ASCII preview](assets/gifs/cinema.gif)
+
+![CH 38 CatFlix Cinema on-demand browser synthetic preview](assets/gifs/cinema-browser.gif)
 
 ![CH 34 Capitol Live synthetic ASCII preview](assets/gifs/capitol-live.gif)
 
@@ -106,9 +172,10 @@ These GIFs are captured from the real `catflix.py` process at 80×30 using the l
 
 ### V2.5 testing and acceptance status
 
-- Automated suite: **418 tests pass** (`python3 -m unittest discover -s tests -q`), including 31 new V2.5 tests for 80×30 rendering, aspect correction, grayscale/colour, brightness/contrast, WebVTT/SRT wrapping and labels, reserved bottom rows, source parsing/verification guards (live-only House, Senate URL construction, NASA official-HLS-only/YouTube rejection, HDOnTap extraction, KETV URL, synthetic override), lazy decoder start, missing-FFmpeg fallback, offline slate, guide suspension, decoder-free previews, rapid switching, reconnection/candidate rotation, bounded buffers, adaptive 8–12 FPS, fake-subprocess termination for FFmpeg/Whisper and Spotlight/numeric CH 34–37 navigation.
-- Verified locally with the synthetic source at 80×30: coloured ASCII on true black, caption wrapping/sync in the captured GIFs, status previews in menu/guide, rapid channel switching closing previous decoders, and no worker on missing FFmpeg.
-- Not verified here: physical Kali 80×30 console appearance/FPS/CPU/memory with real streams, a real FFmpeg binary (absent), real Whisper transcription (absent), and live House/Senate video during an active session (both out of session at verification). Real source availability can change; the offline slate and retry logic handle that honestly.
+- Automated suite: **448 tests pass** (`python3 -m unittest discover -s tests -q`), including the 31 previous V2.5 live tests and 30 new Personal Cinema tests: CH 38 registration/guide/alias/shuffle exclusion, reserved CH 39–46 (Action, Comedy, Sci-Fi, Classics, Documentary, Late Night, Series, On Demand), ASS/SRT/VTT parsing and movie caption labels, audio-disabled/seeking FFmpeg commands, high-contrast/grayscale, local scan and private SQLite catalog cache, MP4/MKV/AVI/MOV/WebM sidecar and embedded subtitle discovery, movie/episode/clip/incomplete classification, episode identifiers and series/episode search order, synthetic and sidecar/embedded subtitle loading, deterministic wall-clock scheduling and upcoming guide entries, private state persistence/resume/favorites/recent/search/subtitles, fake read-only SSH listing/fetch/cancellation, remote FFprobe catalog probing, incremental cache reuse, remote embedded subtitle extraction, remote FFmpeg decode preference with quoted paths and no full movie transfer, path restriction, lazy decoder start, fake FFmpeg subprocess termination on close, wall-clock recalculation after return, decoder-free browser/previews, guide `O` browser and Spotlight flow, on-demand suspend/resume, seek, subtitle cycling, play-from-beginning, ended slate and rapid channel switching.
+- Synthetic benchmark on this build machine (`python3 scripts/benchmark_cinema.py --duration 5 --fps 12`, 80×30 Eco): **12.0 actual FPS** (12 target), **45.18% of one core** (2.259 CPU s over 5 s), **30.2 MB RSS**, average frame work **19.85 ms**, subtitle clock deviation **62.2 ms average / 133.2 ms max**, subtitle cue coverage **60/60**, **0 external network bytes / 0 R510 SSH requests**, and close+restart channel switching **27.3 ms average / 32.0 ms max**. These are synthetic in-process local-mode measurements on this machine, not physical Kali or real FFmpeg/R510 remote-decode/network measurements.
+- Verified locally with synthetic footage at 80×30/120×36: coloured ASCII on true black, `CC MOVIE SUBTITLES` label and synthetic footer, guide schedule/preview, browser controls, fake FFmpeg/FFprobe/SSH subprocess cleanup, and synthetic README GIFs.
+- Not verified here: physical Kali 80×30 appearance/FPS/CPU/memory with real streams/movies, a real FFmpeg/FFprobe binary on Kali (absent; R510 has FFmpeg 8.0.1/FFprobe per verified infrastructure, not contacted), real Whisper transcription (absent), live House/Senate video during an active session, and a real movie from the owner's R510 library. No SSH command was sent to the R510 and no media path was inspected or indexed from this worktree; **separate owner approval and remote path confirmation are required**. Remote-decode versus local-decode CPU/RAM/network/subtitle-sync/channel-switch benchmarking on the real R510 and physical Kali remains a post-approval check; R510 mount aliases (`/srv/storage/MBMovies`, `/srv/storage/MBMovies/MBDownload`, `/home/matt/MBMovies`) also still need read-only owner inspection before indexing so duplicates/backups are excluded.
 
 ## What's new in v2.2 — The Broadcast Update
 
@@ -837,6 +904,8 @@ python3 catflix.py --cat-mode --duration 30
 python3 catflix.py --cat-mode --duration 0   # continuous Cat Mode
 python3 catflix.py --ascii                # ASCII-only graphics
 python3 catflix.py --no-logo --channel space
+python3 catflix.py --channel 38                  # CH 38 · CatFlix Cinema
+CATFLIX_CINEMA_TEST_SOURCE=1 python3 catflix.py --channel 38   # synthetic cinema, no R510
 python3 catflix.py --list-channels
 ```
 
@@ -1017,6 +1086,8 @@ All GIFs in `assets/gifs/` are recorded **directly from the real running applica
 | `capitol-live.gif` (v2.5, CH 34, synthetic test source, 80×30) | 8.0 s | 80 | 1.85 MB |
 | `earth-from-space.gif` (v2.5, CH 35, synthetic test source, 80×30) | 8.0 s | 80 | 1.86 MB |
 | `wildlife-live.gif` (v2.5, CH 36, synthetic test source, 80×30) | 8.0 s | 80 | 1.86 MB |
+| `cinema.gif` (v2.5, CH 38, synthetic movie, 120×36) | 5.0 s | 75 | 3.76 MB |
+| `cinema-browser.gif` (v2.5, CH 38 on-demand browser, synthetic library, 120×36) | 6.0 s | 8 optimized | 0.14 MB |
 | `omaha-live.gif` (v2.5, CH 37, synthetic test source, 80×30) | 8.0 s | 80 | 1.85 MB |
 | `catflix-trailer.gif` | 14.5 s | startup logo + eleven live previews + closing card | 2.91 MB |
 
@@ -1276,7 +1347,7 @@ The 233 tests cover:
 Quick syntax checks:
 
 ```sh
-python3 -m py_compile battery.py briefing.py catflix.py engine.py insights.py news.py quicklaunch.py schedule.py spotlight.py sprites.py story.py channels/*.py tests/*.py scripts/record_gifs.py scripts/benchmark_profiles.py scripts/render_v21_screenshots.py scripts/capture_v22_screens.py
+python3 -m py_compile battery.py briefing.py catflix.py cinema.py cinema_browser.py engine.py insights.py live_video.py news.py quicklaunch.py schedule.py spotlight.py sprites.py story.py channels/*.py tests/*.py scripts/record_gifs.py scripts/benchmark_profiles.py scripts/benchmark_cinema.py scripts/render_v21_screenshots.py scripts/capture_v22_screens.py
 python3 -m py_compile scripts/vulnwatch-catflix scripts/catflix-quicklaunch
 zsh -n scripts/catflix-quicklaunch.zsh
 bash -n run.sh scripts/generate-previews.sh

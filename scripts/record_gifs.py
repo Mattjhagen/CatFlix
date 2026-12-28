@@ -468,6 +468,9 @@ def start_app_session(
     for key in (
         "CATFLIX_TASKS_FILE", "CATFLIX_TASKS_REPO", "CATFLIX_TASKS_NO_GIT",
         "CATFLIX_LIVE_TEST_SOURCE", "CATFLIX_LIVE_TEST_CAPTIONS",
+        "CATFLIX_CINEMA_TEST_SOURCE", "CATFLIX_CINEMA_STATE_DIR",
+        "CATFLIX_CINEMA_CACHE_DIR", "CATFLIX_CINEMA_HIGH_CONTRAST",
+        "CATFLIX_CINEMA_COLOR",
     ):
         if os.environ.get(key):
             merged_env[key] = os.environ[key]

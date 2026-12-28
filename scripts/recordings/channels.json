@@ -326,6 +326,41 @@
       "note": "Uses the local synthetic video test source and synthetic test captions only; no KETV stream is recorded."
     },
     {
+      "name": "cinema",
+      "channel": "38",
+      "channel_key": "cinema",
+      "seed": 7,
+      "duration": 5.0,
+      "title": "CH 38 - CatFlix Cinema (Synthetic Test Source)",
+      "env": {
+        "CATFLIX_CINEMA_TEST_SOURCE": "1",
+        "CATFLIX_CINEMA_STATE_DIR": "/tmp/catflix-gif-cinema-state",
+        "CATFLIX_CINEMA_CACHE_DIR": "/tmp/catflix-gif-cinema-cache"
+      },
+      "note": "Uses only the original synthetic movie test library and synthetic movie captions; no real R510 movie, filename, frame or subtitle is recorded."
+    },
+    {
+      "name": "cinema-browser",
+      "channel": "38",
+      "channel_key": "cinema",
+      "seed": 7,
+      "duration": 6.0,
+      "title": "CH 38 - CatFlix Cinema On-Demand Browser (Synthetic Test Library)",
+      "open_guide": true,
+      "key_events": [
+        {"at": 0.7, "key": "o"},
+        {"at": 2.0, "key": "Down"},
+        {"at": 2.6, "key": "f"},
+        {"at": 3.2, "key": "s"}
+      ],
+      "env": {
+        "CATFLIX_CINEMA_TEST_SOURCE": "1",
+        "CATFLIX_CINEMA_STATE_DIR": "/tmp/catflix-gif-cinema-state",
+        "CATFLIX_CINEMA_CACHE_DIR": "/tmp/catflix-gif-cinema-cache"
+      },
+      "note": "Guide selected on CH 38, O opens the real on-demand browser over the synthetic test library; Down moves, F favorites, S cycles subtitles. No real catalog, path, history or movie is shown."
+    },
+    {
       "name": "daily-briefing",
       "channel": "97",
       "channel_key": "dailybrief",

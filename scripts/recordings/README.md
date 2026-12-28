@@ -35,6 +35,12 @@ the README GIFs contain no public broadcast, webcam or network content.  Live
 recordings never start FFmpeg or a real decoder when those environment values
 are set.
 
+The v2.5 cinema entries are `cinema` (CH 38 scheduled synthetic movie, 5 s)
+and `cinema-browser` (CH 38 on-demand browser after pressing `O`, 6 s).  They
+use `CATFLIX_CINEMA_TEST_SOURCE=1` and private `/tmp` cinema state/cache
+directories, so the README GIFs contain only original synthetic test footage
+and no R510, real movie, real filename or real subtitle data.
+
 The v2.2 entries are `catflix-news` (CH 18, 10 s live news),
 `customer-info` (CH 99, 26 s offline instructional loop with retro title card,
 Mr. Whiskers, Spotlight remote and Top/Middle highlights with the reversed Middle/Bottom mapping), and
