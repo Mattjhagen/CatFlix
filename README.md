@@ -1566,6 +1566,14 @@ Create a private configuration file at `~/.config/catflix/tmdb.json` (mode `0600
 
 Metadata, match corrections and artwork are cached privately: `~/.cache/catflix/metadata` (directory `0700`, files `0600`) and `~/.config/catflix/cinema/metadata_matches.json` (`0600`). The cache honors a TTL and can serve previously cached data offline. When no credential is configured, and for synthetic test titles, MattFlix makes no network request: real local titles show their local library details plus a clear TMDB-key message; synthetic titles use clearly labelled fictional sample metadata and the generated original sample artwork.
 
+### Filename normalization, confidence matching and bulk review
+
+`metadata_matching.py` normalizes release filenames before searching TMDB: it removes resolution, source, codec, audio, HDR and release-group tags; handles underscores and punctuation; recognizes release years while preserving meaningful title numbers (for example `2001 A Space Odyssey`, `1917`, `Blade Runner 2049`); recognizes `S01E02`, `1x02`, `Season 1 Episode 2` and `Episode N` tags; and removes numeric provider identifiers such as `[tmdb-12345]`, `{tvdb-98765}`, `tt1234567` and trailing numeric IDs. Original media files are never renamed or changed.
+
+TMDB candidates are scored against the normalized title, alternative/original title and release year. A match is saved automatically only when an exact normalized title or original-title match has confidence at least 0.88, a clear margin over the next candidate, and compatible year evidence. Lower-confidence, fuzzy, unclear-year or multiple same-title candidates return `review` or `ambiguous` with scored suggestions and are never saved silently. The detail page shows the `REVIEW` badge and suggestion confidence. The existing manual `M` search remains available.
+
+**Settings > Metadata Review** provides the owner bulk confirmation interface over the existing catalog (68 movies, 11 series / 65 seasons / 692 episodes on the authorized R510 catalog when present). It groups episodes by series, shows owner-confirmed, auto-match, suggested, uncertain and pending counts, fetches suggestions one item or in batches of 10 (`S` / `A`), cycles candidates (`Left`/`Right`), confirms with `Enter`, resets a confirmation with `X`, filters with `F` and closes with `Esc`. Fetching a suggestion does not save it; only owner confirmation calls `set_manual_match`. Real titles, filenames, match caches and credentials stay in private local state (`0700` directories, `0600` files); no real catalog data is committed or printed by tests.
+
 ### Detail page and controls
 
 Open the CH 38 browser with `O`, then press `D` or `I` on a movie or episode. The true-black Midnight detail page shows:

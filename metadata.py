@@ -25,6 +25,13 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from metadata_matching import (
+    choose_match,
+    clean_text as _match_clean_text,
+    parse_media_filename,
+    year_from_series_path,
+)
+
 TMDB_API_BASE = "https://api.themoviedb.org/3"
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
 TMDB_BACKDROP_BASE = "https://image.tmdb.org/t/p/w780"
@@ -41,8 +48,8 @@ SAMPLE_POSTER_PATH = os.path.join(
 
 
 def normalize_title(value: Any) -> str:
-    text = re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).strip()
-    return " ".join(text.split())
+    from metadata_matching import normalize_title as _normalize
+    return _normalize(value)
 
 
 def _clean(value: Any, limit: int = 4000) -> str:
@@ -246,14 +253,20 @@ class MatchCandidate:
     year: int
     overview: str = ""
     poster_path: str = ""
+    original_title: str = ""
+    confidence: float = 0.0
+    match_type: str = ""
+    year_delta: int = 0
 
 
 @dataclasses.dataclass
 class MetadataLookup:
     record: Optional[MetadataRecord]
-    status: str  # matched | synthetic | ambiguous | none | unavailable
+    status: str  # matched | synthetic | ambiguous | review | none | unavailable
     candidates: Tuple[MatchCandidate, ...] = ()
     message: str = ""
+    confidence: float = 0.0
+    margin: float = 0.0
 
 
 class TmdbClient:
@@ -442,12 +455,14 @@ def _season_episodes(raw: Mapping[str, Any]) -> Tuple[Dict[str, Any], ...]:
 def candidate_from_result(item: Mapping[str, Any], media_type: str) -> MatchCandidate:
     kind = "tv" if str(media_type).lower() == "tv" else "movie"
     title = item.get("title") if kind == "movie" else item.get("name")
+    original = item.get("original_title") if kind == "movie" else item.get("original_name")
     date = item.get("release_date") if kind == "movie" else item.get("first_air_date")
     return MatchCandidate(
         tmdb_id=int(item.get("id") or 0), media_type=kind,
-        title=_clean(title or item.get("original_title") or item.get("original_name"), 200),
+        title=_clean(title or original, 200),
         year=_year_from_date(date), overview=_clean(item.get("overview"), 600),
         poster_path=_clean(item.get("poster_path"), 300),
+        original_title=_clean(original or "", 200),
     )
 
 
@@ -589,18 +604,109 @@ class MetadataService:
             series = str(getattr(movie, "series", "") or "")
         return "tv" if kind == "episode" or series else "movie"
 
-    def _query_title_year(self, movie: Any) -> Tuple[str, int]:
+    @staticmethod
+    def _movie_field(movie: Any, name: str, default: Any = "") -> Any:
         if isinstance(movie, Mapping):
-            title = str(movie.get("series") or movie.get("title") or "")
-            year = int(movie.get("year") or 0)
-        else:
-            title = str(getattr(movie, "series", "") or getattr(movie, "title", "") or "")
+            return movie.get(name, default)
+        return getattr(movie, name, default)
+
+    def _query_title_year(self, movie: Any) -> Tuple[str, int]:
+        media_type = self._media_type_for(movie)
+        title_field = _clean(self._movie_field(movie, "title"), 400)
+        series_field = _clean(self._movie_field(movie, "series"), 400)
+        path = _clean(self._movie_field(movie, "path"), 1000)
+        try:
+            year = int(self._movie_field(movie, "year", 0) or 0)
+        except (TypeError, ValueError):
             year = 0
-        if not title:
-            title = str(getattr(movie, "title", "") or "")
-        # Strip trailing season/episode marker from local episode titles.
+        path_name = os.path.basename(path) if path else ""
+        path_parsed = parse_media_filename(path_name) if path_name else None
+        title_parsed = parse_media_filename(title_field) if title_field else None
+        if media_type == "tv":
+            source = series_field or (title_parsed.title if title_parsed else "") or title_field
+            parsed_series = parse_media_filename(source) if source else None
+            title = (parsed_series.title if parsed_series and parsed_series.episode else source) or source
+            if parsed_series is not None and parsed_series.episode:
+                title = parsed_series.title or source
+            if not year and path:
+                year = year_from_series_path(path)
+            if not year and path_parsed is not None:
+                year = int(path_parsed.year or 0)
+        else:
+            if path_parsed is not None and path_parsed.title and path_parsed.title != "Untitled":
+                title = path_parsed.title
+            elif title_parsed is not None and title_parsed.title and title_parsed.title != "Untitled":
+                title = title_parsed.title
+            else:
+                title = title_field
+            if not year and path_parsed is not None:
+                year = int(path_parsed.year or 0)
+            if not year and title_parsed is not None:
+                year = int(title_parsed.year or 0)
         title = re.sub(r"(?i)\s+S\d{1,2}E\d{1,3}.*$", "", title).strip()
-        return title, year
+        return title, int(year or 0)
+
+    def suggest(self, movie: Any, *, limit: int = 8) -> MetadataLookup:
+        """Return confidence-scored candidates without saving an automatic match."""
+        source = str(self._movie_field(movie, "source") or "")
+        if source == "synthetic":
+            record, poster_local = _synthetic_record(movie)
+            if poster_local:
+                record._sample_poster = poster_local
+            return MetadataLookup(record=record, status="synthetic", message="FICTIONAL SAMPLE METADATA")
+        if not self.configured:
+            return MetadataLookup(
+                record=None, status="unavailable",
+                message="TMDB KEY NOT SET - SET CATFLIX_TMDB_API_KEY AND PRESS M",
+            )
+        title, year = self._query_title_year(movie)
+        if not title:
+            return MetadataLookup(record=None, status="none", message="NO TITLE TO MATCH")
+        media_type = self._media_type_for(movie)
+        try:
+            results = self._api(f"/search/{'tv' if media_type == 'tv' else 'movie'}", {
+                "query": title, "include_adult": "false", "page": 1,
+                **({"year": year} if year and media_type == "movie" else {}),
+                **({"first_air_date_year": year} if year and media_type == "tv" else {}),
+            })
+        except Exception as exc:
+            self.last_error = type(exc).__name__
+            return MetadataLookup(
+                record=None, status="unavailable",
+                message="TMDB UNAVAILABLE - CACHED DATA USED WHEN AVAILABLE",
+            )
+        items = results.get("results") if isinstance(results, Mapping) else []
+        raw_items = [dict(item) for item in (items if isinstance(items, list) else []) if isinstance(item, Mapping)][:max(1, int(limit))]
+        if not raw_items:
+            return MetadataLookup(record=None, status="none", candidates=(), message="NO TMDB MATCH - PRESS M TO SEARCH")
+        base = [candidate_from_result(item, media_type) for item in raw_items]
+        decision = choose_match(
+            title, year,
+            [
+                {"title": item.title, "original_title": item.original_title, "year": item.year}
+                for item in base
+            ],
+        )
+        score_by_index = {int(row["index"]): row for row in decision["scores"]}
+        enriched = [
+            dataclasses.replace(
+                item,
+                confidence=float(score_by_index[idx]["confidence"]),
+                match_type=str(score_by_index[idx]["match_type"]),
+                year_delta=int(score_by_index[idx]["year_delta"]),
+            )
+            for idx, item in enumerate(base)
+        ]
+        ordered = sorted(
+            enriched,
+            key=lambda item: (-item.confidence, abs(item.year_delta), item.title.lower()),
+        )
+        return MetadataLookup(
+            record=None, status=str(decision["status"]), candidates=tuple(ordered),
+            message=str(decision["message"]),
+            confidence=float(decision["confidence"]),
+            margin=float(decision["margin"]),
+        )
 
     def _record_for_tv(self, raw: Mapping[str, Any], movie: Any) -> MetadataRecord:
         record = _record_from_details(raw, "tv")
@@ -647,38 +753,28 @@ class MetadataService:
                 raw = self._api(f"/{kind}/{int(entry['tmdb_id'])}", {"append_to_response": "videos,credits", "language": "en-US"})
                 if isinstance(raw, Mapping):
                     record = self._record_for_tv(raw, movie) if kind == "tv" else _record_from_details(raw, "movie")
-                    return MetadataLookup(record=record, status="matched", message="MANUAL MATCH" if entry.get("manual") else "MATCHED")
-            title, year = self._query_title_year(movie)
-            if not title:
-                return MetadataLookup(record=None, status="none", message="NO TITLE TO MATCH")
-            results = self._api(f"/search/{'tv' if media_type == 'tv' else 'movie'}", {
-                "query": title, "include_adult": "false", "page": 1,
-                **({"year": year} if year and media_type == "movie" else {}),
-                **({"first_air_date_year": year} if year and media_type == "tv" else {}),
-            })
-            items = results.get("results") if isinstance(results, Mapping) else []
-            candidates = tuple(
-                candidate_from_result(item, media_type)
-                for item in (items if isinstance(items, list) else []) if isinstance(item, Mapping)
-            )[:8]
-            exact = [c for c in candidates if normalize_title(c.title) == normalize_title(title)]
-            if len(candidates) == 0:
-                return MetadataLookup(record=None, status="none", candidates=(), message="NO TMDB MATCH - PRESS M TO SEARCH")
-            if len(exact) == 1:
-                chosen = exact[0]
-            elif len(candidates) == 1 and normalize_title(candidates[0].title).startswith(normalize_title(title)[:8]):
-                chosen = candidates[0]
-            else:
-                return MetadataLookup(
-                    record=None, status="ambiguous", candidates=candidates,
-                    message="AMBIGUOUS MATCH - PRESS M TO CHOOSE",
-                )
+                    return MetadataLookup(
+                        record=record, status="matched",
+                        message="MANUAL MATCH" if entry.get("manual") else "MATCHED",
+                        confidence=float(entry.get("confidence") or (1.0 if entry.get("manual") else 0.0)),
+                    )
+            suggestion = self.suggest(movie)
+            if suggestion.status != "matched" or not suggestion.candidates:
+                return suggestion
+            chosen = suggestion.candidates[0]
             self._save_auto_match(movie, chosen)
             raw = self._api(f"/{chosen.media_type}/{chosen.tmdb_id}", {"append_to_response": "videos,credits", "language": "en-US"})
             if not isinstance(raw, Mapping):
-                return MetadataLookup(record=None, status="none", candidates=candidates, message="TMDB DETAILS UNAVAILABLE")
+                return MetadataLookup(
+                    record=None, status="none", candidates=suggestion.candidates,
+                    message="TMDB DETAILS UNAVAILABLE", confidence=suggestion.confidence,
+                    margin=suggestion.margin,
+                )
             record = self._record_for_tv(raw, movie) if chosen.media_type == "tv" else _record_from_details(raw, "movie")
-            return MetadataLookup(record=record, status="matched", candidates=candidates, message="MATCHED")
+            return MetadataLookup(
+                record=record, status="matched", candidates=suggestion.candidates,
+                message="MATCHED", confidence=suggestion.confidence, margin=suggestion.margin,
+            )
         except Exception as exc:
             self.last_error = type(exc).__name__
             return MetadataLookup(record=None, status="unavailable", message="TMDB UNAVAILABLE - CACHED DATA USED WHEN AVAILABLE")
@@ -690,6 +786,7 @@ class MetadataService:
         self._load_matches()[key] = {
             "tmdb_id": candidate.tmdb_id, "media_type": candidate.media_type,
             "title": candidate.title, "year": candidate.year, "manual": False,
+            "confidence": candidate.confidence, "match_type": candidate.match_type,
             "updated": time.time(),
         }
         self._save_matches()
@@ -752,7 +849,8 @@ class MetadataService:
         kind = "tv" if (media_type or self._media_type_for(movie)) == "tv" else "movie"
         key = self.media_key(movie)
         entry = {
-            "tmdb_id": int(tmdb_id), "media_type": kind, "manual": True, "updated": time.time(),
+            "tmdb_id": int(tmdb_id), "media_type": kind, "manual": True,
+            "confidence": 1.0, "updated": time.time(),
         }
         try:
             raw = self._api(f"/{kind}/{int(tmdb_id)}", {"append_to_response": "videos,credits", "language": "en-US"})
@@ -762,7 +860,7 @@ class MetadataService:
                 entry["year"] = record.year
                 self._load_matches()[key] = entry
                 self._save_matches()
-                return MetadataLookup(record=record, status="matched", message="MANUAL MATCH SAVED")
+                return MetadataLookup(record=record, status="matched", message="MANUAL MATCH SAVED", confidence=1.0)
         except Exception as exc:
             self.last_error = type(exc).__name__
         return MetadataLookup(record=None, status="unavailable", message="TMDB UNAVAILABLE - MANUAL MATCH NOT SAVED")

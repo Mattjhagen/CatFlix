@@ -473,6 +473,7 @@ def draw_home_settings(
         nav_rows = (
             (nav_idx, "CAST & DEVICE SETTINGS"),
             (nav_idx + 1, "REMOTES - DISCOVER, TEST & ASSIGN"),
+            (nav_idx + 2, "METADATA REVIEW - CONFIRM SUGGESTIONS"),
         )
         for row_idx, nav_line in nav_rows:
             nav_y = py + 3 + row_idx

@@ -32,6 +32,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from metadata_matching import parse_media_filename
+
 MEDIA_EXTENSIONS: Tuple[str, ...] = (".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".ts")
 SUBTITLE_EXTENSIONS: Tuple[str, ...] = (".srt", ".vtt", ".ass", ".ssa")
 INCOMPLETE_SUFFIXES: Tuple[str, ...] = (
@@ -117,40 +119,27 @@ def strip_extension(name: str) -> str:
 
 
 def parse_movie_filename(filename: str) -> Tuple[str, int]:
-    """Return (clean title, year) without guessing provider metadata."""
-    stem = strip_extension(Path(str(filename)).name)
-    text = " ".join(re.sub(r"[._]+", " ", stem).split())
-    year = 0
-    match = YEAR_RE.search(text)
-    if match:
-        year = int(match.group(1))
-        before = text[: match.start()].strip(" -_([")
-        after = text[match.end():].strip(" -_)]")
-        title_part = before if before else after
-        if not before and after:
-            title_part = QUALITY_RE.sub(" ", after)
-    else:
-        title_part = QUALITY_RE.sub(" ", text)
-    title = " ".join(title_part.replace("(", " ").replace(")", " ").split()).strip(" -_")
-    if not title:
-        title = "Untitled Movie"
-    return clean_text(title.title() if title == title.lower() else title, 120), year
+    """Return (clean title, year) using shared filename normalization.
+
+    Codec/resolution/source tags, underscores, punctuation and numeric
+    provider identifiers are removed without touching the original file.
+    """
+    parsed = parse_media_filename(Path(str(filename)).name)
+    title = clean_text(parsed.title, 120) or "Untitled Movie"
+    return title, int(parsed.year or 0)
 
 
 def parse_episode_filename(filename: str) -> Tuple[str, int, int, str]:
     """Return (series, season, episode, episode title) from a filename."""
-    stem = strip_extension(Path(str(filename)).name)
-    text = " ".join(re.sub(r"[._]+", " ", stem).split())
-    for pattern in EPISODE_PATTERNS:
-        match = pattern.match(text)
-        if match:
-            series = clean_text(match.group("series").title() if match.group("series").islower() else match.group("series"))
-            season = max(1, int(match.group("s")))
-            episode = max(1, int(match.group("e")))
-            rest = clean_text(match.group("rest") or "")
-            rest = " ".join(rest.replace("-", " ").split())
-            return series, season, episode, rest
-    return "", 0, 0, ""
+    parsed = parse_media_filename(Path(str(filename)).name)
+    if parsed.episode <= 0:
+        return "", 0, 0, ""
+    return (
+        clean_text(parsed.title, 120) or "Series",
+        max(1, int(parsed.season or 1)),
+        max(1, int(parsed.episode)),
+        clean_text(parsed.episode_title, 160),
+    )
 
 
 def parse_media_path(relative_path: str, *, duration: float = 0.0, size: int = 0, metadata_known: bool = False) -> Dict[str, Any]:

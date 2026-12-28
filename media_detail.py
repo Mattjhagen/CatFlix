@@ -458,9 +458,9 @@ class MediaDetail:
         frame.text(1, 0, _fit(brand, max(4, w - 24)), YELLOW, max_width=max(4, w - 24))
         source_badge = {
             "matched": "TMDB", "synthetic": "SAMPLE", "ambiguous": "MATCH?",
-            "unavailable": "OFFLINE", "none": "LOCAL",
+            "review": "REVIEW", "unavailable": "OFFLINE", "none": "LOCAL",
         }.get(self.lookup_status, "LOCAL")
-        badge_style = GREEN if self.lookup_status in ("matched", "synthetic") else (ORANGE if self.lookup_status == "ambiguous" else DIM)
+        badge_style = GREEN if self.lookup_status in ("matched", "synthetic") else (ORANGE if self.lookup_status in ("ambiguous", "review") else DIM)
         if w >= 40:
             frame.text(w - len(source_badge) - 2, 0, source_badge, badge_style, max_width=len(source_badge))
         title = (record.display_title if record is not None else getattr(movie, "title", "Untitled"))
@@ -518,6 +518,15 @@ class MediaDetail:
                 y += 1
         elif self.lookup_status == "ambiguous":
             for line in _wrap("Several TMDB titles match. Press M to choose the correct one.", rw, 2):
+                if y < h - 10:
+                    frame.text(rx, y, line, ORANGE, max_width=rw)
+                    y += 1
+        elif self.lookup_status == "review":
+            hint = "Suggestion needs owner review. Press M to search or confirm."
+            if self.candidates:
+                top = self.candidates[0]
+                hint = f"Suggested: {top.title} ({top.year or '----'}) - {int(round(float(getattr(top, 'confidence', 0.0) or 0.0) * 100))}% confidence. Press M to review."
+            for line in _wrap(hint, rw, 2):
                 if y < h - 10:
                     frame.text(rx, y, line, ORANGE, max_width=rw)
                     y += 1
@@ -654,7 +663,10 @@ class MediaDetail:
         rows = max(1, height - 3)
         for offset, candidate in enumerate(self.match_candidates[:rows]):
             idx = offset
+            confidence = float(getattr(candidate, "confidence", 0.0) or 0.0)
             label = f"{candidate.title} ({candidate.year or '----'})"
+            if confidence > 0.0:
+                label += f"  {int(round(confidence * 100))}%"
             row_y = y + 2 + offset
             if idx == self.match_index:
                 frame.fill(2, row_y, w - 4, 1, " ", SELECT_BAR)

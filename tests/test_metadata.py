@@ -265,7 +265,9 @@ class MetadataLookupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             transport = FakeTmdbTransport(ambiguous=True)
             service = meta_service(td, transport)
-            movie = local_movie(td)
+            # No release year in the filename, so two same-title candidates
+            # cannot be distinguished automatically.
+            movie = local_movie(td, path=os.path.join(td, "Fixture Film.mkv"))
             lookup = service.lookup(movie)
             self.assertEqual(lookup.status, "ambiguous")
             self.assertEqual(len(lookup.candidates), 2)

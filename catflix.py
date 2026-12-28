@@ -80,6 +80,7 @@ from app_settings import (
     verified_skip_markers,
 )
 from up_next import UpNextController
+from metadata_review import MetadataReviewScreen, MetadataReviewService
 from remotes import RemoteManager
 from remote_wizard import RemoteWizardScreen
 from discover import DiscoverEngine
@@ -2655,6 +2656,8 @@ class MattFlixApp:
         self.jellyfin_client = jellyfin_client
         self.remote_manager = remote_manager if remote_manager is not None else RemoteManager()
         self.remote_wizard: Any = None
+        self.metadata_review_service: Any = None
+        self.metadata_review_screen: Any = None
         self.play_on_screen: Any = None
         self._settings_clear_confirm = False
         self._playback_destination_override = ""
@@ -3083,7 +3086,7 @@ class MattFlixApp:
 
     def _home_settings_total(self) -> int:
         if self.home_settings_page == 1:
-            return len(SETTING_ROWS) + 2
+            return len(SETTING_ROWS) + 3
         if self.home_settings_page == 2:
             return len(self._settings_cast_rows())
         if self.home_settings_page == 3:
@@ -3109,6 +3112,8 @@ class MattFlixApp:
                 self._set_settings_page(2)
             elif index == len(SETTING_ROWS) + 1:
                 self.open_remote_wizard()
+            elif index == len(SETTING_ROWS) + 2:
+                self.open_metadata_review()
             return
         if page == 2:
             if index == 0:
@@ -3232,6 +3237,28 @@ class MattFlixApp:
         if self.remote_wizard is None:
             return False
         self.remote_wizard = None
+        if self.home_open:
+            self.home_settings_open = True
+            self.home_settings_page = 1
+            self.home_settings_selected = 0
+        return True
+
+    # -- bulk metadata review ------------------------------------------------
+    def open_metadata_review(self) -> bool:
+        if self.cat_mode:
+            return False
+        if self.metadata_service is None:
+            self.metadata_service = MetadataService()
+        self.metadata_review_service = MetadataReviewService(self.cinema_service, self.metadata_service)
+        self.metadata_review_screen = MetadataReviewScreen(self.metadata_review_service)
+        self.home_settings_open = False
+        self._digit_buffer = None
+        return True
+
+    def close_metadata_review(self) -> bool:
+        if self.metadata_review_screen is None:
+            return False
+        self.metadata_review_screen = None
         if self.home_open:
             self.home_settings_open = True
             self.home_settings_page = 1
@@ -4799,6 +4826,11 @@ class MattFlixApp:
             if isinstance(result, dict) and result.get("action") == "close":
                 self.close_remote_wizard()
             return
+        if self.metadata_review_screen is not None:
+            result = self.metadata_review_screen.handle_spotlight(str(kind or ""))
+            if isinstance(result, dict) and result.get("action") == "close":
+                self.close_metadata_review()
+            return
         if self.remote_manager is not None:
             translation = self.remote_manager.translate_spotlight(str(kind or ""))
             if translation.suppressed:
@@ -4924,6 +4956,11 @@ class MattFlixApp:
             result = self.remote_wizard.handle_key(key)
             if isinstance(result, dict) and result.get("action") == "close":
                 self.close_remote_wizard()
+            return
+        if self.metadata_review_screen is not None:
+            result = self.metadata_review_screen.handle_key(key)
+            if isinstance(result, dict) and result.get("action") == "close":
+                self.close_metadata_review()
             return
         if not _from_remote and self.remote_manager is not None:
             translation = self.remote_manager.translate_key(key)
@@ -5078,6 +5115,14 @@ class MattFlixApp:
                 self._playback_availability(), time.monotonic(),
                 ascii_only=getattr(self.renderer, "ascii_only", False),
             )
+            notification = self.current_battery_notification()
+            if notification is not None:
+                draw_battery_notification(
+                    frame, notification, ascii_only=getattr(self.renderer, "ascii_only", False)
+                )
+            return
+        if self.metadata_review_screen is not None and self.ui_visible and not self.cat_mode:
+            self.metadata_review_screen.render(frame)
             notification = self.current_battery_notification()
             if notification is not None:
                 draw_battery_notification(
