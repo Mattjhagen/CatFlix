@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# CatFlix production launcher.
+#
+# No arguments: start local CatFlix through the integrated VulnWatch
+# controller with the verified remote tmux session, Eco mode, last-channel
+# memory and Spotlight support.
+# Any arguments: pass straight to CatFlix's own CLI, preserving --help,
+# --diagnostics, --list-channels, --channel, --eco, --ascii and --no-spotlight.
+set -euo pipefail
+
+RELEASE_ROOT="${CATFLIX_RELEASE_ROOT:-/home/matt/CatFlix-release}"
+
+if [[ ! -f "$RELEASE_ROOT/catflix.py" ]]; then
+    echo "CatFlix release checkout not found at $RELEASE_ROOT" >&2
+    exit 2
+fi
+
+if [[ "$#" -gt 0 ]]; then
+    exec python3 "$RELEASE_ROOT/catflix.py" "$@"
+fi
+
+export VULNWATCH_TMUX_SESSION="${VULNWATCH_TMUX_SESSION:-vulnwatch-tui}"
+exec python3 "$RELEASE_ROOT/scripts/vulnwatch-catflix" \
+    --catflix-script "$RELEASE_ROOT/catflix.py"
