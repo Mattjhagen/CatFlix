@@ -274,6 +274,58 @@
       "note": "Ambient Collection scene from the shared deterministic ambient engine; original full-screen capture at 120x36."
     },
     {
+      "name": "capitol-live",
+      "channel": "34",
+      "channel_key": "capitol_live",
+      "seed": 7,
+      "duration": 8.0,
+      "title": "CH 34 - Capitol Live (Synthetic Test Source)",
+      "env": {
+        "CATFLIX_LIVE_TEST_SOURCE": "1",
+        "CATFLIX_LIVE_TEST_CAPTIONS": "1"
+      },
+      "note": "Uses the local synthetic video test source and synthetic test captions only; no public broadcast or webcam is recorded."
+    },
+    {
+      "name": "earth-from-space",
+      "channel": "35",
+      "channel_key": "earth_from_space",
+      "seed": 7,
+      "duration": 8.0,
+      "title": "CH 35 - Earth from Space (Synthetic Test Source)",
+      "env": {
+        "CATFLIX_LIVE_TEST_SOURCE": "1",
+        "CATFLIX_LIVE_TEST_CAPTIONS": "1"
+      },
+      "note": "Uses the local synthetic video test source and synthetic test captions only; no NASA stream is recorded."
+    },
+    {
+      "name": "wildlife-live",
+      "channel": "36",
+      "channel_key": "wildlife_live",
+      "seed": 7,
+      "duration": 8.0,
+      "title": "CH 36 - Wildlife Live (Synthetic Test Source)",
+      "env": {
+        "CATFLIX_LIVE_TEST_SOURCE": "1",
+        "CATFLIX_LIVE_TEST_CAPTIONS": "1"
+      },
+      "note": "Uses the local synthetic video test source and synthetic test captions only; no webcam is recorded."
+    },
+    {
+      "name": "omaha-live",
+      "channel": "37",
+      "channel_key": "omaha_live",
+      "seed": 7,
+      "duration": 8.0,
+      "title": "CH 37 - Omaha Live (Synthetic Test Source)",
+      "env": {
+        "CATFLIX_LIVE_TEST_SOURCE": "1",
+        "CATFLIX_LIVE_TEST_CAPTIONS": "1"
+      },
+      "note": "Uses the local synthetic video test source and synthetic test captions only; no KETV stream is recorded."
+    },
+    {
       "name": "daily-briefing",
       "channel": "97",
       "channel_key": "dailybrief",

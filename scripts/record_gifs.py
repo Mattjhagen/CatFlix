@@ -451,16 +451,31 @@ def _session_name(base: str) -> str:
     return f"cf-{os.getpid()}-{clean}"[:48]
 
 
-def start_app_session(name: str, argv: Sequence[str], cols: int, rows: int) -> str:
+def start_app_session(
+    name: str,
+    argv: Sequence[str],
+    cols: int,
+    rows: int,
+    extra_env: Optional[Dict[str, Any]] = None,
+) -> str:
     session = _session_name(name)
     _tmux("kill-session", "-t", session)
     # Forward CatFlix tasks-channel settings so CH 98 can be recorded with
     # sample data (and git sync disabled) instead of a real private list.
-    passthrough = [
-        f"{name}={os.environ[name]}"
-        for name in ("CATFLIX_TASKS_FILE", "CATFLIX_TASKS_REPO", "CATFLIX_TASKS_NO_GIT")
-        if os.environ.get(name)
-    ]
+    # Live TV recordings use only the local synthetic test source unless a
+    # recording definition explicitly opts in to a real public source.
+    merged_env: Dict[str, str] = {}
+    for key in (
+        "CATFLIX_TASKS_FILE", "CATFLIX_TASKS_REPO", "CATFLIX_TASKS_NO_GIT",
+        "CATFLIX_LIVE_TEST_SOURCE", "CATFLIX_LIVE_TEST_CAPTIONS",
+    ):
+        if os.environ.get(key):
+            merged_env[key] = os.environ[key]
+    if isinstance(extra_env, dict):
+        for key, value in extra_env.items():
+            if key and value is not None:
+                merged_env[str(key)] = str(value)
+    passthrough = [f"{key}={value}" for key, value in merged_env.items()]
     command = shlex.join(
         [
             "env",
@@ -597,6 +612,7 @@ def record_channel(
         app_argv(*argv),
         cols,
         rows,
+        extra_env=spec.get("env") if isinstance(spec.get("env"), dict) else None,
     )
     try:
         time.sleep(0.65)  # first painted frame + scene warm-up
@@ -847,6 +863,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "cafe": "late-night-cafe", "lighthouse": "lighthouse", "zen": "zen-garden",
         "aurora": "northern-lights", "orbit": "orbital-observatory",
         "2002": "back-to-2002", "sanctuary": "quiet-sanctuary", "sunset": "ocean-sunset",
+        "capitol": "capitol-live", "capitol-live": "capitol-live", "capitol_live": "capitol-live",
+        "earth": "earth-from-space", "nasa": "earth-from-space", "earth-from-space": "earth-from-space", "earth_from_space": "earth-from-space",
+        "wildlife": "wildlife-live", "wildlife-live": "wildlife-live", "wildlife_live": "wildlife-live",
+        "omaha": "omaha-live", "omaha-live": "omaha-live", "omaha_live": "omaha-live", "skycam": "omaha-live",
         "trailer": "catflix-trailer",
     }
     selected = set()

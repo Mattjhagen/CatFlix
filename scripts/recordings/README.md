@@ -27,6 +27,14 @@ seed, duration, FPS, terminal size and trailer segments.  Fish Tank uses seed
 139 so the crab enters during the 12-second window; Christmas Fireplace uses
 seed 14 so a mouse crosses the floor around 4.5 seconds.
 
+The v2.5 live television entries are `capitol-live` (CH 34), `earth-from-space`
+(CH 35), `wildlife-live` (CH 36) and `omaha-live` (CH 37).  They use only
+the local synthetic video test source (`CATFLIX_LIVE_TEST_SOURCE=1`) and
+clearly labelled synthetic test captions (`CATFLIX_LIVE_TEST_CAPTIONS=1`), so
+the README GIFs contain no public broadcast, webcam or network content.  Live
+recordings never start FFmpeg or a real decoder when those environment values
+are set.
+
 The v2.2 entries are `catflix-news` (CH 18, 10 s live news),
 `customer-info` (CH 99, 26 s offline instructional loop with retro title card,
 Mr. Whiskers, Spotlight remote and Top/Middle highlights with the reversed Middle/Bottom mapping), and

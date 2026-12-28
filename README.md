@@ -2,12 +2,12 @@
 
 ### All the entertainment. None of the subscription fees. Just paws.
 
-CatFlix turns a terminal into a full-screen television for cats: thirty-six numbered channels, a classic early-2000s satellite-receiver program guide, a golden TV overlay, bright moving objects, layered ASCII scenery, relaxing Ambient Collection programming for humans, and smooth, gentle animation. It is built for a real cat watching from across the room — and for the humans who enjoy the show too.
+CatFlix turns a terminal into a full-screen television for cats: forty numbered channels, a classic early-2000s satellite-receiver program guide, a golden TV overlay, bright moving objects, layered ASCII scenery, relaxing Ambient Collection programming for humans, live ASCII television on CH 34–CH 37, and smooth, gentle animation. It is built for a real cat watching from across the room — and for the humans who enjoy the show too.
 
-- Python 3 and `curses`; **no runtime dependencies beyond the standard library**.
-- Works on Linux and macOS. No accounts, paid services, API keys, root access, or extra packages. Entertainment channels stay offline; CH 18 optionally fetches public RSS/Atom headlines asynchronously and works offline from a local cache.
-- Thirty-six numbered channels: CH 01–CH 18 entertainment and news, **CH 19 Fireplace 24/7**, story channels **CH 25 Bible Stories TV** and **CH 26 The Classics**, the 14-channel **Ambient Collection** (CH 06, CH 19–CH 24, CH 27–CH 33), plus utility channels **CH 97 Daily Briefing Broadcast**, **CH 98 Interactive Daily Dashboard**, and **CH 99 Customer Information Network**.
-- Shuffle is a non-numbered mode (`S` key) and never occupies a numbered channel. Automatic shuffle rotates CH 01–CH 18 by default; CH 18 is optional with `--no-news-in-shuffle`. CH 97 and CH 98 are never part of shuffle; CH 99 is excluded by default and can be opted in with `--ci-in-shuffle`.
+- Python 3 and `curses`; **no runtime dependencies beyond the standard library**. Live television uses **optional** external FFmpeg (and optionally local Whisper) for live sources; all other channels and the synthetic live test source work without them.
+- Works on Linux and macOS. No accounts, paid services, API keys, root access, or extra packages. Entertainment channels stay offline; CH 18 optionally fetches public RSS/Atom headlines asynchronously and works offline from a local cache. Live channels (CH 34–CH 37) resolve verified public sources only while watched and show an offline slate when unavailable.
+- Forty numbered channels: CH 01–CH 18 entertainment and news, **CH 19 Fireplace 24/7**, story channels **CH 25 Bible Stories TV** and **CH 26 The Classics**, the 14-channel **Ambient Collection** (CH 06, CH 19–CH 24, CH 27–CH 33), **Live Television CH 34 Capitol Live**, **CH 35 Earth from Space**, **CH 36 Wildlife Live**, **CH 37 Omaha Live**, plus utility channels **CH 97 Daily Briefing Broadcast**, **CH 98 Interactive Daily Dashboard**, and **CH 99 Customer Information Network**.
+- Shuffle is a non-numbered mode (`S` key) and never occupies a numbered channel. Automatic shuffle rotates CH 01–CH 18 by default; CH 18 is optional with `--no-news-in-shuffle`. CH 97, CH 98, live channels CH 34–CH 37 and ambient/story channels are never part of shuffle; CH 99 is excluded by default and can be opted in with `--ci-in-shuffle`.
 - **CH 00 is reserved** for the remote VulnWatch dashboard and is never included in standalone shuffle.
 - **v2.2 CH 99:** a looping, five-minute, completely offline Customer Information Network with Mr. Whiskers, an animated three-button Spotlight remote, retro title cards, scrolling announcements, TV-style transitions, lower-third captions and an animated guide preview. It fits 80×30, works in ASCII mode, and tunes with `9` then `9`.
 - A full-screen, navy-and-royal-blue **classic satellite program guide** with a tightly arranged channel/program grid, half-hour columns, gold selected program cells, a clipped live preview, selected-program title/description/duration/status, channel number and station ID column, automatic scrolling, a classic remote-hint footer, and local date/time.
@@ -36,6 +36,79 @@ CatFlix turns a terminal into a full-screen television for cats: thirty-six numb
 V2.4.1 is a release-acceptance audit of all 37 tunable channels (CH 00 and CH 01–CH 33, CH 97–CH 99). It fixes numeric tuning for CH 20–CH 24 and CH 27–CH 33, adds a guard so SSH preview/testing sessions never open or grab the physical Spotlight, adds `--no-spotlight` to the VulnWatch controller, and sets the verified `vulnwatch-tui` remote tmux session as the default. It also reverses the physical Spotlight navigation mapping to the owner-confirmed layout: Middle (`KEY_RIGHT`) = up/previous and Bottom (`KEY_LEFT`) = down/next across playback, guide, startup menu and interactive dashboards, while keyboard arrows remain unchanged. Playback keeps a true black background with bright foreground colours; only the classic satellite guide stays blue-and-gold. The full audit, channel results, launcher installation/rollback commands and remaining physical checks are in [`V2.4.1-RELEASE-ACCEPTANCE.md`](V2.4.1-RELEASE-ACCEPTANCE.md).
 
 The production commands are `catflix` and `CatFlix` (both in `~/.local/bin`, which precedes `~/bin` on `PATH`). Installed launchers start the integrated VulnWatch controller with the verified session when called with no arguments, and pass explicit arguments to CatFlix's own CLI. Installation is documented for owner approval and is not applied by this branch.
+
+## V2.5 — Live Television and ASCII Video (feature branch)
+
+V2.5 adds a reusable live ASCII video engine and four live channels on the separate branch `feature/catflix-v2.5-live-tv` (created from approved V2.4.1). It does not modify R510 or VulnWatch. This branch is not merged into `main` and is not deployed; physical-console acceptance is still required.
+
+### Live channels and verified public sources
+
+| Channel | Name | Station | Verified source approach (checked 2026-12-27) |
+| --- | --- | --- | --- |
+| CH 34 | Capitol Live | CAPTL | Official US House Clerk HouseLive API (`liveproxy-.../broadcastevents/YYYYMMDD`) played only when `isLiveBroadcast` is true, with official HLS plus broadcaster WebVTT captions; official US Senate floor webcast `stv` HLS built from `senate.gov/.../floor_schedule.json`. Archives are never played as live. At verification neither chamber was in a live session, so a slate is shown until one is live. |
+| CH 35 | Earth from Space | NASA | Official NASA+ public API live HLS entries, preferring an ISS/spacewalk event and falling back to verified NASA+ live HLS. At verification the official Spacewalk 103 ISS HLS event and NASA+ live HLS were reachable. NASA's current YouTube-only ISS camera is **not** extracted or proxied. |
+| CH 36 | Wildlife Live | WILD | Authorized public HDOnTap stream pages expose the HLS `streamSrc` for the Blackwater Wildlife Refuge Ospreys and Leesburg deer-feeder cams. The osprey HLS was verified reachable at check time; the deer feeder is a fallback when the first cam is offline. |
+| CH 37 | Omaha Live | OMAH | Authorized KETV NewsWatch 7 Skycam public page and verified ChristmasLand Skycam HLS (`content.uplynk.com/channel/81bd8c4f6fe84af29e87a0ae0c9acc08.m3u8`). |
+
+No resolver invents a URL, bypasses DRM/authentication/subscriptions/provider restrictions, extracts YouTube manifests, or labels a recording as live. When a source is unavailable, the channel shows a true-black **OFFLINE BROADCAST SLATE** with channel identity, status, source summary, automatic-retry hint and a static signal strip. Live streams are excluded from automatic shuffle by default.
+
+### Architecture
+
+- `live_video.py` is the reusable, curses-independent engine: `ResolvedSource`/`SourceResolution`, WebVTT/SRT parsers, `CaptionManager`, `AsciiRenderer`/`AsciiFrame`, `SyntheticVideoSource`, `SyntheticDecoder`, `FfmpegDecoder`, `LiveVideoPlayer`, `AdaptiveFrameRate`, optional `WhisperCaptionWorker` and decoder-free `draw_live_preview`.
+- `live_sources.py` holds channel metadata and the source resolvers described above. `channels/live_tv.py` is the CatFlix adapter (`LiveTVChannel`) and offline slate.
+- FFmpeg is an optional external process with no X11, Wayland, desktop or graphical player requirement. It decodes authorized HLS or direct video to raw RGB at `cols × (content_rows × 2)` with aspect-preserving scale and black letterbox; the renderer downsamples vertical pixel pairs into terminal cells (`cell_aspect = 0.5`).
+- Rendering supports grayscale and ANSI coloured ASCII (default; 24-bit `to_ansi()` foreground on true black `\x1b[40m`; the curses adapter maps cells to the existing foreground palette), luminance ramp ` .:-=+*#%@` (dark cells stay blank), brightness/contrast adjustment, automatic aspect correction and bounded frame buffers (3 frames by default).
+- Adaptive live rendering targets 8–12 FPS (based on measured work), separate from CatFlix's Eco/Balanced/Smooth screen FPS profiles. Only the live channel currently being watched starts one decoder; construction/`update()` do not.
+- `LiveVideoPlayer` reconnects with bounded exponential backoff, rotates to the next verified source when a candidate fails, refreshes resolution after an offline period, and runs its decoder in a daemon thread. `close()` terminates the process group (SIGTERM then SIGKILL) and joins the reader; Whisper worker processes and temp files are stopped on channel change, guide open and exit.
+- Opening the guide suspends the live decoder; guide/menu previews use `draw_live_preview` (animated status/TV frame, no FFmpeg, no network, no decoder). Rapid channel switching stops the previous decoder immediately and closes it when the wipe completes.
+
+### Captions and subtitles
+
+- The bottom 3–4 terminal rows are reserved for captions (label row plus up to 3 wrapped lines; 4 rows at 80×30, 3 on medium terminals, 0 on very short terminals). Live TV's HUD leaves the bottom rows free so subtitles remain readable; the classic channel banner is positioned above the live caption area.
+- The label row always distinguishes **`CC BROADCASTER`** (preferred; official WebVTT/SRT and matching cues synchronized to the video frame clock), **`AI CAPTIONS (WHISPER)`** (optional local Whisper CLI when no broadcaster captions are available) and **`CAPTIONS UNAVAILABLE`**. The local synthetic test source uses a separate clearly labelled **`CC SYNTHETIC TEST`** track.
+- Whisper is **off by default**. Enable with `CATFLIX_LIVE_WHISPER=1`; CatFlix looks for `whisper`, `whisper-cli` or `whisper.cpp`, or `CATFLIX_WHISPER_CMD`. A locally installed FFmpeg captures short audio chunks; the worker never invents dialogue, and no speech-to-text service is contacted. Whisper latency/accuracy has not been measured on the physical console here.
+- Broadcaster VTT/SRT cues are synchronized against the live playback clock since joining the stream. If a broadcaster's caption timestamps are relative to the event start instead of the HLS join point, cues may be offset until that broadcaster supplies aligned timestamps; no dialogue is fabricated to fill gaps.
+
+### Environment variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CATFLIX_LIVE_COLOR` | `1` | `1` coloured ANSI palette mapping, `0` grayscale |
+| `CATFLIX_LIVE_BRIGHTNESS` | `0` | `-100` to `100` brightness adjustment |
+| `CATFLIX_LIVE_CONTRAST` | `0` | `-100` to `100` contrast adjustment |
+| `CATFLIX_LIVE_SUBTITLE_ROWS` | `0` | `0` automatic (4/3/0), or fixed `1`–`4` |
+| `CATFLIX_LIVE_RAMP` | ` .:-=+*#%@` | custom luminance ramp (must start with a space) |
+| `CATFLIX_FFMPEG` | auto-detect | explicit FFmpeg executable path/name |
+| `CATFLIX_LIVE_WHISPER` | `0` | `1` enables optional local Whisper captions when broadcaster CC is unavailable |
+| `CATFLIX_WHISPER_CMD` / `CATFLIX_WHISPER_ARGS` | auto-detect / SRT defaults | local Whisper command and arguments |
+| `CATFLIX_LIVE_TEST_SOURCE` | `0` | `1` replaces every live resolver with the local synthetic video test source (no network/FFmpeg) |
+| `CATFLIX_LIVE_TEST_CAPTIONS` | `0` | `1` with the synthetic source adds the clearly labelled synthetic test captions |
+
+If FFmpeg is not installed, a real live channel shows its offline slate with **`FFMPEG NOT INSTALLED`** and starts no subprocess; install FFmpeg yourself to receive real streams. FFmpeg and Whisper were not installed on the build machine, so real FFmpeg/Whisper runtime and physical 80×30 CPU/memory/FPS acceptance remain owner checks.
+
+### Integration
+
+- CH 34–CH 37 are tunable with two digits (`34`, `35`, `36`, `37`) and aliases, appear in the classic satellite guide with lightweight status previews and placeholder schedule entries (`~`), appear in the retro channel menu, and participate in circular channel surfing and Spotlight navigation with the approved V2.4.1 mapping unchanged (Middle = up/previous, Bottom = down/next, Top = guide/select/double-click pause).
+- CH 99 Customer Information Network now mentions CH 34–CH 37, their shuffle exclusion, offline slate, caption labels and guide status-only previews in its existing chapters/announcements without changing its 300-second loop structure.
+- CH 97/98 and all existing channels are preserved. No R510 or VulnWatch code is changed.
+
+### V2.5 README previews (synthetic source)
+
+These GIFs are captured from the real `catflix.py` process at 80×30 using the local synthetic video test source and synthetic test captions only; no public broadcast, webcam or NASA/KETV content is recorded.
+
+![CH 34 Capitol Live synthetic ASCII preview](assets/gifs/capitol-live.gif)
+
+![CH 35 Earth from Space synthetic ASCII preview](assets/gifs/earth-from-space.gif)
+
+![CH 36 Wildlife Live synthetic ASCII preview](assets/gifs/wildlife-live.gif)
+
+![CH 37 Omaha Live synthetic ASCII preview](assets/gifs/omaha-live.gif)
+
+### V2.5 testing and acceptance status
+
+- Automated suite: **418 tests pass** (`python3 -m unittest discover -s tests -q`), including 31 new V2.5 tests for 80×30 rendering, aspect correction, grayscale/colour, brightness/contrast, WebVTT/SRT wrapping and labels, reserved bottom rows, source parsing/verification guards (live-only House, Senate URL construction, NASA official-HLS-only/YouTube rejection, HDOnTap extraction, KETV URL, synthetic override), lazy decoder start, missing-FFmpeg fallback, offline slate, guide suspension, decoder-free previews, rapid switching, reconnection/candidate rotation, bounded buffers, adaptive 8–12 FPS, fake-subprocess termination for FFmpeg/Whisper and Spotlight/numeric CH 34–37 navigation.
+- Verified locally with the synthetic source at 80×30: coloured ASCII on true black, caption wrapping/sync in the captured GIFs, status previews in menu/guide, rapid channel switching closing previous decoders, and no worker on missing FFmpeg.
+- Not verified here: physical Kali 80×30 console appearance/FPS/CPU/memory with real streams, a real FFmpeg binary (absent), real Whisper transcription (absent), and live House/Senate video during an active session (both out of session at verification). Real source availability can change; the offline slate and retry logic handle that honestly.
 
 ## What's new in v2.2 — The Broadcast Update
 
@@ -941,9 +1014,13 @@ All GIFs in `assets/gifs/` are recorded **directly from the real running applica
 | `customer-info.gif` (v2.2, live CH 99) | 26.0 s | 390 captured (377 optimized) | 1.86 MB |
 | `daily-briefing.gif` (CH 97, fictional sample) | 26.0 s | 390 captured (182 optimized) | 0.91 MB |
 | `daily-tasks.gif` (CH 98, fictional sample) | 9.0 s | 135 captured (80 optimized) | 0.40 MB |
+| `capitol-live.gif` (v2.5, CH 34, synthetic test source, 80×30) | 8.0 s | 80 | 1.85 MB |
+| `earth-from-space.gif` (v2.5, CH 35, synthetic test source, 80×30) | 8.0 s | 80 | 1.86 MB |
+| `wildlife-live.gif` (v2.5, CH 36, synthetic test source, 80×30) | 8.0 s | 80 | 1.86 MB |
+| `omaha-live.gif` (v2.5, CH 37, synthetic test source, 80×30) | 8.0 s | 80 | 1.85 MB |
 | `catflix-trailer.gif` | 14.5 s | startup logo + eleven live previews + closing card | 2.91 MB |
 
-*The CH 97/98 GIFs use only fictional `tasks.json.example` and `weather.json.example` data with `CATFLIX_INSIGHTS_DISABLED=1`; no private data is recorded. The v2.2 guide, news and CH 99 GIFs are real live captures with optimized frames (the guide captures scrolling and half-hour selection changes plus the animated preview; the news broadcast and CH 99 loop keep moving).*
+*The CH 97/98 GIFs use only fictional `tasks.json.example` and `weather.json.example` data with `CATFLIX_INSIGHTS_DISABLED=1`; no private data is recorded. The v2.2 guide, news and CH 99 GIFs are real live captures with optimized frames (the guide captures scrolling and half-hour selection changes plus the animated preview; the news broadcast and CH 99 loop keep moving). The v2.5 live GIFs are real app captures at 80×30 using only the local synthetic test source and synthetic test captions (`CATFLIX_LIVE_TEST_SOURCE=1`, `CATFLIX_LIVE_TEST_CAPTIONS=1`); no public stream is recorded.*
 
 The recorder launches `catflix.py --channel N --no-logo --fps 30` in a tmux PTY at 120×36, captures the full rendered screen with `tmux capture-pane -p -e` at 15 FPS, renders every frame with Pillow using DejaVu Sans Mono, quantises to one shared palette, and writes a looping GIF with optimized delta frames. The complete screen — scenery, every moving object, and the golden TV overlay — is preserved. Fish Tank uses seed 139 so the crab enters during the 12-second window; Cozy Fireplace and Fireplace 24/7 use seed 14. The v2.4 story GIFs advance real beats with `n` key events during capture. The v2.2 recorder carries ANSI background colours across wrapped capture-pane lines and fills trailing cells so the dark-blue guide/news backgrounds reach the screen edges; recording specs can send `open_guide` (Right arrow), timed `key_events` for real guide navigation, and pass `news_offline` for deterministic captures.
 
@@ -955,6 +1032,7 @@ scripts/generate-previews.sh --only fish-tank      # one channel by name, key, o
 scripts/generate-previews.sh --only mouse-hunt,space-cats,trailer
 scripts/generate-previews.sh --only catflix-news,retro-guide
 scripts/generate-previews.sh --only customer-info
+scripts/generate-previews.sh --only capitol-live,earth-from-space,wildlife-live,omaha-live --cols 80 --rows 30 --fps 10 --duration 8
 scripts/generate-previews.sh --only bird-watch --duration 3 --fps 10
 ```
 
