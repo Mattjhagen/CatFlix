@@ -30,9 +30,8 @@ class ControllerCommandTests(unittest.TestCase):
         cmd = controller.build_ssh_command(host="r510", remote_bin="vulnwatch", ssh_bin="/usr/bin/ssh")
         self.assertEqual(
             cmd,
-            [
-                "/usr/bin/ssh", "-t", "r510",
-                "tmux", "attach-session", "-t", "vulnwatch",
+                        [
+                "/usr/bin/ssh", "-t", "r510", "tmux", "attach-session", "-t", "vulnwatch-tui",
             ],
         )
         legacy = controller.build_ssh_command(
@@ -62,7 +61,7 @@ class ControllerCommandTests(unittest.TestCase):
             [
                 "python3", "/home/matt/CatFlix/catflix.py", "--no-logo", "--vulnwatch",
                 "--mode", "eco", "--vulnwatch-host", "r510", "--resume-last",
-                "--vulnwatch-tmux-session", "vulnwatch",
+                "--vulnwatch-tmux-session", "vulnwatch-tui",
             ],
         )
         self.assertNotIn("--open-guide", live)

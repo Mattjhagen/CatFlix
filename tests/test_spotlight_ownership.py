@@ -238,10 +238,48 @@ class RecordingIsolationTests(unittest.TestCase):
         self.assertFalse(catflix._battery_enabled_for_args(off))
         with mock.patch.dict(
             os.environ,
-            {"CATFLIX_DISABLE_SPOTLIGHT": "", "CATFLIX_DISABLE_BATTERY": ""},
+            {"CATFLIX_DISABLE_SPOTLIGHT": "", "CATFLIX_DISABLE_BATTERY": "",
+             "SSH_CONNECTION": "", "SSH_TTY": "", "SSH_CLIENT": "",
+             "CATFLIX_SPOTLIGHT_ALLOW_SSH": ""},
             clear=False,
         ):
             self.assertTrue(catflix._battery_enabled_for_args(catflix.parse_args([])))
+
+    def test_ssh_preview_disables_spotlight_and_battery_by_default(self) -> None:
+        env = {
+            "SSH_CONNECTION": "203.0.113.9 55555 100.66.125.34 22",
+            "SSH_TTY": "", "SSH_CLIENT": "",
+            "CATFLIX_DISABLE_SPOTLIGHT": "", "CATFLIX_DISABLE_BATTERY": "",
+            "CATFLIX_SPOTLIGHT_ALLOW_SSH": "",
+        }
+        with mock.patch.dict(os.environ, env, clear=False):
+            args = catflix.parse_args([])
+            self.assertFalse(catflix._spotlight_enabled_for_args(args))
+            self.assertFalse(catflix._battery_enabled_for_args(args))
+            report = catflix._diagnostics_report(args)
+            self.assertIn("SSH Spotlight guard: active", report)
+            self.assertIn("Spotlight input: enabled=no", report)
+        with mock.patch.dict(os.environ, {**env, "CATFLIX_SPOTLIGHT_ALLOW_SSH": "1"}, clear=False):
+            args = catflix.parse_args([])
+            self.assertTrue(catflix._spotlight_enabled_for_args(args))
+            self.assertTrue(catflix._battery_enabled_for_args(args))
+
+    def test_controller_no_spotlight_and_ssh_guard(self) -> None:
+        local = {"SSH_CONNECTION": "", "SSH_TTY": "", "SSH_CLIENT": "",
+                 "CATFLIX_DISABLE_SPOTLIGHT": "", "CATFLIX_SPOTLIGHT_ALLOW_SSH": ""}
+        self.assertTrue(controller.spotlight_enabled_for_environment(False, local))
+        self.assertFalse(controller.spotlight_enabled_for_environment(True, local))
+        ssh = {**local, "SSH_CONNECTION": "203.0.113.9 55555 100.66.125.34 22"}
+        self.assertFalse(controller.spotlight_enabled_for_environment(False, ssh))
+        self.assertTrue(controller.spotlight_enabled_for_environment(
+            False, {**ssh, "CATFLIX_SPOTLIGHT_ALLOW_SSH": "1"}
+        ))
+        self.assertFalse(controller.spotlight_enabled_for_environment(
+            False, {**local, "CATFLIX_DISABLE_SPOTLIGHT": "1"}
+        ))
+        cmd = controller.catflix_command("/x/catflix.py", host="r510", python="python3", no_spotlight=True)
+        self.assertIn("--no-spotlight", cmd)
+        self.assertNotIn("--no-spotlight", controller.catflix_command("/x/catflix.py", python="python3"))
 
 
 if __name__ == "__main__":

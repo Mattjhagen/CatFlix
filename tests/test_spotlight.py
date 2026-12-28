@@ -915,7 +915,13 @@ class CatFlixSpotlightMappingTests(unittest.TestCase):
         self.assertTrue(args.no_spotlight)
         self.assertEqual(args.spotlight_double_click_ms, 500)
         self.assertFalse(catflix._spotlight_enabled_for_args(args))
-        self.assertTrue(catflix._spotlight_enabled_for_args(catflix.parse_args([])))
+        with mock.patch.dict(
+            os.environ,
+            {"SSH_CONNECTION": "", "SSH_TTY": "", "SSH_CLIENT": "",
+             "CATFLIX_SPOTLIGHT_ALLOW_SSH": "", "CATFLIX_DISABLE_SPOTLIGHT": ""},
+            clear=False,
+        ):
+            self.assertTrue(catflix._spotlight_enabled_for_args(catflix.parse_args([])))
         with mock.patch.dict(os.environ, {"CATFLIX_DISABLE_SPOTLIGHT": "1"}, clear=False):
             self.assertFalse(catflix._spotlight_enabled_for_args(catflix.parse_args([])))
         with mock.patch.dict(os.environ, {"CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS": "450"}, clear=False):

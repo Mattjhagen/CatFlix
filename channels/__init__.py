@@ -250,7 +250,15 @@ def normalize_channel(value: Optional[str]) -> Optional[str]:
     """
     if value is None:
         return None
-    return _ALIASES.get(str(value).strip().lower())
+    text = str(value).strip().lower()
+    direct = _ALIASES.get(text)
+    if direct is not None:
+        return direct
+    # Canonical keys are always accepted (for example ``rainy_night``),
+    # even when the alias table only lists the human-readable name.
+    if text in _MODULES or text in ("shuffle", "vulnwatch"):
+        return text
+    return None
 
 
 def disabled_channel_keys() -> Set[str]:

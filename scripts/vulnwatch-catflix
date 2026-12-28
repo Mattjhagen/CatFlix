@@ -48,7 +48,7 @@ REMOTE_BIN_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
 DEFAULT_HOST = "r510"
 DEFAULT_REMOTE_BIN = "vulnwatch"
 DEFAULT_SSH_BIN = "ssh"
-DEFAULT_TMUX_SESSION = "vulnwatch"
+DEFAULT_TMUX_SESSION = "vulnwatch-tui"
 SESSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 
@@ -75,6 +75,31 @@ def resolve_double_click_ms(value: Optional[int]) -> int:
     if raw:
         return spotlight_double_click_type(raw)
     return DEFAULT_DOUBLE_CLICK_MS
+
+
+def spotlight_enabled_for_environment(
+    no_spotlight: bool = False, env: Optional[Dict[str, str]] = None
+) -> bool:
+    """Return whether this controller may grab the physical Spotlight devices.
+
+    SSH preview/testing sessions must run without accessing Spotlight hardware.
+    CATFLIX_SPOTLIGHT_ALLOW_SSH=1 is an explicit override for intentional use.
+    """
+    source = os.environ if env is None else env
+    if no_spotlight:
+        return False
+    disabled = (source.get("CATFLIX_DISABLE_SPOTLIGHT") or "").strip().lower()
+    if disabled in ("1", "true", "yes", "on"):
+        return False
+    ssh = bool(
+        source.get("SSH_CONNECTION")
+        or source.get("SSH_TTY")
+        or source.get("SSH_CLIENT")
+    )
+    allow = (source.get("CATFLIX_SPOTLIGHT_ALLOW_SSH") or "").strip().lower()
+    if ssh and allow not in ("1", "true", "yes", "on"):
+        return False
+    return True
 
 
 class TerminalGuard:
@@ -208,6 +233,7 @@ def catflix_command(
     interactive_notice: float = 0.0,
     status_file: str = "",
     open_guide: bool = False,
+    no_spotlight: bool = False,
 ) -> List[str]:
     """Build the local Kali CatFlix command.
 
@@ -226,6 +252,8 @@ def catflix_command(
         "--vulnwatch-host",
         host,
     ]
+    if no_spotlight:
+        cmd.append("--no-spotlight")
     if open_guide:
         cmd.append("--open-guide")
     else:
@@ -358,6 +386,7 @@ def controller_diagnostics(
     catflix_script: Optional[str] = None,
     double_click_ms: int = DEFAULT_DOUBLE_CLICK_MS,
     tmux_session: str = DEFAULT_TMUX_SESSION,
+    spotlight_enabled: bool = True,
 ) -> str:
     script_path = catflix_script or default_catflix_script()
     session = tmux_session or ""
@@ -369,13 +398,17 @@ def controller_diagnostics(
         f"Read-only capture: {ssh_bin} -T -o BatchMode=yes -o ConnectTimeout=4 {host} tmux capture-pane -p -t {session}" if session else "Read-only capture: disabled (no tmux session)",
         f"Legacy direct fallback (explicit --tmux-session ''): {ssh_bin} -t {host} env VULNWATCH_CATFLIX_HANDOFF=signal {remote_bin} tui",
         "SSH host-key checking: normal SSH defaults (not disabled)",
-        f"tmux session name: {session or '(disabled)'} (configurable with --tmux-session or VULNWATCH_TMUX_SESSION; not verified here and never created)",
+        f"tmux session name: {session or '(disabled)'} (owner-verified existing session; configurable with --tmux-session or VULNWATCH_TMUX_SESSION; never created or checked at startup)",
         "Startup: local CatFlix first (restores last watched channel, or opens the guide); interactive VulnWatch attaches only after explicit CH 00 guide selection; quitting CatFlix exits the controller",
         f"CatFlix script: {script_path} ({'found' if os.path.isfile(script_path) else 'missing'})",
         f"Local double-click window: {double_click_ms}ms",
-        "Spotlight isolation: controller grabs Bluetooth 046d:b503 (preferred) or USB 046d:c53e while VulnWatch is shown; double-press Top detaches the local SSH display with SIGTERM and opens the local CatFlix guide with CH 00 highlighted; fail closed if grab is unavailable",
+        (
+            "Spotlight isolation: controller grabs Bluetooth 046d:b503 (preferred) or USB 046d:c53e while VulnWatch is shown; double-press Top detaches the local SSH display with SIGTERM and opens the local CatFlix guide with CH 00 highlighted; fail closed if grab is unavailable"
+            if spotlight_enabled
+            else "Spotlight isolation: disabled (--no-spotlight, CATFLIX_DISABLE_SPOTLIGHT=1, or SSH preview guard); physical Spotlight devices are not opened; interactive SSH runs without remote ownership"
+        ),
     ]
-    lines.extend(spotlight_diagnostics_lines(double_click_ms=double_click_ms, enabled=True))
+    lines.extend(spotlight_diagnostics_lines(double_click_ms=double_click_ms, enabled=spotlight_enabled))
     return "\n".join(lines)
 
 
@@ -391,6 +424,7 @@ def run_controller(
     spotlight: Any = None,
     spotlight_double_click_ms: int = DEFAULT_DOUBLE_CLICK_MS,
     ssh_runner: Optional[Callable[[Sequence[str], Any, TextIO], int]] = None,
+    no_spotlight: bool = False,
 ) -> int:
     """Run local CatFlix first, attach only on explicit request, and exit cleanly.
 
@@ -468,7 +502,7 @@ def run_controller(
         local = catflix_command(
             script_path, host=host, offline=offline, tmux_session=tmux_session,
             guide_channel=guide_channel, interactive_notice=interactive_notice,
-            open_guide=open_guide,
+            open_guide=open_guide, no_spotlight=no_spotlight,
         )
         try:
             return int(runner(local))
@@ -612,6 +646,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Path to Kali's catflix.py (default: repository catflix.py or env CATFLIX_SCRIPT).")
     parser.add_argument("--spotlight-double-click-ms", type=spotlight_double_click_type, default=None, metavar="MS",
                         help=f"Spotlight Top double-click window in milliseconds ({SPOTLIGHT_DOUBLE_CLICK_MIN_MS}-{SPOTLIGHT_DOUBLE_CLICK_MAX_MS}; default {DEFAULT_DOUBLE_CLICK_MS}, env CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS).")
+    parser.add_argument("--no-spotlight", action="store_true",
+                        help="Do not open or grab the physical Spotlight devices (SSH sessions do this automatically).")
     parser.add_argument("--diagnostics", action="store_true",
                         help="Print SSH, CatFlix and Spotlight diagnostics without connecting.")
     return parser
@@ -624,6 +660,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         double_click_ms = resolve_double_click_ms(args.spotlight_double_click_ms)
     except argparse.ArgumentTypeError as exc:
         parser.error(str(exc))
+    use_spotlight = spotlight_enabled_for_environment(bool(args.no_spotlight))
     if args.diagnostics:
         print(
             controller_diagnostics(
@@ -633,6 +670,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 catflix_script=args.catflix_script,
                 double_click_ms=double_click_ms,
                 tmux_session=args.tmux_session,
+                spotlight_enabled=use_spotlight,
             )
         )
         return 0
@@ -643,8 +681,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             remote_bin=args.remote_bin,
             tmux_session=args.tmux_session,
             catflix_script=args.catflix_script,
-            enable_spotlight=True,
+            enable_spotlight=use_spotlight,
             spotlight_double_click_ms=double_click_ms,
+            no_spotlight=bool(args.no_spotlight),
         )
     except KeyboardInterrupt:
         return 130

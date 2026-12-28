@@ -124,7 +124,7 @@ from sprites import (
     draw_spider,
 )
 
-VERSION = "2.4.0"
+VERSION = "2.4.1"
 DEFAULT_CAT_MODE_MINUTES = 15.0
 SPEED_MIN = 0.25
 SPEED_MAX = 4.0
@@ -606,15 +606,19 @@ def _draw_preview(
         frame.text(px + 11, py + 2, "◆", YELLOW)
         frame.put(px + 17, py + 1, "~", SKY)
     elif key == "haunted":
-        frame.put(px + 22, py, "(", WHITE)
-        frame.put(px + 23, py + 1, ")", WHITE)
-        frame.text(px + 12, py + 1, " /\\/\\ ", PINK)
-        frame.text(px + 12, py + 2, " (o o)", WHITE)
-        frame.text(px + 13, py + 3, " ~~~ ", SKY)
+        moon_y = py + (1 if int(t * 1.5) % 2 else 0)
+        frame.put(px + 22, moon_y, "(", WHITE)
+        frame.put(px + 23, moon_y + 1, ")", WHITE)
+        ghost_x = px + 12 + int(round(2 * math.sin(t * 1.2)))
+        ghost_y = py + 1 + (1 if int(t * 1.5) % 2 else 0)
+        frame.text(ghost_x, ghost_y, " /\\/\\ ", PINK)
+        frame.text(ghost_x, ghost_y + 1, " (o o)", WHITE)
+        frame.text(ghost_x + 1, ghost_y + 2, " ~~~ ", SKY)
         frame.text(px + 2, py + 2, "  /\\  ", BLUE)
         frame.text(px + 1, py + 3, " /  \\ ", BLUE)
         frame.text(px + 1, py + 4, "/____\\", DIM)
-        frame.text(px + 18, py + 4, "~~~", DIM)
+        fog_x = px + 17 + int(round(2 * math.sin(t * 0.8)))
+        frame.text(fog_x, py + 4, "~~~", DIM)
     elif key == "dinosaur":
         frame.text(px + 1, py, "  /\\  ", DIM)
         frame.text(px + 1, py + 1, " /  \\ ", BROWN)
@@ -934,20 +938,21 @@ def channel_select_screen(
                 return MENU_KEYS[selected]
             elif ord("0") <= key <= ord("9"):
                 digit = chr(key)
-                if digit == "0":
-                    if pending is not None:
-                        chosen = choose(pending)
-                        pending = None
-                        if chosen is not None:
-                            return chosen
-                elif pending == "1" and digit in "012345678":
+                # Two-digit numbers must be checked before the standalone
+                # "0" rule so 10, 20, 30 and 97-99 all resolve correctly.
+                if pending == "1" and digit in "0123456789":
                     pending = None
                     chosen = choose("1" + digit)
                     if chosen is not None:
                         return chosen
-                elif pending == "2" and digit in "56":
+                elif pending == "2" and digit in "0123456789":
                     pending = None
                     chosen = choose("2" + digit)
+                    if chosen is not None:
+                        return chosen
+                elif pending == "3" and digit in "0123456789":
+                    pending = None
+                    chosen = choose("3" + digit)
                     if chosen is not None:
                         return chosen
                 elif pending == "9" and digit in "789":
@@ -955,10 +960,17 @@ def channel_select_screen(
                     chosen = choose("9" + digit)
                     if chosen is not None:
                         return chosen
-                elif digit in "129":
-                    # 1 may become 10-18; 2 may become 25/26; 9 may become
-                    # 97-99. All wait briefly, then resolve to CH 01, CH 02
-                    # or CH 09 on timeout.
+                elif digit == "0":
+                    # "0" alone is reserved for CH 00 and ignored in standalone.
+                    if pending is not None:
+                        chosen = choose(pending)
+                        pending = None
+                        if chosen is not None:
+                            return chosen
+                elif digit in "1239":
+                    # 1 may become 10-19; 2 may become 20-26; 3 may become
+                    # 30-33; 9 may become 97-99. All wait briefly, then
+                    # resolve to CH 01, CH 02, CH 03 or CH 09 on timeout.
                     if pending is not None:
                         chosen = choose(pending)
                         if chosen is not None:
@@ -974,7 +986,6 @@ def channel_select_screen(
                     chosen = choose(digit)
                     if chosen is not None:
                         return chosen
-                # "0" alone is reserved for CH 00 and ignored in standalone.
             elif key in (ord("s"), ord("S")):
                 return "shuffle"
         _sync_size(stdscr, renderer)
@@ -2674,8 +2685,15 @@ class CatFlixApp:
             self._digit_buffer = None
             self._resolve_number(number)
             return
-        if self._digit_buffer == "2" and digit in "56":
-            number = "2" + digit  # CH 25 Bible Stories TV, CH 26 The Classics
+        if self._digit_buffer == "2" and digit in "0123456789":
+            # CH 20-24 Ambient Collection and CH 25/26 story channels.
+            number = "2" + digit
+            self._digit_buffer = None
+            self._resolve_number(number)
+            return
+        if self._digit_buffer == "3" and digit in "0123456789":
+            # CH 30-33 Ambient Collection channels.
+            number = "3" + digit
             self._digit_buffer = None
             self._resolve_number(number)
             return
@@ -2701,10 +2719,10 @@ class CatFlixApp:
             else:
                 self._tune("vulnwatch")
             return
-        if digit in "129":
-            # 1 may become 10-18; 2 may become 25/26; 9 may become 97-99.
-            # Wait briefly, then resolve to CH 01 / CH 02 / CH 09 if no
-            # second digit arrives.
+        if digit in "1239":
+            # 1 may become 10-19; 2 may become 20-26; 3 may become 30-33;
+            # 9 may become 97-99. Wait briefly, then resolve to CH 01 /
+            # CH 02 / CH 03 / CH 09 if no second digit arrives.
             if self._digit_buffer is not None:
                 previous = self._digit_buffer
                 self._digit_buffer = None
@@ -3342,11 +3360,30 @@ def _spotlight_double_click_type(value: str) -> int:
     return milliseconds
 
 
+def _spotlight_allowed_over_ssh() -> bool:
+    raw = (os.environ.get("CATFLIX_SPOTLIGHT_ALLOW_SSH") or "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def _spotlight_enabled_for_args(args: argparse.Namespace) -> bool:
+    """Return whether this process may open the physical Spotlight devices.
+
+    SSH preview and test instances must never grab the physical remote by
+    accident.  Set CATFLIX_SPOTLIGHT_ALLOW_SSH=1 only when that is intentional.
+    """
     if bool(getattr(args, "no_spotlight", False)):
         return False
     disabled = os.environ.get("CATFLIX_DISABLE_SPOTLIGHT", "").strip().lower()
-    return disabled not in ("1", "true", "yes", "on")
+    if disabled in ("1", "true", "yes", "on"):
+        return False
+    ssh = bool(
+        os.environ.get("SSH_CONNECTION")
+        or os.environ.get("SSH_TTY")
+        or os.environ.get("SSH_CLIENT")
+    )
+    if ssh and not _spotlight_allowed_over_ssh():
+        return False
+    return True
 
 
 def _battery_enabled_for_args(args: argparse.Namespace) -> bool:
@@ -3526,6 +3563,12 @@ def _diagnostics_report(args: argparse.Namespace) -> str:
         f"rendering mode: {'ASCII' if args.ascii else 'Unicode'} (preferred encoding: {locale_enc})",
         f"performance profile: {profile} (target {fps} FPS; explicit --fps overrides profile)",
         f"run mode: {'SSH session' if ssh else 'local console'} / {'tmux' if tmux else 'no tmux'}",
+        "SSH Spotlight guard: "
+        + (
+            "active (Spotlight/battery disabled; set CATFLIX_SPOTLIGHT_ALLOW_SSH=1 to override)"
+            if ssh and not _spotlight_allowed_over_ssh()
+            else "inactive"
+        ),
         f"HUD diagnostics flag: {'on' if args.hud_diagnostics else 'off'}",
     ]
     lines.extend(

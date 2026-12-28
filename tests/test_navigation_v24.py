@@ -190,6 +190,72 @@ class CircularNavigationTests(unittest.TestCase):
             self.assertEqual(ctrl.channel_key, "mice")
             app.handle_key(ord("q"))
 
+    def test_every_registered_channel_tunes_by_number_and_in_guide(self) -> None:
+        from channels import TUNABLE_CHANNELS
+        for item in TUNABLE_CHANNELS:
+            with self.subTest(number=item["number"], key=item["key"]):
+                app, ctrl, _renderer, _screen = make_app(start="mice")
+                for digit in item["number"]:
+                    app.handle_key(ord(digit))
+                if app._digit_buffer is not None:
+                    app.resolve_pending_digit(force=True)
+                ctrl.update(0.7)
+                self.assertEqual(ctrl.channel_key, item["key"])
+                app.handle_key(ord("q"))
+        # Digits in the guide highlight the matching row without tuning.
+        for number, key in (("20", "rainy_night"), ("24", "late_night_cafe"),
+                            ("27", "lighthouse"), ("33", "ocean_sunset")):
+            app, ctrl, _renderer, _screen = make_app(start="mice")
+            app.handle_key(curses.KEY_LEFT)
+            for digit in number:
+                app.handle_key(ord(digit))
+            if app._digit_buffer is not None:
+                app.resolve_pending_digit(force=True)
+            self.assertEqual(app.guide_items()[app.guide_selected]["key"], key)
+            self.assertEqual(ctrl.channel_key, "mice")
+            app.handle_key(ord("q"))
+
+    def test_every_guide_preview_renders_and_animates(self) -> None:
+        from channels import TUNABLE_CHANNELS
+        from engine import Frame
+        from news import NewsService
+        snapshot = NewsService(network_enabled=False).snapshot()
+        for item in TUNABLE_CHANNELS:
+            with self.subTest(key=item["key"]):
+                images = []
+                for t in (0.0, 2.5):
+                    frame = Frame(80, 30, True)
+                    catflix._draw_guide_preview(
+                        frame, item["key"], 0, 0, 36, 12, t, True,
+                        vulnwatch_status="R510 OFFLINE", news_snapshot=snapshot,
+                        vulnwatch_snapshot=None,
+                    )
+                    self.assertGreater(frame.nonblank(), 0)
+                    images.append("".join(frame.chars))
+                self.assertNotEqual(images[0], images[1], f"{item['key']} preview is static")
+
+    def test_canonical_channel_keys_are_valid_cli_names(self) -> None:
+        from channels import TUNABLE_CHANNELS
+        for item in TUNABLE_CHANNELS:
+            with self.subTest(key=item["key"]):
+                args = catflix.parse_args(["--channel", item["key"]])
+                self.assertEqual(args.channel_key, item["key"])
+
+    def test_start_menu_numeric_selection_covers_two_digit_channels(self) -> None:
+        for number, key in (("1", "mice"), ("10", "rainforest"),
+                            ("19", "fireplace247"), ("20", "rainy_night"),
+                            ("24", "late_night_cafe"), ("25", "bible"),
+                            ("27", "lighthouse"), ("30", "orbital_observatory"),
+                            ("33", "ocean_sunset"), ("97", "dailybrief"),
+                            ("99", "customerinfo")):
+            with self.subTest(number=number):
+                screen = FakeScreen(80, 30)
+                screen.keys = [ord(ch) for ch in number]
+                got = catflix.channel_select_screen(
+                    screen, HeadlessRenderer(80, 30), fps=60,
+                )
+                self.assertEqual(got, key)
+
     def test_ch00_vulnwatch_rules_preserved(self) -> None:
         self.assertIn("vulnwatch", manual_channel_keys())
         app, ctrl, _renderer, _screen = make_app(start="mice", vulnwatch=True)

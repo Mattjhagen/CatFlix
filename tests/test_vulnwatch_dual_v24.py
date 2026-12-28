@@ -319,7 +319,7 @@ class ControllerDualModeTests(unittest.TestCase):
     def test_attach_and_detach_commands_are_safe_and_readonly_ready(self) -> None:
         self.assertEqual(
             controller.build_ssh_command(host="r510", ssh_bin="/usr/bin/ssh"),
-            ["/usr/bin/ssh", "-t", "r510", "tmux", "attach-session", "-t", "vulnwatch"],
+            ["/usr/bin/ssh", "-t", "r510", "tmux", "attach-session", "-t", "vulnwatch-tui"],
         )
         self.assertEqual(
             controller.build_capture_command(host="r510", tmux_session="vulnwatch", ssh_bin="/usr/bin/ssh"),
@@ -333,7 +333,7 @@ class ControllerDualModeTests(unittest.TestCase):
                 controller.build_ssh_command(tmux_session=bad)
         live = controller.catflix_command("/x/catflix.py", host="r510", python="python3")
         self.assertIn("--vulnwatch-tmux-session", live)
-        self.assertIn("vulnwatch", live)
+        self.assertIn("vulnwatch-tui", live)
         self.assertIn("--vulnwatch-host", live)
         offline = controller.catflix_command("/x/catflix.py", host="r510", offline=True, python="python3")
         self.assertIn("OFFLINE - local entertainment only", " ".join(offline))
