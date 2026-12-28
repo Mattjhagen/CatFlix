@@ -13,6 +13,7 @@ import time
 import unittest
 from collections import deque
 from importlib.machinery import SourceFileLoader
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -369,11 +370,15 @@ class BluetoothDiscoveryTests(unittest.TestCase):
             )
             for node in ("event71", "event72"):
                 open(os.path.join(dev, node), "w").close()
-            text = "\n".join(
-                spotlight.spotlight_diagnostics_lines(
-                    sysfs_root=sysfs, dev_root=dev, double_click_ms=350
+            # Isolate the read-only diagnostics probe from any live CatFlix
+            # instance that may own the user's real ownership lock.
+            lock_env = {"CATFLIX_SPOTLIGHT_LOCK_FILE": os.path.join(tmp, "spotlight.lock")}
+            with mock.patch.dict(os.environ, lock_env, clear=False):
+                text = "\n".join(
+                    spotlight.spotlight_diagnostics_lines(
+                        sysfs_root=sysfs, dev_root=dev, double_click_ms=350
+                    )
                 )
-            )
             self.assertIn("receiver=046d:c53e", text)
             self.assertIn("bluetooth=046d:b503", text)
             self.assertIn("transport_preference=bluetooth>usb", text)
@@ -391,9 +396,10 @@ class BluetoothDiscoveryTests(unittest.TestCase):
             os.chmod(os.path.join(dev, "event71"), 0)
             os.chmod(os.path.join(dev, "event72"), 0)
             try:
-                denied = "\n".join(
-                    spotlight.spotlight_diagnostics_lines(sysfs_root=sysfs, dev_root=dev)
-                )
+                with mock.patch.dict(os.environ, lock_env, clear=False):
+                    denied = "\n".join(
+                        spotlight.spotlight_diagnostics_lines(sysfs_root=sysfs, dev_root=dev)
+                    )
             finally:
                 os.chmod(os.path.join(dev, "event71"), 0o600)
                 os.chmod(os.path.join(dev, "event72"), 0o600)
@@ -586,7 +592,7 @@ class SpotlightInputTests(unittest.TestCase):
         self.assertTrue(instance.active_handles()[0][1])
         spec.write("/dev/input/fake-buttons", _event(spotlight.EV_KEY, spotlight.KEY_RIGHT, 1))
         action = _wait_action(instance)
-        self.assertEqual(action.kind, "next")
+        self.assertEqual(action.kind, "back")
         spec.write(
             "/dev/input/fake-buttons",
             _event(spotlight.EV_KEY, spotlight.KEY_RIGHT, 0)
@@ -595,7 +601,7 @@ class SpotlightInputTests(unittest.TestCase):
             + _event(spotlight.EV_KEY, spotlight.KEY_LEFT, 0),
         )
         action = _wait_action(instance)
-        self.assertEqual(action.kind, "back")
+        self.assertEqual(action.kind, "next")
         self.assertIsNone(instance.pop_action(timeout=0.15))
         self.assertFalse(instance.suppress_terminal_arrow("right"))
         instance.stop()
@@ -642,7 +648,7 @@ class SpotlightInputTests(unittest.TestCase):
         instance.start()
         self.assertIsNotNone(instance.safety_error())
         spec.write("/dev/input/fake-buttons", _event(spotlight.EV_KEY, spotlight.KEY_RIGHT, 1))
-        self.assertEqual(_wait_action(instance).kind, "next")
+        self.assertEqual(_wait_action(instance).kind, "back")
         self.assertTrue(instance.suppress_terminal_arrow("right"))
         self.assertFalse(instance.suppress_terminal_arrow("left"))
         # After the dedupe window, keyboard arrows are not suppressed.
@@ -654,7 +660,7 @@ class SpotlightInputTests(unittest.TestCase):
         spec.paths = [("/dev/input/event91", "buttons")]
         instance.start()
         spec.write("/dev/input/event91", _event(spotlight.EV_KEY, spotlight.KEY_RIGHT, 1))
-        self.assertEqual(_wait_action(instance).kind, "next")
+        self.assertEqual(_wait_action(instance).kind, "back")
         # Unplug: remove the sysfs node and close the old event stream.
         spec.paths = []
         spec.close_writer("/dev/input/event91")
@@ -672,7 +678,7 @@ class SpotlightInputTests(unittest.TestCase):
         self.assertTrue(any(info.path == "/dev/input/event123" for info, _g in instance.active_handles()))
         self.assertIsNone(instance.safety_error())
         spec.write("/dev/input/event123", _event(spotlight.EV_KEY, spotlight.KEY_LEFT, 1))
-        self.assertEqual(_wait_action(instance).kind, "back")
+        self.assertEqual(_wait_action(instance).kind, "next")
 
     def test_bluetooth_buttons_pointer_mappings_and_duplicate_prevention(self) -> None:
         spec, instance = self._make()
@@ -693,10 +699,10 @@ class SpotlightInputTests(unittest.TestCase):
         self.assertIn("runtime_selected_transport=bluetooth", "\n".join(instance.diagnostics_lines()))
         self.assertIn("connection_state=connected", "\n".join(instance.diagnostics_lines()))
         spec.write("/dev/input/event9", _event(spotlight.EV_KEY, spotlight.KEY_RIGHT, 1))
-        self.assertEqual(_wait_action(instance).kind, "next")
+        self.assertEqual(_wait_action(instance).kind, "back")
         self.assertIsNone(instance.pop_action(timeout=0.12))
         spec.write("/dev/input/event9", _event(spotlight.EV_KEY, spotlight.KEY_LEFT, 1))
-        self.assertEqual(_wait_action(instance).kind, "back")
+        self.assertEqual(_wait_action(instance).kind, "next")
         spec.write(
             "/dev/input/event10",
             _event(spotlight.EV_KEY, spotlight.BTN_LEFT, 1)
@@ -733,7 +739,7 @@ class SpotlightInputTests(unittest.TestCase):
         self.assertEqual(instance.connection_state(), "connected")
         self.assertEqual(len(instance.active_handles()), 2)
         spec.write(paths[0], _event(spotlight.EV_KEY, spotlight.KEY_RIGHT, 1))
-        self.assertEqual(_wait_action(instance).kind, "next")
+        self.assertEqual(_wait_action(instance).kind, "back")
 
         # Bluetooth sleep/reconnect recreated both nodes with the same event
         # numbers but new sysfs identity and device-node metadata.  Old fds are
@@ -757,7 +763,7 @@ class SpotlightInputTests(unittest.TestCase):
         self.assertIsNone(instance.safety_error())
         self.assertFalse(instance.suppress_terminal_arrow("right"))
         spec.write(paths[0], _event(spotlight.EV_KEY, spotlight.KEY_RIGHT, 1))
-        self.assertEqual(_wait_action(instance).kind, "next")
+        self.assertEqual(_wait_action(instance).kind, "back")
         spec.write(paths[1], _event(spotlight.EV_KEY, spotlight.BTN_LEFT, 1))
         self.assertEqual(_wait_action(instance).kind, "pointer_single")
 
@@ -792,6 +798,50 @@ class SpotlightInputTests(unittest.TestCase):
         self.assertEqual(instance.selected_transport(), "bluetooth")
         self.assertIsNone(instance.safety_error())
         spec.write(paths[1], _event(spotlight.EV_KEY, spotlight.BTN_LEFT, 1))
+        self.assertEqual(_wait_action(instance).kind, "pointer_single")
+
+    def test_bluetooth_adapter_disconnect_reconnect_new_nodes_without_restart(self) -> None:
+        spec, instance = self._make()
+        old_paths = ["/dev/input/event9", "/dev/input/event10"]
+        spec.paths = [(old_paths[0], "buttons"), (old_paths[1], "pointer")]
+        for path in old_paths:
+            spec.transport_by_path[path] = "bluetooth"
+            spec.identity_by_path[path] = "bluetooth:046d:b503:old-mac"
+        instance.start()
+        self.assertEqual(instance.connection_state(), "connected")
+        self.assertEqual(len(instance.active_handles()), 2)
+
+        # Adapter failure: every Bluetooth node disappears and streams close.
+        spec.paths = []
+        for path in old_paths:
+            spec.close_writer(path)
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and instance.active_handles():
+            time.sleep(0.02)
+        self.assertEqual(instance.active_handles(), [])
+        self.assertIn(instance.connection_state(), ("reconnecting", "disconnected", "no_devices"))
+
+        # Recovery without restart: new event numbers and identity appear.
+        new_paths = ["/dev/input/event41", "/dev/input/event42"]
+        for path in new_paths:
+            spec.transport_by_path[path] = "bluetooth"
+            spec.identity_by_path[path] = "bluetooth:046d:b503:new-mac"
+        spec.paths = [(new_paths[0], "buttons"), (new_paths[1], "pointer")]
+        deadline = time.monotonic() + 2.5
+        while time.monotonic() < deadline and len(instance.active_handles()) < 2:
+            time.sleep(0.02)
+        self.assertEqual(len(instance.active_handles()), 2)
+        self.assertEqual(instance.connection_state(), "connected")
+        self.assertEqual(instance.selected_transport(), "bluetooth")
+        self.assertGreaterEqual(instance.reconnect_count(), 1)
+        self.assertIsNone(instance.safety_error())
+        self.assertFalse(instance.suppress_terminal_arrow("right"))
+        # The reversed mapping works on the rediscovered nodes.
+        spec.write(new_paths[0], _event(spotlight.EV_KEY, spotlight.KEY_RIGHT, 1))
+        self.assertEqual(_wait_action(instance).kind, "back")
+        spec.write(new_paths[0], _event(spotlight.EV_KEY, spotlight.KEY_LEFT, 1))
+        self.assertEqual(_wait_action(instance).kind, "next")
+        spec.write(new_paths[1], _event(spotlight.EV_KEY, spotlight.BTN_LEFT, 1))
         self.assertEqual(_wait_action(instance).kind, "pointer_single")
 
     def test_permission_error_reports_safety_error_without_crashing(self) -> None:
@@ -842,7 +892,63 @@ def _make_app(**kwargs):
     return app, screen
 
 
+class FakeMenuSpotlight:
+    def __init__(self, actions=None):
+        self.actions = list(actions or [])
+        self.suppress = {"right": False, "left": False}
+
+    def drain_actions(self):
+        actions, self.actions = self.actions, []
+        return actions
+
+    def suppress_terminal_arrow(self, direction):
+        return self.suppress.get(direction, False)
+
+
 class CatFlixSpotlightMappingTests(unittest.TestCase):
+    def test_reversed_navigation_mapping_in_playback_and_guide(self) -> None:
+        app, _screen = _make_app(start="mice")
+        # Middle emits back (up/previous); Bottom emits next (down/next).
+        app._handle_spotlight_action(spotlight.SpotlightAction("back", 0))
+        self.assertEqual(app.controller.channel_key, "vulnwatch")
+        app._handle_spotlight_action(spotlight.SpotlightAction("next", 0))
+        self.assertEqual(app.controller.channel_key, "mice")
+        app.open_guide()
+        app.guide_selected = 1
+        app._handle_spotlight_action(spotlight.SpotlightAction("back", 0))
+        self.assertEqual(app.guide_selected, 0)
+        app._handle_spotlight_action(spotlight.SpotlightAction("next", 0))
+        self.assertEqual(app.guide_selected, 1)
+
+    def test_startup_menu_spotlight_mapping_and_keyboard_arrows_preserved(self) -> None:
+        # Keyboard Left/Right keep their original menu meanings.
+        screen = FakeScreen(80, 30)
+        screen.keys = [curses.KEY_RIGHT, 10]
+        got = catflix.channel_select_screen(screen, HeadlessRenderer(80, 30), fps=60, initial=0)
+        self.assertEqual(got, catflix.MENU_KEYS[1])
+        screen = FakeScreen(80, 30)
+        screen.keys = [curses.KEY_LEFT, 10]
+        got = catflix.channel_select_screen(screen, HeadlessRenderer(80, 30), fps=60, initial=1)
+        self.assertEqual(got, catflix.MENU_KEYS[0])
+        # Spotlight Middle (back) moves up and wraps; Top selects.
+        fake = FakeMenuSpotlight([SimpleNamespace(kind="back"), SimpleNamespace(kind="pointer_single")])
+        screen = FakeScreen(80, 30)
+        got = catflix.channel_select_screen(
+            screen, HeadlessRenderer(80, 30), fps=60, initial=0, spotlight=fake
+        )
+        self.assertEqual(got, catflix.MENU_KEYS[-1])
+        # Spotlight Bottom (next) moves down; Top selects.
+        fake = FakeMenuSpotlight([
+            SimpleNamespace(kind="next"),
+            SimpleNamespace(kind="next"),
+            SimpleNamespace(kind="pointer_single"),
+        ])
+        screen = FakeScreen(80, 30)
+        got = catflix.channel_select_screen(
+            screen, HeadlessRenderer(80, 30), fps=60, initial=0, spotlight=fake
+        )
+        self.assertEqual(got, catflix.MENU_KEYS[2])
+
     def test_playback_next_back_top_and_double_click_pause(self) -> None:
         app, _screen = _make_app(start="mice")
         app._digit_press("1")

@@ -94,7 +94,7 @@ class SpotlightOwnershipTests(unittest.TestCase):
 
         # Events go only to the owning instance, never the competing one.
         spec.write(buttons, _event(spotlight.EV_KEY, spotlight.KEY_RIGHT, 1))
-        self.assertEqual(first.pop_action(timeout=1.0).kind, "next")
+        self.assertEqual(first.pop_action(timeout=1.0).kind, "back")
         self.assertIsNone(second.pop_action(timeout=0.1))
 
         # Diagnostics runs in a separate process; here patch env to the same lock.
@@ -110,7 +110,7 @@ class SpotlightOwnershipTests(unittest.TestCase):
         self.assertEqual(len(second.active_handles()), 2)
         self.assertEqual(spec.open_count.get(buttons), 2)
         spec.write(buttons, _event(spotlight.EV_KEY, spotlight.KEY_LEFT, 1))
-        self.assertEqual(second.pop_action(timeout=1.0).kind, "back")
+        self.assertEqual(second.pop_action(timeout=1.0).kind, "next")
 
     def test_ownership_lock_works_for_bluetooth_and_usb_fallback(self) -> None:
         spec = FakeSpec()

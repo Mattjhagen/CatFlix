@@ -42,7 +42,7 @@ TAGLINE = (
 
 TRANSITION_SECONDS = 1.8
 WIPE_SECONDS = 0.7
-BUTTONS: Tuple[str, ...] = ("Top", "Next", "Back")
+BUTTONS: Tuple[str, ...] = ("Top", "Middle", "Bottom")
 PROMO_SECONDS = 5.0
 
 
@@ -80,14 +80,14 @@ SEGMENTS: Tuple[InstructionSegment, ...] = (
         duration=48.0,
         captions=(
             "TOP single click opens the classic guide during playback. Inside the guide, Top selects the highlighted channel.",
-            "NEXT (middle button) tunes the next channel during playback. In the guide, Next moves the channel selection down.",
-            "BACK (bottom button) tunes the previous channel during playback. In the guide, Back moves the channel selection up.",
+            "MIDDLE button (KEY_RIGHT) tunes the previous channel during playback. In the guide, Middle moves the channel selection up.",
+            "BOTTOM button (KEY_LEFT) tunes the next channel during playback. In the guide, Bottom moves the channel selection down.",
             "TOP double-click pauses or resumes during playback. In the guide, a top click selects. Long-press is not supported.",
-            "Use NEXT and BACK to move channel rows in the guide. Click TOP to watch the highlighted channel.",
+            "Use MIDDLE to move up and BOTTOM to move down in the guide. Click TOP to watch the highlighted channel.",
             "The Spotlight uses Bluetooth or its USB receiver. Bluetooth is preferred when both transports are present.",
         ),
-        hint="SPOTLIGHT: TOP = GUIDE / SELECT | NEXT = DOWN | BACK = UP",
-        beats=("Top", "Next", "Back", "Top", "Top", None),
+        hint="SPOTLIGHT: TOP = GUIDE / SELECT | MIDDLE = UP | BOTTOM = DOWN",
+        beats=("Top", "Middle", "Bottom", "Top", "Top", None),
     ),
     InstructionSegment(
         id="guide",
@@ -108,13 +108,13 @@ SEGMENTS: Tuple[InstructionSegment, ...] = (
         subtitle="DIRECT TUNING | TWO-DIGIT ENTRY | CHANNEL BANNER",
         duration=30.0,
         captions=(
-            "UP/DOWN or NEXT/BACK changes channels during playback. A classic gold channel banner appears for four seconds.",
+            "UP/DOWN or MIDDLE/BOTTOM changes channels during playback. MIDDLE tunes previous and BOTTOM tunes next. A classic gold channel banner appears for four seconds.",
             "Press 1-9 for direct channels. For two digits, press 1 then 0-8 for CH 10-18, or 9 then 9 for CH 99.",
             "In the guide, ENTER watches the selected channel. SPOTLIGHT TOP also selects the highlighted channel.",
             "Press S to toggle shuffle. CH 99 is excluded from automatic shuffle by default. VulnWatch never joins shuffle.",
         ),
         hint="CHANNELS: 1-9 DIRECT | 10-18 AND 99 TWO-DIGIT | S SHUFFLE",
-        beats=("Next", "Back", "Top", None),
+        beats=("Middle", "Bottom", "Top", None),
     ),
     InstructionSegment(
         id="modes",
@@ -199,7 +199,7 @@ SEGMENTS: Tuple[InstructionSegment, ...] = (
 ANNOUNCEMENTS: Tuple[str, ...] = (
     "WELCOME TO CATFLIX CUSTOMER INFORMATION NETWORK ON CH 99",
     "PRESS 9 TWICE FOR CH 99 FROM PLAYBACK OR THE GUIDE",
-    "SPOTLIGHT: NEXT AND BACK CHANGE CHANNELS; TOP OPENS THE GUIDE",
+    "SPOTLIGHT: MIDDLE = PREVIOUS CHANNEL / UP; BOTTOM = NEXT CHANNEL / DOWN; TOP OPENS THE GUIDE",
     "TOP DOUBLE-CLICK PAUSES OR RESUMES DURING PLAYBACK",
     "ECO 12 FPS IS THE DEFAULT; PRESS E FOR BALANCED OR SMOOTH",
     "CH 99 IS EXCLUDED FROM AUTOMATIC SHUFFLE BY DEFAULT",

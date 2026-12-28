@@ -216,7 +216,11 @@ class CustomerInfoLoopContentTests(unittest.TestCase):
     def test_instructions_match_implemented_features_and_label_roadmap(self) -> None:
         by_id = {seg.id: seg for seg in SEGMENTS}
         spotlight = " ".join(by_id["spotlight"].captions).lower()
-        for token in ("top single click", "double-click", "next", "back", "long-press is not supported"):
+        for token in (
+            "top single click", "double-click", "middle", "bottom",
+            "previous channel", "next channel", "moves the channel selection up",
+            "moves the channel selection down", "long-press is not supported",
+        ):
             self.assertIn(token, spotlight)
         modes = " ".join(by_id["modes"].captions).lower()
         for token in ("space", "shuffle", "eco 12 fps", "balanced 20 fps", "smooth 30 fps", "30 to 90"):
@@ -284,10 +288,10 @@ class CustomerInfoLoopContentTests(unittest.TestCase):
         remote = SEGMENTS[1]
         expected = (
             (0.0, "Top", "TOP single click"),
-            (8.0, "Next", "NEXT (middle button)"),
-            (16.0, "Back", "BACK (bottom button)"),
+            (8.0, "Middle", "MIDDLE button (KEY_RIGHT) tunes the previous channel"),
+            (16.0, "Bottom", "BOTTOM button (KEY_LEFT) tunes the next channel"),
             (24.0, "Top", "TOP double-click"),
-            (35.0, "Top", "Use NEXT and BACK"),
+            (35.0, "Top", "Use MIDDLE to move up and BOTTOM to move down"),
             (47.9, None, "The Spotlight uses Bluetooth"),
         )
         for local, button, prefix in expected:
@@ -302,7 +306,7 @@ class CustomerInfoLoopContentTests(unittest.TestCase):
         custom = (
             InstructionSegment(
                 id="one", title="FIRST TEST CHAPTER", subtitle="CUSTOM ONE",
-                captions=("First caption.",), hint="HINT ONE", duration=5.0, focus="Back",
+                captions=("First caption.",), hint="HINT ONE", duration=5.0, focus="Bottom",
             ),
             InstructionSegment(
                 id="two", title="SECOND TEST CHAPTER", subtitle="CUSTOM TWO",
@@ -341,7 +345,7 @@ class CustomerInfoRenderingTests(unittest.TestCase):
         self.assertEqual(lines[-1].strip(), "", "HUD bottom row must stay clear for the app overlay")
         for expected in (
             "CH 99", "CATFLIX CUSTOMER INFORMATION NETWORK", "WELCOME TO CATFLIX",
-            "MR. WHISKERS", "CUSTOMER SERVICE HOST", "SPOTLIGHT", "TOP", "NEXT", "BACK",
+            "MR. WHISKERS", "CUSTOMER SERVICE HOST", "SPOTLIGHT", "TOP", "MIDDLE", "BOTTOM",
             "ANNOUNCEMENTS", "OFFLINE INSTRUCTIONAL LOOP", "LOOP 00:03/05:00",
             "NEXT: SPOTLIGHT REMOTE CONTROLS",
         ):
@@ -355,7 +359,7 @@ class CustomerInfoRenderingTests(unittest.TestCase):
         self.assertIn("( o.o )", text)
         self.assertIn("+---------------------+", text)
         self.assertIn("|      SPOTLIGHT      |", text)
-        for name in ("TOP", "NEXT", "BACK"):
+        for name in ("TOP", "MIDDLE", "BOTTOM"):
             self.assertRegex(text, rf"\|\s+{name}\s+\|")
         # Classic title card at the start of the chapter.
         title_frame = render_channel(0.4, 80, 30)
@@ -371,7 +375,7 @@ class CustomerInfoRenderingTests(unittest.TestCase):
         back = render_channel(remote_start + 19.0, 80, 30)
         double_top = render_channel(remote_start + 27.0, 80, 30)
         idle = render_channel(remote_start + 43.0, 80, 30)
-        for frame, label in ((top, "BUTTON: TOP"), (next_frame, "BUTTON: NEXT"), (back, "BUTTON: BACK"), (double_top, "BUTTON: TOP")):
+        for frame, label in ((top, "BUTTON: TOP"), (next_frame, "BUTTON: MIDDLE"), (back, "BUTTON: BOTTOM"), (double_top, "BUTTON: TOP")):
             text = frame.to_text()
             self.assertIn(label, text)
             # Highlighted button block uses the gold SELECT_BAR style.
@@ -390,7 +394,7 @@ class CustomerInfoRenderingTests(unittest.TestCase):
         self.assertEqual(stage_idle, 0)
         # All three button labels remain visible in every highlight state.
         for frame in (top, next_frame, back, double_top, idle):
-            for name in ("TOP", "NEXT", "BACK"):
+            for name in ("TOP", "MIDDLE", "BOTTOM"):
                 self.assertRegex(frame.to_text(), rf"\|\s+{name}\s+\|")
 
     def test_mr_whiskers_ticker_captions_and_transitions_animate(self) -> None:
@@ -423,7 +427,11 @@ class CustomerInfoRenderingTests(unittest.TestCase):
     def test_all_chapters_show_their_content_and_promos_roadmap_are_honest(self) -> None:
         checks = {
             "welcome": ("WELCOME TO CATFLIX", "CH 01-18", "VulnWatch", "Eco 12 FPS"),
-            "spotlight": ("SPOTLIGHT REMOTE CONTROLS", "TOP single click", "NEXT", "BACK", "Long-press is not supported"),
+            "spotlight": (
+                "SPOTLIGHT REMOTE CONTROLS", "TOP single click", "MIDDLE", "BOTTOM",
+                "KEY_RIGHT", "KEY_LEFT", "previous channel", "next channel",
+                "Long-press is not supported",
+            ),
             "guide": ("NAVIGATING THE CLASSIC GUIDE", "HALF-HOUR", "PAGEUP, PAGEDOWN", "9 then 9 for CH 99", "ESC returns"),
             "channels": ("CHANGING CHANNELS & PROGRAMS", "9 then 9 for CH 99", "classic gold channel banner", "excluded from automatic shuffle"),
             "modes": ("PAUSE, SHUFFLE & PERFORMANCE MODES", "SPACE pauses", "30 to 90 seconds", "Eco 12 FPS", "Balanced 20 FPS", "Smooth 30 FPS"),
@@ -492,8 +500,8 @@ class CustomerInfoRenderingTests(unittest.TestCase):
                         self.assertIn("CH 99", text)
                         self.assertIn("SPOTLIGHT REMOTE CONTROLS", text)
                         self.assertIn("[TOP]", text)
-                        self.assertIn("[NEXT]", text)
-                        self.assertIn("[BACK]", text)
+                        self.assertIn("[MIDDLE]", text)
+                        self.assertIn("[BOTTOM]", text)
                     if (w, h) == (70, 26):
                         text = a.to_text()
                         self.assertIn("CATFLIX CUSTOMER INFORMATION NETWORK", text)

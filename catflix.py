@@ -896,20 +896,58 @@ def draw_channel_menu(frame: Frame, selected: int, t: float, ascii_only: bool = 
 
 
 def channel_select_screen(
-    stdscr: Any, renderer: CursesRenderer, fps: float = 24.0, initial: int = 0
+    stdscr: Any,
+    renderer: CursesRenderer,
+    fps: float = 24.0,
+    initial: int = 0,
+    spotlight: Any = None,
 ) -> Optional[str]:
-    """Run the channel menu.  Returns a channel key, or None to quit."""
+    """Run the channel menu.  Returns a channel key, or None to quit.
+
+    Keyboard arrows keep their existing meanings.  When Spotlight input is
+    supplied, Middle (back) moves up/previous and Bottom (next) moves
+    down/next, and Top selects the highlighted row.
+    """
     selected = max(0, min(len(MENU_ITEMS) - 1, int(initial)))
     start = time.monotonic()
     pacer = FramePacer(max(1.0, min(60.0, float(fps))))
     pending: Optional[str] = None
     deadline = 0.0
+    try:
+        stdscr.timeout(0)
+    except Exception:
+        pass
 
     def choose(number: str) -> Optional[str]:
         key = normalize_channel(number)
         if key is None or key == "shuffle":
             return None
         return key
+
+    def spotlight_choice() -> Optional[str]:
+        nonlocal pending, selected
+        spot = spotlight
+        if spot is None:
+            return None
+        drainer = getattr(spot, "drain_actions", None)
+        if not callable(drainer):
+            return None
+        try:
+            actions = drainer()
+        except Exception:
+            actions = []
+        for action in actions:
+            kind = getattr(action, "kind", "")
+            if kind == "next":
+                pending = None
+                selected = (selected + 1) % len(MENU_ITEMS)
+            elif kind == "back":
+                pending = None
+                selected = (selected - 1) % len(MENU_ITEMS)
+            elif kind in ("pointer_single", "pointer_double"):
+                pending = None
+                return MENU_KEYS[selected]
+        return None
 
     while True:
         now = time.monotonic()
@@ -927,6 +965,15 @@ def channel_select_screen(
                 continue
             if key in (ord("q"), ord("Q"), 27, 3):
                 return None
+            if key in (curses.KEY_LEFT, curses.KEY_RIGHT) and spotlight is not None:
+                direction = "left" if key == curses.KEY_LEFT else "right"
+                checker = getattr(spotlight, "suppress_terminal_arrow", None)
+                if callable(checker):
+                    try:
+                        if checker(direction):
+                            continue
+                    except Exception:
+                        pass
             if key in (curses.KEY_UP, ord("k"), ord("K"), curses.KEY_LEFT, ord("h")):
                 pending = None
                 selected = (selected - 1) % len(MENU_ITEMS)
@@ -988,6 +1035,9 @@ def channel_select_screen(
                         return chosen
             elif key in (ord("s"), ord("S")):
                 return "shuffle"
+        chosen = spotlight_choice()
+        if chosen is not None:
+            return chosen
         _sync_size(stdscr, renderer)
         frame = renderer.frame
         frame.clear()
@@ -2961,6 +3011,15 @@ class CatFlixApp:
             elif kind in ("pointer_single", "pointer_double"):
                 self._handle_guide_key(10)
             return
+        if kind in ("next", "back"):
+            # Interactive dashboards (for example CH 98 tasks) receive the
+            # matching up/down key before channel navigation.  Other channels
+            # decline and fall through to channel stepping.
+            channel = self.controller.pending or self.controller.current
+            if channel is not None:
+                nav_key = curses.KEY_DOWN if kind == "next" else curses.KEY_UP
+                if channel.handle_key(nav_key):
+                    return
         if kind == "next":
             self._step_channel(1)
         elif kind == "back":
@@ -3618,7 +3677,30 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
             guide_startup = True
             selected_key = "mice"
     elif selected_key is None:
-        selected_key = channel_select_screen(stdscr, renderer, fps=fps)
+        menu_spotlight = None
+        if _spotlight_enabled_for_args(args):
+            menu_spotlight = SpotlightInput(
+                double_click_ms=int(getattr(args, "spotlight_double_click_ms", DEFAULT_DOUBLE_CLICK_MS)),
+                ownership_label="catflix",
+            )
+            try:
+                menu_spotlight.start()
+            except Exception:
+                try:
+                    menu_spotlight.stop()
+                except Exception:
+                    pass
+                menu_spotlight = None
+        try:
+            selected_key = channel_select_screen(
+                stdscr, renderer, fps=fps, spotlight=menu_spotlight
+            )
+        finally:
+            if menu_spotlight is not None:
+                try:
+                    menu_spotlight.stop()
+                except Exception:
+                    pass
         if selected_key is None:
             return
     if not args.no_logo and not guide_startup:

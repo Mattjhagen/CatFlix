@@ -3,10 +3,12 @@
 The hardware mapping was verified on Kali with evtest:
 
 * USB receiver 046d:c53e (bus 0003): keyboard-like interface has
-  KEY_RIGHT (106) = Next, KEY_LEFT (105) = Back; mouse-like interface has
+  KEY_RIGHT (106) = Middle, KEY_LEFT (105) = Bottom; mouse-like interface has
   BTN_LEFT (272) = Top/Pointer.
 * Direct Bluetooth 046d:b503 (bus 0005): SPOTLIGHT Keyboard has the same
   KEY_RIGHT/KEY_LEFT buttons; SPOTLIGHT Mouse has BTN_LEFT = Top/Pointer.
+* CatFlix maps Middle (KEY_RIGHT) to UP / previous and Bottom (KEY_LEFT) to
+  DOWN / next, matching the physical remote layout confirmed by the owner.
 * The separate Logitech receiver 046d:c534 is never opened or grabbed.
 
 Devices are discovered by sysfs bus/vendor/product IDs, device identity and
@@ -64,7 +66,7 @@ SPOTLIGHT_DOUBLE_CLICK_MIN_MS = 50
 SPOTLIGHT_DOUBLE_CLICK_MAX_MS = 2000
 DEFAULT_DEDUPE_MS = 300
 DEFAULT_OWNERSHIP_LOCK_NAME = "catflix-spotlight.lock"
-_ROLE_LABELS = {"buttons": "Next/Back buttons", "pointer": "Top pointer"}
+_ROLE_LABELS = {"buttons": "Middle/Bottom buttons", "pointer": "Top pointer"}
 _HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
 
 
@@ -497,7 +499,7 @@ def parse_input_events(data: bytes, remainder: bytes = b"") -> Tuple[List[Tuple[
 
 @dataclass(frozen=True)
 class SpotlightAction:
-    kind: str  # next, back, pointer_single, pointer_double
+    kind: str  # back (up/previous), next (down/next), pointer_single, pointer_double
     timestamp: float
     raw_code: Optional[int] = None
 
@@ -1022,12 +1024,14 @@ class SpotlightInput:
                 except Exception:
                     pass
             if role == "buttons":
+                # Physical Middle (KEY_RIGHT) navigates UP / previous channel.
+                # Physical Bottom (KEY_LEFT) navigates DOWN / next channel.
                 if code == KEY_RIGHT:
                     self._record_direction("right", now)
-                    self._emit(SpotlightAction("next", now, code))
+                    self._emit(SpotlightAction("back", now, code))
                 elif code == KEY_LEFT:
                     self._record_direction("left", now)
-                    self._emit(SpotlightAction("back", now, code))
+                    self._emit(SpotlightAction("next", now, code))
             elif role == "pointer" and code == BTN_LEFT:
                 for action in self._click.press(now, code):
                     self._emit(action)

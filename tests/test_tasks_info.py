@@ -32,6 +32,8 @@ from channels.tasks import (
     state_path_for,
 )
 from engine import Frame, HeadlessRenderer, ShowController
+from spotlight import SpotlightAction
+from tests.test_cli import FakeScreen
 
 SAMPLE = {
     "date": "Thursday, December 25, 2026",
@@ -210,6 +212,31 @@ class TasksChannelTests(TasksEnvMixin, unittest.TestCase):
         state = load_state(state_path_for(self.tasks_path))
         self.assertIn("a", state["unchecked"])
         self.assertNotIn("a", state["checked"])
+
+    def test_spotlight_middle_bottom_navigate_task_highlight(self) -> None:
+        self.write_tasks()
+        screen = FakeScreen(80, 30)
+        renderer = HeadlessRenderer(80, 30)
+        app = catflix.CatFlixApp(
+            renderer, screen, cat_mode=False, mode="single", start_channel="tasks",
+            duration_seconds=None, fps=30, seed=2,
+        )
+        channel = app.controller.current
+        self.assertEqual(app.controller.channel_key, "tasks")
+        self.assertEqual(channel.selected, 0)
+        # Middle (back) moves the highlight up and wraps.
+        app._handle_spotlight_action(SpotlightAction("back", 0))
+        self.assertEqual(channel.selected, 2)
+        self.assertEqual(app.controller.channel_key, "tasks")
+        # Bottom (next) moves the highlight down and wraps.
+        app._handle_spotlight_action(SpotlightAction("next", 0))
+        self.assertEqual(channel.selected, 0)
+        app._handle_spotlight_action(SpotlightAction("next", 0))
+        self.assertEqual(channel.selected, 1)
+        self.assertEqual(app.controller.channel_key, "tasks")
+        # Top single click keeps its existing playback behavior (open guide).
+        app._handle_spotlight_action(SpotlightAction("pointer_single", 0))
+        self.assertTrue(app.guide_open)
 
     def test_render_80x30_and_ascii_and_missing(self) -> None:
         self.write_tasks()
