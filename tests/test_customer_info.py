@@ -50,6 +50,7 @@ from engine import (
     NAVY_DIM,
     NAVY_GOLD,
     NAVY_RED,
+    GUIDE,
     SELECT_BAR,
     ShowController,
 )
@@ -501,7 +502,7 @@ class CustomerInfoRenderingTests(unittest.TestCase):
         for pw, ph in ((16, 4), (24, 6), (40, 9)):
             with self.subTest(preview=(pw, ph)):
                 frame = Frame(60, 20)
-                frame.clear(NAVY)
+                frame.clear(GUIDE)
                 x, y = 5, 3
                 catflix._draw_guide_preview(frame, "customerinfo", x, y, pw, ph, 1.3, False)
                 inner = {
@@ -509,7 +510,7 @@ class CustomerInfoRenderingTests(unittest.TestCase):
                     for yy in range(y + 1, y + ph - 1)
                     for xx in range(x + 1, x + pw - 1)
                 }
-                changed = [i for i, (ch, st) in enumerate(zip(frame.chars, frame.styles)) if ch != " " or st != NAVY]
+                changed = [i for i, (ch, st) in enumerate(zip(frame.chars, frame.styles)) if ch != " " or st != GUIDE]
                 self.assertTrue(changed)
                 self.assertTrue(all(i in inner for i in changed), "CH 99 preview leaked outside its viewport")
                 self.assertGreater(frame.nonblank(), 0)

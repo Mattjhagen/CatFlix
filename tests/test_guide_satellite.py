@@ -20,18 +20,18 @@ from channels import CHANNELS, SHUFFLE_INFO, VULNWATCH_INFO, channel_info, guide
 from engine import (
     Frame,
     HeadlessRenderer,
-    NAVY,
-    NAVY_CYAN,
-    NAVY_DIM,
-    NAVY_GOLD,
-    NAVY_RED,
+    GUIDE,
+    GUIDE_CYAN,
+    GUIDE_DIM,
+    GUIDE_GOLD,
+    GUIDE_RED,
     SELECT_BAR,
 )
 from tests.test_battery import _snap
 from tests.test_cli import FakeScreen
 
 FIXED_NOW = 1766580000.0  # deterministic local date/time for layout text
-GUIDE_STYLES = {NAVY, NAVY_CYAN, NAVY_DIM, NAVY_GOLD, NAVY_RED, SELECT_BAR}
+GUIDE_STYLES = {GUIDE, GUIDE_CYAN, GUIDE_DIM, GUIDE_GOLD, GUIDE_RED, SELECT_BAR}
 
 
 def make_app(w: int = 80, h: int = 30, start: str = "mice", **kwargs):
@@ -341,7 +341,7 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
         self.assertIn("ACTUAL", text)
         self.assertIn("PLACEHOLDER 30M", text)
         # The info panel and grid actual cells use gold/cyan, placeholders stay white/dim.
-        self.assertIn(NAVY_GOLD, frame.styles)
+        self.assertIn(GUIDE_GOLD, frame.styles)
         # Provider slot 2 falls back to a placeholder on the same channel.
         frame_slot2 = Frame(120, 40)
         catflix.draw_guide(

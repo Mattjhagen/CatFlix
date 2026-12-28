@@ -554,9 +554,10 @@ def bubble_header_style(kind: str, speaker: str = "") -> int:
     if k == "narration":
         return SELECT_BAR
     if k == "scripture":
-        return NAVY_CYAN
+        # Scripture gets the high-contrast gold highlight bar so it stands out.
+        return SELECT_BAR
     if k == "quote":
-        return NAVY_GOLD
+        return SELECT_BAR
     return speaker_style(speaker)
 
 
