@@ -66,6 +66,7 @@ from live_video import draw_live_preview
 from cinema import (
     CINEMA_ACTIVE_KEYS,
     CINEMA_CHANNEL_META_BY_KEY,
+    VIRTUAL_ACTIVE_KEYS,
     CinemaService,
     CinemaScheduleProvider,
     CombinedScheduleProvider,
@@ -1758,7 +1759,9 @@ def _guide_selected_lines(
     description = sanitize_text(program.description, 220)
     for line in textwrap.wrap(description, width=width)[:3]:
         lines.append((line, GUIDE_CYAN))
-    if key in CINEMA_ACTIVE_KEYS:
+    if key in VIRTUAL_ACTIVE_KEYS:
+        lines.append(("O: VIRTUAL TV OPTIONS  V: LIVE", GUIDE_GOLD))
+    elif key in CINEMA_ACTIVE_KEYS:
         lines.append(("O: BROWSE ON-DEMAND MOVIE LIBRARY", GUIDE_GOLD))
     return lines
 
@@ -1938,6 +1941,8 @@ def draw_guide(
     if pw >= 14:
         if item["key"] == "vulnwatch":
             tag = "SAFE PREVIEW"
+        elif item["key"] in VIRTUAL_ACTIVE_KEYS:
+            tag = "LINEAR TV PREVIEW"
         elif item["key"] in CINEMA_ACTIVE_KEYS:
             tag = "CINEMA PREVIEW"
         else:
@@ -2577,6 +2582,8 @@ class MattFlixApp:
         self.youtube_app: Optional[YouTubeApp] = None
         self.youtube_service = youtube_service
         self.metadata_service = metadata_service
+        if metadata_service is not None:
+            self.cinema_service.metadata_service = metadata_service
         self.guide_category: Optional[str] = None
         self.ambient_mode = bool(ambient_mode)
         self.ambient_rotate_minutes = int(ambient_rotate_minutes) if int(ambient_rotate_minutes) in (15, 30, 60) else 0
@@ -3249,6 +3256,7 @@ class MattFlixApp:
             return False
         if self.metadata_service is None:
             self.metadata_service = MetadataService()
+        self.cinema_service.metadata_service = self.metadata_service
         self.metadata_review_service = MetadataReviewService(self.cinema_service, self.metadata_service)
         self.metadata_review_screen = MetadataReviewScreen(self.metadata_review_service)
         self.home_settings_open = False
@@ -3733,6 +3741,8 @@ class MattFlixApp:
             self.guide_category = None
         self._digit_buffer = None
         self.controller.suspend()
+        if self.metadata_service is not None:
+            self.cinema_service.metadata_service = self.metadata_service
         self.cinema_browser = CinemaBrowser(self.cinema_service)
         self.cinema_browser.playback_mode = self.playback_mode
         self.cinema_browser.open()
@@ -3778,6 +3788,7 @@ class MattFlixApp:
                 state_dir=self.cinema_service.library.state_dir,
                 cache_dir=os.path.join(os.path.expanduser("~"), ".cache", "catflix", "metadata"),
             )
+        self.cinema_service.metadata_service = self.metadata_service
         self.media_detail = MediaDetail(
             self.cinema_service, self.metadata_service, playback_mode=self.playback_mode,
         )
@@ -3826,6 +3837,7 @@ class MattFlixApp:
         self.play_on_screen = CastScreen(
             self.cast_manager, movie_id, title, return_to_detail=return_to_detail,
         )
+        self.controller.suspend()
         return True
 
     def close_cast_screen(self) -> bool:
@@ -3833,6 +3845,13 @@ class MattFlixApp:
             return False
         self.play_on_screen.close()
         self.play_on_screen = None
+        if (
+            not self.guide_open and not self.home_open and not self.home_settings_open
+            and self.cinema_browser is None and self.media_detail is None
+            and self.youtube_app is None and not self.cat_mode
+            and not self.playback_chooser_open
+        ):
+            self.controller.resume()
         return True
 
     def _handle_cast_action(self, action: Any) -> None:
@@ -4575,7 +4594,34 @@ class MattFlixApp:
             self._persist_state()
         self.running = False
 
+    def _handle_virtual_channel_feedback(self, channel: Any) -> None:
+        """Show a virtual channel notice and open the verified cast chooser."""
+        notice_fn = getattr(channel, "consume_notice", None)
+        if callable(notice_fn):
+            try:
+                text = str(notice_fn() or "")
+            except Exception:
+                text = ""
+            if text:
+                self.notify(text, seconds=2.6)
+        action_fn = getattr(channel, "consume_action", None)
+        if callable(action_fn):
+            try:
+                action = action_fn()
+            except Exception:
+                action = None
+            if isinstance(action, dict) and action.get("action") == "cast":
+                if self.open_cast_screen(
+                    str(action.get("movie_id") or ""), str(action.get("title") or "Program"),
+                ):
+                    self.notify("CHOOSE A VERIFIED CAST DESTINATION", seconds=2.6)
+
     def _handle_live_key(self, key: int) -> None:
+        active_overlay = self.controller.pending or self.controller.current
+        if active_overlay is not None and getattr(active_overlay, "overlay_open", False):
+            if active_overlay.handle_key(key):
+                self._handle_virtual_channel_feedback(active_overlay)
+                return
         if ord("0") <= key <= ord("9"):
             self._digit_press(chr(key))
             return
@@ -4588,6 +4634,11 @@ class MattFlixApp:
         # CH 98 uses arrows/Enter/Space/R for its task list; other channels
         # decline and fall through to the global bindings below.
         if key in (ord("o"), ord("O")) and self.controller.channel_key in CINEMA_ACTIVE_KEYS:
+            if self.controller.channel_key in VIRTUAL_ACTIVE_KEYS:
+                channel = self.controller.pending or self.controller.current
+                if channel is not None and channel.handle_key(key):
+                    self._handle_virtual_channel_feedback(channel)
+                    return
             self.open_cinema_browser()
             return
         if key in (curses.KEY_HOME, ord("g"), ord("G")):
@@ -4616,6 +4667,7 @@ class MattFlixApp:
                 return
         channel = self.controller.pending or self.controller.current
         if channel is not None and channel.handle_key(key):
+            self._handle_virtual_channel_feedback(channel)
             return
         if key in (curses.KEY_UP, ord("k"), ord("K")):
             self._step_channel(-1)
@@ -4694,8 +4746,10 @@ class MattFlixApp:
             selected_key = ""
             if items and 0 <= self.guide_selected < len(items):
                 selected_key = items[self.guide_selected]["key"]
-            if selected_key in CINEMA_ACTIVE_KEYS:
+            if selected_key == "cinema":
                 self.open_cinema_browser()
+            elif selected_key in VIRTUAL_ACTIVE_KEYS:
+                self.notify("TUNE THIS VIRTUAL CHANNEL THEN PRESS O FOR PROGRAM OPTIONS")
             else:
                 self.notify("SELECT CH 38 MATTFLIX CINEMA TO BROWSE MOVIES")
             return
@@ -5026,6 +5080,14 @@ class MattFlixApp:
             if not (ord("0") <= key <= ord("9")):
                 self._cancel_channel_entry()
         if key == 27:
+            active_channel = self.controller.pending or self.controller.current
+            close_overlay = getattr(active_channel, "close_overlay", None)
+            if callable(close_overlay):
+                try:
+                    if close_overlay():
+                        return
+                except Exception:
+                    pass
             if self.guide_open:
                 if self.guide_from_startup:
                     self.guide_open = False

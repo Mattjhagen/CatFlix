@@ -32,6 +32,7 @@ from channels import (
     CINEMA_KEYS,
     MENU_ITEMS,
     SHUFFLE_KEYS,
+    TUNABLE_CHANNELS,
     TUNABLE_KEYS,
     channel_info,
     create_channel,
@@ -44,8 +45,10 @@ from channels.live_tv import draw_offline_slate
 from cinema import (
     CINEMA_ACTIVE_KEYS,
     CINEMA_CHANNEL_META,
+    CINEMA_CHANNELS,
     CINEMA_RESERVED_CHANNELS,
     DEFAULT_MOVIE_DURATION,
+    VIRTUAL_ACTIVE_KEYS,
     CinemaService,
 )
 from cinema_browser import CinemaBrowser
@@ -200,33 +203,39 @@ class CinemaEngineTests(unittest.TestCase):
 
 
 class CinemaRegistryScheduleTests(unittest.TestCase):
-    def test_reserved_cinema_channels_and_ch38_registration(self) -> None:
-        self.assertEqual([item["number"] for item in CINEMA_CHANNEL_META], [str(n) for n in range(38, 47)])
-        self.assertEqual(
-            [item["number"] for item in CINEMA_RESERVED_CHANNELS],
-            ["39", "40", "41", "42", "43", "44", "45", "46"],
-        )
-        self.assertEqual(CINEMA_KEYS, ["cinema"])
-        self.assertEqual(CINEMA_ACTIVE_KEYS, ("cinema",))
+    def test_virtual_linear_channels_and_ch38_registration(self) -> None:
+        expected_numbers = [str(n) for n in range(38, 47)] + ["48", "49", "50", "51", "52"]
+        self.assertEqual([item["number"] for item in CINEMA_CHANNEL_META], expected_numbers)
+        self.assertEqual([item["number"] for item in CINEMA_RESERVED_CHANNELS], ["39"])
+        expected_keys = [item["key"] for item in CINEMA_CHANNELS]
+        self.assertEqual(CINEMA_KEYS, expected_keys)
+        self.assertEqual(CINEMA_ACTIVE_KEYS, tuple(expected_keys))
+        self.assertEqual(VIRTUAL_ACTIVE_KEYS, tuple(expected_keys[1:]))
         self.assertEqual(normalize_channel("38"), "cinema")
         self.assertEqual(normalize_channel("cinema"), "cinema")
         self.assertEqual(normalize_channel("movies"), "cinema")
         self.assertEqual(channel_info("38")["name"], "MattFlix Cinema")
         self.assertIsNone(normalize_channel("39"))
-        self.assertIsNone(normalize_channel("44"))
-        self.assertIsNone(normalize_channel("45"))
-        self.assertIsNone(normalize_channel("46"))
-        for number in range(39, 47):
-            self.assertNotIn(str(number), TUNABLE_KEYS)
-            self.assertNotIn(str(number), [item["number"] for item in guide_items(False)])
+        for number, key in zip(["40", "41", "42", "43", "44", "45", "46", "48", "49", "50", "51", "52"], VIRTUAL_ACTIVE_KEYS):
+            self.assertEqual(normalize_channel(number), key)
+            self.assertIn(number, [item["number"] for item in TUNABLE_CHANNELS])
+            self.assertIn(key, TUNABLE_KEYS)
+            self.assertIn(key, [item["key"] for item in MENU_ITEMS])
+            self.assertIn(key, [item["key"] for item in guide_items(False)])
+            self.assertNotIn(key, SHUFFLE_KEYS)
+            self.assertEqual(create_channel(number, 80, 30).id, key)
+        self.assertNotIn("39", [item["number"] for item in TUNABLE_CHANNELS])
+        self.assertNotIn("39", [item["number"] for item in guide_items(False)])
         self.assertIn("cinema", TUNABLE_KEYS)
-        self.assertIn("cinema", [item["key"] for item in MENU_ITEMS])
-        self.assertIn("cinema", [item["key"] for item in guide_items(False)])
-        self.assertNotIn("cinema", SHUFFLE_KEYS)
+        self.assertIn("aviation_live", [item["key"] for item in guide_items(False)])
+        self.assertEqual(channel_info("47")["key"], "aviation_live")
         keys = manual_channel_keys()
         self.assertLess(keys.index("omaha_live"), keys.index("cinema"))
-        self.assertEqual(keys[keys.index("cinema") + 1], "aviation_live")
-        self.assertEqual(keys[keys.index("aviation_live") + 1], "dailybrief")
+        self.assertEqual(keys[keys.index("cinema") + 1], VIRTUAL_ACTIVE_KEYS[0])
+        aviation_index = keys.index("aviation_live")
+        self.assertEqual(keys[aviation_index - 1], "cinema_shorts")
+        self.assertEqual(keys[aviation_index + 1], "cinema_action_live")
+        self.assertEqual(keys.index("cinema_animation") + 1, keys.index("dailybrief"))
         self.assertEqual(create_channel("38", 80, 30).id, "cinema")
 
     def test_scheduler_deterministic_wall_clock_offsets_and_upcoming(self) -> None:

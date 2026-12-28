@@ -25,6 +25,8 @@ if ROOT not in sys.path:
 import catflix
 from channels import (
     CHANNELS,
+    CINEMA_POST_AVIATION,
+    CINEMA_PRE_AVIATION,
     SCRIPTED_KEYS,
     SHUFFLE_INFO,
     VULNWATCH_INFO,
@@ -99,13 +101,15 @@ class RegistryV2Tests(unittest.TestCase):
                                           "rainy_night", "old_library", "midnight_express", "mountain_retreat",
                                           "late_night_cafe", "lighthouse", "zen_garden", "northern_lights",
                                           "orbital_observatory", "back_to_2002", "quiet_sanctuary", "ocean_sunset",
-                                          "capitol_live", "earth_from_space", "wildlife_live", "omaha_live",
-                                          "cinema", "aviation_live", "dailybrief", "tasks", "customerinfo"])
+                                          "capitol_live", "earth_from_space", "wildlife_live", "omaha_live"]
+                         + [item["key"] for item in CINEMA_PRE_AVIATION] + ["aviation_live"]
+                         + [item["key"] for item in CINEMA_POST_AVIATION]
+                         + ["dailybrief", "tasks", "customerinfo"])
         integration = guide_items(True)
         self.assertEqual(integration, guide_items(False))
         self.assertEqual(integration[0]["key"], "vulnwatch")
         self.assertEqual(integration[0]["number"], "0")
-        self.assertEqual(len(integration), len(CHANNELS) + 25)
+        self.assertEqual(len(integration), len(CHANNELS) + 37)
         # Automatic shuffle only rotates numbered entertainment channels.
         for seed in range(25):
             ctrl = ShowController(100, 30, rng=random.Random(seed), mode="shuffle")
@@ -670,12 +674,12 @@ class GuideAndNavigationTests(unittest.TestCase):
         # Guide wraps around at both ends and scrolls through all rows.
         app.handle_key(curses.KEY_LEFT)
         app.handle_key(curses.KEY_END)
-        # Guide ends at CH 99, after CH 01-19, CH 38/47 and CH 97/98.
-        self.assertEqual(app.guide_selected, len(CHANNELS) + 24)
+        # Guide ends at CH 99, after CH 01-19, CH 38-52 and CH 97/98.
+        self.assertEqual(app.guide_selected, len(CHANNELS) + 36)
         app.handle_key(curses.KEY_DOWN)
         self.assertEqual(app.guide_selected, 0)
         app.handle_key(curses.KEY_UP)
-        self.assertEqual(app.guide_selected, len(CHANNELS) + 24)
+        self.assertEqual(app.guide_selected, len(CHANNELS) + 36)
         app.handle_key(curses.KEY_HOME)
         self.assertEqual(app.guide_selected, 0)
         frame = renderer.frame
@@ -786,7 +790,7 @@ class GuideAndNavigationTests(unittest.TestCase):
     def test_ch00_vulnwatch_gateway_and_standalone_safety(self) -> None:
         app, ctrl, _renderer, _screen = make_app(vulnwatch=True, vulnwatch_status="ONLINE")
         app.handle_key(curses.KEY_LEFT)
-        self.assertEqual(len(app.guide_items()), len(CHANNELS) + 25)
+        self.assertEqual(len(app.guide_items()), len(CHANNELS) + 37)
         app.handle_key(curses.KEY_HOME)
         self.assertEqual(app.guide_items()[app.guide_selected]["key"], "vulnwatch")
         app.handle_key(10)

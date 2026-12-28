@@ -85,8 +85,15 @@ LIVE_CHANNELS: List[Dict[str, str]] = [dict(item) for item in LIVE_CHANNEL_META]
 # ASCII.  Configurable in aviation.py; excluded from automatic shuffle.
 AVIATION_CHANNELS: List[Dict[str, str]] = [dict(item) for item in AVIATION_CHANNEL_META]
 
-# Personal Cinema Network (CH 38 MattFlix Cinema active; CH 39-46 reserved for
-# future genre channels and therefore not tunable yet).
+# Personal Cinema Network: CH 38 MattFlix Cinema plus Virtual Linear TV
+# channels (CH 40-46 and CH 48-52).  CH 47 Aviation Live stays in its original
+# place between the two groups.  CH 39 remains reserved.
+CINEMA_PRE_AVIATION: List[Dict[str, str]] = [
+    dict(item) for item in CINEMA_CHANNELS if int(item.get("number") or 0) < 47
+]
+CINEMA_POST_AVIATION: List[Dict[str, str]] = [
+    dict(item) for item in CINEMA_CHANNELS if int(item.get("number") or 0) > 47
+]
 
 # Shuffle is a non-numbered mode.  It never occupies a channel number and is
 # never part of automatic shuffle itself.
@@ -122,7 +129,8 @@ UTILITY_CHANNELS: List[Dict[str, str]] = [
 # story channels, utility channels, then the non-numbered shuffle mode.
 # Guides can scroll through any number of channels.
 MENU_ITEMS: List[Dict[str, str]] = (
-    CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + LIVE_CHANNELS + CINEMA_CHANNELS + AVIATION_CHANNELS + UTILITY_CHANNELS + [SHUFFLE_INFO]
+    CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + LIVE_CHANNELS
+    + CINEMA_PRE_AVIATION + AVIATION_CHANNELS + CINEMA_POST_AVIATION + UTILITY_CHANNELS + [SHUFFLE_INFO]
 )
 
 # SCRIPTED_KEYS is the shuffle rotation: entertainment/news only, never
@@ -138,7 +146,7 @@ LIVE_KEYS: List[str] = [item["key"] for item in LIVE_CHANNELS]
 CINEMA_KEYS: List[str] = [item["key"] for item in CINEMA_CHANNELS]
 AVIATION_KEYS: List[str] = [item["key"] for item in AVIATION_CHANNELS]
 # Every registered, directly tunable channel in guide order.
-TUNABLE_CHANNELS: List[Dict[str, str]] = [VULNWATCH_INFO] + CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + LIVE_CHANNELS + CINEMA_CHANNELS + AVIATION_CHANNELS + UTILITY_CHANNELS
+TUNABLE_CHANNELS: List[Dict[str, str]] = [VULNWATCH_INFO] + CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + LIVE_CHANNELS + CINEMA_PRE_AVIATION + AVIATION_CHANNELS + CINEMA_POST_AVIATION + UTILITY_CHANNELS
 TUNABLE_KEYS: List[str] = [item["key"] for item in TUNABLE_CHANNELS]
 VULNWATCH_KEYS: List[str] = ["vulnwatch"]
 ALL_KEYS: List[str] = TUNABLE_KEYS + ["shuffle"]
@@ -198,6 +206,18 @@ _MODULES: Dict[str, str] = {
     "wildlife_live": "channels.live_tv",
     "omaha_live": "channels.live_tv",
     "cinema": "channels.cinema",
+    "cinema_comedy": "channels.cinema",
+    "cinema_scifi": "channels.cinema",
+    "cinema_classics": "channels.cinema",
+    "cinema_documentary": "channels.cinema",
+    "cinema_late_night": "channels.cinema",
+    "cinema_series": "channels.cinema",
+    "cinema_shorts": "channels.cinema",
+    "cinema_action_live": "channels.cinema",
+    "cinema_drama": "channels.cinema",
+    "cinema_thriller": "channels.cinema",
+    "cinema_family": "channels.cinema",
+    "cinema_animation": "channels.cinema",
     "aviation_live": "channels.aviation",
 }
 
@@ -265,6 +285,32 @@ _ALIASES: Dict[str, str] = {
     "38": "cinema", "ch38": "cinema", "channel38": "cinema", "cinema": "cinema",
     "catflix cinema": "cinema", "catflix_cinema": "cinema", "catflix-cinema": "cinema",
     "movies": "cinema", "movie": "cinema", "personal cinema": "cinema",
+    "40": "cinema_comedy", "ch40": "cinema_comedy", "channel40": "cinema_comedy",
+    "cinema_comedy": "cinema_comedy", "cinema comedy": "cinema_comedy", "comedy": "cinema_comedy",
+    "41": "cinema_scifi", "ch41": "cinema_scifi", "channel41": "cinema_scifi",
+    "cinema_scifi": "cinema_scifi", "cinema sci-fi": "cinema_scifi", "sci-fi": "cinema_scifi",
+    "sci fi": "cinema_scifi", "scifi": "cinema_scifi",
+    "42": "cinema_classics", "ch42": "cinema_classics", "channel42": "cinema_classics",
+    "cinema_classics": "cinema_classics", "cinema classics": "cinema_classics", "classic movies": "cinema_classics",
+    "43": "cinema_documentary", "ch43": "cinema_documentary", "channel43": "cinema_documentary",
+    "cinema_documentary": "cinema_documentary", "cinema documentary": "cinema_documentary",
+    "documentary": "cinema_documentary", "documentaries": "cinema_documentary",
+    "44": "cinema_late_night", "ch44": "cinema_late_night", "channel44": "cinema_late_night",
+    "cinema_late_night": "cinema_late_night", "cinema late night": "cinema_late_night", "late night": "cinema_late_night",
+    "45": "cinema_series", "ch45": "cinema_series", "channel45": "cinema_series",
+    "cinema_series": "cinema_series", "cinema series": "cinema_series", "series": "cinema_series",
+    "46": "cinema_shorts", "ch46": "cinema_shorts", "channel46": "cinema_shorts",
+    "cinema_shorts": "cinema_shorts", "cinema shorts": "cinema_shorts", "shorts": "cinema_shorts",
+    "48": "cinema_action_live", "ch48": "cinema_action_live", "channel48": "cinema_action_live",
+    "cinema_action_live": "cinema_action_live", "cinema action": "cinema_action_live", "action": "cinema_action_live",
+    "49": "cinema_drama", "ch49": "cinema_drama", "channel49": "cinema_drama",
+    "cinema_drama": "cinema_drama", "cinema drama": "cinema_drama", "drama": "cinema_drama",
+    "50": "cinema_thriller", "ch50": "cinema_thriller", "channel50": "cinema_thriller",
+    "cinema_thriller": "cinema_thriller", "cinema thriller": "cinema_thriller", "thriller": "cinema_thriller",
+    "51": "cinema_family", "ch51": "cinema_family", "channel51": "cinema_family",
+    "cinema_family": "cinema_family", "cinema family": "cinema_family", "family": "cinema_family",
+    "52": "cinema_animation", "ch52": "cinema_animation", "channel52": "cinema_animation",
+    "cinema_animation": "cinema_animation", "cinema animation": "cinema_animation", "animation": "cinema_animation",
     "47": "aviation_live", "ch47": "aviation_live", "channel47": "aviation_live",
     "aviation": "aviation_live", "aviation live": "aviation_live", "aviation_live": "aviation_live",
     "aviation-live": "aviation_live", "aviation camera": "aviation_live", "airport": "aviation_live",
@@ -392,7 +438,7 @@ def guide_items(vulnwatch: bool = False, category: Optional[str] = None) -> List
         # parameter is retained for backwards-compatible callers.
         if is_channel_enabled(VULNWATCH_INFO, disabled):
             items.append(VULNWATCH_INFO)
-    for item in CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + LIVE_CHANNELS + CINEMA_CHANNELS + AVIATION_CHANNELS + UTILITY_CHANNELS:
+    for item in CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + LIVE_CHANNELS + CINEMA_PRE_AVIATION + AVIATION_CHANNELS + CINEMA_POST_AVIATION + UTILITY_CHANNELS:
         if not is_channel_enabled(item, disabled):
             continue
         if category_key:

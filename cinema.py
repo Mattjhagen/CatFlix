@@ -36,6 +36,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 
 from live_video import Cue, build_remote_ffmpeg_command, find_ffmpeg, find_whisper_command, parse_captions, parse_srt
 from media_catalog import MediaCatalog, is_ignored_part, parse_movie_filename
+from virtual_tv import VirtualTVStore
 
 # Reserved channel numbers CH 38-46.  Only CH 38 is enabled in the registry
 # until the owner enables genre/series/on-demand channels after validating the
@@ -50,42 +51,67 @@ CINEMA_CHANNEL_META: List[Dict[str, str]] = [
     {
         "key": "cinema_action", "number": "39", "name": "MattFlix Action", "station": "ACTN",
         "category": "cinema", "enabled": "0", "genres": "action",
-        "tagline": "Reserved CH 39 for the MattFlix Action genre channel (not enabled yet).",
+        "tagline": "Reserved CH 39 for a future MattFlix Action channel (not enabled yet).",
     },
     {
         "key": "cinema_comedy", "number": "40", "name": "MattFlix Comedy", "station": "COM",
-        "category": "cinema", "enabled": "0", "genres": "comedy",
-        "tagline": "Reserved CH 40 for the MattFlix Comedy genre channel (not enabled yet).",
+        "category": "cinema", "enabled": "1", "genres": "comedy", "linear": "1",
+        "tagline": "Virtual Linear TV: verified comedy titles on a persistent seven-day schedule.",
     },
     {
         "key": "cinema_scifi", "number": "41", "name": "MattFlix Sci-Fi", "station": "SCFI",
-        "category": "cinema", "enabled": "0", "genres": "sci-fi",
-        "tagline": "Reserved CH 41 for the MattFlix Sci-Fi genre channel (not enabled yet).",
+        "category": "cinema", "enabled": "1", "genres": "sci-fi", "linear": "1",
+        "tagline": "Virtual Linear TV: verified sci-fi titles on a persistent seven-day schedule.",
     },
     {
         "key": "cinema_classics", "number": "42", "name": "MattFlix Classics", "station": "CLSC",
-        "category": "cinema", "enabled": "0", "genres": "classics",
-        "tagline": "Reserved CH 42 for the MattFlix Classics genre channel (not enabled yet).",
+        "category": "cinema", "enabled": "1", "genres": "classics", "linear": "1",
+        "tagline": "Virtual Linear TV: titles verified as classics on a persistent seven-day schedule.",
     },
     {
         "key": "cinema_documentary", "number": "43", "name": "MattFlix Documentary", "station": "DOC",
-        "category": "cinema", "enabled": "0", "genres": "documentary",
-        "tagline": "Reserved CH 43 for the MattFlix Documentary genre channel (not enabled yet).",
+        "category": "cinema", "enabled": "1", "genres": "documentary", "linear": "1",
+        "tagline": "Virtual Linear TV: verified documentary titles on a persistent seven-day schedule.",
     },
     {
         "key": "cinema_late_night", "number": "44", "name": "MattFlix Late Night", "station": "LATE",
-        "category": "cinema", "enabled": "0", "genres": "late-night",
-        "tagline": "Reserved CH 44 for the MattFlix Late Night genre channel (not enabled yet).",
+        "category": "cinema", "enabled": "1", "genres": "late-night", "linear": "1",
+        "tagline": "Virtual Linear TV: verified late-night titles on a persistent seven-day schedule.",
     },
     {
         "key": "cinema_series", "number": "45", "name": "MattFlix Series", "station": "SERI",
-        "category": "cinema", "enabled": "0", "genres": "series",
-        "tagline": "Reserved CH 45 for ordered television series and episodes (not enabled yet).",
+        "category": "cinema", "enabled": "1", "genres": "series", "linear": "1",
+        "tagline": "Virtual Linear TV: ordered television episodes on a persistent seven-day schedule.",
     },
     {
-        "key": "cinema_on_demand", "number": "46", "name": "MattFlix On Demand", "station": "ONDM",
-        "category": "cinema", "enabled": "0", "genres": "all",
-        "tagline": "Reserved CH 46 for the MattFlix On Demand library channel (not enabled yet).",
+        "key": "cinema_shorts", "number": "46", "name": "MattFlix Shorts", "station": "SHOR",
+        "category": "cinema", "enabled": "1", "genres": "short", "linear": "1",
+        "tagline": "Virtual Linear TV: verified short films on a persistent seven-day schedule.",
+    },
+    {
+        "key": "cinema_action_live", "number": "48", "name": "MattFlix Action", "station": "ACTN",
+        "category": "cinema", "enabled": "1", "genres": "action", "linear": "1",
+        "tagline": "Virtual Linear TV: verified action titles on a persistent seven-day schedule.",
+    },
+    {
+        "key": "cinema_drama", "number": "49", "name": "MattFlix Drama", "station": "DRAM",
+        "category": "cinema", "enabled": "1", "genres": "drama", "linear": "1",
+        "tagline": "Virtual Linear TV: verified drama titles on a persistent seven-day schedule.",
+    },
+    {
+        "key": "cinema_thriller", "number": "50", "name": "MattFlix Thriller", "station": "THRL",
+        "category": "cinema", "enabled": "1", "genres": "thriller", "linear": "1",
+        "tagline": "Virtual Linear TV: verified thriller titles on a persistent seven-day schedule.",
+    },
+    {
+        "key": "cinema_family", "number": "51", "name": "MattFlix Family", "station": "FAM",
+        "category": "cinema", "enabled": "1", "genres": "family", "linear": "1",
+        "tagline": "Virtual Linear TV: verified family titles on a persistent seven-day schedule.",
+    },
+    {
+        "key": "cinema_animation", "number": "52", "name": "MattFlix Animation", "station": "ANIM",
+        "category": "cinema", "enabled": "1", "genres": "animation", "linear": "1",
+        "tagline": "Virtual Linear TV: verified animation titles on a persistent seven-day schedule.",
     },
 ]
 CINEMA_CHANNELS: List[Dict[str, str]] = [dict(item) for item in CINEMA_CHANNEL_META if item.get("enabled") == "1"]
@@ -94,6 +120,12 @@ CINEMA_CHANNEL_META_BY_KEY: Dict[str, Dict[str, str]] = {item["key"]: item for i
 CINEMA_ACTIVE_KEYS: Tuple[str, ...] = tuple(item["key"] for item in CINEMA_CHANNELS)
 CINEMA_ACTIVE_NUMBERS: Tuple[str, ...] = tuple(item["number"] for item in CINEMA_CHANNELS)
 CINEMA_RESERVED_NUMBERS: Tuple[str, ...] = tuple(item["number"] for item in CINEMA_RESERVED_CHANNELS)
+VIRTUAL_CHANNELS: List[Dict[str, str]] = [
+    dict(item) for item in CINEMA_CHANNEL_META
+    if item.get("enabled") == "1" and item.get("linear") == "1"
+]
+VIRTUAL_ACTIVE_KEYS: Tuple[str, ...] = tuple(item["key"] for item in VIRTUAL_CHANNELS)
+VIRTUAL_ACTIVE_NUMBERS: Tuple[str, ...] = tuple(item["number"] for item in VIRTUAL_CHANNELS)
 
 MEDIA_EXTENSIONS: Tuple[str, ...] = (".mp4", ".mkv", ".avi", ".mov", ".webm")
 SUBTITLE_EXTENSIONS: Tuple[str, ...] = (".srt", ".vtt", ".ass", ".ssa")
@@ -1395,6 +1427,29 @@ class CinemaLibrary:
             return movie.path if os.path.isfile(movie.path) else None
         return None
 
+    def movie_available(self, movie: MovieEntry) -> bool:
+        """Verify a catalog title is present without starting a decoder.
+
+        Local files are checked directly.  Read-only R510 catalog entries were
+        verified by the catalog scan and must still have a safe remote path.
+        Synthetic test footage is always logically available.
+        """
+        if movie is None:
+            return False
+        source = str(getattr(movie, "source", "") or "")
+        if source == "synthetic":
+            return True
+        if source == "local":
+            path = str(getattr(movie, "path", "") or "")
+            return bool(path) and os.path.isfile(path) and os.path.getsize(path) > 0
+        if source == "ssh":
+            try:
+                self.validate_remote_path(str(getattr(movie, "path", "") or ""))
+                return True
+            except ValueError:
+                return False
+        return False
+
     def cached_remote_path(self, movie: MovieEntry) -> str:
         safe_id = re.sub(r"[^A-Za-z0-9_.-]", "_", movie.movie_id)
         ext = movie.extension if movie.extension.lower() in MEDIA_EXTENSIONS else ".bin"
@@ -1766,6 +1821,8 @@ class CinemaService:
         self._media_catalog: Optional[MediaCatalog] = None
         self._catalog_dirty = True
         self.genre_filter = ""
+        self.metadata_service: Any = None
+        self._virtual_store: Optional[VirtualTVStore] = None
 
     # -- catalog -------------------------------------------------------------
     @property
@@ -1940,10 +1997,56 @@ class CinemaService:
                 return movie
         return None
 
+    # -- Virtual Linear TV ---------------------------------------------------
+    @property
+    def virtual_store(self) -> VirtualTVStore:
+        if self._virtual_store is None:
+            self._virtual_store = VirtualTVStore(self.library.state_dir)
+        return self._virtual_store
+
+    def _virtual_specs(self) -> List[Dict[str, str]]:
+        return [
+            CINEMA_CHANNEL_META_BY_KEY[key]
+            for key in VIRTUAL_ACTIVE_KEYS
+            if key in CINEMA_CHANNEL_META_BY_KEY
+        ]
+
+    def is_movie_available(self, movie: MovieEntry) -> bool:
+        try:
+            return bool(self.library.movie_available(movie))
+        except Exception:
+            return False
+
+    def virtual_channel_status(self, channel_key: str, now_ts: Optional[float] = None) -> str:
+        ts = time.time() if now_ts is None else float(now_ts)
+        key = str(channel_key or "")
+        if key not in VIRTUAL_ACTIVE_KEYS:
+            return self.status
+        return self.virtual_store.status(
+            key, self.movies(), self._virtual_specs(), ts, self.is_movie_available,
+        )
+
+    def virtual_channel_available(self, channel_key: str, now_ts: Optional[float] = None) -> bool:
+        ts = time.time() if now_ts is None else float(now_ts)
+        key = str(channel_key or "")
+        if key not in VIRTUAL_ACTIVE_KEYS:
+            return False
+        return self.virtual_store.channel_available(
+            key, self.movies(), self._virtual_specs(), ts, self.is_movie_available,
+        )
+
     def slot_at(self, now_ts: float, channel_key: str = "cinema") -> Optional[MovieSlot]:
+        if channel_key in VIRTUAL_ACTIVE_KEYS:
+            return self.virtual_store.slot_at(
+                channel_key, self.movies(), self._virtual_specs(), float(now_ts), self.is_movie_available,
+            )
         return self.scheduler.slot_at(now_ts, self.movies(), channel_key)
 
     def upcoming(self, now_ts: float, count: int = 3, channel_key: str = "cinema") -> List[MovieSlot]:
+        if channel_key in VIRTUAL_ACTIVE_KEYS:
+            return self.virtual_store.upcoming(
+                channel_key, self.movies(), self._virtual_specs(), float(now_ts), count, self.is_movie_available,
+            )
         return self.scheduler.upcoming(now_ts, self.movies(), count, channel_key)
 
     # -- browser lists -------------------------------------------------------
@@ -2316,6 +2419,43 @@ class CinemaScheduleProvider:
     def __init__(self, service: CinemaService) -> None:
         self.service = service
 
+    @staticmethod
+    def _program_from_slot(key: str, slot: Any, upcoming: Sequence[Any], *, linear: bool) -> Any:
+        from schedule import Program
+
+        movie = slot.movie
+        next_text = ""
+        if upcoming:
+            nxt = upcoming[0]
+            next_text = f" Upcoming: {nxt.movie.title} at {_clock(nxt.start_ts)}."
+        prefix = "Program" if linear else "Movie"
+        kind_text = ""
+        if getattr(movie, "media_kind", "") == "episode" and getattr(movie, "series", ""):
+            kind_text = (
+                f" Series: {movie.series} S{int(movie.season or 0):02d}"
+                f"E{int(movie.episode or 0):02d}."
+            )
+        genres = [
+            str(item) for item in (getattr(movie, "genres", ()) or ())
+            if str(item).strip().lower() not in ("cinema", "movie", "series")
+        ]
+        genre_text = f" Verified genres: {', '.join(genres[:4])}." if linear and genres else ""
+        description = (
+            f"{prefix}: {movie.title}.{kind_text} Airing {_clock(slot.start_ts)} - {_clock(slot.feature_end_ts)} "
+            f"({_duration_minutes(slot.feature_end_ts - slot.start_ts)} min).{genre_text} "
+            "A 30-second original station ident, upcoming-program introduction and intermission follow."
+            f"{next_text}"
+        )
+        return Program(
+            channel_key=key,
+            title=movie.title,
+            description=description,
+            duration_minutes=_duration_minutes(slot.end_ts - slot.start_ts),
+            actual=True,
+            status=f"{_clock(slot.start_ts)}-{_clock(slot.feature_end_ts)}",
+            source="virtual-schedule" if linear else "cinema-schedule",
+        )
+
     def programs_for(
         self,
         items: Sequence[Mapping[str, Any]],
@@ -2329,6 +2469,27 @@ class CinemaScheduleProvider:
         for item in items:
             key = str(item.get("key") or "")
             if key not in CINEMA_ACTIVE_KEYS:
+                continue
+            if key in VIRTUAL_ACTIVE_KEYS:
+                programs: List[Any] = []
+                for slot_ts in slot_starts:
+                    ts = float(slot_ts) + 1.0
+                    slot = self.service.slot_at(ts, key)
+                    if slot is None:
+                        reason = self.service.virtual_channel_status(key, ts)
+                        programs.append(Program(
+                            channel_key=key,
+                            title="PROGRAM UNAVAILABLE - NOTHING SCHEDULED",
+                            description=reason,
+                            duration_minutes=30,
+                            actual=False,
+                            status="UNAVAILABLE",
+                            source="virtual-unavailable",
+                        ))
+                        continue
+                    upcoming = self.service.upcoming(ts, 2, key)
+                    programs.append(self._program_from_slot(key, slot, upcoming, linear=True))
+                result[key] = programs
                 continue
             ordered = self.service.scheduler.ordered(movies, key)
             if not ordered:
@@ -2347,32 +2508,13 @@ class CinemaScheduleProvider:
                     for _slot in slot_starts
                 ]
                 continue
-            programs: List[Any] = []
+            programs = []
             for slot_ts in slot_starts:
                 slot = self.service.scheduler.slot_at(float(slot_ts) + 1.0, ordered, key)
                 if slot is None:
                     continue
                 upcoming = self.service.scheduler.upcoming(float(slot_ts) + 1.0, ordered, 2, key)
-                movie = slot.movie
-                next_text = ""
-                if upcoming:
-                    nxt = upcoming[0]
-                    next_text = f" Upcoming: {nxt.movie.title} at {_clock(nxt.start_ts)}."
-                description = (
-                    f"Movie: {movie.title}. Airing {_clock(slot.start_ts)} - {_clock(slot.feature_end_ts)} "
-                    f"({_duration_minutes(slot.feature_end_ts - slot.start_ts)} min). "
-                    "A 30-second original station ident, upcoming-movie introduction and intermission follow."
-                    f"{next_text}"
-                )
-                programs.append(Program(
-                    channel_key=key,
-                    title=movie.title,
-                    description=description,
-                    duration_minutes=_duration_minutes(slot.end_ts - slot.start_ts),
-                    actual=True,
-                    status=f"{_clock(slot.start_ts)}-{_clock(slot.feature_end_ts)}",
-                    source="cinema-schedule",
-                ))
+                programs.append(self._program_from_slot(key, slot, upcoming, linear=False))
             result[key] = programs
         return result
 

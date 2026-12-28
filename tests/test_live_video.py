@@ -76,11 +76,14 @@ class LifecycleAndFallbackTests(unittest.TestCase):
             self.assertNotIn(key, SHUFFLE_KEYS)
             self.assertEqual(create_channel(str(number), 80, 30).id, key)
         keys = manual_channel_keys()
-        # Circular channel navigation includes CH 34-37, CH 38 and CH 47 before utility channels.
+        # Circular navigation keeps CH 47 between CH 38-46 and CH 48-52.
         self.assertLess(keys.index("omaha_live"), keys.index("cinema"))
         self.assertEqual(keys[keys.index("omaha_live") + 1], "cinema")
-        self.assertEqual(keys[keys.index("cinema") + 1], "aviation_live")
-        self.assertEqual(keys[keys.index("aviation_live") + 1], "dailybrief")
+        self.assertEqual(keys[keys.index("cinema") + 1], "cinema_comedy")
+        aviation_index = keys.index("aviation_live")
+        self.assertEqual(keys[aviation_index - 1], "cinema_shorts")
+        self.assertEqual(keys[aviation_index + 1], "cinema_action_live")
+        self.assertEqual(keys[keys.index("cinema_animation") + 1], "dailybrief")
         self.assertNotIn("shuffle", keys)
 
     def test_live_channel_does_not_start_decoder_on_construction_or_update(self) -> None:
