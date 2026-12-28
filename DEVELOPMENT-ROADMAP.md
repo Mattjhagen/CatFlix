@@ -1,7 +1,7 @@
 # CatFlix — Midnight Entertainment OS Development Roadmap
 
 Checkpoint date: 2026-12-27/28
-Roadmap status: **Milestone 0 checkpoint created; no new milestone implementation started**
+Roadmap status: **Milestone 0 checkpoint approved; Milestone 1 implemented**
 Branch: `feature/catflix-v2.5-live-tv`
 Current worktree: `/home/matt/CatFlix-consolidation`
 Current commit at inventory: `88f8dd4` (`feat: add Aviation Live CH 47 and enforce true-black playback backgrounds`)
@@ -92,12 +92,13 @@ Shuffle (`S`) is a non-numbered mode. Automatic shuffle currently uses CH 01–C
 
 Each milestone will be implemented in order, with focused tests and a separate commit. If a milestone needs owner hardware/R510 approval, complete all safe code/tests with fixtures first and record pending owner checks without performing the privileged action.
 
-### Milestone 1 — Global Midnight theme (next)
-- Create a centralized Midnight design system (proposed `theme.py` or equivalent) with named tokens: Obsidian `#000000`, Graphite `#181818`, Ivory `#E8E8E8`, Amber `#E7AD58`, Glacier `#83B5DE`, Sage `#83C9A0`; define 8/16-colour ANSI fallbacks and never map blue to a black background.
-- Migrate `sprites.py`/`engine.py` styles, all channel palettes, menus, home guide, overlays, banners, cached frames and transitions to the centralized tokens.
-- Remove blue base backgrounds from all playback surfaces and guides; use Obsidian/Graphite panels with Amber/Glacier/Sage/Ivory accents. Preserve contrast, ASCII fallbacks, responsive layout and classic guide structure. Do not change native interactive VulnWatch.
-- Audit actual curses attributes on startup, guide transitions, resizing, cached/animated previews and every registered channel. Extend existing `TERM=linux` PTY tests for no-blue base and Midnight palette tokens.
-- Acceptance: every registered channel, menu, guide and overlay shows Obsidian/Graphite base (no blue leak); palette contract tests pass; full regression suite passes; physical `tty4` verification remains pending owner-approved deploy.
+### Milestone 1 — Global Midnight theme (completed)
+- Added centralized `theme.py`: Obsidian `#000000`, Graphite `#181818`, Ivory `#E8E8E8`, Amber `#E7AD58`, Glacier `#83B5DE`, Sage `#83C9A0`, warning red, RGB helpers, 8/16-colour ANSI fallbacks (Obsidian/Graphite always fall back to black; blue is never a background fallback) and `STYLE_SPECS` for all styles.
+- Migrated `sprites.py`/`engine.py` style IDs and specs to `theme.py`; all playback, utility, guide, menu, banner and preview styles now use Obsidian black backgrounds with Ivory/Amber/Glacier/Sage accents. Only the two amber selection/highlight bars use generated amber backgrounds with black text.
+- Removed the blue base from the classic guide (`GUIDE*` styles now use Obsidian black) while preserving the classic guide layout and structure. `CursesRenderer` never maps a non-black background to blue, and `_background_attr` accepts only black/amber.
+- Updated `scripts/record_gifs.py` to render screenshots/GIFs with the Midnight RGB palette.
+- Added `tests/test_midnight_theme.py` (token/ANSI fallback/style contract) and updated `tests/test_black_background.py` and `tests/test_black_background_pty.py` to require no blue base on every registered channel, menu, guide and transition at 80×30 `TERM=linux`, with amber selection bars retained.
+- Native interactive VulnWatch was not modified. Physical `tty4` deployment remains pending owner approval.
 
 ### Milestone 2 — Midnight home and guide
 - Build original premium Home screen with sections: Home, Live TV, Movies, TV Series, YouTube, Aviation, Ambient, Bible and Classics, My Day, Settings.

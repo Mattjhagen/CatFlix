@@ -244,6 +244,14 @@ Date: 2026-12-27/28. Worktree `/home/matt/CatFlix-consolidation`; `/home/matt/Ca
 - Live verification: real AviationWX.org KSPB image fetched into memory at 640×360 JPEG (29,579 bytes); headless 80×30 and PTY 80×30 both rendered readable ASCII on black with attribution and `SILENT CAMERA`; PTY exited cleanly on Q. 12 s watched headless sample: 0.815 CPU s (~6.8% of one core), 43.7 MB peak RSS including imports; network is one ~29.6 KB fetch/60 s. Synthetic tests cover registry/alias/guide/preview/shuffle, config validation, stale/failed feed offline slate, letterbox/aspect ratio, fetch failure and synthetic-mode integration. Physical Kali `tty4` and long-duration real-camera checks remain owner checks.
 - Full suite: **458 tests OK** after updating existing guide/order/count expectations and adding 8 aviation tests. README documents access, playback and licensing limitations and config.
 
+### Midnight Entertainment OS Milestone 1 — Global Midnight theme (2026-12-28)
+
+- Added centralized `theme.py` with Obsidian `#000000`, Graphite `#181818`, Ivory `#E8E8E8`, Amber `#E7AD58`, Glacier `#83B5DE`, Sage `#83C9A0`, RGB helpers, 8/16-colour ANSI fallbacks (Obsidian/Graphite always black; blue is never a background fallback) and the full `STYLE_SPECS` contract.
+- Migrated `sprites.py`/`engine.py` style IDs/specs to `theme.py`; all channel, utility, guide, menu, banner, preview and transition styles use Obsidian black with Midnight accents. The historical guide style names (`GUIDE*`) now paint Obsidian black instead of blue, preserving the classic guide layout. Only `SELECT_BAR` and `INFO_HIGHLIGHT` use amber selection backgrounds.
+- `CursesRenderer` no longer substitutes blue for unsupported backgrounds and accepts only black/amber background attributes. `scripts/record_gifs.py` now renders captures/GIFs using Midnight RGB values.
+- Added `tests/test_midnight_theme.py`; updated `tests/test_black_background.py` and `tests/test_black_background_pty.py` to audit actual `TERM=linux` 80×30 attributes for every registered channel, cold start, guide open/close, transitions, resize and offline/loading slates with no blue base background and amber selection bars present.
+- Native interactive VulnWatch was not changed. Physical `tty4` verification remains pending owner-approved deployment.
+
 ### Midnight Entertainment OS Milestone 0 checkpoint (2026-12-27/28)
 
 - Added `DEVELOPMENT-ROADMAP.md`, consolidating the actual repository/runtime inventory, completed V2.4.1/V2.5 work, registered channels, existing video engine/media catalog/aviation, tests, blockers, owner approvals and the Milestone 0–12 implementation sequence. No new milestone implementation started.

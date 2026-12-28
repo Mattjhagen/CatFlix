@@ -1667,12 +1667,11 @@ def draw_guide(
     ambient_interval: int = 30,
     vulnwatch_snapshot: Optional[VulnWatchSnapshot] = None,
 ) -> None:
-    """Draw the classic satellite-receiver program guide."""
+    """Draw the classic satellite-receiver program guide in the Midnight theme."""
     ascii_only = bool(ascii_only or frame.ascii_only)
     frame.clear(GUIDE)
-    # The guide is the only blue-background surface.  Mark the whole frame so
-    # the curses renderer applies the blue pair via bkgd(), including blank
-    # cells, and restores explicit playback black when the guide closes.
+    # The guide uses the same Obsidian black surface as every other screen.
+    # Mark the full-frame background style so blank cells are painted black too.
     frame.bg_style = GUIDE
     vp = frame.viewport
     w, h = vp.width, vp.height

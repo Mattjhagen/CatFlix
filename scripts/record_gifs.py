@@ -51,30 +51,33 @@ except ImportError:  # pragma: no cover - handled for the user at runtime
 # Colours (kept in sync with the terminal rendering used for screenshots)
 # ---------------------------------------------------------------------------
 
+# Midnight palette: Obsidian #000000, Ivory #E8E8E8, Amber #E7AD58,
+# Glacier #83B5DE, Sage #83C9A0.  ANSI blue/magenta fall back to Glacier/Amber
+# so no renderer or terminal palette leaks a blue base.
 NORMAL: Dict[int, Tuple[int, int, int]] = {
     0: (0, 0, 0),
-    1: (179, 58, 58),
-    2: (46, 158, 87),
-    3: (229, 165, 10),
-    4: (47, 95, 150),
-    5: (176, 91, 176),
-    6: (43, 159, 191),
-    7: (201, 209, 217),
+    1: (224, 108, 117),
+    2: (131, 201, 160),
+    3: (231, 173, 88),
+    4: (131, 181, 222),
+    5: (231, 173, 88),
+    6: (131, 181, 222),
+    7: (232, 232, 232),
 }
 BRIGHT: Dict[int, Tuple[int, int, int]] = {
-    0: (102, 102, 102),
-    1: (255, 95, 86),
-    2: (86, 211, 100),
-    3: (255, 224, 102),
-    4: (88, 166, 255),
-    5: (232, 121, 249),
-    6: (57, 208, 230),
-    7: (255, 255, 255),
+    0: (24, 24, 24),
+    1: (255, 130, 138),
+    2: (162, 226, 186),
+    3: (247, 198, 124),
+    4: (168, 207, 240),
+    5: (247, 198, 124),
+    6: (168, 207, 240),
+    7: (248, 248, 248),
 }
-DEFAULT_FG = (201, 209, 217)
-OUTER_BG = (9, 10, 13)
+DEFAULT_FG = (232, 232, 232)
+OUTER_BG = (0, 0, 0)
 TERMINAL_BG = (0, 0, 0)
-BORDER = (45, 48, 56)
+BORDER = (24, 24, 24)
 
 Cell = Tuple[Any, ...]  # (glyph, fg, bold, dim[, bg])
 

@@ -91,23 +91,26 @@ class BlackBackgroundStyleTests(unittest.TestCase):
         self.assertEqual(_bg(INFO_HIGHLIGHT), curses.COLOR_YELLOW)
         self.assertEqual(_fg(INFO_HIGHLIGHT), curses.COLOR_BLACK)
 
-    def test_every_playback_style_declares_explicit_black_background(self) -> None:
+    def test_every_style_declares_obsidian_background_except_amber_bars(self) -> None:
         for style in STYLE_SPECS:
-            if style in (GUIDE, GUIDE_GOLD, GUIDE_CYAN, GUIDE_DIM, GUIDE_RED, SELECT_BAR, INFO_HIGHLIGHT):
+            if style in (SELECT_BAR, INFO_HIGHLIGHT):
                 continue
             with self.subTest(style=style):
                 spec = STYLE_SPECS[style]
                 self.assertEqual(len(spec), 5, f"style {style} must declare an explicit background")
                 self.assertEqual(style_background(style), curses.COLOR_BLACK)
-        self.assertEqual(style_background(GUIDE), curses.COLOR_BLUE)
+                self.assertNotEqual(style_background(style), curses.COLOR_BLUE)
+        for style in (GUIDE, GUIDE_GOLD, GUIDE_CYAN, GUIDE_DIM, GUIDE_RED):
+            self.assertEqual(style_background(style), curses.COLOR_BLACK)
         self.assertEqual(style_background(SELECT_BAR), curses.COLOR_YELLOW)
+        self.assertEqual(style_background(INFO_HIGHLIGHT), curses.COLOR_YELLOW)
         for style in AMBIENT_OR_UTILITY:
             self.assertEqual(style_background(style), curses.COLOR_BLACK)
 
-    def test_guide_keeps_blue_and_gold_background_palette(self) -> None:
+    def test_guide_uses_obsidian_and_midnight_accent_palette(self) -> None:
         for style in (GUIDE, GUIDE_GOLD, GUIDE_CYAN, GUIDE_DIM, GUIDE_RED):
             with self.subTest(style=style):
-                self.assertEqual(_bg(style), curses.COLOR_BLUE)
+                self.assertEqual(_bg(style), curses.COLOR_BLACK)
         self.assertEqual(_bg(SELECT_BAR), curses.COLOR_YELLOW)
         self.assertEqual(GUIDE_BACKGROUND_STYLES, frozenset({GUIDE, GUIDE_GOLD, GUIDE_CYAN, GUIDE_DIM, GUIDE_RED}))
         self.assertEqual(PLAYBACK_STYLE_FALLBACK[GUIDE], DEFAULT)
@@ -122,10 +125,15 @@ class BlackBackgroundStyleTests(unittest.TestCase):
         self.assertIn(GUIDE, frame.styles)
         self.assertIn(GUIDE_GOLD, frame.styles)
         blue_cells = sum(
-            1 for idx, style in enumerate(frame.styles)
+            1 for style in frame.styles
             if _bg(style) == curses.COLOR_BLUE
         )
-        self.assertGreater(blue_cells, 500, "guide must retain its blue background")
+        self.assertEqual(blue_cells, 0, "guide must not paint a blue background")
+        amber_cells = sum(
+            1 for style in frame.styles
+            if _bg(style) == curses.COLOR_YELLOW
+        )
+        self.assertGreater(amber_cells, 20, "guide must keep amber selection indicators")
         frame.clear()
         self.assertIsNone(frame.bg_style)
         self.assertNotIn(GUIDE, frame.styles)

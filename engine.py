@@ -19,6 +19,8 @@ import time
 import unicodedata
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from theme import ansi_color
+
 from sprites import (
     ASCII_FALLBACK,
     BLUE,
@@ -78,50 +80,16 @@ __all__ = [
     "display_width", "glyph_width", "terminal_winsize",
 ]
 
-# (base curses colour, use bright variant when available, bold, dim, bg colour)
-# Every playback style names COLOR_BLACK explicitly.  The nostalgic guide is the
-# only blue-background surface; the gold selection/highlight bars are the only
-# other non-black backgrounds.
-STYLE_SPECS: Dict[int, Tuple[Any, ...]] = {
-    DEFAULT: (curses.COLOR_WHITE, False, False, False, curses.COLOR_BLACK),
-    BLUE: (curses.COLOR_BLUE, True, True, False, curses.COLOR_BLACK),
-    CYAN: (curses.COLOR_CYAN, True, True, False, curses.COLOR_BLACK),
-    YELLOW: (curses.COLOR_YELLOW, True, True, False, curses.COLOR_BLACK),
-    WHITE: (curses.COLOR_WHITE, True, True, False, curses.COLOR_BLACK),
-    RED: (curses.COLOR_RED, True, True, False, curses.COLOR_BLACK),
-    GREEN: (curses.COLOR_GREEN, True, False, False, curses.COLOR_BLACK),
-    MAGENTA: (curses.COLOR_MAGENTA, True, True, False, curses.COLOR_BLACK),
-    ORANGE: (curses.COLOR_YELLOW, False, False, False, curses.COLOR_BLACK),
-    DIM: (curses.COLOR_CYAN, False, False, True, curses.COLOR_BLACK),
-    PINK: (curses.COLOR_MAGENTA, False, False, False, curses.COLOR_BLACK),
-    SKY: (curses.COLOR_CYAN, False, False, False, curses.COLOR_BLACK),
-    BROWN: (curses.COLOR_YELLOW, False, False, True, curses.COLOR_BLACK),
-    # Playback palette: true terminal black background with bright foreground.
-    NAVY: (curses.COLOR_WHITE, True, False, False, curses.COLOR_BLACK),
-    NAVY_GOLD: (curses.COLOR_YELLOW, True, True, False, curses.COLOR_BLACK),
-    NAVY_CYAN: (curses.COLOR_CYAN, True, False, False, curses.COLOR_BLACK),
-    NAVY_DIM: (curses.COLOR_CYAN, False, False, False, curses.COLOR_BLACK),
-    NAVY_RED: (curses.COLOR_RED, True, True, False, curses.COLOR_BLACK),
-    SELECT_BAR: (curses.COLOR_BLACK, False, True, False, curses.COLOR_YELLOW),
-    # CH 97-99 utility palette: true black field, gold headings, white text,
-    # and a gold highlight bar with black text.
-    INFO_BG: (curses.COLOR_WHITE, False, False, False, curses.COLOR_BLACK),
-    INFO_GOLD: (curses.COLOR_YELLOW, True, True, False, curses.COLOR_BLACK),
-    INFO_WHITE: (curses.COLOR_WHITE, True, True, False, curses.COLOR_BLACK),
-    INFO_DIM: (curses.COLOR_CYAN, False, False, False, curses.COLOR_BLACK),
-    INFO_HIGHLIGHT: (curses.COLOR_BLACK, False, True, False, curses.COLOR_YELLOW),
-    # Nostalgic satellite TV guide palette: blue background, gold/cyan text.
-    GUIDE: (curses.COLOR_WHITE, True, False, False, curses.COLOR_BLUE),
-    GUIDE_GOLD: (curses.COLOR_YELLOW, True, True, False, curses.COLOR_BLUE),
-    GUIDE_CYAN: (curses.COLOR_CYAN, True, False, False, curses.COLOR_BLUE),
-    GUIDE_DIM: (curses.COLOR_CYAN, False, False, False, curses.COLOR_BLUE),
-    GUIDE_RED: (curses.COLOR_RED, True, True, False, curses.COLOR_BLUE),
-}
+# The Midnight design system owns all style specifications.  Every style uses
+# Obsidian black as its base background; only the Amber selection bars use a
+# non-black background (black text on Amber).  Blue is never a base background.
+from theme import STYLE_SPECS, style_background, style_token, style_hex  # noqa: E402
 
-# Guide styles are allowed to paint blue ONLY while rendering the guide.
+# Historical guide style names remain for compatibility.  They now paint the
+# same Midnight Obsidian surface as every other screen.
 GUIDE_BACKGROUND_STYLES = frozenset({GUIDE, GUIDE_GOLD, GUIDE_CYAN, GUIDE_DIM, GUIDE_RED})
-# If a guide style ever reaches a playback/transition frame, render it with the
-# equivalent black-background style instead of leaking blue into playback.
+# Guide styles still map to their playback equivalents during transitions so
+# stale guide styles never cross a transition boundary.
 PLAYBACK_STYLE_FALLBACK: Dict[int, int] = {
     GUIDE: DEFAULT,
     GUIDE_GOLD: YELLOW,
@@ -129,12 +97,6 @@ PLAYBACK_STYLE_FALLBACK: Dict[int, int] = {
     GUIDE_DIM: DIM,
     GUIDE_RED: RED,
 }
-
-
-def style_background(style: int) -> int:
-    """Return the explicit curses background colour for a style."""
-    spec = STYLE_SPECS.get(style, ())
-    return spec[4] if len(spec) > 4 else curses.COLOR_BLACK
 
 LASER_COLORS = ("blue", "yellow", "white", "red")
 LASER_STYLES = {"blue": BLUE, "yellow": YELLOW, "white": WHITE, "red": RED}
@@ -384,10 +346,11 @@ class Frame:
         size = self.w * self.h
         self.chars: List[str] = [" "] * size
         self.styles: List[int] = [DEFAULT] * size
-        # Optional full-screen background style.  None means the playback
-        # default: explicit terminal black.  The curses renderer applies it via
-        # bkgd(), because curses otherwise skips blank cells and the
-        # background colour never paints.  Only the classic guide uses GUIDE.
+        # Optional full-screen background style.  None means the Midnight
+        # default: explicit Obsidian terminal black.  The curses renderer
+        # applies it via bkgd(), because curses otherwise skips blank cells and
+        # the background colour never paints.  The guide uses GUIDE, which is
+        # also Obsidian black in the Midnight theme.
         self.bg_style: Optional[int] = None
 
     @property
@@ -621,10 +584,11 @@ class CursesRenderer:
             background = style_background(style_id)
             attr = 0
             if self.colors:
-                fg = base + 8 if bright and total_colors >= 16 else base
-                bg = background
-                if bg != curses.COLOR_BLACK and total_colors < 16 and bg not in (curses.COLOR_BLUE, curses.COLOR_YELLOW):
-                    bg = curses.COLOR_BLUE
+                token = style_token(style_id)
+                fg = ansi_color(token, bright=bool(bright), colors=total_colors)
+                bg_token = "amber" if background == curses.COLOR_YELLOW else "obsidian"
+                # ANSI fallback is Obsidian/Amber only; never substitute blue.
+                bg = ansi_color(bg_token, colors=total_colors)
                 try:
                     curses.init_pair(style_id + 1, fg, bg)
                     attr = curses.color_pair(style_id + 1)
@@ -690,18 +654,18 @@ class CursesRenderer:
         self._prev_styles = None
 
     def _attr_for_style(self, style: int, *, allow_guide_background: bool) -> int:
-        """Return the terminal attribute, never leaking guide blue outside the guide."""
+        """Return the terminal attribute for a style (guide styles are Midnight too)."""
         if not allow_guide_background and style in PLAYBACK_STYLE_FALLBACK:
             style = PLAYBACK_STYLE_FALLBACK[style]
         return self.attrs.get(style, self.attrs.get(DEFAULT, 0))
 
     def _background_attr(self, bg_style: Optional[int], *, allow_guide_background: bool) -> int:
-        """Return an explicit background pair attribute (black for playback)."""
+        """Return an explicit Obsidian background pair (or Amber selection)."""
         if bg_style is None:
             return self.attrs.get(DEFAULT, 0)
         if not allow_guide_background and bg_style in PLAYBACK_STYLE_FALLBACK:
             bg_style = PLAYBACK_STYLE_FALLBACK[bg_style]
-        if style_background(bg_style) == curses.COLOR_BLUE and not allow_guide_background:
+        if style_background(bg_style) not in (curses.COLOR_BLACK, curses.COLOR_YELLOW):
             return self.attrs.get(DEFAULT, 0)
         return self.attrs.get(bg_style, self.attrs.get(DEFAULT, 0))
 

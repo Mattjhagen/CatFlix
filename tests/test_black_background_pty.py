@@ -428,6 +428,16 @@ class PtySession:
         testcase.assertGreater(stats["black"], 0, f"{label}: no explicit black cells: {stats}")
         return stats
 
+    def assert_guide_midnight(self, testcase: unittest.TestCase, label: str) -> dict:
+        stats = self.screen.stats()
+        testcase.assertEqual(stats["blue"], 0, f"{label}: blue guide background leaked: {stats}")
+        testcase.assertEqual(stats["default"], 0, f"{label}: default guide background: {stats}")
+        testcase.assertGreater(stats["black"], 500, f"{label}: guide not Obsidian black: {stats}")
+        testcase.assertGreater(
+            stats["bgs"].get(3, 0), 0, f"{label}: guide has no amber selection indicator: {stats}"
+        )
+        return stats
+
     def close(self) -> None:
         if self.closed:
             return
@@ -477,12 +487,13 @@ class BlackBackgroundPtyTests(unittest.TestCase):
 
                     session.send(b"\x1b[D")  # Left opens the guide
                     guide_open = session.wait_for(
-                        lambda scr: scr.stats()["blue"] > 500 and "CHANNEL GUIDE" in scr.text(),
+                        lambda scr: scr.stats()["blue"] == 0
+                        and scr.stats()["bgs"].get(3, 0) > 0
+                        and "CHANNEL GUIDE" in scr.text(),
                         timeout=3.0,
                     )
-                    self.assertTrue(guide_open, f"{key}: guide did not open with blue background")
-                    guide_stats = session.screen.stats()
-                    self.assertGreater(guide_stats["blue"], 500, f"{key}: guide lost blue")
+                    self.assertTrue(guide_open, f"{key}: guide did not open with Midnight background\n{session.screen.text()}")
+                    session.assert_guide_midnight(self, f"{key} guide")
                     self.assertIn("CHANNEL GUIDE", session.screen.text())
 
                     session.send(b"\x1b")  # Escape closes the guide
@@ -492,7 +503,7 @@ class BlackBackgroundPtyTests(unittest.TestCase):
                         and "CATFLIX" in scr.text(),
                         timeout=3.0,
                     )
-                    self.assertTrue(closed, f"{key}: guide close left blue background: {session.screen.stats()}")
+                    self.assertTrue(closed, f"{key}: guide close failed: {session.screen.stats()}")
                     session.assert_playback_black(self, f"{key} after guide close")
                 finally:
                     session.close()
@@ -563,9 +574,12 @@ class BlackBackgroundPtyTests(unittest.TestCase):
 
             session.send(b"\x1b[D")
             self.assertTrue(session.wait_for(
-                lambda scr: scr.stats()["blue"] > 500 and "CHANNEL GUIDE" in scr.text(),
+                lambda scr: scr.stats()["blue"] == 0
+                and scr.stats()["bgs"].get(3, 0) > 0
+                and "CHANNEL GUIDE" in scr.text(),
                 timeout=3.0,
             ))
+            session.assert_guide_midnight(self, "CH 97 ASCII Midnight guide")
             session.send(b"\x1b")
             self.assertTrue(session.wait_for(
                 lambda scr: scr.stats()["blue"] == 0 and "CHANNEL GUIDE" not in scr.text(),
@@ -650,12 +664,12 @@ curses.wrapper(main)
                 finally:
                     session.close()
 
-    def test_palette_contract_has_no_playback_blue_background_styles(self) -> None:
+    def test_palette_contract_has_no_blue_base_background_styles(self) -> None:
         for style, spec in STYLE_SPECS.items():
             with self.subTest(style=style):
                 self.assertEqual(len(spec), 5)
-                if style not in GUIDE_BACKGROUND_STYLES:
-                    self.assertNotEqual(style_background(style), 4)
+                self.assertNotEqual(style_background(style), 4)
+                self.assertIn(style_background(style), (0, 3))
 
 
 if __name__ == "__main__":
