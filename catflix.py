@@ -71,6 +71,21 @@ from cinema import (
     CombinedScheduleProvider,
 )
 from cinema_browser import CinemaBrowser
+from playback import (
+    DEFAULT_PLAYBACK_MODE,
+    PLAYBACK_DESCRIPTIONS,
+    PLAYBACK_LABELS,
+    PLAYBACK_MODES,
+    PlaybackMedia,
+    PlaybackResult,
+    PlaybackSession,
+    detect_all_players,
+    detect_player,
+    draw_playback_chooser,
+    live_media_for_channel,
+    normalize_playback_mode,
+    valid_playback_mode,
+)
 from channels.bible_stories import EPISODES as BIBLE_EPISODES
 from channels.classics import EPISODES as CLASSICS_EPISODES
 from channels import (
@@ -216,6 +231,9 @@ def load_ui_state() -> Dict[str, str]:
     startup = raw.get("startup_screen")
     if isinstance(startup, str) and startup.strip().lower() in STARTUP_SCREENS:
         state["startup_screen"] = startup.strip().lower()
+    playback_mode = raw.get("playback_mode")
+    if isinstance(playback_mode, str) and valid_playback_mode(playback_mode):
+        state["playback_mode"] = normalize_playback_mode(playback_mode)
     return state
 
 
@@ -232,6 +250,9 @@ def save_ui_state(state: Dict[str, str], path: Optional[str] = None) -> None:
     startup = state.get("startup_screen")
     if isinstance(startup, str) and startup in STARTUP_SCREENS:
         clean["startup_screen"] = startup
+    playback_mode = state.get("playback_mode")
+    if isinstance(playback_mode, str) and valid_playback_mode(playback_mode):
+        clean["playback_mode"] = normalize_playback_mode(playback_mode)
     try:
         parent = os.path.dirname(os.path.abspath(target))
         if parent:
@@ -2436,6 +2457,10 @@ class CatFlixApp:
         cinema_service: Optional[CinemaService] = None,
         open_home: bool = False,
         startup_screen: str = DEFAULT_STARTUP_SCREEN,
+        playback_mode: Optional[str] = None,
+        playback_session_factory: Any = None,
+        player_env: Optional[Dict[str, str]] = None,
+        player_socket_dir: Optional[str] = None,
     ) -> None:
         self.renderer = renderer
         self.stdscr = stdscr
@@ -2536,6 +2561,18 @@ class CatFlixApp:
         if startup_screen not in STARTUP_SCREENS:
             startup_screen = saved_startup if saved_startup in STARTUP_SCREENS else DEFAULT_STARTUP_SCREEN
         self.startup_screen = startup_screen
+        saved_playback = saved.get("playback_mode")
+        if not valid_playback_mode(playback_mode):
+            playback_mode = saved_playback if valid_playback_mode(saved_playback) else None
+        self.playback_mode = normalize_playback_mode(playback_mode, DEFAULT_PLAYBACK_MODE)
+        self.playback_session_factory = playback_session_factory
+        self._player_env = dict(player_env) if player_env is not None else None
+        self._player_socket_dir = player_socket_dir
+        self._playback_poll_interval = 0.05
+        self.playback_chooser_open = False
+        self.playback_chooser_selected = 0
+        self.playback_chooser_context = "live"
+        self.last_playback_result: Optional[PlaybackResult] = None
         self.home_open = bool(open_home and not self.cat_mode)
         self.home_selected = 0
         self.home_settings_open = False
@@ -2778,6 +2815,7 @@ class CatFlixApp:
             self.guide_category = None
         self.home_open = True
         self.home_settings_open = False
+        self.playback_chooser_open = False
         self._home_shelves_cache = None
         self._digit_buffer = None
         self.controller.suspend()
@@ -2798,6 +2836,18 @@ class CatFlixApp:
         self.startup_screen = screen
         self._persist_state()
         return True
+
+    def _set_playback_mode(self, mode: str) -> bool:
+        if not valid_playback_mode(mode):
+            return False
+        self.playback_mode = normalize_playback_mode(mode)
+        if self.cinema_browser is not None:
+            self.cinema_browser.playback_mode = self.playback_mode
+        self._persist_state()
+        return True
+
+    def _playback_availability(self) -> Dict[str, Any]:
+        return detect_all_players(env=self._player_env, socket_dir=self._player_socket_dir)
 
     def _activate_home_item(self) -> None:
         app = HOME_APPS[self.home_selected]
@@ -2868,8 +2918,20 @@ class CatFlixApp:
             self.close_home()
             return
 
+    def _apply_home_setting(self, index: int) -> None:
+        if 0 <= index < len(STARTUP_OPTIONS):
+            screen = STARTUP_OPTIONS[index][0]
+            if self._set_startup_screen(screen):
+                self.notify("Startup screen: " + STARTUP_LABELS.get(screen, screen), seconds=2.0)
+            return
+        play_index = index - len(STARTUP_OPTIONS)
+        if 0 <= play_index < len(PLAYBACK_MODES):
+            mode = PLAYBACK_MODES[play_index]
+            if self._set_playback_mode(mode):
+                self.notify("Playback mode: " + PLAYBACK_LABELS[mode], seconds=2.0)
+
     def _handle_home_settings_key(self, key: int) -> None:
-        total = len(STARTUP_OPTIONS)
+        total = len(STARTUP_OPTIONS) + len(PLAYBACK_MODES)
         if key in (curses.KEY_UP, ord("k"), ord("K")):
             self.home_settings_selected = (self.home_settings_selected - 1) % total
             return
@@ -2877,13 +2939,191 @@ class CatFlixApp:
             self.home_settings_selected = (self.home_settings_selected + 1) % total
             return
         if key in (10, 13, curses.KEY_ENTER, ord(" ")):
-            screen = STARTUP_OPTIONS[self.home_settings_selected][0]
-            if self._set_startup_screen(screen):
-                self.notify("Startup screen: " + STARTUP_LABELS.get(screen, screen), seconds=2.0)
+            self._apply_home_setting(self.home_settings_selected)
             return
         if key in (27, curses.KEY_LEFT, ord("g"), ord("G")):
             self.home_settings_open = False
             return
+
+    # -- shared playback mode chooser and external player handoff ------------
+
+    def open_playback_chooser(self, context: str = "live") -> bool:
+        if self.cat_mode:
+            return False
+        self.home_settings_open = False
+        self.playback_chooser_open = True
+        self.playback_chooser_context = "browser" if context == "browser" else "live"
+        self.playback_chooser_selected = PLAYBACK_MODES.index(self.playback_mode)
+        return True
+
+    def close_playback_chooser(self) -> bool:
+        if not self.playback_chooser_open:
+            return False
+        self.playback_chooser_open = False
+        return True
+
+    def _handle_playback_chooser_key(self, key: int) -> None:
+        total = len(PLAYBACK_MODES)
+        if key in (curses.KEY_UP, ord("k"), ord("K")):
+            self.playback_chooser_selected = (self.playback_chooser_selected - 1) % total
+            return
+        if key in (curses.KEY_DOWN, ord("j"), ord("J")):
+            self.playback_chooser_selected = (self.playback_chooser_selected + 1) % total
+            return
+        if key in (10, 13, curses.KEY_ENTER, ord(" ")):
+            self._apply_playback_chooser()
+            return
+        if key in (27, curses.KEY_LEFT, ord("g"), ord("G")):
+            self.close_playback_chooser()
+            return
+
+    def _apply_playback_chooser(self) -> None:
+        mode = PLAYBACK_MODES[max(0, min(len(PLAYBACK_MODES) - 1, self.playback_chooser_selected))]
+        context = self.playback_chooser_context
+        self._set_playback_mode(mode)
+        self.close_playback_chooser()
+        if context == "browser":
+            if self.cinema_browser is not None:
+                self.cinema_browser._set_message("PLAYBACK MODE: " + PLAYBACK_LABELS[mode].upper(), 2.5)
+            self.controller.suspend()
+            return
+        if mode == "ascii":
+            self.notify("Playback: ASCII Theater", seconds=2.0)
+            return
+        channel = self.controller.pending or self.controller.current
+        if channel is None:
+            self.notify("NO CHANNEL SELECTED - STAYING IN ASCII THEATER", seconds=2.5)
+            return
+        media, error = live_media_for_channel(channel, mode)
+        if media is None:
+            self.notify((error or "NO FULLSCREEN LIVE SOURCE") + " - STAYING IN ASCII THEATER", seconds=3.0)
+            return
+        result = self._run_graphical_playback(media, mode)
+        if result.status in ("failed", "fallback"):
+            self.notify((result.error or "FULLSCREEN PLAYER FAILED") + " - STAYING IN ASCII THEATER", seconds=3.0)
+        elif result.status == "stopped":
+            self.notify("RETURNED TO CATFLIX", seconds=2.0)
+        else:
+            self.notify("FULLSCREEN PLAYER CLOSED - RETURNED TO CATFLIX", seconds=2.0)
+
+    def _monitor_playback_session(self, session: Any, media: PlaybackMedia) -> PlaybackResult:
+        """Wait for the player while Spotlight and keyboard can still return."""
+        interval = max(0.001, float(getattr(self, "_playback_poll_interval", 0.05)))
+        while True:
+            code = session.poll()
+            if code is not None:
+                return session.result(stopped_by_user=False)
+            key = -1
+            try:
+                key = self.stdscr.getch()
+            except Exception:
+                key = -1
+            if key not in (-1, None):
+                if key in (ord("q"), ord("Q"), 27):
+                    session.stop()
+                    return session.result(stopped_by_user=True)
+                if key == ord(" "):
+                    session.toggle_pause()
+                elif key == curses.KEY_RIGHT:
+                    session.seek_relative(10.0)
+                elif key == curses.KEY_LEFT:
+                    session.seek_relative(-10.0)
+            spot = self.spotlight
+            if spot is not None:
+                drainer = getattr(spot, "drain_actions", None)
+                actions: List[Any] = []
+                if callable(drainer):
+                    try:
+                        actions = list(drainer() or [])
+                    except Exception:
+                        actions = []
+                for action in actions:
+                    kind = str(getattr(action, "kind", "") or "")
+                    if kind == "pointer_double":
+                        # Double-press Top returns to CatFlix and restores the
+                        # previous menu/guide/browser selection.
+                        session.stop()
+                        return session.result(stopped_by_user=True)
+                    if kind == "pointer_single":
+                        session.toggle_pause()
+                    elif kind == "next":
+                        session.seek_relative(10.0)
+                    elif kind == "back":
+                        session.seek_relative(-10.0)
+            time.sleep(interval)
+
+    def _save_playback_result(self, media: PlaybackMedia, result: PlaybackResult) -> None:
+        if media.kind != "movie" or not media.movie_id:
+            return
+        movie = self.cinema_service.find_movie(media.movie_id)
+        if movie is None:
+            return
+        if result.status in ("completed", "stopped", "exited") or result.position > 0.5:
+            position = movie.effective_duration if result.finished else result.position
+            try:
+                self.cinema_service.record_progress(movie, position, finished=result.finished, persist=True)
+            except Exception:
+                pass
+
+    def _run_graphical_playback(self, media: PlaybackMedia, mode: str) -> PlaybackResult:
+        """Run one owned graphical player with terminal/controller restoration."""
+        mode = normalize_playback_mode(mode)
+        availability = detect_player(mode, env=self._player_env, socket_dir=self._player_socket_dir)
+        start_pos = float(media.start_position) if media.kind == "movie" else 0.0
+        if not availability.available:
+            self.last_playback_result = PlaybackResult("fallback", mode, position=start_pos, error=availability.reason)
+            return self.last_playback_result
+        factory = self.playback_session_factory
+        result = PlaybackResult("failed", mode, position=start_pos, error="PLAYER START FAILED")
+        session: Any = None
+        self.controller.suspend()
+        terminal_suspended = False
+        try:
+            if factory is not None:
+                session = factory(media, mode, availability=availability, env=self._player_env)
+            else:
+                session = PlaybackSession(
+                    media, mode, availability=availability, env=self._player_env,
+                    socket_dir=self._player_socket_dir,
+                )
+            suspender = getattr(self.renderer, "suspend_terminal", None)
+            if callable(suspender):
+                suspender()
+                terminal_suspended = True
+            started = bool(session.start())
+            if not started:
+                error = str(getattr(session, "error", "") or "PLAYER START FAILED")
+                result = PlaybackResult("failed", mode, position=start_pos, error=error)
+            else:
+                result = self._monitor_playback_session(session, media)
+            self._save_playback_result(media, result)
+            self.last_playback_result = result
+            return result
+        except Exception as exc:
+            result = PlaybackResult("failed", mode, position=start_pos, error=f"{type(exc).__name__}: {exc}")
+            self.last_playback_result = result
+            return result
+        finally:
+            if session is not None:
+                try:
+                    session.close()
+                except Exception:
+                    pass
+            if terminal_suspended:
+                restorer = getattr(self.renderer, "restore_terminal", None)
+                if callable(restorer):
+                    try:
+                        restorer()
+                    except Exception:
+                        pass
+            if (
+                self.cinema_browser is None and not self.guide_open
+                and not self.home_open and not self.playback_chooser_open
+                and not self.cat_mode
+            ):
+                self.controller.resume()
+            else:
+                self.controller.suspend()
 
     # -- guide, digits, and channel selection --------------------------------
 
@@ -2900,6 +3140,7 @@ class CatFlixApp:
                 "last_channel": self.last_channel_key or "mice",
                 "last_guide_key": self.last_guide_key or "",
                 "startup_screen": self.startup_screen,
+                "playback_mode": self.playback_mode,
             },
             self.state_path,
         )
@@ -2915,6 +3156,7 @@ class CatFlixApp:
             return
         self.home_open = False
         self.home_settings_open = False
+        self.playback_chooser_open = False
         items = self.guide_items()
         if initial:
             target = self.guide_channel or self.last_guide_key or ("vulnwatch" if self.vulnwatch else self.controller.channel_key)
@@ -2964,6 +3206,7 @@ class CatFlixApp:
             return False
         self.home_open = False
         self.home_settings_open = False
+        self.playback_chooser_open = False
         if self.guide_open:
             self.guide_open = False
             self.guide_from_startup = False
@@ -2971,6 +3214,7 @@ class CatFlixApp:
         self._digit_buffer = None
         self.controller.suspend()
         self.cinema_browser = CinemaBrowser(self.cinema_service)
+        self.cinema_browser.playback_mode = self.playback_mode
         self.cinema_browser.open()
         return True
 
@@ -2989,13 +3233,72 @@ class CatFlixApp:
         name = str(action.get("action") or "")
         if name == "close":
             self.close_cinema_browser()
+        elif name == "choose_mode":
+            self.open_playback_chooser("browser")
         elif name == "play":
             self._play_cinema_movie(
                 str(action.get("movie_id") or ""),
                 from_beginning=bool(action.get("from_beginning", False)),
             )
 
+    def _movie_resume_start(self, movie: Any, from_beginning: bool = False) -> float:
+        if from_beginning:
+            return 0.0
+        state = self.cinema_service.state
+        saved = state.position(movie.movie_id)
+        if state.is_finished(movie.movie_id) and saved >= movie.effective_duration - 1.0:
+            return 0.0
+        return max(0.0, saved)
+
     def _play_cinema_movie(self, movie_id: str, *, from_beginning: bool = False) -> bool:
+        if not movie_id or self.cat_mode:
+            return False
+        movie = self.cinema_service.find_movie(movie_id)
+        if movie is not None and self.playback_mode in ("vlc", "chromium"):
+            return self._play_movie_external(movie, from_beginning=from_beginning)
+        return self._play_cinema_movie_ascii(movie_id, from_beginning=from_beginning)
+
+    def _play_movie_external(self, movie: Any, *, from_beginning: bool = False) -> bool:
+        mode = self.playback_mode
+        label = PLAYBACK_LABELS.get(mode, mode)
+        availability = detect_player(mode, env=self._player_env, socket_dir=self._player_socket_dir)
+        if not availability.available:
+            ok = self._play_cinema_movie_ascii(movie.movie_id, from_beginning=from_beginning)
+            self.notify(f"{label.upper()} UNAVAILABLE - {availability.reason} - ASCII THEATER", seconds=3.0)
+            return ok
+        if movie.source == "synthetic":
+            ok = self._play_cinema_movie_ascii(movie.movie_id, from_beginning=from_beginning)
+            self.notify("SYNTHETIC TEST MOVIE PLAYS IN ASCII THEATER", seconds=2.8)
+            return ok
+        try:
+            path = self.cinema_service.materialize_movie(movie)
+        except Exception:
+            path = None
+        if not path:
+            ok = self._play_cinema_movie_ascii(movie.movie_id, from_beginning=from_beginning)
+            self.notify("MOVIE FILE UNAVAILABLE - USING ASCII THEATER", seconds=2.8)
+            return ok
+        start = self._movie_resume_start(movie, from_beginning=from_beginning)
+        media = PlaybackMedia(
+            kind="movie", title=movie.title, source=str(path), browser_source=str(path),
+            movie_id=movie.movie_id, start_position=start, duration=movie.effective_duration,
+        )
+        result = self._run_graphical_playback(media, mode)
+        if result.status in ("failed", "fallback"):
+            ok = self._play_cinema_movie_ascii(
+                movie.movie_id, from_beginning=(from_beginning and result.position <= 0.5),
+            )
+            self.notify((result.error or "FULLSCREEN PLAYER FAILED") + " - USING ASCII THEATER", seconds=3.0)
+            return ok
+        if result.status == "completed":
+            self.notify(f"FINISHED: {movie.title}", seconds=2.4)
+        elif result.status == "stopped":
+            self.notify(f"RETURNED TO CATFLIX · {movie.title}", seconds=2.4)
+        else:
+            self.notify(f"PLAYER CLOSED · {movie.title}", seconds=2.4)
+        return True
+
+    def _play_cinema_movie_ascii(self, movie_id: str, *, from_beginning: bool = False) -> bool:
         if not movie_id or self.cat_mode:
             return False
         self.close_cinema_browser()
@@ -3030,6 +3333,7 @@ class CatFlixApp:
         # (including selecting the same live channel again).
         self.home_open = False
         self.home_settings_open = False
+        self.playback_chooser_open = False
         self.controller.resume()
         if key == "shuffle":
             self.controller.enable_shuffle()
@@ -3307,6 +3611,9 @@ class CatFlixApp:
         if key in (curses.KEY_HOME, ord("g"), ord("G")):
             self.open_home()
             return
+        if key in (ord("p"), ord("P")):
+            self.open_playback_chooser("live")
+            return
         channel = self.controller.pending or self.controller.current
         if channel is not None and channel.handle_key(key):
             return
@@ -3508,19 +3815,27 @@ class CatFlixApp:
         """Apply a verified Spotlight button action in the current context."""
         self._digit_buffer = None
         kind = getattr(action, "kind", "")
+        if self.playback_chooser_open:
+            total = len(PLAYBACK_MODES)
+            if kind == "next":
+                self.playback_chooser_selected = (self.playback_chooser_selected + 1) % total
+            elif kind == "back":
+                self.playback_chooser_selected = (self.playback_chooser_selected - 1) % total
+            elif kind in ("pointer_single", "pointer_double"):
+                self._apply_playback_chooser()
+            return
         if self.cinema_browser is not None:
             result = self.cinema_browser.handle_spotlight(str(kind or ""))
             self._handle_cinema_browser_action(result)
             return
         if self.home_settings_open:
+            total = len(STARTUP_OPTIONS) + len(PLAYBACK_MODES)
             if kind in ("next",):
-                self.home_settings_selected = (self.home_settings_selected + 1) % len(STARTUP_OPTIONS)
+                self.home_settings_selected = (self.home_settings_selected + 1) % total
             elif kind in ("back",):
-                self.home_settings_selected = (self.home_settings_selected - 1) % len(STARTUP_OPTIONS)
+                self.home_settings_selected = (self.home_settings_selected - 1) % total
             elif kind in ("pointer_single", "pointer_double"):
-                screen = STARTUP_OPTIONS[self.home_settings_selected][0]
-                if self._set_startup_screen(screen):
-                    self.notify("Startup screen: " + STARTUP_LABELS.get(screen, screen), seconds=2.0)
+                self._apply_home_setting(self.home_settings_selected)
             return
         if self.home_open:
             if kind == "next":
@@ -3562,6 +3877,9 @@ class CatFlixApp:
             self.running = False
             return
         if key in (-1, curses.KEY_RESIZE):
+            return
+        if self.playback_chooser_open:
+            self._handle_playback_chooser_key(key)
             return
         if self.cinema_browser is not None:
             result = self.cinema_browser.handle_key(key)
@@ -3652,6 +3970,18 @@ class CatFlixApp:
         return False
 
     def render(self, frame: Frame) -> None:
+        if self.playback_chooser_open and self.ui_visible and not self.cat_mode:
+            draw_playback_chooser(
+                frame, self.playback_chooser_selected, self.playback_mode,
+                self._playback_availability(), time.monotonic(),
+                ascii_only=getattr(self.renderer, "ascii_only", False),
+            )
+            notification = self.current_battery_notification()
+            if notification is not None:
+                draw_battery_notification(
+                    frame, notification, ascii_only=getattr(self.renderer, "ascii_only", False)
+                )
+            return
         if self.home_open and self.ui_visible and not self.cat_mode:
             draw_home(frame, self.home_selected, time.monotonic(), self.home_context(time.time()))
             if self.home_settings_open:
@@ -3659,6 +3989,8 @@ class CatFlixApp:
                     frame, self.home_settings_selected, self.startup_screen,
                     time.monotonic(),
                     ascii_only=getattr(self.renderer, "ascii_only", False),
+                    playback_mode=self.playback_mode,
+                    availability=self._playback_availability(),
                 )
             notification = self.current_battery_notification()
             if notification is not None:
@@ -4046,6 +4378,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vulnwatch-interactive-notice", type=float, default=0.0, metavar="SECONDS", help="Show a brief interactive-mode indicator for this many seconds when the guide opens.")
     parser.add_argument("--open-guide", action="store_true", help="Start with the channel guide open (used after VulnWatch detach).")
     parser.add_argument("--startup", choices=STARTUP_SCREENS, default=None, help="Startup screen when no channel is selected: home (default), guide or last channel. Also CATFLIX_STARTUP.")
+    parser.add_argument("--playback-mode", choices=PLAYBACK_MODES, default=None, help="Preferred playback mode: ascii (default), vlc or chromium. Also CATFLIX_PLAYBACK_MODE.")
     parser.add_argument("--resume-last", action="store_true", help="Start on the last watched channel from the state file, or open the guide if none is saved.")
     parser.add_argument("--hud-diagnostics", action="store_true", help="Show measured FPS and estimated CPU use in the HUD telemetry.")
     parser.add_argument("--news-in-shuffle", action=argparse.BooleanOptionalAction, default=True, help="Include CH 18 CatFlix News Network in automatic shuffle (default: on). Use --no-news-in-shuffle to keep shuffle to CH 01-CH 17. CH 00 is never included.")
@@ -4095,6 +4428,9 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     if getattr(args, "startup", None) is None:
         raw_startup = (os.environ.get("CATFLIX_STARTUP") or "").strip().lower()
         args.startup = raw_startup if raw_startup in STARTUP_SCREENS else None
+    if getattr(args, "playback_mode", None) is None:
+        raw_playback = (os.environ.get("CATFLIX_PLAYBACK_MODE") or "").strip().lower()
+        args.playback_mode = raw_playback if raw_playback in PLAYBACK_MODES else None
     args.channel_key = key
     return args
 
@@ -4116,6 +4452,7 @@ def list_channels_text() -> str:
     lines.append("  CH 47 is Aviation Live: silent authorized AviationWX.org airport camera images converted to ASCII with Pillow (FFmpeg not required); configurable with CATFLIX_AVIATION_FEED_URL or ~/.config/catflix/aviation_feeds.json; excluded from shuffle.")
     lines.append("  Shuffle is a mode, not a numbered channel: automatic shuffle rotates CH 01-CH 18 (CH 18 optional with --no-news-in-shuffle).")
     lines.append("  Home launcher is the default startup screen; choose home, guide or last channel with --startup or the Home Settings app (CATFLIX_STARTUP). G opens Home from playback or the guide; C cycles guide categories.")
+    lines.append("  Playback modes: ascii (built-in ASCII Theater, default), vlc or chromium (fullscreen on an existing graphical display via DISPLAY or CATFLIX_PLAYER_DISPLAY; never as root; falls back to ASCII when unavailable). P opens the playback-mode chooser; O in CH 38 opens the movie browser.")
     return "\n".join(lines)
 
 
@@ -4132,6 +4469,17 @@ def resolve_session(args: argparse.Namespace) -> Tuple[str, Optional[str], Optio
     if key == "shuffle":
         return "shuffle", None, duration
     return "single", key, duration
+
+
+def resolve_playback_mode(args: argparse.Namespace, ui_state: Optional[Dict[str, str]] = None) -> str:
+    """Return the preferred playback mode: ascii, vlc or chromium."""
+    explicit = getattr(args, "playback_mode", None)
+    if valid_playback_mode(explicit):
+        return normalize_playback_mode(explicit)
+    saved = (ui_state or {}).get("playback_mode")
+    if valid_playback_mode(saved):
+        return normalize_playback_mode(saved)
+    return DEFAULT_PLAYBACK_MODE
 
 
 def resolve_startup_screen(args: argparse.Namespace, ui_state: Optional[Dict[str, str]] = None) -> str:
@@ -4314,6 +4662,7 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
         profile=profile, open_guide=guide_startup,
         open_home=home_startup,
         startup_screen=ui_state.get("startup_screen", DEFAULT_STARTUP_SCREEN),
+        playback_mode=resolve_playback_mode(args, ui_state),
         hud_diagnostics=bool(getattr(args, "hud_diagnostics", False)),
         state=ui_state, state_path=state_file(),
         spotlight_enabled=_spotlight_enabled_for_args(args),

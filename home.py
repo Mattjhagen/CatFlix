@@ -25,6 +25,7 @@ from engine import (
     CYAN,
     display_width,
 )
+from playback import PLAYBACK_LABELS, PLAYBACK_MODES
 
 # Home app entries.  ``preview`` is either a channel key or "current".
 HOME_APPS: Tuple[Dict[str, str], ...] = (
@@ -112,11 +113,11 @@ HOME_APPS: Tuple[Dict[str, str], ...] = (
     {
         "key": "settings",
         "title": "Settings",
-        "subtitle": "Startup screen",
+        "subtitle": "Startup and playback",
         "status": "limited",
         "badge": "STARTUP",
         "preview": "",
-        "description": "Choose the startup screen. The full Settings hub is planned for Milestone 9.",
+        "description": "Choose the startup screen and preferred playback mode. The full Settings hub is planned for Milestone 9.",
     },
 )
 
@@ -328,7 +329,7 @@ def draw_home(frame: Any, selected: int, t: float, ctx: Optional[Dict[str, Any]]
         if status_y < h - 1 and planned:
             frame.text(detail_x, status_y, _clip("NOT AVAILABLE YET - NOT IN THIS BUILD", detail_w), YELLOW, max_width=detail_w)
         elif status_y < h - 1 and app.get("key") == "settings":
-            frame.text(detail_x, status_y, _clip("STARTUP SETTING ONLY - FULL HUB PLANNED", detail_w), YELLOW, max_width=detail_w)
+            frame.text(detail_x, status_y, _clip("STARTUP + PLAYBACK - FULL HUB PLANNED", detail_w), YELLOW, max_width=detail_w)
 
     # ---- library / now shelf ---------------------------------------------
     shelf_top = max(
@@ -394,48 +395,72 @@ def draw_home_settings(
     t: float = 0.0,
     *,
     ascii_only: bool = False,
+    playback_mode: str = "ascii",
+    availability: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Draw the startup-screen settings modal above the Home screen."""
+    """Draw the startup-screen and playback-mode settings modal."""
     w, h = frame.w, frame.h
     ascii_only = bool(ascii_only or getattr(frame, "ascii_only", False))
-    # Clear the Home screen underneath so the modal stays calm and uncluttered.
+    # Clear the screen underneath so the modal stays calm and uncluttered.
     frame.clear()
     frame.bg_style = None
-    selected = max(0, min(len(STARTUP_OPTIONS) - 1, int(selected)))
-    pw = min(64, max(24, w - 4))
-    ph = 13
+    total = len(STARTUP_OPTIONS) + len(PLAYBACK_MODES)
+    selected = max(0, min(total - 1, int(selected)))
+    avail_map = dict(availability or {})
+    pw = min(64, max(26, w - 4))
+    ph = 19
     px = max(0, (w - pw) // 2)
     py = max(0, (h - ph) // 2)
     px, py, pw, ph = min(px, max(0, w - pw)), min(py, max(0, h - ph)), min(pw, w), min(ph, h)
     frame.fill(px, py, pw, ph, " ", DEFAULT)
     frame.box(px, py, pw, ph, YELLOW, double=False)
-    title = "SETTINGS · STARTUP SCREEN" if not ascii_only else "SETTINGS - STARTUP SCREEN"
+    title = "SETTINGS · STARTUP & PLAYBACK" if not ascii_only else "SETTINGS - STARTUP & PLAYBACK"
     frame.text(px + 2, py + 1, _clip(title, pw - 4), YELLOW, max_width=pw - 4)
-    inner_w = pw - 4
-    option_top = py + 3
+    inner_w = max(8, pw - 4)
+    marker = ">" if ascii_only else "▶"
+
+    frame.text(px + 2, py + 3, _clip("STARTUP SCREEN", inner_w), YELLOW, max_width=inner_w)
     for idx, (key, label, detail) in enumerate(STARTUP_OPTIONS):
-        y = option_top + idx * 2
-        if y + 1 >= py + ph - 2:
+        y = py + 4 + idx
+        if y >= py + ph - 2:
             break
         is_sel = idx == selected
-        line = f"{label}" + (f"  ·  {detail}" if inner_w >= 42 else "")
+        line = f"{label}" + (f"  ·  {detail}" if inner_w >= 48 else "")
         if is_sel:
             frame.fill(px + 1, y, pw - 2, 1, " ", SELECT_BAR)
-            marker = ">" if ascii_only else "▶"
             frame.text(px + 2, y, _clip(f"{marker} {line}", inner_w), SELECT_BAR, max_width=inner_w)
         else:
-            marker = " "
-            frame.text(px + 2, y, _clip(f"{marker} {line}", inner_w), WHITE, max_width=inner_w)
-        if key == startup_screen and y + 1 < py + ph - 2:
-            frame.text(px + 2, y + 1, "  CURRENT STARTUP", GREEN, max_width=inner_w)
-        elif y + 1 < py + ph - 2:
-            frame.text(px + 2, y + 1, _clip("  " + detail, inner_w), DIM, max_width=inner_w)
-    note = "Full Settings hub is planned for Milestone 9." if not ascii_only else "Full Settings hub is planned for Milestone 9."
-    if py + ph - 4 >= py + 2:
-        frame.text(px + 2, py + ph - 4, _clip(note, inner_w), SKY, max_width=inner_w)
+            frame.text(px + 2, y, _clip(f"  {line}", inner_w), WHITE, max_width=inner_w)
+    if py + 7 < py + ph - 2:
+        frame.text(px + 2, py + 7, _clip("CURRENT STARTUP: " + STARTUP_LABELS.get(startup_screen, startup_screen), inner_w), GREEN, max_width=inner_w)
+
+    if py + 8 < py + ph - 2:
+        frame.text(px + 2, py + 8, _clip("PLAYBACK MODE", inner_w), YELLOW, max_width=inner_w)
+    base = len(STARTUP_OPTIONS)
+    for offset, mode in enumerate(PLAYBACK_MODES):
+        idx = base + offset
+        y = py + 9 + offset
+        if y >= py + ph - 2:
+            break
+        info = avail_map.get(mode)
+        if mode == "ascii":
+            status = "READY"
+        else:
+            status = getattr(info, "short_reason", None) or (str(info) if info else "CHECK")
+        line = f"{PLAYBACK_LABELS[mode]}  ·  {status}"
+        if idx == selected:
+            frame.fill(px + 1, y, pw - 2, 1, " ", SELECT_BAR)
+            frame.text(px + 2, y, _clip(f"{marker} {line}", inner_w), SELECT_BAR, max_width=inner_w)
+        else:
+            frame.text(px + 2, y, _clip(f"  {line}", inner_w), WHITE, max_width=inner_w)
+    if py + 12 < py + ph - 2:
+        frame.text(px + 2, py + 12, _clip("CURRENT PLAYBACK: " + PLAYBACK_LABELS.get(playback_mode, playback_mode), inner_w), GREEN, max_width=inner_w)
+    note = "Full Settings hub is planned for Milestone 9."
+    if py + 14 < py + ph - 2:
+        frame.text(px + 2, py + 14, _clip(note, inner_w), SKY, max_width=inner_w)
     hint = "↑↓ CHOOSE  ENTER APPLY  ESC BACK" if not ascii_only else "^v CHOOSE  ENTER APPLY  ESC BACK"
-    if py + ph - 2 < h:
-        frame.text(px + 2, py + ph - 2, _clip(hint, inner_w), CYAN, max_width=inner_w)
+    if py + 16 < py + ph - 1:
+        frame.text(px + 2, py + 16, _clip(hint, inner_w), CYAN, max_width=inner_w)
 
 
 __all__ = [

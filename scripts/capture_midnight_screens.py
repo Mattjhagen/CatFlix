@@ -23,6 +23,7 @@ DEFAULT_GIF = ROOT / "assets" / "gifs"
 
 HOME_ARGS = ["--no-logo", "--mode", "eco", "--startup", "home", "--news-offline", "--seed", "14"]
 GUIDE_ARGS = ["--no-logo", "--mode", "eco", "--channel", "6", "--news-offline", "--seed", "14"]
+CINEMA_ARGS = ["--no-logo", "--mode", "eco", "--channel", "cinema", "--news-offline", "--seed", "14"]
 
 
 def _press(session: str, key: str) -> None:
@@ -112,6 +113,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         captured.append(
             capture_png("guide-live", GUIDE_ARGS, 80, 30, png_out, keys=("Right", "c"))
+        )
+        captured.append(
+            capture_png(
+                "playback-chooser", CINEMA_ARGS, 80, 30, png_out,
+                keys=("o", "p"), key_delay=0.45,
+            )
         )
         captured.append(capture_gif(
             "home-midnight", HOME_ARGS, 80, 30, gif_out,

@@ -249,6 +249,74 @@ CatFlix now starts on an original true-black **Midnight Home** launcher unless y
 
 Animated previews: [Home](assets/gifs/home-midnight.gif) · [Guide](assets/gifs/guide-midnight.gif). Regenerate with `python3 scripts/capture_midnight_screens.py`.
 
+## Shared playback engine — ASCII Theater, Fullscreen VLC and Fullscreen Chromium
+
+CatFlix keeps its physical 80×30 terminal as the primary interface. Movies and authorized live broadcasts can use one shared playback preference with three modes:
+
+1. **ASCII Theater** (default) — the built-in terminal engine; no display or extra player is needed.
+2. **Fullscreen VLC** — fullscreen VLC on an existing graphical display, paused/seeked through the VLC rc interface.
+3. **Fullscreen Chromium** — fullscreen Chromium kiosk with a private profile (`~/.cache/catflix/chromium-player`) and `--app=<uri>`.
+
+**Choose a mode:** press `P` during playback or in the CH 38 movie browser to open the Midnight playback chooser (`↑/↓` or Spotlight Next/Back, Enter/Top to apply, Esc to cancel), or set it in **Home → Settings → Playback mode**. The preference is saved in `state.json` for movies and live broadcasts. CLI: `--playback-mode ascii|vlc|chromium`; environment: `CATFLIX_PLAYBACK_MODE`.
+
+**What happens:** before launch, CatFlix verifies a non-root user, the selected player executable and an existing graphical display socket. It suspends the controller and terminal, runs the player, and restores the terminal plus the previous menu/browser/guide selection on return. Double-press Spotlight Top returns to CatFlix. While VLC is active, Spotlight Top pauses/resumes and Next/Back seek ±10 s; keyboard Space, Left/Right, `q`/Esc also work. Chromium supports return and `q`/Esc only; pause/seek are not claimed there. Movie positions are tracked and saved to private Cinema state; VLC resumes with `--start-time`, Chromium with `#t=`. Player processes run in their own process group and are stopped, escalated if needed and reaped so none are orphaned.
+
+**Honest fallback:** if no graphical session, player or display socket exists, the mode is unavailable, the movie is synthetic, the file is missing, or the player fails/exits unexpectedly, CatFlix reports the real reason and continues in ASCII Theater. Synthetic live test sources also stay in ASCII Theater. External live playback is limited to the verified public channels **CH 34–37**. **CH 47 remains Aviation Live** and is never overwritten; future local television channels must use currently unused numbers.
+
+### Owner-approved graphical setup (not applied by this code)
+
+CatFlix never starts an X server, changes display-manager/Xorg/boot configuration, changes permissions, or launches VLC/Chromium as root. The workstation currently has VLC, Chromium, Xorg, `startx`, `Xvfb`, `xfwm4` and `xterm` installed, but the worktree shell exports no `DISPLAY`/Wayland display. In this build environment the installed VLC snap fails (`missing profile snap-update-ns.vlc` / `snapd.apparmor` disabled), so VLC currently falls back to ASCII even when a display is present. Repairing that snap or starting a session requires owner approval.
+
+1. **Check your user and tools** (never use `sudo` to run CatFlix or a player):
+
+   ```sh
+   id -u                 # must not be 0
+   chromium --version
+   vlc --version || true
+   echo "DISPLAY=${DISPLAY:-}" WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}"
+   ```
+
+2. **Use an existing graphical session**, if you already have one. Run CatFlix from a terminal inside that session (so `DISPLAY`, `XAUTHORITY` and `WAYLAND_DISPLAY` are inherited), or explicitly point at its display and authorization file, for example:
+
+   ```sh
+   DISPLAY=:0 XAUTHORITY="$HOME/.Xauthority" python3 catflix.py
+   ```
+
+   If Chromium reports `Authorization required`, the `XAUTHORITY`/`WAYLAND_DISPLAY` of the active session is not available to that terminal; fix that per-session environment rather than disabling X authorization.
+
+3. **Optional lightweight viewing session without a desktop environment** (owner-approved, manual, not persistent): from a text console as the normal user, an unused display number and unused VT can host only Xorg + `xfwm4` + one 80×30 `xterm` running CatFlix:
+
+   ```sh
+   mkdir -p "$HOME/.config/catflix"
+   cat > "$HOME/.config/catflix/xinitrc" <<'EOF'
+   #!/bin/sh
+   xfwm4 &
+   exec xterm -fa Monospace -fs 11 -geometry 80x30+0+0 -bg black -fg '#E8E8E8' -e sh -c 'cd /home/matt/CatFlix-consolidation && python3 catflix.py --no-logo; exec sh'
+   EOF
+   chmod 700 "$HOME/.config/catflix/xinitrc"
+   startx "$HOME/.config/catflix/xinitrc" -- :1 vt8 -nolisten tcp
+   ```
+
+   Adjust the checkout path and choose a free `:N`/VT if `:1` or VT 8 is used. Exiting the xterm or ending `startx` ends the optional session. This starts no display manager or boot service and changes no Xorg permissions; it was not started from this worktree, so test it on owner-approved hardware first.
+
+4. **Optional VLC snap repair** (owner-approved system change; not performed here). If `vlc --version` fails with `missing profile snap-update-ns.vlc` / `snapd.apparmor` disabled, review and run:
+
+   ```sh
+   sudo systemctl enable --now snapd.apparmor
+   sudo snap refresh vlc
+   vlc --version
+   ```
+
+   Do not run VLC/Chromium or CatFlix with `sudo`. If you do not approve this change, use Fullscreen Chromium or ASCII Theater.
+
+5. **Optional environment overrides:** `CATFLIX_PLAYER_DISPLAY` selects a display without changing `DISPLAY`; `CATFLIX_VLC_BIN` and `CATFLIX_CHROMIUM_BIN` select alternate executables; `CATFLIX_CHROMIUM_PROFILE_DIR` overrides the private Chromium profile; `CATFLIX_X11_SOCKET_DIR` overrides the local X socket directory check (for example in isolated tests).
+
+![Playback mode chooser at 80x30](assets/midnight/playback-chooser-80x30.png)
+
+*Live 80×30 capture of the Midnight playback chooser with real availability detection (no display exported in this worktree shell).*
+
+Validation on this worktree: `tests/test_playback.py` covers availability/root/display detection, command construction, process-group cleanup, terminal suspend/restore, chooser/settings, resume, Spotlight return, failures and fallback; real Chromium kiosk was launched in an isolated Xvfb with synthetic HTML, stayed alive, stopped cleanly with no orphan. Real VLC, physical display/Spotlight and real movie/live playback on an owner-approved session remain pending checks.
+
 ## What's new in v2.2 — The Broadcast Update
 
 ### Classic satellite-receiver program guide
@@ -1227,6 +1295,7 @@ TERM=xterm-256color CatFlix
 | `--eco` | Shorthand for `--mode eco` |
 | `--fps N` | Explicit target FPS, 1–60; takes precedence over `--mode`/`--eco` |
 | `--startup home|guide|last` | Startup screen when no channel is given (default `home`; env `CATFLIX_STARTUP`). Saved preference is changed in Home → Settings. |
+| `--playback-mode ascii|vlc|chromium` | Preferred playback mode for movies and authorized live TV (default `ascii`; env `CATFLIX_PLAYBACK_MODE`). Saved preference is changed in Home → Settings or the `P` chooser; falls back to ASCII Theater when unavailable. |
 | `--open-guide` | Start directly in the channel guide (used after interactive detach); skips the startup logo |
 | `--resume-last` | Start on the last watched channel from the state file, or open the guide if none is saved |
 | `--hud-diagnostics` | Show measured FPS and estimated CPU use in the HUD |
@@ -1416,11 +1485,12 @@ The 233 tests cover:
 - Daily Briefing/dashboard (`tests/test_briefing.py`): appointment parsing and malformed/past rejection, Muse-vs-CalDAV dedup, basic/traffic-aware travel labels and no-fabrication rules, 30/15/5 reminders, privacy mode, weather schema/five-day/stale/alerts/missing/malformed states, CH 98 persistent check-offs and layout, CH 97 four segments with presenters/speech bubbles at 80×30 ASCII and larger SSH sizes.
 - Private insights (`tests/test_insights.py`): strict preferences and source schema/semantic validation, missing/malformed fail-closed behavior, disabled mode, approval/expiry/revocation/exclusions, sensitive-topic defense, cross-source topic dedup, 50% ceiling for all list sizes, public URL/published/provenance/freshness/dedup rules, primary/corroborated preference, no private reason exposed, and CH 97/98 fallback integration with synthetic fixtures only.
 - Phase 4 (`tests/test_phase4.py`): every channel guide preview at 80×30 and 120×40 in Unicode/ASCII, utility guide rows, numeric tuning `9` then `7`/`8`/`9`, offline utility playback with network blocked, missing/malformed private data, Eco profile/frame stability; plus existing Spotlight, battery, QuickLaunch, VulnWatch and guide suites.
+- Shared playback (`tests/test_playback.py`): availability and root/display/Wayland/X-socket detection, VLC/Chromium argv and private profile, real fake-process launch/resume/stop with no orphan, rc pause/seek/position, non-zero exit/start failure, chooser/settings rendering and persistence, movie browser resume with restored terminal/selection, failure/missing-display/synthetic fallback, live CH 34–37 vs CH 47/synthetic, Spotlight double-Top return, CLI/env/state resolution and renderer suspend/restore. Full suite after Milestone 3: **506 tests OK**.
 
 Quick syntax checks:
 
 ```sh
-python3 -m py_compile battery.py briefing.py catflix.py cinema.py cinema_browser.py engine.py insights.py live_video.py news.py quicklaunch.py schedule.py spotlight.py sprites.py story.py channels/*.py tests/*.py scripts/record_gifs.py scripts/benchmark_profiles.py scripts/benchmark_cinema.py scripts/render_v21_screenshots.py scripts/capture_v22_screens.py
+python3 -m py_compile battery.py briefing.py catflix.py cinema.py cinema_browser.py engine.py insights.py live_video.py news.py playback.py quicklaunch.py schedule.py spotlight.py sprites.py story.py channels/*.py tests/*.py scripts/record_gifs.py scripts/benchmark_profiles.py scripts/benchmark_cinema.py scripts/render_v21_screenshots.py scripts/capture_v22_screens.py
 python3 -m py_compile scripts/vulnwatch-catflix scripts/catflix-quicklaunch
 zsh -n scripts/catflix-quicklaunch.zsh
 bash -n run.sh scripts/generate-previews.sh

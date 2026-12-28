@@ -31,6 +31,7 @@ from engine import (
     display_width,
 )
 from cinema import CinemaService, MovieEntry, CINEMA_CHANNEL_META_BY_KEY
+from playback import PLAYBACK_LABELS
 
 _TABS: Tuple[Tuple[str, str], ...] = (
     ("all", "ALL MOVIES"),
@@ -74,6 +75,7 @@ class CinemaBrowser:
         self.message = ""
         self.message_until = 0.0
         self.t = 0.0
+        self.playback_mode = "ascii"
         self._whisper_thread: Optional[threading.Thread] = None
         self._whisper_procs: List[Any] = []
         self._whisper_lock = threading.Lock()
@@ -305,6 +307,8 @@ class CinemaBrowser:
         if key in (ord("w"), ord("W")):
             self.start_whisper_for_selected()
             return None
+        if key in (ord("p"), ord("P")):
+            return {"action": "choose_mode"}
         if key in (ord("r"), ord("R")):
             if self.service.library.mode == "ssh":
                 started = self.service.refresh_catalog_async()
@@ -367,6 +371,7 @@ class CinemaBrowser:
             lines.append(("Press / to search titles.", SKY))
             lines.append(("ENTER plays or resumes.", SKY))
             lines.append(("B plays from beginning.", SKY))
+            lines.append(("P changes playback mode.", SKY))
         else:
             title = movie.title
             lines.append((_fit(title, inner_w), YELLOW))
@@ -396,9 +401,10 @@ class CinemaBrowser:
             if self.service.whisper_enabled and movie.source != "synthetic":
                 lines.append(("W: LOCAL WHISPER ONE MOVIE", DIM))
             lines.append(("", DEFAULT))
+            lines.append(("PLAYBACK: " + PLAYBACK_LABELS.get(self.playback_mode, self.playback_mode).upper(), CYAN))
             lines.append(("ENTER: PLAY / RESUME", CYAN))
             lines.append(("B: PLAY FROM BEGINNING", CYAN))
-            lines.append(("F: FAVORITE  S: SUBTITLES", CYAN))
+            lines.append(("F: FAVORITE  S: SUBTITLES  P: MODE", CYAN))
         for offset, (text, style) in enumerate(lines):
             if offset >= height - 2:
                 break
@@ -540,9 +546,9 @@ class CinemaBrowser:
         if self.message:
             frame.text(1, hint_y, _fit(self.message, w - 2), YELLOW, max_width=w - 2)
         else:
-            controls = "UP/DOWN MOVE  ENTER PLAY  B BEGIN  F FAV  S SUBS  / SEARCH  ESC CLOSE"
+            controls = "UP/DOWN MOVE  ENTER PLAY  P MODE  B BEGIN  F FAV  S SUBS  / SEARCH  ESC CLOSE"
             if w < len(controls) + 2:
-                controls = "UP/DN ENTER B F S / ESC"
+                controls = "UP/DN ENTER P MODE B F S / ESC"
             frame.text(1, hint_y, _fit(controls, w - 2), CYAN, max_width=w - 2)
         footer = "SPOTLIGHT: NEXT/BACK MOVE | TOP SELECT | DOUBLE TOP FAVORITE"
         if w < len(footer) + 2:

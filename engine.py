@@ -551,6 +551,7 @@ class CursesRenderer:
         self._prev_chars: Optional[List[str]] = None
         self._prev_styles: Optional[List[int]] = None
         self._bg_style: Any = _UNSET_BG
+        self._terminal_suspended = False
         try:
             self.stdscr.nodelay(True)
             self.stdscr.keypad(True)
@@ -599,6 +600,43 @@ class CursesRenderer:
             if dim:
                 attr |= curses.A_DIM
             self.attrs[style_id] = attr
+
+    def suspend_terminal(self) -> None:
+        """Restore the terminal before an optional fullscreen graphical player."""
+        if self._terminal_suspended:
+            return
+        self._terminal_suspended = True
+        try:
+            curses.def_prog_mode()
+        except (curses.error, AttributeError):
+            pass
+        try:
+            curses.endwin()
+        except curses.error:
+            pass
+
+    def restore_terminal(self) -> None:
+        """Return curses to its previous mode and force a full repaint."""
+        if not self._terminal_suspended:
+            return
+        self._terminal_suspended = False
+        try:
+            curses.reset_prog_mode()
+        except (curses.error, AttributeError):
+            pass
+        try:
+            self.stdscr.keypad(True)
+            self.stdscr.nodelay(True)
+            if hasattr(self.stdscr, "clearok"):
+                self.stdscr.clearok(True)
+            self.stdscr.refresh()
+        except curses.error:
+            pass
+        # The menu/guide/browser underneath must repaint exactly as it was.
+        self._need_clear = True
+        self._prev_chars = None
+        self._prev_styles = None
+        self._bg_style = _UNSET_BG
 
     def sync_size(self, stdscr: Any = None) -> bool:
         """Synchronise the viewport with the real terminal (kernel winsize).
@@ -766,7 +804,18 @@ class HeadlessRenderer:
     def __init__(self, w: int = 100, h: int = 30, ascii_only: bool = False) -> None:
         self.ascii_only = bool(ascii_only)
         self.frames = 0
+        self.terminal_suspended = False
+        self.terminal_suspend_count = 0
+        self.terminal_restore_count = 0
         self.resize(w, h)
+
+    def suspend_terminal(self) -> None:
+        self.terminal_suspended = True
+        self.terminal_suspend_count += 1
+
+    def restore_terminal(self) -> None:
+        self.terminal_suspended = False
+        self.terminal_restore_count += 1
 
     def resize(self, w: int, h: int) -> None:
         self.w = max(1, int(w))
