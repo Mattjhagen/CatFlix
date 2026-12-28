@@ -189,6 +189,31 @@ class MetadataReviewService:
             fetched += 1
         return fetched
 
+    def _apply_confirmed_genres(self, item: ReviewItem, record: Any) -> None:
+        genres = tuple(getattr(record, "genres", ()) or ())
+        if not genres:
+            return
+        setter = getattr(self.cinema_service, "set_movie_genres", None)
+        if not callable(setter):
+            return
+        finder = getattr(self.cinema_service, "find_movie", None)
+        movies = []
+        if callable(finder):
+            for movie_id in item.group_movie_ids:
+                try:
+                    movie = finder(movie_id)
+                except Exception:
+                    movie = None
+                if movie is not None:
+                    movies.append(movie)
+        if not movies:
+            movies = [item.movie]
+        for movie in movies:
+            try:
+                setter(movie, genres)
+            except Exception:
+                pass
+
     def confirm(self, item: ReviewItem, candidate_index: Optional[int] = None) -> bool:
         if item.candidates:
             index = item.selected_candidate if candidate_index is None else candidate_index
@@ -202,6 +227,7 @@ class MetadataReviewService:
                 item.movie, int(match["tmdb_id"]), str(match.get("media_type") or "")
             )
             if result.status == "matched":
+                self._apply_confirmed_genres(item, result.record)
                 item.status = "confirmed"
                 item.confidence = 1.0
                 item.message = "OWNER CONFIRMED"
@@ -218,6 +244,7 @@ class MetadataReviewService:
             item.movie, int(candidate.tmdb_id), str(candidate.media_type or "")
         )
         if result.status == "matched":
+            self._apply_confirmed_genres(item, result.record)
             item.status = "confirmed"
             item.selected_candidate = 0
             item.confidence = 1.0
