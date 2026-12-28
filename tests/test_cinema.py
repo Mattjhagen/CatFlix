@@ -1226,5 +1226,101 @@ class CinemaBrowserIntegrationTests(unittest.TestCase):
             channel.close()
 
 
+class CinemaConfigAndGenreTests(unittest.TestCase):
+    def test_private_config_sets_r510_library_and_env_wins(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            config = os.path.join(td, "cinema.json")
+            Path(config).write_text(json.dumps({
+                "ssh_host": "r510",
+                "remote_root": "/srv/storage/MBMovies/MBDownload",
+                "decode_mode": "auto",
+            }), encoding="utf-8")
+            lib = cinema.CinemaLibrary(
+                env={"CATFLIX_CINEMA_CONFIG": config},
+                state_dir=os.path.join(td, "state"), cache_dir=os.path.join(td, "cache"),
+            )
+            self.assertEqual(lib.mode, "ssh")
+            self.assertEqual(lib.ssh_client.host, "r510")
+            self.assertEqual(lib.remote_root, "/srv/storage/MBMovies/MBDownload")
+            self.assertEqual(lib.decode_mode, "auto")
+            # Environment variables override the private config file.
+            lib2 = cinema.CinemaLibrary(
+                env={
+                    "CATFLIX_CINEMA_CONFIG": config,
+                    "CATFLIX_CINEMA_SSH_HOST": "other-host",
+                    "CATFLIX_CINEMA_REMOTE_ROOT": "/srv/other",
+                    "CATFLIX_CINEMA_DECODE_MODE": "local",
+                },
+                state_dir=os.path.join(td, "state"), cache_dir=os.path.join(td, "cache"),
+            )
+            self.assertEqual(lib2.ssh_client.host, "other-host")
+            self.assertEqual(lib2.remote_root, "/srv/other")
+            self.assertEqual(lib2.decode_mode, "local")
+            # A plain env mapping without CATFLIX_CINEMA_CONFIG stays isolated.
+            lib3 = cinema.CinemaLibrary(
+                env={}, state_dir=os.path.join(td, "state"),
+                cache_dir=os.path.join(td, "cache"), synthetic=True,
+            )
+            self.assertEqual(lib3.remote_root, "")
+            self.assertEqual(lib3.mode, "synthetic")
+
+    def test_runtime_catalog_ignores_apple_double_and_backup_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            lib = cinema.CinemaLibrary(
+                env={}, state_dir=os.path.join(td, "state"), cache_dir=os.path.join(td, "cache"),
+                remote_root="/srv/movies", synthetic=False,
+            )
+            good = "/srv/movies/Owner Film (2020).mp4"
+            entries = [
+                (good, 100, 10.0),
+                ("/srv/movies/._Owner Film (2020).mp4", 4096, 10.0),
+                ("/srv/movies/Migration Backups/Old Film (2010).mp4", 100, 10.0),
+            ]
+            movies = lib._refresh_entries(
+                "ssh", entries, probe_media_fn=lambda path: {
+                    "duration": 5400.0, "video": {"codec_name": "h264"},
+                },
+            )
+            self.assertEqual([m.path for m in movies], [good])
+            cached, _status = lib.load_cached_catalog()
+            self.assertEqual([m.path for m in cached], [good])
+            lib.close()
+
+    def test_verified_genres_persist_to_both_catalogs_and_virtual_channels(self) -> None:
+        from tests.test_media_catalog import build_fixture_library
+
+        with tempfile.TemporaryDirectory() as td:
+            root = build_fixture_library(td)
+            lib = cinema.CinemaLibrary(
+                env={}, state_dir=os.path.join(td, "state"), cache_dir=os.path.join(td, "cache"),
+                local_dir=root, synthetic=False,
+                probe_fn=lambda path: {"duration": 1800.0, "video": {"codec_name": "h264"}},
+            )
+            service = CinemaService(lib)
+            movies, _status = service.refresh_catalog()
+            movie = next(m for m in movies if m.media_kind == "movie")
+            service.set_movie_genres(movie, ("Science Fiction", "Drama", "drama"))
+            updated = service.find_movie(movie.movie_id)
+            self.assertIn("sci-fi", updated.genres)
+            self.assertIn("Drama", updated.genres)
+            self.assertEqual(updated.genres.count("Drama"), 1)
+            # Both the private runtime catalog and the series/movie catalog keep it.
+            row = lib._connect_db().execute(
+                "SELECT genres FROM media WHERE movie_id = ?", (movie.movie_id,),
+            ).fetchone()
+            self.assertIn("sci-fi", json.loads(str(row["genres"])))
+            catalog_row = service.media_catalog.connect().execute(
+                "SELECT genres FROM media WHERE movie_id = ?", (movie.movie_id,),
+            ).fetchone()
+            self.assertIn("sci-fi", json.loads(str(catalog_row["genres"])))
+            # Verified Sci-Fi metadata now schedules the Sci-Fi virtual channel.
+            now = cinema.CINEMA_EPOCH + 100.0
+            slot = service.slot_at(now, "cinema_scifi")
+            self.assertIsNotNone(slot)
+            self.assertEqual(slot.movie.movie_id, movie.movie_id)
+            service.media_catalog.close()
+            lib.close()
+
+
 if __name__ == "__main__":
     unittest.main()

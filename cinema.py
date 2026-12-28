@@ -139,6 +139,61 @@ MAX_CATALOG_BYTES = 4_000_000
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _HOST_RE = re.compile(r"^[A-Za-z0-9_.@:-]+$")
 _LANG_RE = re.compile(r"^[a-zA-Z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?$")
+_GENRE_ALIASES = {
+    "science fiction": "sci-fi",
+    "science-fiction": "sci-fi",
+    "sci fi": "sci-fi",
+    "sci-fi": "sci-fi",
+}
+
+
+def default_cinema_config_path() -> str:
+    return os.path.join(os.path.expanduser("~"), ".config", "catflix", "cinema.json")
+
+
+def load_cinema_config(
+    source_env: Optional[Mapping[str, str]] = None,
+    config_path: Optional[str] = None,
+) -> Dict[str, str]:
+    """Read optional private Cinema library settings without exposing secrets.
+
+    Environment variables always take precedence.  This file holds only the
+    read-only library location (for example ssh_host and remote_root) and is
+    never required when the matching environment variables are set.
+    """
+    source = os.environ if source_env is None else source_env
+    path = config_path or str(source.get("CATFLIX_CINEMA_CONFIG") or "").strip()
+    if not path:
+        if source_env is not None:
+            return {}
+        path = default_cinema_config_path()
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) > 64_000:
+            return {}
+        with open(path, "r", encoding="utf-8") as handle:
+            raw = json.load(handle)
+    except (OSError, ValueError, TypeError):
+        return {}
+    if not isinstance(raw, Mapping):
+        return {}
+    allowed = ("ssh_host", "remote_root", "local_dir", "decode_mode")
+    config: Dict[str, str] = {}
+    for key in allowed:
+        value = str(raw.get(key) or "").strip()
+        if value:
+            config[key] = value
+    return config
+
+
+def normalize_genres(genres: Sequence[Any]) -> Tuple[str, ...]:
+    """Return clean verified genre labels with known TMDB channel aliases."""
+    clean: set[str] = set()
+    for item in genres or ():
+        text = str(item or "").strip()
+        if not text:
+            continue
+        clean.add(_GENRE_ALIASES.get(text.lower(), text))
+    return tuple(sorted(clean, key=str.lower))
 
 
 def _env_truthy(name: str, env: Optional[Mapping[str, str]] = None) -> bool:
@@ -1014,11 +1069,24 @@ class CinemaLibrary:
         source_env = os.environ if env is None else env
         default_state = os.path.join(os.path.expanduser("~"), ".config", "catflix", "cinema")
         default_cache = os.path.join(os.path.expanduser("~"), ".cache", "catflix", "cinema")
+        config = load_cinema_config(env)
         self.state_dir = os.path.abspath(state_dir or str(source_env.get("CATFLIX_CINEMA_STATE_DIR", "") or default_state))
         self.cache_dir = os.path.abspath(cache_dir or str(source_env.get("CATFLIX_CINEMA_CACHE_DIR", "") or default_cache))
-        self.local_dir = os.path.abspath(str(local_dir if local_dir is not None else source_env.get("CATFLIX_CINEMA_LOCAL_DIR", "") or "")) if (local_dir is not None or source_env.get("CATFLIX_CINEMA_LOCAL_DIR")) else ""
-        self.remote_root = str(remote_root if remote_root is not None else source_env.get("CATFLIX_CINEMA_REMOTE_ROOT", "") or "").strip()
-        host = ssh_host if ssh_host is not None else (source_env.get("CATFLIX_CINEMA_SSH_HOST", "") or "r510")
+        if local_dir is not None:
+            self.local_dir = os.path.abspath(str(local_dir))
+        elif source_env.get("CATFLIX_CINEMA_LOCAL_DIR"):
+            self.local_dir = os.path.abspath(str(source_env.get("CATFLIX_CINEMA_LOCAL_DIR")))
+        elif config.get("local_dir"):
+            self.local_dir = os.path.abspath(config["local_dir"])
+        else:
+            self.local_dir = ""
+        env_remote = str(source_env.get("CATFLIX_CINEMA_REMOTE_ROOT", "") or "").strip()
+        self.remote_root = str(
+            remote_root if remote_root is not None else (env_remote or config.get("remote_root") or "")
+        ).strip()
+        host = ssh_host if ssh_host is not None else (
+            source_env.get("CATFLIX_CINEMA_SSH_HOST", "") or config.get("ssh_host") or "r510"
+        )
         self.ssh_client = ssh_client or SshCinemaClient(host=host)
         if self.remote_root:
             self.ssh_client.allowed_root = self.remote_root
@@ -1029,7 +1097,9 @@ class CinemaLibrary:
         self.remote_ffprobe = str(source_env.get("CATFLIX_CINEMA_REMOTE_FFPROBE", "") or "ffprobe").strip() or "ffprobe"
         self.ssh_client.remote_ffmpeg = self.remote_ffmpeg
         self.ssh_client.remote_ffprobe = self.remote_ffprobe
-        self.decode_mode = str(source_env.get("CATFLIX_CINEMA_DECODE_MODE", "auto") or "auto").strip().lower()
+        self.decode_mode = str(
+            source_env.get("CATFLIX_CINEMA_DECODE_MODE", "") or config.get("decode_mode") or "auto"
+        ).strip().lower()
         if self.decode_mode not in ("auto", "remote", "local"):
             self.decode_mode = "auto"
         try:
@@ -1289,6 +1359,12 @@ class CinemaLibrary:
         all_paths = [path for path, _size, _mtime in entries]
         media_entries: List[Tuple[str, int, float]] = []
         for path, size, mtime in entries:
+            parts = [part for part in str(path).replace("\\", "/").split("/") if part]
+            if any(
+                is_ignored_part(part, is_dir=idx < len(parts) - 1)
+                for idx, part in enumerate(parts)
+            ):
+                continue
             if self._is_media(path):
                 media_entries.append((str(path), max(0, int(size)), max(0.0, float(mtime))))
         media_entries.sort(key=lambda item: item[0])
@@ -1932,16 +2008,32 @@ class CinemaService:
         return sorted(genres, key=str.lower)
 
     def set_movie_genres(self, movie: MovieEntry, genres: Sequence[str]) -> None:
-        """Store permitted metadata genres in the private catalog."""
-        clean = tuple(sorted({str(g).strip() for g in genres if str(g).strip()}))
+        """Store verified metadata genres in both private catalog databases."""
+        clean = normalize_genres(genres)
         if not clean:
             return
+        with self._lock:
+            if self._movies:
+                self._movies = [
+                    dataclasses.replace(item, genres=clean)
+                    if item.movie_id == movie.movie_id else item
+                    for item in self._movies
+                ]
         if self._catalog_mode():
             self._sync_catalog()
             try:
                 self.media_catalog.update_genres(movie.movie_id, clean, self._catalog_mode())
             except Exception:
                 pass
+        try:
+            conn = self.library._connect_db()
+            conn.execute(
+                "UPDATE media SET genres = ?, updated = ? WHERE movie_id = ? AND mode = ?",
+                (json.dumps(list(clean)), time.time(), movie.movie_id, str(movie.source or "")),
+            )
+            conn.commit()
+        except Exception:
+            pass
         self._catalog_dirty = True
 
     def set_genre_filter(self, genre: str) -> str:
