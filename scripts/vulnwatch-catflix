@@ -334,9 +334,9 @@ def _run_ssh_with_spotlight(
 
     Double-press Top is intercepted locally and detaches only the local SSH
     display (SIGTERM to the local client), preserving the remote tmux session.
-    A single Top press, Next/Back and all other Spotlight events are consumed
-    and dropped; they are never sent to the remote VulnWatch TUI.  Single-click
-    actions are not emitted until the double-click window expires.
+    A single Top press, Middle/Bottom and all other Spotlight events are
+    consumed and dropped; they are never sent to the remote VulnWatch TUI.
+    Single-click actions are not emitted until the double-click window expires.
     """
     safety = spotlight.safety_error() if hasattr(spotlight, "safety_error") else None
     if safety:
@@ -363,7 +363,7 @@ def _run_ssh_with_spotlight(
                     _stop_process(process)
                     return HANDOFF_EXIT_CODE
                 # pointer_single waits for double-click recognition and is then
-                # dropped here; Next/Back and other events are dropped too.
+                # dropped here; Middle/Bottom and other events are dropped too.
                 # None are ever forwarded to VulnWatch controls.
                 continue
             safety = spotlight.safety_error() if hasattr(spotlight, "safety_error") else None

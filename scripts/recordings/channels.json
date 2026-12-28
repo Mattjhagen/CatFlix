@@ -298,7 +298,7 @@
       "seed": 7,
       "duration": 26.0,
       "title": "CH 99 - Customer Information Network",
-      "note": "Shows the retro title card, Mr. Whiskers, the three-button Spotlight remote, and Top/Next button highlights."
+      "note": "Shows the retro title card, Mr. Whiskers, the three-button Spotlight remote, and Top/Middle button highlights with reversed Middle=up/previous, Bottom=down/next mapping."
     },
     {
       "name": "retro-guide",

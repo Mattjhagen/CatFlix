@@ -1,6 +1,31 @@
 # CatFlix — Development Handoff (Latest)
 
 
+## Addendum — V2.4.1 Spotlight Mapping Correction (2026-12-27)
+
+Branch `feature/catflix-v2.4.1-release-fixes`, worktree
+`/home/matt/CatFlix-consolidation`, recommended release runtime SHA
+`fcf03ad9800944d76ac4a88f8765e216a4224779` (with updated docs/previews in the
+following commit). The owner recovered the Bluetooth controller after an
+adapter failure (USB adapter moved; `btusb` reloaded) and confirmed the
+physical Logitech Spotlight works. Reverse the earlier mapping as follows:
+
+- Middle (`KEY_RIGHT`, 106): move selection UP in the guide and tune to the
+  PREVIOUS channel in playback; on CH 98 dashboards move the task highlight up.
+- Bottom (`KEY_LEFT`, 105): move selection DOWN in the guide and tune to the
+  NEXT channel in playback; on CH 98 dashboards move the task highlight down.
+- Top keeps existing contextual behavior (single = guide/select, double =
+  pause/resume/select); QuickLaunch triple-click is unchanged.
+- Startup menu supports the same Middle/Bottom navigation and Top selection;
+  physical keyboard arrow mappings are unchanged.
+
+CatFlix rediscovers Spotlight devices on normal rescans after controller or
+adapter disconnect/reconnect without an application restart and never resets
+or reloads system Bluetooth drivers. The full suite passes **387 tests OK**.
+The historical v2.1 hardware-mapping table below is preserved; the V2.4.1
+mapping above supersedes its Middle/Bottom action columns.
+
+
 ## Addendum — V2.4 Final Stabilization (2026-12-26)
 
 CH 00 controller startup and exit are finalized: `scripts/vulnwatch-catflix`

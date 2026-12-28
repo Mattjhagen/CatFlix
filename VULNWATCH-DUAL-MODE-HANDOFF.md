@@ -43,7 +43,7 @@ merge to `main`, no deployment and no production launcher changes.
     session/monitoring. `TerminalGuard` restores terminal attributes before
     launching CatFlix.
   - Single Top clicks remain delayed by `ClickDecoder` until the double-click
-    window expires, then are consumed/dropped in interactive SSH; Next/Back
+    window expires, then are consumed/dropped in interactive SSH; Middle/Bottom
     are also dropped and never forwarded. QuickLaunch triple-click
     (`quicklaunch.py`) and Bluetooth reconnect/dedupe in `spotlight.py` were
     not changed. Spotlight isolation still fails closed with status 2.
@@ -79,7 +79,7 @@ merge to `main`, no deployment and no production launcher changes.
   guide selection.
 - **Double Top unchanged:** detaches only the local SSH display (SIGTERM),
   preserves the remote tmux/monitoring session, restores the terminal and
-  reopens the guide on CH 00. Single Top and Next/Back are dropped.
+  reopens the guide on CH 00. Single Top and Middle/Bottom are dropped.
 - **Configurable tmux session:** `--tmux-session` / `VULNWATCH_TMUX_SESSION` is
   validated and passed to both attach and read-only capture. It is never
   created and never checked at startup; an invalid value fails closed with

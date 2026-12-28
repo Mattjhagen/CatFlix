@@ -2667,7 +2667,7 @@ class CatFlixApp:
             self.notify("Shuffle mode ON")
 
     def _manual_navigation_items(self) -> List[Dict[str, str]]:
-        """Actual enabled registered channels for Next/Back navigation."""
+        """Actual enabled registered channels for previous/next navigation."""
         disabled = disabled_channel_keys()
         return [
             item

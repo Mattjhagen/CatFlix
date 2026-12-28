@@ -29,7 +29,7 @@ seed 14 so a mouse crosses the floor around 4.5 seconds.
 
 The v2.2 entries are `catflix-news` (CH 18, 10 s live news),
 `customer-info` (CH 99, 26 s offline instructional loop with retro title card,
-Mr. Whiskers, Spotlight remote and Top/Next highlights), and
+Mr. Whiskers, Spotlight remote and Top/Middle highlights with the reversed Middle/Bottom mapping), and
 `retro-guide` (CH 6, 9 s; `open_guide` sends Right to open the real
 full-screen classic satellite guide, then timed `key_events` send real
 Down/Right/Left keys to scroll channels and half-hour columns).
