@@ -96,8 +96,13 @@ class ProductionLauncherTests(unittest.TestCase):
             bin_dir.mkdir(parents=True)
             old_target = base / "old-catflix.py"
             old_target.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
-            old_link = bin_dir / "MattFlix"
+            old_link = bin_dir / "CatFlix"
             os.symlink(old_target, old_link)
+            old_file = bin_dir / "mattflix"
+            old_file.write_text("#!/bin/sh\necho old\n", encoding="utf-8")
+            old_file.chmod(0o755)
+            for absent in ("catflix", "MattFlix"):
+                self.assertFalse((bin_dir / absent).exists())
             release_root = base / "CatFlix-release"
             backup_root = base / "backups"
             env = os.environ.copy()
@@ -111,11 +116,15 @@ class ProductionLauncherTests(unittest.TestCase):
                  "--backup-root", str(backup_root)],
                 env=env, capture_output=True, text=True, timeout=60,
             )
+            # Installer must record absent targets so rollback removes new names.
+            self.assertIn("Backup:", proc.stdout)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            for name in ("catflix", "MattFlix"):
+            for name in ("catflix", "MattFlix", "mattflix", "CatFlix"):
                 path = bin_dir / name
                 self.assertTrue(path.is_file() and not path.is_symlink())
                 self.assertTrue(os.access(path, os.X_OK))
+                self.assertIn(str(release_root), path.read_text(encoding="utf-8"))
+                self.assertTrue((base / "home" / "bin" / name).exists() is False)
             self.assertEqual(
                 subprocess.run(
                     ["git", "rev-parse", "HEAD"], cwd=release_root,
@@ -128,7 +137,10 @@ class ProductionLauncherTests(unittest.TestCase):
             )
             backup_dir = (backup_root / "latest").read_text().strip()
             manifest = Path(backup_dir) / "manifest.tsv"
-            self.assertIn(str(old_link), manifest.read_text())
+            manifest_text = manifest.read_text(encoding="utf-8")
+            self.assertIn(str(old_link), manifest_text)
+            self.assertIn(str(old_file), manifest_text)
+            self.assertIn(str(bin_dir / "catflix"), manifest_text)
 
             proc = subprocess.run(
                 ["bash", str(ROLLBACK), backup_dir],
@@ -137,7 +149,10 @@ class ProductionLauncherTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertTrue(old_link.is_symlink())
             self.assertEqual(os.readlink(old_link), str(old_target))
-            self.assertFalse((bin_dir / "catflix").exists())
+            self.assertTrue(old_file.is_file() and not old_file.is_symlink())
+            self.assertEqual(old_file.read_text(encoding="utf-8"), "#!/bin/sh\necho old\n")
+            for name in ("catflix", "MattFlix"):
+                self.assertFalse((bin_dir / name).exists())
 
 
 if __name__ == "__main__":

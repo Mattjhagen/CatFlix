@@ -14,6 +14,7 @@ SOURCE_REPO="${CATFLIX_RELEASE_SOURCE:-}"
 BIN_DIR="${CATFLIX_BIN_DIR:-$HOME/.local/bin}"
 BACKUP_ROOT="${CATFLIX_BACKUP_ROOT:-$HOME/.local/share/catflix-launcher-backups}"
 DRY_RUN=0
+LAUNCHER_NAMES=(catflix MattFlix mattflix CatFlix)
 
 usage() {
     cat <<'EOF'
@@ -52,8 +53,8 @@ fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
     echo "[dry-run] release checkout: $RELEASE_ROOT at ref $RELEASE_REF from $SOURCE_REPO"
-    echo "[dry-run] backup existing catflix/MattFlix launchers in $BIN_DIR and $HOME/bin under $BACKUP_ROOT"
-    echo "[dry-run] install $BIN_DIR/catflix and $BIN_DIR/MattFlix"
+    echo "[dry-run] backup existing ${LAUNCHER_NAMES[*]} launchers in $BIN_DIR and $HOME/bin under $BACKUP_ROOT"
+    echo "[dry-run] install $BIN_DIR/${LAUNCHER_NAMES[*]}"
     exit 0
 fi
 
@@ -80,7 +81,7 @@ backup_dir="$BACKUP_ROOT/launcher-backup-$timestamp"
 mkdir -p "$backup_dir/files"
 manifest="$backup_dir/manifest.tsv"
 : > "$manifest"
-for name in catflix MattFlix; do
+for name in "${LAUNCHER_NAMES[@]}"; do
     for dir in "$BIN_DIR" "$HOME/bin"; do
         path="$dir/$name"
         if [[ -e "$path" || -L "$path" ]]; then
@@ -92,24 +93,27 @@ for name in catflix MattFlix; do
                 printf '%s\t%s\n' "$path" "$backup" >> "$manifest"
                 echo "Backed up $path -> $backup"
             fi
+        else
+            printf '%s\t<absent>\n' "$path" >> "$manifest"
         fi
     done
 done
 mkdir -p "$BACKUP_ROOT"
 printf '%s\n' "$backup_dir" > "$BACKUP_ROOT/latest"
 
-# 3. Install both command names in the preferred PATH directory.
+# 3. Install all command names in the preferred PATH directory.
 mkdir -p "$BIN_DIR"
 tmp_wrapper="$(mktemp)"
 sed "s#/home/matt/CatFlix-release#$RELEASE_ROOT#g" \
     "$SCRIPT_ROOT/scripts/catflix-production-launcher" > "$tmp_wrapper"
-install -m 0755 "$tmp_wrapper" "$BIN_DIR/catflix"
-install -m 0755 "$tmp_wrapper" "$BIN_DIR/MattFlix"
+for name in "${LAUNCHER_NAMES[@]}"; do
+    install -m 0755 "$tmp_wrapper" "$BIN_DIR/$name"
+done
 rm -f "$tmp_wrapper"
 
-echo "Installed $BIN_DIR/catflix and $BIN_DIR/MattFlix"
+echo "Installed $BIN_DIR/${LAUNCHER_NAMES[*]}"
 echo "Release checkout: $RELEASE_ROOT ($(git -C "$RELEASE_ROOT" rev-parse HEAD))"
-for name in catflix MattFlix; do
+for name in "${LAUNCHER_NAMES[@]}"; do
     resolved="$(PATH="$BIN_DIR:$PATH" command -v "$name" || true)"
     if [[ "$resolved" != "$BIN_DIR/$name" ]]; then
         echo "Warning: '$name' resolves to '${resolved:-nothing}', not $BIN_DIR/$name; check PATH order." >&2

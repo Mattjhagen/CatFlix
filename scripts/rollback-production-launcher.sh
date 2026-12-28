@@ -21,12 +21,17 @@ if [[ ! -f "$manifest" ]]; then
     exit 1
 fi
 
-for name in catflix MattFlix; do
+for name in catflix MattFlix mattflix CatFlix; do
     rm -f "$BIN_DIR/$name" "$home_bin/$name"
 done
 
 while IFS=$'\t' read -r target backup; do
     [[ -n "$target" ]] || continue
+    if [[ "$backup" == "<absent>" ]]; then
+        rm -f "$target"
+        echo "Removed newly installed $target"
+        continue
+    fi
     mkdir -p "$(dirname "$target")"
     cp -a "$backup" "$target"
     echo "Restored $target"
