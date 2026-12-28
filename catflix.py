@@ -80,6 +80,8 @@ from app_settings import (
     verified_skip_markers,
 )
 from up_next import UpNextController
+from remotes import RemoteManager
+from remote_wizard import RemoteWizardScreen
 from discover import DiscoverEngine
 from discover_screen import DiscoverScreen
 from acquisition import AcquisitionQueue
@@ -2505,6 +2507,7 @@ class MattFlixApp:
         settings_store: Any = None,
         cast_manager: Any = None,
         jellyfin_client: Any = None,
+        remote_manager: Any = None,
     ) -> None:
         self.renderer = renderer
         self.stdscr = stdscr
@@ -2650,6 +2653,8 @@ class MattFlixApp:
         self.acquisition_queue: Any = None
         self.cast_manager = cast_manager
         self.jellyfin_client = jellyfin_client
+        self.remote_manager = remote_manager if remote_manager is not None else RemoteManager()
+        self.remote_wizard: Any = None
         self.play_on_screen: Any = None
         self._settings_clear_confirm = False
         self._playback_destination_override = ""
@@ -3078,7 +3083,7 @@ class MattFlixApp:
 
     def _home_settings_total(self) -> int:
         if self.home_settings_page == 1:
-            return len(SETTING_ROWS) + 1
+            return len(SETTING_ROWS) + 2
         if self.home_settings_page == 2:
             return len(self._settings_cast_rows())
         if self.home_settings_page == 3:
@@ -3102,6 +3107,8 @@ class MattFlixApp:
                 self.notify(f"{label}: {format_setting(self.app_settings, field)}", seconds=2.0)
             elif index == len(SETTING_ROWS):
                 self._set_settings_page(2)
+            elif index == len(SETTING_ROWS) + 1:
+                self.open_remote_wizard()
             return
         if page == 2:
             if index == 0:
@@ -3209,6 +3216,58 @@ class MattFlixApp:
                 self.home_settings_open = False
                 return
             return
+
+    # -- Remotes configuration wizard ----------------------------------------
+    def open_remote_wizard(self) -> bool:
+        if self.cat_mode:
+            return False
+        if self.remote_manager is None:
+            self.remote_manager = RemoteManager()
+        self.remote_wizard = RemoteWizardScreen(self.remote_manager)
+        self.home_settings_open = False
+        self._digit_buffer = None
+        return True
+
+    def close_remote_wizard(self) -> bool:
+        if self.remote_wizard is None:
+            return False
+        self.remote_wizard = None
+        if self.home_open:
+            self.home_settings_open = True
+            self.home_settings_page = 1
+            self.home_settings_selected = 0
+        return True
+
+    def _handle_remote_action(self, action: Any) -> None:
+        """Apply a canonical remote action through existing input contexts."""
+        name = str(action or "")
+        if not name:
+            return
+        if name == "guide":
+            if self.guide_open:
+                return
+            if self.home_open or self.home_settings_open or self.remote_wizard is not None:
+                return
+            self.open_guide()
+            return
+        key_map = {
+            "up": curses.KEY_UP,
+            "down": curses.KEY_DOWN,
+            "left": curses.KEY_LEFT,
+            "right": curses.KEY_RIGHT,
+            "select": 10,
+            "back": 27,
+            "home": ord("G"),
+            "last_channel": ord("Z"),
+            "play_pause": ord(" "),
+            "channel_up": curses.KEY_UP,
+            "channel_down": curses.KEY_DOWN,
+        }
+        key = key_map.get(name)
+        if key is None and name.startswith("digit_") and name[6:].isdigit():
+            key = ord(name[6:])
+        if key is not None:
+            self.handle_key(key, _from_remote=True)
 
     # -- Discover and acquisition --------------------------------------------
     def open_discover(self) -> bool:
@@ -4735,6 +4794,18 @@ class MattFlixApp:
         """Apply a verified Spotlight button action in the current context."""
         self._digit_buffer = None
         kind = getattr(action, "kind", "")
+        if self.remote_wizard is not None:
+            result = self.remote_wizard.handle_spotlight(str(kind or ""))
+            if isinstance(result, dict) and result.get("action") == "close":
+                self.close_remote_wizard()
+            return
+        if self.remote_manager is not None:
+            translation = self.remote_manager.translate_spotlight(str(kind or ""))
+            if translation.suppressed:
+                return
+            if translation.action:
+                self._handle_remote_action(translation.action)
+                return
         if self.up_next.visible:
             self._handle_up_next_action(self.up_next.handle_spotlight(str(kind or "")))
             return
@@ -4845,10 +4916,22 @@ class MattFlixApp:
                     break
         return 27
 
-    def handle_key(self, key: Any) -> None:
+    def handle_key(self, key: Any, *, _from_remote: bool = False) -> None:
         key = normalize_key_event(key)
         if not isinstance(key, int):
             return
+        if self.remote_wizard is not None:
+            result = self.remote_wizard.handle_key(key)
+            if isinstance(result, dict) and result.get("action") == "close":
+                self.close_remote_wizard()
+            return
+        if not _from_remote and self.remote_manager is not None:
+            translation = self.remote_manager.translate_key(key)
+            if translation.suppressed:
+                return
+            if translation.action:
+                self._handle_remote_action(translation.action)
+                return
         if self.up_next.visible:
             action = self.up_next.handle_key(key)
             self._handle_up_next_action(action)
@@ -4995,6 +5078,14 @@ class MattFlixApp:
                 self._playback_availability(), time.monotonic(),
                 ascii_only=getattr(self.renderer, "ascii_only", False),
             )
+            notification = self.current_battery_notification()
+            if notification is not None:
+                draw_battery_notification(
+                    frame, notification, ascii_only=getattr(self.renderer, "ascii_only", False)
+                )
+            return
+        if self.remote_wizard is not None and self.ui_visible and not self.cat_mode:
+            self.remote_wizard.render(frame)
             notification = self.current_battery_notification()
             if notification is not None:
                 draw_battery_notification(

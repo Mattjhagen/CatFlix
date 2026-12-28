@@ -140,8 +140,14 @@ Optional Pillow (`python3-pil`; Pillow 12.3.0 was present on the build machine) 
 | `CATFLIX_WHISPER_CMD` / `CATFLIX_WHISPER_ARGS` | auto-detect / SRT defaults | local Whisper command and arguments |
 | `CATFLIX_LIVE_TEST_SOURCE` | `0` | `1` replaces every live resolver with the local synthetic video test source (no network/FFmpeg) |
 | `CATFLIX_LIVE_TEST_CAPTIONS` | `0` | `1` with the synthetic source adds the clearly labelled synthetic test captions |
+| `CATFLIX_REMOTES_CONFIG` / `MATTFLIX_REMOTES_CONFIG` | `~/.config/catflix/remotes.json` | Private remote profile file; `MATTFLIX_*` wins |
+| `CATFLIX_REMOTE_DEDUPE_MS` / `MATTFLIX_REMOTE_DEDUPE_MS` | `100` | Duplicate remote action suppression window (0–1000 ms); `MATTFLIX_*` wins |
 
 If FFmpeg is not installed, a real live channel shows its offline slate with **`FFMPEG NOT INSTALLED`** and starts no subprocess; install FFmpeg yourself to receive real streams. FFmpeg and Whisper were not installed on the build machine, so real FFmpeg/Whisper runtime and physical 80×30 CPU/memory/FPS acceptance remain owner checks.
+
+### Remote configuration (Spotlight, G60S Pro, Cardputer, keyboard/keypad)
+
+**Settings > Remotes** opens the remote configuration wizard. It supports read-only device discovery, button testing, custom button assignments, persistent per-device profiles, simultaneous remotes, duplicate-event suppression, connection/reconnection status and restore defaults. Standard keyboard and numeric keypad profiles stay connected through terminal input. The G60S Pro and M5Stack Cardputer ADV profiles never guess hardware IDs: bind an identity actually observed in discovery or by `evtest`. Spotlight keeps its verified contextual behavior and Bluetooth-over-USB policy. See [`REMOTE-CALIBRATION.md`](REMOTE-CALIBRATION.md) for the physical evtest procedure, the audited keyboard-shortcut conflict table and the `mattflix-remote-v1` Cardputer firmware contract (`https://github.com/Mattjhagen/MattFlix-Remote`). No udev, permission or R510 change is made.
 
 ### Integration
 

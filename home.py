@@ -470,13 +470,19 @@ def draw_home_settings(
             else:
                 frame.text(px + 2, y, _clip(f"  {line}", inner_w), WHITE, max_width=inner_w)
         nav_idx = len(SETTING_ROWS)
-        nav_y = py + 3 + nav_idx
-        nav_line = "CAST & DEVICE SETTINGS"
-        if nav_idx == selected:
-            frame.fill(px + 1, nav_y, pw - 2, 1, " ", SELECT_BAR)
-            frame.text(px + 2, nav_y, _clip(f"{marker} {nav_line}", inner_w), SELECT_BAR, max_width=inner_w)
-        else:
-            frame.text(px + 2, nav_y, _clip(f"  {nav_line}", inner_w), WHITE, max_width=inner_w)
+        nav_rows = (
+            (nav_idx, "CAST & DEVICE SETTINGS"),
+            (nav_idx + 1, "REMOTES - DISCOVER, TEST & ASSIGN"),
+        )
+        for row_idx, nav_line in nav_rows:
+            nav_y = py + 3 + row_idx
+            if nav_y >= py + ph - 2:
+                break
+            if row_idx == selected:
+                frame.fill(px + 1, nav_y, pw - 2, 1, " ", SELECT_BAR)
+                frame.text(px + 2, nav_y, _clip(f"{marker} {nav_line}", inner_w), SELECT_BAR, max_width=inner_w)
+            else:
+                frame.text(px + 2, nav_y, _clip(f"  {nav_line}", inner_w), WHITE, max_width=inner_w)
         note = "Markers are used only when owner-verified; timestamps are never guessed."
         frame.text(px + 2, py + 12, _clip(note, inner_w), SKY, max_width=inner_w)
         hint = "↑↓ CHOOSE  ENTER CHANGE  TAB PAGE  ESC BACK" if not ascii_only else "^v CHOOSE  ENTER CHANGE  TAB PAGE  ESC BACK"
