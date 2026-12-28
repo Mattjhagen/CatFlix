@@ -43,9 +43,10 @@ def capture_png(
     keys: tuple[str, ...] = (),
     wait: float = 0.8,
     key_delay: float = 0.35,
+    extra_env: dict[str, str] | None = None,
 ) -> Path:
     renderer = rg.TerminalRenderer(cols, rows, font_size=15, pad=10)
-    session = rg.start_app_session(name, rg.app_argv(*argv), cols, rows)
+    session = rg.start_app_session(name, rg.app_argv(*argv), cols, rows, extra_env=extra_env)
     try:
         time.sleep(0.8)
         for key in keys:

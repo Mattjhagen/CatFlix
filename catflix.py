@@ -71,6 +71,8 @@ from cinema import (
     CombinedScheduleProvider,
 )
 from cinema_browser import CinemaBrowser
+from media_detail import MediaDetail
+from metadata import MetadataService
 from playback import (
     DEFAULT_PLAYBACK_MODE,
     PLAYBACK_DESCRIPTIONS,
@@ -2461,6 +2463,7 @@ class CatFlixApp:
         playback_session_factory: Any = None,
         player_env: Optional[Dict[str, str]] = None,
         player_socket_dir: Optional[str] = None,
+        metadata_service: Any = None,
     ) -> None:
         self.renderer = renderer
         self.stdscr = stdscr
@@ -2525,6 +2528,8 @@ class CatFlixApp:
         else:
             self.schedule_provider = CombinedScheduleProvider(schedule_provider, cinema_provider)
         self.cinema_browser: Optional[CinemaBrowser] = None
+        self.media_detail: Optional[MediaDetail] = None
+        self.metadata_service = metadata_service
         self.guide_category: Optional[str] = None
         self.ambient_mode = bool(ambient_mode)
         self.ambient_rotate_minutes = int(ambient_rotate_minutes) if int(ambient_rotate_minutes) in (15, 30, 60) else 0
@@ -2843,6 +2848,8 @@ class CatFlixApp:
         self.playback_mode = normalize_playback_mode(mode)
         if self.cinema_browser is not None:
             self.cinema_browser.playback_mode = self.playback_mode
+        if self.media_detail is not None:
+            self.media_detail.playback_mode = self.playback_mode
         self._persist_state()
         return True
 
@@ -2983,8 +2990,11 @@ class CatFlixApp:
         self._set_playback_mode(mode)
         self.close_playback_chooser()
         if context == "browser":
+            message = "PLAYBACK MODE: " + PLAYBACK_LABELS[mode].upper()
             if self.cinema_browser is not None:
-                self.cinema_browser._set_message("PLAYBACK MODE: " + PLAYBACK_LABELS[mode].upper(), 2.5)
+                self.cinema_browser._set_message(message, 2.5)
+            if self.media_detail is not None:
+                self.media_detail._set_message(message, 2.5)
             self.controller.suspend()
             return
         if mode == "ascii":
@@ -3204,6 +3214,9 @@ class CatFlixApp:
     def open_cinema_browser(self) -> bool:
         if self.cat_mode:
             return False
+        if self.media_detail is not None:
+            self.media_detail.close()
+            self.media_detail = None
         self.home_open = False
         self.home_settings_open = False
         self.playback_chooser_open = False
@@ -3219,6 +3232,9 @@ class CatFlixApp:
         return True
 
     def close_cinema_browser(self) -> bool:
+        if self.media_detail is not None:
+            self.media_detail.close()
+            self.media_detail = None
         if self.cinema_browser is None:
             return False
         self.cinema_browser.close()
@@ -3235,11 +3251,105 @@ class CatFlixApp:
             self.close_cinema_browser()
         elif name == "choose_mode":
             self.open_playback_chooser("browser")
+        elif name == "details":
+            self.open_media_detail(str(action.get("movie_id") or ""))
         elif name == "play":
             self._play_cinema_movie(
                 str(action.get("movie_id") or ""),
                 from_beginning=bool(action.get("from_beginning", False)),
             )
+
+    # -- Milestone 5 movie detail page --------------------------------------
+    def open_media_detail(self, movie_id: str) -> bool:
+        if self.cat_mode or not movie_id:
+            return False
+        movie = self.cinema_service.find_movie(movie_id)
+        if movie is None:
+            return False
+        if self.metadata_service is None:
+            self.metadata_service = MetadataService(
+                state_dir=self.cinema_service.library.state_dir,
+                cache_dir=os.path.join(os.path.expanduser("~"), ".cache", "catflix", "metadata"),
+            )
+        self.media_detail = MediaDetail(
+            self.cinema_service, self.metadata_service, playback_mode=self.playback_mode,
+        )
+        if not self.media_detail.open(movie_id):
+            self.media_detail = None
+            return False
+        return True
+
+    def close_media_detail(self) -> bool:
+        if self.media_detail is None:
+            return False
+        self.media_detail.close()
+        self.media_detail = None
+        if self.cinema_browser is None and not self.guide_open and not self.home_open and not self.cat_mode:
+            self.controller.resume()
+        return True
+
+    def _handle_media_detail_action(self, action: Any) -> None:
+        if not isinstance(action, dict):
+            return
+        name = str(action.get("action") or "")
+        if name == "close":
+            self.close_media_detail()
+        elif name == "choose_mode":
+            self.open_playback_chooser("browser")
+        elif name == "trailer":
+            self._open_trailer_url(str(action.get("url") or ""), str(action.get("title") or "Official Trailer"))
+        elif name == "artwork":
+            self._open_artwork_path(str(action.get("path") or ""), str(action.get("title") or "Artwork"))
+        elif name == "play":
+            movie_id = str(action.get("movie_id") or "")
+            from_beginning = bool(action.get("from_beginning", False))
+            ok = self._play_cinema_movie(movie_id, from_beginning=from_beginning)
+            if not ok:
+                self.notify("MOVIE COULD NOT START")
+
+    def _open_artwork_path(self, path: str, title: str = "Artwork") -> bool:
+        """Open one private cached artwork file fullscreen in Chromium if possible."""
+        clean = str(path or "").strip()
+        if not clean or not os.path.isfile(clean) or self.cat_mode:
+            self.notify("NO GRAPHICAL ARTWORK AVAILABLE")
+            return False
+        availability = detect_player("chromium", env=self._player_env, socket_dir=self._player_socket_dir)
+        if not availability.available:
+            self.notify("ARTWORK VIEWER UNAVAILABLE - " + availability.reason, seconds=3.0)
+            return False
+        media = PlaybackMedia(
+            kind="artwork", title=str(title or "Artwork"), source=clean,
+            browser_source=clean, source_label="PRIVATE CACHED ARTWORK",
+        )
+        result = self._run_graphical_playback(media, "chromium")
+        if result.status in ("failed", "fallback"):
+            self.notify(result.error or "ARTWORK VIEWER FAILED", seconds=3.0)
+            return False
+        self.notify("RETURNED TO CATFLIX", seconds=2.0)
+        return True
+
+    def _open_trailer_url(self, url: str, title: str = "Official Trailer") -> bool:
+        """Open one official trailer page in fullscreen Chromium when possible."""
+        clean = str(url or "").strip()
+        if not clean.lower().startswith(("https://", "http://")):
+            self.notify("NO OFFICIAL TRAILER LINK AVAILABLE")
+            return False
+        if self.cat_mode:
+            return False
+        media = PlaybackMedia(
+            kind="trailer", title=str(title or "Official Trailer"),
+            source=clean, browser_source=clean, source_label="OFFICIAL VIEWING PAGE",
+        )
+        availability = detect_player("chromium", env=self._player_env, socket_dir=self._player_socket_dir)
+        if not availability.available:
+            self.notify("TRAILER UNAVAILABLE - " + availability.reason + " - OFFICIAL PAGE: " + clean, seconds=4.0)
+            return False
+        result = self._run_graphical_playback(media, "chromium")
+        if result.status in ("failed", "fallback"):
+            self.notify((result.error or "TRAILER FAILED") + " - OFFICIAL PAGE: " + clean, seconds=4.0)
+            return False
+        self.notify("TRAILER CLOSED - RETURNED TO CATFLIX", seconds=2.2)
+        return True
 
     def _movie_resume_start(self, movie: Any, from_beginning: bool = False) -> float:
         if from_beginning:
@@ -3305,6 +3415,8 @@ class CatFlixApp:
     def _play_cinema_movie_ascii(self, movie_id: str, *, from_beginning: bool = False) -> bool:
         if not movie_id or self.cat_mode:
             return False
+        if self.media_detail is not None:
+            self.close_media_detail()
         self.close_cinema_browser()
         active = self.controller.pending or self.controller.current
         if active is not None and active.id in CINEMA_ACTIVE_KEYS:
@@ -3828,6 +3940,10 @@ class CatFlixApp:
             elif kind in ("pointer_single", "pointer_double"):
                 self._apply_playback_chooser()
             return
+        if self.media_detail is not None:
+            result = self.media_detail.handle_spotlight(str(kind or ""))
+            self._handle_media_detail_action(result)
+            return
         if self.cinema_browser is not None:
             result = self.cinema_browser.handle_spotlight(str(kind or ""))
             self._handle_cinema_browser_action(result)
@@ -3884,6 +4000,10 @@ class CatFlixApp:
             return
         if self.playback_chooser_open:
             self._handle_playback_chooser_key(key)
+            return
+        if self.media_detail is not None:
+            result = self.media_detail.handle_key(key)
+            self._handle_media_detail_action(result)
             return
         if self.cinema_browser is not None:
             result = self.cinema_browser.handle_key(key)
@@ -3998,6 +4118,14 @@ class CatFlixApp:
                 )
             notification = self.current_battery_notification()
             if notification is not None:
+                draw_battery_notification(
+                    frame, notification, ascii_only=getattr(self.renderer, "ascii_only", False)
+                )
+            return
+        if self.media_detail is not None and not self.cat_mode:
+            self.media_detail.render(frame)
+            notification = self.current_battery_notification()
+            if notification is not None and self.ui_visible:
                 draw_battery_notification(
                     frame, notification, ascii_only=getattr(self.renderer, "ascii_only", False)
                 )
@@ -4189,6 +4317,8 @@ class CatFlixApp:
                 self._update_guide_scroll(real_dt)
                 if self.cinema_browser is not None:
                     self.cinema_browser.tick(real_dt)
+                if self.media_detail is not None:
+                    self.media_detail.tick(real_dt)
 
                 # Drain all pending keys without blocking the animation.
                 key_seen_at: Optional[float] = None

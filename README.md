@@ -1534,3 +1534,35 @@ CH 38 now uses a private incremental SQLite catalog at `~/.config/catflix/cinema
 - In the CH 38 browser (`O`), tabs `1:ALL`, `2:RESUME`, `3:RECENT`, `4:FAVORITES` and `5:SEARCH` keep their original keys. New tabs are `6:ADDED`, `7:SERIES` and `8:GENRES`. Press `G` to cycle genres and `D` (or `I`) to request the detail view. Episodes autoplay the next episode in season/episode order when one exists.
 - **Live R510 status:** the approved `/srv/storage/MBMovies/MBDownload` path could not be inspected in this session because `ssh r510` stopped at Tailscale's interactive browser check. All layout rules and checks use anonymized fixtures only. No R510 settings, services, permissions or original media were modified.
 - Tests: `python3 -m unittest tests.test_media_catalog -q`.
+
+## Movie metadata and artwork (Midnight Milestone 5)
+
+The CH 38 detail page adds optional TMDB metadata and artwork while keeping local-only and offline use honest.
+
+![Fictional CatFlix Midnight movie detail page at 80x30](assets/midnight/media-detail-80x30.png)
+
+*Live capture from the real `catflix.py` using only the fictional synthetic Cinema library and the generated sample poster. No real movie data, poster or frame is used.*
+
+### Optional TMDB credential
+
+Create a private configuration file at `~/.config/catflix/tmdb.json` (mode `0600`) using `metadata.example.json` as the template, or set `CATFLIX_TMDB_API_KEY` / `CATFLIX_TMDB_READ_ACCESS_TOKEN` in the environment. Use your own TMDB API credential; never commit it or paste it into public logs or GitHub. Credentials are redacted and are not stored in the metadata cache, match file or Git.
+
+Metadata, match corrections and artwork are cached privately: `~/.cache/catflix/metadata` (directory `0700`, files `0600`) and `~/.config/catflix/cinema/metadata_matches.json` (`0600`). The cache honors a TTL and can serve previously cached data offline. When no credential is configured, and for synthetic test titles, CatFlix makes no network request: real local titles show their local library details plus a clear TMDB-key message; synthetic titles use clearly labelled fictional sample metadata and the generated original sample artwork.
+
+### Detail page and controls
+
+Open the CH 38 browser with `O`, then press `D` or `I` on a movie or episode. The true-black Midnight detail page shows:
+
+- ANSI poster preview (true-colour half-block renderer in `artwork.py`; the curses page uses the centralized Midnight palette with an ASCII fallback), title, synopsis, release year, runtime, rating, genres, director and cast.
+- `Enter` watch now / resume, `R` resume, `B` play from beginning (uses the selected playback mode: ASCII Theater, Fullscreen VLC or Fullscreen Chromium), `T` trailer, `V` graphical artwork viewer, `F` favorite, `P` player selection, `S` subtitles, `M` manual metadata match, `Esc` back.
+- For television: `Left`/`Right` changes season; `Up`/`Down` selects an episode; the season description and selected episode description appear with the list.
+- `M` opens a TMDB search prefilled with the local title. Type or edit the query, press `Enter`, choose a result with `Up`/`Down` and save with `Enter`. Ambiguous titles are never guessed automatically; the manual match is saved privately and reused later.
+- Official trailers open only their official viewing page (YouTube) in fullscreen Chromium. CatFlix does not download, rehost or embed unofficial copies. When Chromium or a graphical display is unavailable, the page shows the reason and the official page URL instead of failing.
+- `V` opens cached private poster artwork fullscreen in Chromium when available; otherwise the terminal preview remains visible and a clear message says why the viewer is unavailable.
+
+### Sample artwork and captures
+
+- `scripts/generate_sample_artwork.py` writes original fictional `assets/midnight/sample-poster.png` and `sample-backdrop.png` with the standard-library PNG encoder. These are abstractions, not real posters or copyrighted frames.
+- `scripts/capture_media_detail.py` captures live 80×30 and 120×40 detail screens using the synthetic Cinema test source only.
+- Tests: `python3 -m unittest tests.test_metadata -q` (9 tests; fake TMDB transport, synthetic credentials/artwork, no network or R510 access).
+- **Not validated here:** a real TMDB credential/network call (none is stored in the repository; tests use a fake transport), physical display/Chromium artwork or trailer viewing, and the live R510 folder (SSH stopped at Tailscale's interactive check). The real layout/catalog fixture tests use anonymized data only.

@@ -1815,6 +1815,19 @@ class CinemaService:
                 pass
         return sorted(genres, key=str.lower)
 
+    def set_movie_genres(self, movie: MovieEntry, genres: Sequence[str]) -> None:
+        """Store permitted metadata genres in the private catalog."""
+        clean = tuple(sorted({str(g).strip() for g in genres if str(g).strip()}))
+        if not clean:
+            return
+        if self._catalog_mode():
+            self._sync_catalog()
+            try:
+                self.media_catalog.update_genres(movie.movie_id, clean, self._catalog_mode())
+            except Exception:
+                pass
+        self._catalog_dirty = True
+
     def set_genre_filter(self, genre: str) -> str:
         value = str(genre or "").strip()
         genres = self.available_genres()
