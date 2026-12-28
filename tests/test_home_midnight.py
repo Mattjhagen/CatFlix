@@ -63,10 +63,10 @@ class HomeModelTests(unittest.TestCase):
         titles = [item["title"] for item in home.HOME_APPS]
         self.assertEqual(titles, [
             "Watch TV", "Live TV", "Movies", "TV Series", "YouTube",
-            "Aviation", "Ambient", "Bible & Classics", "My Day", "Settings",
+            "Aviation", "Ambient", "Bible & Classics", "My Day", "Discover", "Settings",
         ])
         by_key = {item["key"]: item for item in home.HOME_APPS}
-        for key in ("watch_tv", "live_tv", "movies", "youtube", "aviation", "ambient", "bible_classics", "my_day"):
+        for key in ("watch_tv", "live_tv", "movies", "youtube", "aviation", "ambient", "bible_classics", "my_day", "discover"):
             self.assertEqual(by_key[key]["status"], "ready", key)
             self.assertTrue(by_key[key]["preview"] or key in ("watch_tv", "youtube"))
         for key in ("tv_series",):

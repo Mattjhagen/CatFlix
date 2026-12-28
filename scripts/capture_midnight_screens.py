@@ -109,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
         captured.append(
             capture_png(
                 "home-settings", HOME_ARGS, 80, 30, png_out,
-                keys=("Down",) * 9 + ("Enter",), key_delay=0.12,
+                keys=("Down",) * 10 + ("Enter",), key_delay=0.12,
             )
         )
         captured.append(
@@ -125,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
             "home-midnight", HOME_ARGS, 80, 30, gif_out,
             duration=6.2,
             events=((0.8, "Down"), (1.6, "Down"), (2.4, "Up"), (3.2, "Up"),
-                    *((4.0 + i * 0.12, "Down") for i in range(9)), (5.3, "Enter")),
+                    *((4.0 + i * 0.12, "Down") for i in range(10)), (5.3, "Enter")),
         ))
         captured.append(capture_gif(
             "guide-midnight", GUIDE_ARGS, 80, 30, gif_out,

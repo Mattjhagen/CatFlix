@@ -111,6 +111,15 @@ HOME_APPS: Tuple[Dict[str, str], ...] = (
         "description": "Tune Daily Briefing Broadcast (CH 97). CH 98 is the interactive task dashboard.",
     },
     {
+        "key": "discover",
+        "title": "Discover",
+        "subtitle": "Recommendations and queue",
+        "status": "ready",
+        "badge": "READY",
+        "preview": "current",
+        "description": "Private local recommendations, Because you watched, new episodes, watchlist, recently added items, background activity and the guarded download manager.",
+    },
+    {
         "key": "settings",
         "title": "Settings",
         "subtitle": "Startup and playback",

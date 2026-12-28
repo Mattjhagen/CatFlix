@@ -80,6 +80,9 @@ from app_settings import (
     verified_skip_markers,
 )
 from up_next import UpNextController
+from discover import DiscoverEngine
+from discover_screen import DiscoverScreen
+from acquisition import AcquisitionQueue
 from media_detail import MediaDetail
 from metadata import MetadataService
 from aviation import AVIATION_YOUTUBE_STREAMS_URL
@@ -2609,6 +2612,9 @@ class MattFlixApp:
         self._up_next_source_movie_id = ""
         self._still_watching_next_movie: Any = None
         self._still_watching_source_movie: Any = None
+        self.discover_engine: Any = None
+        self.discover_screen: Any = None
+        self.acquisition_queue: Any = None
         self.continuous_watch_seconds = 0.0
         self.sleep_timer_deadline: Optional[float] = None
         self.home_settings_page = 0
@@ -2910,6 +2916,9 @@ class MattFlixApp:
             return
         self.home_open = False
         self.home_settings_open = False
+        if key == "discover":
+            self.open_discover()
+            return
         if key == "watch_tv":
             self.guide_category = None
             self.open_guide()
@@ -3025,6 +3034,153 @@ class MattFlixApp:
                 self.home_settings_selected = 0
                 return
             self.home_settings_open = False
+            return
+
+    # -- Discover and acquisition --------------------------------------------
+    def open_discover(self) -> bool:
+        if self.cat_mode:
+            return False
+        if self.media_detail is not None:
+            self.close_media_detail()
+        if self.cinema_browser is not None:
+            self.close_cinema_browser()
+        if self.youtube_app is not None:
+            self.close_youtube_app(resume=False)
+        self.home_open = False
+        self.home_settings_open = False
+        self.playback_chooser_open = False
+        if self.guide_open:
+            self.guide_open = False
+            self.guide_from_startup = False
+            self.guide_category = None
+        self._digit_buffer = None
+        self.controller.suspend()
+        if self.discover_engine is None:
+            self.discover_engine = DiscoverEngine(self.cinema_service, self.metadata_service)
+        if self.acquisition_queue is None:
+            try:
+                self.acquisition_queue = AcquisitionQueue()
+            except Exception:
+                self.acquisition_queue = None
+        local_dir = str(getattr(getattr(self.cinema_service, "library", None), "local_dir", "") or "")
+        self.discover_screen = DiscoverScreen(
+            self.discover_engine, self.acquisition_queue,
+            catalog_library_dir=local_dir if local_dir and os.path.isdir(local_dir) else "",
+        )
+        return True
+
+    def close_discover(self, *, resume: bool = True) -> bool:
+        if self.discover_screen is None:
+            return False
+        self.discover_screen.close()
+        self.discover_screen = None
+        if resume and not self.home_open and not self.guide_open and self.cinema_browser is None and self.youtube_app is None and self.media_detail is None:
+            self.controller.resume()
+        return True
+
+    def _discover_catalog_refresh(self, path: str) -> None:
+        try:
+            self.cinema_service.refresh_catalog_async()
+        except Exception:
+            pass
+        if self.discover_engine is not None:
+            self.discover_engine.refresh()
+
+    def _discover_metadata_lookup(self, task: Any, path: str) -> None:
+        if self.metadata_service is None:
+            return
+        try:
+            movie = self.cinema_service.find_movie(getattr(task, "task_id", ""))
+            if movie is None:
+                for item in self.cinema_service.movies():
+                    if getattr(item, "path", "") == path:
+                        movie = item
+                        break
+            if movie is not None:
+                self.metadata_service.lookup(movie, refresh=True)
+        except Exception:
+            pass
+
+    def _handle_discover_action(self, action: Any) -> None:
+        if not isinstance(action, dict):
+            return
+        screen = self.discover_screen
+        name = str(action.get("action") or "")
+        if name == "close":
+            self.close_discover()
+            return
+        if name == "refresh":
+            if screen is not None:
+                screen.refresh()
+            return
+        if screen is None:
+            return
+        movie_id = str(action.get("movie_id") or "")
+        if name in ("watchlist", "favorite", "thumb_up", "thumb_down", "follow"):
+            movie = self.cinema_service.find_movie(movie_id) if movie_id else None
+            if movie is None:
+                self.notify("ITEM NO LONGER IN LOCAL CATALOG")
+                screen.refresh()
+                return
+            if name == "watchlist":
+                active = bool(self.cinema_service.toggle_watchlist(movie))
+                self.notify("ADDED TO WATCHLIST" if active else "REMOVED FROM WATCHLIST", seconds=2.0)
+            elif name == "favorite":
+                active = bool(self.cinema_service.toggle_favorite(movie))
+                self.notify("ADDED TO FAVORITES" if active else "REMOVED FROM FAVORITES", seconds=2.0)
+            elif name == "thumb_up":
+                rating = self.cinema_service.set_thumb(movie, 1)
+                self.notify("THUMBS UP SAVED" if rating == 1 else "THUMB CLEARED", seconds=2.0)
+            elif name == "thumb_down":
+                rating = self.cinema_service.set_thumb(movie, -1)
+                self.notify("THUMBS DOWN SAVED" if rating == -1 else "THUMB CLEARED", seconds=2.0)
+            elif name == "follow":
+                active = bool(self.cinema_service.toggle_followed(movie))
+                self.notify("FOLLOWED SERIES" if active else "UNFOLLOWED SERIES", seconds=2.0)
+            if self.discover_engine is not None:
+                self.discover_engine.refresh()
+            screen.refresh()
+            return
+        if name == "play":
+            self.close_discover(resume=False)
+            if not self._play_cinema_movie(movie_id, from_beginning=False):
+                self.notify("MOVIE COULD NOT START")
+            return
+        if name == "detail":
+            self.close_discover(resume=False)
+            if not self.open_media_detail(movie_id):
+                self.notify("DETAIL UNAVAILABLE")
+                self.controller.resume()
+            return
+        if name in ("approve", "process", "cancel"):
+            task_id = str(action.get("task_id") or "")
+            if self.acquisition_queue is None:
+                self.notify("ACQUISITION QUEUE UNAVAILABLE")
+                screen.refresh()
+                return
+            if name == "approve":
+                ok = bool(self.acquisition_queue.approve(task_id))
+                self.notify("IMPORT APPROVED" if ok else "APPROVAL NOT AVAILABLE", seconds=2.2)
+            elif name == "cancel":
+                task = self.acquisition_queue.get(task_id)
+                if task is not None and str(getattr(task, "source", "")) not in ("",) and self.acquisition_queue.cancel(task_id):
+                    self.notify("IMPORT CANCELLED", seconds=2.2)
+                else:
+                    self.notify("IMPORT NOT CANCELLED", seconds=2.2)
+            else:
+                local_dir = screen.catalog_library_dir
+                if not local_dir or not os.path.isdir(local_dir):
+                    self.notify("LOCAL AUTHORIZED LIBRARY DIR UNAVAILABLE - NOTHING IMPORTED", seconds=3.0)
+                else:
+                    status = self.acquisition_queue.process(
+                        task_id, library_dir=local_dir,
+                        catalog_refresh=self._discover_catalog_refresh,
+                        metadata_lookup=self._discover_metadata_lookup,
+                    )
+                    self.notify(f"IMPORT: {status.upper()}", seconds=2.6)
+                    if self.discover_engine is not None:
+                        self.discover_engine.refresh()
+            screen.refresh()
             return
 
     # -- shared playback mode chooser and external player handoff ------------
@@ -4291,6 +4447,9 @@ class MattFlixApp:
         if self.up_next.visible:
             self._handle_up_next_action(self.up_next.handle_spotlight(str(kind or "")))
             return
+        if self.discover_screen is not None:
+            self._handle_discover_action(self.discover_screen.handle_spotlight(str(kind or "")))
+            return
         if self.playback_chooser_open:
             total = len(PLAYBACK_MODES)
             if kind == "next":
@@ -4366,6 +4525,9 @@ class MattFlixApp:
         if self.up_next.visible:
             action = self.up_next.handle_key(key)
             self._handle_up_next_action(action)
+            return
+        if self.discover_screen is not None:
+            self._handle_discover_action(self.discover_screen.handle_key(key))
             return
         if self.youtube_app is not None and key in (ord("q"), ord("Q")):
             # Inside the optional YouTube app, Q returns to MattFlix.  Ctrl-C
@@ -4480,6 +4642,9 @@ class MattFlixApp:
     def render(self, frame: Frame) -> None:
         if self.up_next.visible and self.ui_visible and not self.cat_mode:
             self.up_next.render(frame)
+            return
+        if self.discover_screen is not None and self.ui_visible and not self.cat_mode:
+            self.discover_screen.render(frame)
             return
         if self.playback_chooser_open and self.ui_visible and not self.cat_mode:
             draw_playback_chooser(

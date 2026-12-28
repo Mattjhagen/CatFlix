@@ -1535,6 +1535,9 @@ class CinemaState:
         self.recent: List[str] = []
         self.favorites: List[str] = []
         self.subtitle_choice: Dict[str, str] = {}
+        self.thumbs: Dict[str, int] = {}
+        self.watchlist: List[str] = []
+        self.followed: List[str] = []
         self._load()
 
     def _load(self) -> None:
@@ -1557,6 +1560,16 @@ class CinemaState:
         self.favorites = [str(x) for x in (raw.get("favorites") or []) if isinstance(x, str)][:100]
         choices = raw.get("subtitle_choice") if isinstance(raw.get("subtitle_choice"), dict) else {}
         self.subtitle_choice = {str(k): str(v) for k, v in choices.items()}
+        thumbs = raw.get("thumbs") if isinstance(raw.get("thumbs"), dict) else {}
+        for key, value in thumbs.items():
+            try:
+                rating = int(value)
+            except (TypeError, ValueError):
+                continue
+            if rating in (-1, 1):
+                self.thumbs[str(key)] = rating
+        self.watchlist = [str(x) for x in (raw.get("watchlist") or []) if isinstance(x, str)][:200]
+        self.followed = [str(x) for x in (raw.get("followed") or []) if isinstance(x, str)][:200]
 
     def save(self) -> bool:
         return _atomic_write_json(self.path, {
@@ -1565,6 +1578,9 @@ class CinemaState:
             "recent": self.recent,
             "favorites": self.favorites,
             "subtitle_choice": self.subtitle_choice,
+            "thumbs": self.thumbs,
+            "watchlist": self.watchlist,
+            "followed": self.followed,
         })
 
     def record_progress(
@@ -1616,6 +1632,49 @@ class CinemaState:
 
     def is_favorite(self, movie_id: str) -> bool:
         return movie_id in self.favorites
+
+    def set_thumb(self, movie_id: str, value: int) -> int:
+        """Store an explicit thumbs up (1), down (-1) or clear (0)."""
+        try:
+            rating = int(value)
+        except (TypeError, ValueError):
+            rating = 0
+        if rating not in (-1, 1):
+            self.thumbs.pop(movie_id, None)
+            rating = 0
+        else:
+            self.thumbs[movie_id] = rating
+        self.save()
+        return rating
+
+    def thumb(self, movie_id: str) -> int:
+        return int(self.thumbs.get(movie_id) or 0)
+
+    def toggle_watchlist(self, movie_id: str) -> bool:
+        if movie_id in self.watchlist:
+            self.watchlist = [item for item in self.watchlist if item != movie_id]
+            active = False
+        else:
+            self.watchlist = [movie_id] + [item for item in self.watchlist if item != movie_id]
+            active = True
+        self.save()
+        return active
+
+    def is_watchlisted(self, movie_id: str) -> bool:
+        return movie_id in self.watchlist
+
+    def toggle_followed(self, movie_id: str) -> bool:
+        if movie_id in self.followed:
+            self.followed = [item for item in self.followed if item != movie_id]
+            active = False
+        else:
+            self.followed = [movie_id] + [item for item in self.followed if item != movie_id]
+            active = True
+        self.save()
+        return active
+
+    def is_followed(self, movie_id: str) -> bool:
+        return movie_id in self.followed
 
     def get_subtitle(self, movie_id: str) -> Optional[str]:
         return self.subtitle_choice.get(movie_id)
@@ -1996,6 +2055,21 @@ class CinemaService:
             except Exception:
                 pass
         return active
+
+    def toggle_watchlist(self, movie: MovieEntry) -> bool:
+        active = self.state.toggle_watchlist(movie.movie_id)
+        if self._catalog_mode():
+            try:
+                self.media_catalog.toggle_favorite(movie.movie_id, active=active)
+            except Exception:
+                pass
+        return active
+
+    def set_thumb(self, movie: MovieEntry, value: int) -> int:
+        return self.state.set_thumb(movie.movie_id, value)
+
+    def toggle_followed(self, movie: MovieEntry) -> bool:
+        return self.state.toggle_followed(movie.movie_id)
 
     def progress_fraction(self, movie: MovieEntry) -> float:
         entry = self.state.entry(movie.movie_id)

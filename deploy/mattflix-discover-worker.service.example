@@ -1,0 +1,45 @@
+# PROPOSED ONLY - NOT INSTALLED OR ENABLED.
+# Owner approval is required before copying this file to /etc/systemd/system.
+# This isolated worker imports owner-approved completed files from local
+# authorized inboxes into the library, then asks MattFlix to refresh catalog
+# metadata.  It does not expose MiniDLNA/Jellyfin publicly, download from
+# provider APIs, bypass DRM/authentication, or modify existing media.
+[Unit]
+Description=MattFlix Discover Acquisition Worker (proposed, optional)
+After=local-fs.target network-online.target
+ConditionPathExists=%h/.config/catflix/acquisition/sources.json
+
+[Service]
+Type=oneshot
+User=matt
+Group=matt
+WorkingDirectory=/home/matt/CatFlix-consolidation
+Environment=PYTHONUNBUFFERED=1
+# Only import approved completed files already present in configured inboxes.
+ExecStart=/usr/bin/python3 /home/matt/CatFlix-consolidation/scripts/acquisition_worker.py --process
+TimeoutStartSec=3600
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=20%
+MemoryMax=512M
+MemoryHigh=384M
+TasksMax=16
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadOnlyPaths=/home/matt/MBMovies /srv/storage/MBMovies
+ReadWritePaths=%h/.cache/catflix/acquisition %h/.config/catflix/acquisition %h/.config/catflix/cinema %h/.cache/catflix/cinema
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# Private/local only: no public listener and no inbound/outbound exposure.
+IPAddressDeny=any
+IPAddressAllow=localhost
+# Run only in the owner-approved overnight window (local timezone).
+# Adjust or remove only with owner approval; no systemd timer is installed.
+# OnCalendar=*-*-* 23:30:00
+# RandomizedDelaySec=30m
+# Persistent=true
+
+[Install]
+WantedBy=multi-user.target

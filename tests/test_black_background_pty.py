@@ -548,7 +548,7 @@ class BlackBackgroundPtyTests(unittest.TestCase):
                 lambda scr: "Watch TV" in scr.text() and scr.stats()["black"] > 500,
                 timeout=4.0,
             ), session.screen.text())
-            for _ in range(9):
+            for _ in range(10):
                 session.send(b"\x1b[B")
                 session.pump(0.08)
             session.send(b"\r")
