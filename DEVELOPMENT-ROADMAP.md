@@ -1,0 +1,176 @@
+# CatFlix — Midnight Entertainment OS Development Roadmap
+
+Checkpoint date: 2026-12-27/28
+Roadmap status: **Milestone 0 checkpoint created; no new milestone implementation started**
+Branch: `feature/catflix-v2.5-live-tv`
+Current worktree: `/home/matt/CatFlix-consolidation`
+Current commit at inventory: `88f8dd4` (`feat: add Aviation Live CH 47 and enforce true-black playback backgrounds`)
+
+This roadmap consolidates the current repository state, completed work, pending work, blockers and the planned implementation sequence for the Midnight Entertainment OS. It is the single planning document for the next milestones. Existing completed V2.4.1 and V2.5 work is preserved and must not be overwritten.
+
+The previous prompt's “preserve the blue-and-gold TV guide” instruction is superseded for the new Midnight phase by Milestone 1: blue base backgrounds must be removed from channels, menus and guides, using the centralized Midnight design system. The classic guide layout and nostalgic structure remain; its blue base is replaced.
+
+## Milestone 0 — Checkpoint and inventory
+
+### Repository and runtime inventory
+
+| Item | Observed state |
+| --- | --- |
+| Development worktree | `/home/matt/CatFlix-consolidation`; linked Git worktree attached to `/home/matt/CatFlix/.git/worktrees/CatFlix-consolidation` |
+| Current branch / commit | `feature/catflix-v2.5-live-tv` at `88f8dd4`; clean working tree (no pending changes before this roadmap file) |
+| Upstream branch | `origin/feature/catflix-v2.5-live-tv`; current branch tracks it |
+| Current application version | `VERSION = "2.5.0"` in `catflix.py` |
+| Production checkout | `/home/matt/CatFlix`; branch `feature/catflix-v2.2-broadcast-update` at `d0e72a5`; `VERSION = "2.2.0"`; untracked `story.py`; old channel set and old palette |
+| Production launcher | `/home/matt/.local/bin/CatFlix` is a symlink to `/home/matt/CatFlix/catflix.py`; `catflix` launcher is absent; `/home/matt/CatFlix-release` does not exist |
+| Running physical console | `tty4` PID `3369116` runs `python3 /home/matt/.local/bin/CatFlix` (old v2.2.0 checkout); observed on 2026-12-27/28; left untouched |
+| Other worktrees | `/home/matt/CatFlix-muse-audit` at detached `006ecab`; not modified by this checkpoint |
+| Private config/state | `/home/matt/.config/catflix/` contains `news_cache.json`, `preferences.json`, `state.json`, and `cinema/state.json`; file names only were inspected, contents were not read or changed |
+| Media/graphical tools on this build machine | `vlc` (`/snap/bin/vlc`), `chromium` (`/usr/bin/chromium`), `google-chrome` (`/usr/bin/google-chrome`), `Xorg`, `startx`, `xrandr`, `sqlite3`, Python 3 present; `ffmpeg`, `ffprobe`, `cvlc`, `mpv` absent locally |
+| Graphical session on current environment | `XDG_SESSION_TYPE=tty`, `DISPLAY` empty, `WAYLAND_DISPLAY` empty; `tty4` is not a graphical environment |
+| USB TV tuner | No `/dev/dvb` or `/dev/video*` nodes observed; USB ATSC support not yet investigated |
+| Existing GitHub visibility | Private development branch only; do not publish catalog, private paths, viewing history or credentials |
+
+### Registered channels (43 manual/tunable plus shuffle)
+
+The registry is data-driven in `channels/__init__.py`. Guide order and manual circular surfing order contain **43** keys; `shuffle` is a separate non-numbered mode.
+
+| Group | Count | Channels and keys |
+| --- | ---: | --- |
+| VulnWatch | 1 | CH 00 VulnWatch (`vulnwatch`) — read-only broadcast while surfing; explicit guide selection requests native interactive VulnWatch |
+| Core entertainment/news | 18 | CH 01 Mouse Hunt (`mice`), 02 Fish Tank (`aquarium`), 03 Bird Watch (`birds`), 04 Bug Invasion (`bugs`), 05 Space Cats (`space`), 06 Cozy Fireplace (`fireplace`), 07 Laser Chase (`laser`), 08 Winter Wonderland (`winter`), 09 Cat City (`city`), 10 Rainforest (`rainforest`), 11 Deep Sea (`deepsea`), 12 Farm Life (`farm`), 13 Mouse Maze (`maze`), 14 Haunted House (`haunted`), 15 Dinosaur World (`dinosaur`), 16 Duck Pond (`duckpond`), 17 CatFlix Arcade (`arcade`), 18 CatFlix News Network (`news`) |
+| Extra | 1 | CH 19 Fireplace 24/7 (`fireplace247`) |
+| Ambient Collection | 12 | CH 20 Rainy Night (`rainy_night`), 21 The Old Library (`old_library`), 22 Midnight Express (`midnight_express`), 23 Mountain Retreat (`mountain_retreat`), 24 Late Night Cafe (`late_night_cafe`), 27 Lighthouse (`lighthouse`), 28 Zen Garden (`zen_garden`), 29 Northern Lights (`northern_lights`), 30 Orbital Observatory (`orbital_observatory`), 31 Back to 2002 (`back_to_2002`), 32 Quiet Sanctuary (`quiet_sanctuary`), 33 Ocean Sunset (`ocean_sunset`) |
+| Story channels | 2 | CH 25 Bible Stories TV (`bible`), CH 26 The Classics (`classics`) |
+| Live Television | 4 | CH 34 Capitol Live (`capitol_live`), CH 35 Earth from Space (`earth_from_space`), CH 36 Wildlife Live (`wildlife_live`), CH 37 Omaha Live (`omaha_live`) |
+| Personal Cinema | 1 | CH 38 CatFlix Cinema (`cinema`); CH 39–CH 46 are reserved and not registered |
+| Aviation | 1 | CH 47 Aviation Live (`aviation_live`) |
+| Utility/personal | 3 | CH 97 Daily Briefing Broadcast (`dailybrief`), CH 98 Interactive Daily Dashboard (`tasks`), CH 99 Customer Information Network (`customerinfo`) |
+
+Shuffle (`S`) is a non-numbered mode. Automatic shuffle currently uses CH 01–CH 18 by default, with optional CH 18 and CH 99 configuration; CH 00, extra/story/ambient/live/cinema/aviation and CH 97–98 are excluded.
+
+### Completed functionality to preserve
+
+**V2.4.1 and earlier completed work**
+- Retro satellite program guide, channel banner, responsive layout, 80×30 physical target, Eco/Balanced/Smooth profiles, ASCII mode and Unicode mode.
+- Spotlight USB/Bluetooth input, ownership lock, reversed physical mapping (Middle = up/previous, Bottom = down/next, Top = contextual select/guide, double Top, triple Top QuickLaunch), battery/Bluetooth indicators and diagnostics, SSH input isolation.
+- VulnWatch dual mode: CH 00 read-only broadcast while surfing; explicit guide Enter/Spotlight requests native interactive VulnWatch; controller/tmux/SSH isolation.
+- Fireplace 24/7, Bible Stories TV, The Classics, Ambient Collection and Ambient Mode, News Network, CH 97 Daily Briefing, CH 98 Interactive Daily Dashboard, CH 99 Customer Information Network.
+- Story/ambient engines, saved channel/state preferences, black playback background work, production launcher candidate design (not installed), release acceptance and rollback documentation.
+- Last recorded full regression suite at the Milestone 0 checkpoint: **469 tests OK** in 115.23 s on `88f8dd4` with this roadmap update, including the black-background PTY audit.
+
+**V2.5 completed work**
+- **ASCII video engine (`live_video.py`)**: `AsciiFrame`, `AsciiRenderer`, `CaptionManager`, `LiveRenderSettings`, `SyntheticVideoSource`, `BaseDecoder`, `FfmpegDecoder`, `SyntheticDecoder`, remote/local movie decode helpers, `AdaptiveFrameRate`, `LiveVideoPlayer`, optional `WhisperCaptionWorker`, caption parsing (SRT/VTT/ASS), letterboxing, high-contrast/grayscale/colour controls.
+- **Live Television CH 34–CH 37 (`live_sources.py`, `channels/live_tv.py`)**: verified official public sources for US House/Senate, NASA, HDOnTap wildlife cams and KETV Skycam; official-only resolvers; honest statuses and offline slates; optional live captions; synthetic test source; no invented stream URLs or bypassed DRM/auth gates.
+- **CH 38 CatFlix Cinema (`cinema.py`, `channels/cinema.py`, `cinema_browser.py`)**: private local SQLite catalog at `~/.config/catflix/cinema/cinema.sqlite3` with `media` and `library_meta` tables; incremental scan keyed by size/mtime; local, read-only R510 SSH and synthetic modes; `MovieEntry` with movie/episode/clip/incomplete classification, series/season/episode fields; sidecar and embedded subtitle discovery/extraction; optional one-movie Whisper transcript; private `CinemaState` (resume, recent, favorites, subtitle choice); deterministic `CinemaScheduler` and `CinemaScheduleProvider` with original ident/intro/intermission bumpers; decoder-free `CinemaBrowser`; remote R510 FFmpeg ASCII decode preferred with read-only path restriction and bounded workers; reserved CH 39–CH 46 metadata.
+- **CH 47 Aviation Live (`aviation.py`, `channels/aviation.py`)**: default AviationWX.org KSPB public still camera; optional config via `CATFLIX_AVIATION_FEED_URL` or `~/.config/catflix/aviation_feeds.json`; optional Pillow decoder with black letterboxing; memory-only current image, 60–900 s refresh; explicit no Flightradar24/YouTube automated extraction; synthetic/offline handling; guide, menu, banner, schedule and manual navigation integration.
+- **True-black audit (`V2.5-BLACK-BACKGROUND-AUDIT.md`)**: explicit black `STYLE_SPECS` backgrounds, `CursesRenderer` explicit black `bkgd()`, guide-blue fallback sanitisation, transition `bg_style` reset, real 80×30 `TERM=linux` PTY tests for all 43 channels and guide/return/transitions/resize/ASCII/CH 97 segments/offline slates. The blue-and-gold guide was preserved in that audit; Milestone 1 now supersedes that guide colour requirement with the Midnight system.
+- **Tests**: 31 test files, including `test_live_engine.py`, `test_live_video.py`, `test_cinema.py`, `test_aviation.py`, `test_black_background.py`, `test_black_background_pty.py`, `test_spotlight*.py`, `test_vulnwatch*.py`, `test_briefing.py`, `test_tasks_info.py`, `test_release_launcher.py`, and existing channel/guide/V2.x suites.
+
+### Existing gaps to address in later milestones
+
+- No centralized Midnight design system or token module; historical palette names remain. The guide still uses a blue base from V2.5; new Milestone 1 removes blue from all base backgrounds including guides.
+- No Midnight Home screen, app sections, continue/recent/favorites dashboard, network status panel or settings hub; current app opens into channel/guide experience.
+- No VLC/Chromium fullscreen playback modes or safe graphical-session handoff/return; current engine is terminal-only ASCII.
+- No normalized movie/series/season/episode UI or verified R510 structure inspection; no TMDB metadata/artwork/detail pages; no YouTube app or official URL handler; no graphical companion.
+- Aviation currently has still-image CH 47 only; official aviation video/livestream viewing through Chromium and public data/radar programming are not implemented.
+- Local/public live channel coverage is limited to the existing verified CH 34–37 sources; KETV/WOWT/KMTV/Nebraska Public Media and additional permitted sources still need official inspection, status handling, and USB tuner assessment.
+- No screensaver, Bluetooth pairing/settings UI, system diagnostics/update/rollback/settings hub, per-channel speed/brightness settings, or guest-mode/media-account privacy controls.
+- Physical `tty4` is still running the old v2.2.0 checkout; deployment/restart remains an owner-approved action.
+
+### Blockers and owner approvals
+
+1. **Physical console build:** `/home/matt/.local/bin/CatFlix` still points to stale `/home/matt/CatFlix` (`d0e72a5`, v2.2.0), and `tty4` PID `3369116` runs that old build. Owner approval is needed to install/restart an approved branch/release build. Do not kill the old process or change launchers without approval.
+2. **R510 and media library:** `/srv/storage/MBMovies/MBDownload` and the reported 1509 files / ~169 GB are owner-provided candidates, not verified from this worktree. No real R510 SSH connection, catalog scan, path verification or media access was performed. Owner approval is required for read-only inspection and canonical path confirmation; never rename, move, delete, duplicate or expose media.
+3. **Graphical playback session:** `tty4` is not graphical and the current environment has no `DISPLAY`/Wayland session. Installed VLC/Chromium/Xorg/startx are only inventory facts. Safe handoff/return must be designed and tested with owner approval; do not modify display-manager/boot configuration without approval. Never launch VLC/Chromium as root.
+4. **Optional accounts:** No TMDB credentials or Google/YouTube OAuth credentials are configured for this work. Guest operation must work without credentials. Use owner-provided credentials only, store them privately, request minimum scopes, and never collect Google passwords.
+5. **USB television tuner:** No `/dev/dvb` device was observed in this environment. Investigate the actual tuner and ATSC support later without changing server configuration.
+6. **Hardware checks:** Physical monitor, Bluetooth adapter recovery, Spotlight battery/charging, double/triple Top, no-long-press assumptions, and native interactive VulnWatch on R510 remain owner/physical checks.
+7. **Release policy:** Commit each milestone separately, push only `feature/catflix-v2.5-live-tv` (or the approved development branch), and never merge `main` or deploy without approval. Do not modify R510 services/configuration/media or private repositories without approval. Do not publish actual catalog, private paths, credentials or viewing history.
+8. **Performance/safety:** Keep Eco mode default, decode only the currently watched channel, protect R510 workloads, terminate only CatFlix-owned processes, and avoid orphaned VLC/Chromium/FFmpeg/SSH processes.
+
+## Implementation sequence (after Milestone 0)
+
+Each milestone will be implemented in order, with focused tests and a separate commit. If a milestone needs owner hardware/R510 approval, complete all safe code/tests with fixtures first and record pending owner checks without performing the privileged action.
+
+### Milestone 1 — Global Midnight theme (next)
+- Create a centralized Midnight design system (proposed `theme.py` or equivalent) with named tokens: Obsidian `#000000`, Graphite `#181818`, Ivory `#E8E8E8`, Amber `#E7AD58`, Glacier `#83B5DE`, Sage `#83C9A0`; define 8/16-colour ANSI fallbacks and never map blue to a black background.
+- Migrate `sprites.py`/`engine.py` styles, all channel palettes, menus, home guide, overlays, banners, cached frames and transitions to the centralized tokens.
+- Remove blue base backgrounds from all playback surfaces and guides; use Obsidian/Graphite panels with Amber/Glacier/Sage/Ivory accents. Preserve contrast, ASCII fallbacks, responsive layout and classic guide structure. Do not change native interactive VulnWatch.
+- Audit actual curses attributes on startup, guide transitions, resizing, cached/animated previews and every registered channel. Extend existing `TERM=linux` PTY tests for no-blue base and Midnight palette tokens.
+- Acceptance: every registered channel, menu, guide and overlay shows Obsidian/Graphite base (no blue leak); palette contract tests pass; full regression suite passes; physical `tty4` verification remains pending owner-approved deploy.
+
+### Milestone 2 — Midnight home and guide
+- Build original premium Home screen with sections: Home, Live TV, Movies, TV Series, YouTube, Aviation, Ambient, Bible and Classics, My Day, Settings.
+- Add featured animated preview, Continue Watching, Recently Watched, Favorites, What's On Now, battery/Bluetooth indicators, network status and current time.
+- Preserve and upgrade full EPG: animated channel preview, current/upcoming shows, half-hour grid, channel categories, progress, smooth navigation and circular channel surfing.
+- Responsive layout optimized for 80×30 physical console; provide optional graphical companion for larger displays designed separately.
+- Add restrained transitions and temporary channel-switching info overlay; do not copy another company's proprietary UI.
+- Acceptance: remote/keyboard navigation to every home section, guide preview/progress/categories, empty/offline/loading states, screen sizes and cursor/Spotlight paths; no regressions to channels/VulnWatch.
+
+### Milestone 3 — Shared playback engine
+- Implement three playback modes: ASCII Theater, Fullscreen VLC, Fullscreen Chromium, through one shared playback abstraction with preference settings.
+- Inspect actual target Kali graphical session/tools when available; implement safe handoff and return to CatFlix interface. `tty4` itself is not graphical; no display-manager or boot changes without approval.
+- Preserve resume position, terminal state, remote ownership, subtitle preferences and playback history; ensure Spotlight can return from graphical player to CatFlix.
+- Never launch VLC/Chromium as root; only run the active media decoder; no orphaned processes.
+- Acceptance: fake/unit and where approved environment tests for mode selection, handoff/return, terminal restoration, resume, Spotlight return, process cleanup and failure fallback to ASCII/offline slate.
+
+### Milestone 4 — R510 movie and TV library
+- With owner approval, inspect the real library structure read-only rather than assuming filenames; verify canonical path `/srv/storage/MBMovies/MBDownload` or approved equivalent and exclude backups/duplicates.
+- Extend private incremental SQLite catalog for Movies, Series, Seasons, Episodes, Search, Genres, Favorites, Recently Added, Recently Watched, Continue Watching, Resume and Episode autoplay.
+- Keep media private; use existing authenticated SSH or approved read-only transport; never rename/move/delete/duplicate media; do not expose library publicly.
+- Acceptance: parser tests with fixture layouts, incremental cache tests, resume/autoplay tests, read-only path restriction tests, no R510 modification; real R510 scan remains owner-approved pending check.
+
+### Milestone 5 — Movie metadata and artwork
+- Add optional TMDB integration with owner-provided credentials; retrieve titles, descriptions, posters, backdrops, cast, directors, genres, release dates, ratings, season/episode data and official trailer links.
+- Cache permitted metadata/artwork locally; support manual correction of wrong matches; follow provider attribution/licensing rules.
+- Build movie detail pages; show poster artwork in graphical interface; support permitted ANSI-art poster previews in TUI.
+- Open official trailers only through authorized viewing pages; never download/rehost trailers; never publish catalog/private paths/history.
+- Acceptance: fixture/offline metadata tests, caching/rate/attribution behavior, manual correction persistence, detail-page rendering, no credentials or private catalog in Git; owner credential/TMDB check pending.
+
+### Milestone 6 — YouTube app
+- Add dedicated optional YouTube section in Home. Guest mode works without login; optional account sign-in through official browser-based OAuth with minimum necessary scopes; never collect/store Google password.
+- Support where officially available: search, subscriptions, playlists, Watch Later, channel browsing, live broadcasts, video details, history through supported account features, fullscreen playback, captions, playback speed and local CatFlix bookmarks. Do not claim unsupported API access to watch history or personalized recommendations; signed-in Chromium profile may provide features unavailable through public API.
+- Create universal official URL handler: youtube.com/watch, youtu.be, Shorts, playlist, channel and live URLs normalized to official viewing/embedded URLs. Reuse for movie trailers, aviation livestreams, news video links and bookmarks.
+- Fullscreen-capable Chromium playback; preserve controls, ads and access restrictions; no unofficial mirrors, ad-skipping proxies, undocumented embed workarounds or credential/session leakage.
+- Acceptance: URL handler tests, guest/offline mode, fake OAuth/account tests, browser launch/isolation tests, no credentials in logs/repo; optional app does not break CatFlix without Google.
+
+### Milestone 7 — Aviation
+- Continue CH 47 Aviation Live and investigate official aviation viewing sources, including the official Flightradar24 YouTube streams page through the approved official URL/Chromium handler. Do not assume that page is a directly playable or continuous livestream.
+- Plan official airport webcams, plane spotting, aviation news, public flight-tracking maps, airport departures/arrivals, flight activity displays and educational aviation content.
+- Use official/authorized sources and viewing methods; for native ASCII flight radar visualization use only independently licensed or owner-authorized data. Do not scrape or recreate proprietary flight-tracking apps.
+- Integrate aviation into Home and guide; distinguish LIVE, REPLAY, OFFLINE, SCHEDULED and EXTERNAL PLAYER.
+- Acceptance: source metadata/authorization tests, synthetic/offline slates, URL handoff tests, existing CH 47 tests preserved; no proprietary scraping.
+
+### Milestone 8 — Local and public live TV
+- Investigate official viewing sources: KETV nowcast, WOWT livestream, KMTV/3 News Now, Nebraska Public Media live, and permitted government proceedings, NASA, wildlife webcams, local weather cameras and educational broadcasts.
+- Use official Chromium playback where direct stream integration is unsupported; convert only authorized video sources to ASCII; preserve provider access restrictions; never invent stream URLs or schedules.
+- Clearly distinguish LIVE, REPLAY, OFFLINE, SCHEDULED and EXTERNAL PLAYER in UI/guide/banners.
+- Investigate the existing USB television tuner without changing server configuration; determine ATSC over-the-air capability and document possible future antenna integration.
+- Acceptance: resolver fixtures/status tests, offline/external-player tests, no invented URLs/schedules, tuner report only without system changes.
+
+### Milestone 9 — System settings
+- Build complete remote-navigable Settings hub with APPEARANCE (Midnight theme, brightness/palette intensity, reduced motion, display diagnostics), SCREENSAVER (idle timeout, Fireplace, Aquarium, Northern Lights, random ambient, black screen, enable/disable; suspend during movies), BLUETOOTH (adapter/connected/paired devices, pairing workflow, reconnect Spotlight, battery/charging where supported, diagnostics), PLAYBACK (preferred player, animation speed, FPS, Eco/Balanced/Smooth, subtitles, audio, episode autoplay), NETWORK (R510, Tailscale, Internet, media availability), MEDIA LIBRARY (scan, refresh, metadata corrections, artwork cache), ACCOUNTS (optional YouTube, TMDB configuration, sign out, remove local credentials), PRIVACY (viewing history, delete history, personalization, approved insights, guest mode), SYSTEM (version, CPU/RAM, diagnostics, update checks, restart, rollback, startup preferences).
+- No unrestricted system privileges; privileged operations require explicit approval.
+- Acceptance: settings persistence/privacy tests, fake backends for network/Bluetooth/system, no secrets in output, reduced-motion/screensaver tests, no regressions.
+
+### Milestone 10 — Original programming
+- Preserve all existing channels and improve Bible Stories TV, The Classics, Cozy channels, CatFlix News Network, Daily Briefing, Interactive Daily Dashboard and Customer Information Network.
+- Retain approved private Muse/ChatGPT insights integration and privacy controls; never fabricate news, weather or appointments.
+- Integrate local media with deterministic broadcast schedules; decode only the currently watched channel; preserve virtual broadcast progression while channels are unwatched.
+- Acceptance: deterministic schedule tests, privacy/insight fail-closed tests, all channel rendering/guide tests, no fabricated data.
+
+### Milestone 11 — Remote and performance
+- Preserve approved Spotlight mapping: Middle = up/previous; Bottom = down/next; Top = contextual select/guide; double Top = return to guide where supported; triple Top = QuickLaunch where enabled. Do not assume long-press gestures unless verified with actual hardware events.
+- Support navigation through all apps/settings without keyboard where practical; Bluetooth reconnect and USB fallback; preserve SSH input isolation.
+- Keep Eco default; add per-channel speed and brightness settings; protect R510 workloads; never automatically reset Bluetooth drivers; terminate only CatFlix-owned processes; no orphaned VLC, Chromium, FFmpeg or SSH processes.
+- Acceptance: Spotlight/navigation tests, process-lifecycle/orphan tests, performance benchmarks, simulated Bluetooth/network recovery, SSH isolation; physical hardware checks remain owner checks.
+
+### Milestone 12 — Acceptance and release
+- Run regression after every milestone; final acceptance covers all registered channels, true black/Midnight backgrounds, terminal layouts, Spotlight navigation, graphical playback return, movie resume, episode ordering, search/metadata matching, optional YouTube auth/guest mode, screensaver, Bluetooth recovery, network outages, offline mode, CPU/memory use and existing VulnWatch integration.
+- Use synthetic or appropriately licensed media for public documentation/demos; create updated screenshots and animated GIF previews.
+- Update README, `DEVELOPMENT-ROADMAP.md` and `CHATGPT-HANDOFF-LATEST.md`.
+- Commit milestones separately; push only the relevant development branch; no merge into `main` or deployment without approval; no R510 service/configuration/media changes and no private-repository changes without approval.
+
+## Immediate next step
+
+After owner review of this Milestone 0 checkpoint, start **Milestone 1 — Global Midnight theme** in a fresh implementation pass. Do not begin Milestone 1 or deploy any build until that review/approval is recorded.
