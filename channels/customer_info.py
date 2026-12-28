@@ -96,7 +96,7 @@ SEGMENTS: Tuple[InstructionSegment, ...] = (
         duration=30.0,
         captions=(
             "LEFT or RIGHT opens the classic guide. UP/DOWN scrolls channel rows. LEFT/RIGHT moves across half-hour columns.",
-            "PAGEUP, PAGEDOWN, HOME and END jump through rows. Digits jump to a channel, including 9 then 9 for CH 99.",
+            "PAGEUP, PAGEDOWN, HOME and END jump through rows. Type the channel digits, then press Enter or wait 1.2 seconds.",
             "ENTER watches the selected channel. ESC returns to the previous channel. ~ marks placeholder and * marks actual schedule.",
         ),
         hint="GUIDE: CH UP/DOWN | TIME LEFT/RIGHT | ENTER WATCH | ESC BACK",
@@ -105,16 +105,16 @@ SEGMENTS: Tuple[InstructionSegment, ...] = (
     InstructionSegment(
         id="channels",
         title="CHANGING CHANNELS & PROGRAMS",
-        subtitle="DIRECT TUNING | TWO-DIGIT ENTRY | CHANNEL BANNER",
+        subtitle="DIRECT TUNING | 00-999 ENTRY | CHANNEL BANNER",
         duration=30.0,
         captions=(
             "UP/DOWN or MIDDLE/BOTTOM changes channels during playback. MIDDLE tunes previous and BOTTOM tunes next. A classic gold channel banner appears for four seconds.",
-            "Press 1-9 for direct channels. For two digits, press 1 then 0-8 for CH 10-18, or 9 then 9 for CH 99.",
+            "Type a channel number from 00 to 999. Press Enter to confirm, or wait 1.2 seconds. Backspace deletes a digit and Escape cancels. Z toggles the last channel.",
             "In the guide, ENTER watches the selected channel. SPOTLIGHT TOP also selects the highlighted channel.",
             "Press S to toggle shuffle. CH 99 is excluded from automatic shuffle by default. VulnWatch never joins shuffle.",
             "CH 34-37 are live television. FFmpeg is optional; an offline slate shows source and status when a stream is unavailable. Captions are labelled CC BROADCASTER, AI CAPTIONS (WHISPER) or CAPTIONS UNAVAILABLE.",
         ),
-        hint="CHANNELS: 1-9 DIRECT | 10-18 AND 99 TWO-DIGIT | S SHUFFLE",
+        hint="CHANNELS: 00-999 | ENTER OR WAIT 1.2s | Z LAST CHANNEL | S SHUFFLE",
         beats=("Middle", "Bottom", "Top", None, None),
     ),
     InstructionSegment(
@@ -199,7 +199,7 @@ SEGMENTS: Tuple[InstructionSegment, ...] = (
 
 ANNOUNCEMENTS: Tuple[str, ...] = (
     "WELCOME TO MATTFLIX CUSTOMER INFORMATION NETWORK ON CH 99",
-    "PRESS 9 TWICE FOR CH 99 FROM PLAYBACK OR THE GUIDE",
+    "TYPE CHANNEL DIGITS; PRESS ENTER OR WAIT 1.2 SECONDS; Z TOGGLES LAST CHANNEL",
     "SPOTLIGHT: MIDDLE = PREVIOUS CHANNEL / UP; BOTTOM = NEXT CHANNEL / DOWN; TOP OPENS THE GUIDE",
     "TOP DOUBLE-CLICK PAUSES OR RESUMES DURING PLAYBACK",
     "ECO 12 FPS IS THE DEFAULT; PRESS E FOR BALANCED OR SMOOTH",

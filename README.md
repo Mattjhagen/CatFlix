@@ -1065,9 +1065,9 @@ python3 catflix.py --list-channels
 
 | Key | Action |
 | --- | --- |
-| `1`–`9` | Tune directly to CH 01–CH 09. `3`–`8` tune immediately; `1`, `2` and `9` wait briefly (about 0.75 s) for a possible second digit, then resolve to CH 01 / CH 02 / CH 09. |
-| `10`–`18`, `19`, `25`, `26`, `97`–`99` | Two-digit channel selection with a short input timeout: `10`–`18` entertainment and news, `19` Fireplace 24/7, `25` Bible Stories TV, `26` The Classics, `97` Daily Briefing, `98` Interactive Daily Dashboard, `99` Customer Information. `17` is Arcade and `18` is MattFlix News Network. |
-| `0` | Reserved for CH 00. Ignored in standalone mode; in `--vulnwatch` integration mode it returns to the VulnWatch gateway. It never selects shuffle. |
+| `0`–`9` | Direct numeric channel entry for CH 00–CH 999, using the number row or the numeric keypad (Num Lock on or off). Consecutive digits collect in an upper-right Midnight overlay showing the channel name or `Channel unavailable`. Tune after the configurable 1.2-second timeout (`CATFLIX_CHANNEL_ENTRY_TIMEOUT`, `MATTFLIX_*` wins) or press Enter immediately. Backspace removes the last digit; Escape cancels. Leading zeros are preserved (`00`, `01`, `038`). CH 00 is read-only during surfing; interactive VulnWatch requires explicit guide selection. |
+| `Z` | Last Channel: toggle between the two most recently watched channels. |
+| `Enter` | Confirm numeric entry; in the guide, watch the selected channel. |
 | `↑` / `↓` | Previous / next channel during playback (guide order, wraps). On CH 98 they move the task highlight instead. |
 | `←` / `→` | Open the channel guide; inside the guide, move the selected half-hour program column |
 | `S` | Toggle shuffle mode on or off. Turning it off returns to the last single channel. |
@@ -1290,6 +1290,7 @@ TERM=xterm-256color MattFlix
 | --- | --- |
 | `-c`, `--channel NAME` | Start at `mice`, `fish`/`aquarium`, `birds`, `bugs`, `space`, `fireplace`, `laser`, `winter`, `city`, `rainforest`, `deepsea`, `farm`, `maze`, `haunted`, `dinosaur`, `duckpond`, `arcade`, `news`/`catflix news`/`cfnn`, `97`/`dailybrief`/`daily briefing`/`briefing`, `98`/`tasks`/`dashboard`/`daily tasks`, `99`/`ch99`/`customerinfo`/`customer info`/`info`/`ci`/`cin`, or `shuffle` (also accepts numbers `1`–`18` and `97`–`99` and aliases such as `mouse`, `fish tank`, `bird`, `bug`, `space cats`, `fire`, `xmas`, `snow`, `cats`, `rain`, `jungle`, `deep sea`, `ocean`, `farm life`, `mouse maze`, `haunted house`, `dino`, `dinosaur world`, `duck pond`, `pond`, `game`) |
 | `--news-in-shuffle` / `--no-news-in-shuffle` | Include (default) or exclude CH 18 from automatic shuffle (env `CATFLIX_NEWS_IN_SHUFFLE=1|0`). CH 00 is always excluded. |
+| `CATFLIX_CHANNEL_ENTRY_TIMEOUT` / `MATTFLIX_CHANNEL_ENTRY_TIMEOUT` | Numeric channel entry timeout in seconds (default `1.2`, clamped 0.2–10). `MATTFLIX_*` takes precedence over the legacy `CATFLIX_*` name. |
 | `--ci-in-shuffle` / `--no-ci-in-shuffle` | Include or exclude (default) CH 99 Customer Information Network from automatic shuffle and Cat Mode shuffle (env `CATFLIX_CI_IN_SHUFFLE=1|0`). CH 00 is always excluded. |
 | `--news-offline` | Never fetch news; read the local cache only and show stale/offline labels as appropriate (env `CATFLIX_NEWS_OFFLINE=1`). |
 | `--vulnwatch` | Integration mode: show CH 00 VulnWatch as a read-only broadcast channel; explicit guide Enter/Spotlight select on CH 00 requests interactive mode. MattFlix itself does not connect to R510; use `scripts/vulnwatch-catflix` for SSH. |

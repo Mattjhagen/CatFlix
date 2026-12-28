@@ -129,6 +129,17 @@ from channels import (
     normalize_channel,
     ambient_channel_keys,
 )
+from channel_entry import (
+    BACKSPACE_KEYS,
+    ENTER_KEYS,
+    MAX_CHANNEL_DIGITS,
+    channel_entry_timeout,
+    channel_name_for,
+    decode_keypad_sequence,
+    draw_channel_entry_overlay,
+    normalize_key_event,
+    resolve_channel_number,
+)
 from engine import (
     BaseChannel,
     CursesRenderer,
@@ -256,6 +267,9 @@ def load_ui_state() -> Dict[str, str]:
     playback_mode = raw.get("playback_mode")
     if isinstance(playback_mode, str) and valid_playback_mode(playback_mode):
         state["playback_mode"] = normalize_playback_mode(playback_mode)
+    previous = raw.get("previous_channel")
+    if isinstance(previous, str) and normalize_channel(previous) in TUNABLE_KEYS:
+        state["previous_channel"] = normalize_channel(previous) or ""
     return state
 
 
@@ -275,6 +289,9 @@ def save_ui_state(state: Dict[str, str], path: Optional[str] = None) -> None:
     playback_mode = state.get("playback_mode")
     if isinstance(playback_mode, str) and valid_playback_mode(playback_mode):
         clean["playback_mode"] = normalize_playback_mode(playback_mode)
+    previous = state.get("previous_channel")
+    if previous in TUNABLE_KEYS:
+        clean["previous_channel"] = previous
     try:
         parent = os.path.dirname(os.path.abspath(target))
         if parent:
@@ -2567,6 +2584,8 @@ class MattFlixApp:
         self.return_to_vulnwatch = False
         self._digit_buffer: Optional[str] = None
         self._digit_deadline = 0.0
+        self.channel_entry_timeout = channel_entry_timeout()
+        self._previous_channel_key: Optional[str] = None
         self.seed = seed
         self.state_path = state_path
         self.spotlight = spotlight
@@ -2586,6 +2605,10 @@ class MattFlixApp:
         saved = dict(state or {})
         saved_channel = saved.get("last_channel")
         self.last_channel_key = saved_channel if saved_channel in TUNABLE_KEYS else self.controller.channel_key
+        saved_previous = saved.get("previous_channel")
+        self._previous_channel_key = (
+            saved_previous if saved_previous in TUNABLE_KEYS and saved_previous != self.last_channel_key else None
+        )
         saved_guide = saved.get("last_guide_key")
         self.last_guide_key = saved_guide if (saved_guide == "vulnwatch" or saved_guide in TUNABLE_KEYS) else None
         saved_startup = saved.get("startup_screen")
@@ -3543,6 +3566,7 @@ class MattFlixApp:
         save_ui_state(
             {
                 "last_channel": self.last_channel_key or "mice",
+                "previous_channel": self._previous_channel_key or "",
                 "last_guide_key": self.last_guide_key or "",
                 "startup_screen": self.startup_screen,
                 "playback_mode": self.playback_mode,
@@ -4195,6 +4219,9 @@ class MattFlixApp:
         else:
             changed = self.controller.switch_to(key)
             if changed:
+                old = self.last_channel_key
+                if old and old != key and old in TUNABLE_KEYS:
+                    self._previous_channel_key = old
                 self.last_channel_key = key
                 self._persist_state()
             try:
@@ -4352,98 +4379,107 @@ class MattFlixApp:
         self._remember_guide()
 
     def _resolve_number(self, number: str) -> None:
-        key = normalize_channel(number)
-        if key is None or key == "shuffle":
+        """Confirm channel digits; invalid entries stay on the current channel."""
+        key = resolve_channel_number(number)
+        if key is None:
+            self.notify("Channel unavailable", seconds=2.5)
             return
         if self.guide_open:
-            for idx, item in enumerate(self.guide_items()):
-                if item["key"] == key:
-                    self.guide_selected = idx
-                    self._remember_guide()
-                    break
-        else:
-            self._tune(key)
+            items = self.guide_items()
+            idx = next((i for i, item in enumerate(items) if item["key"] == key), None)
+            if idx is None and self.guide_category is not None:
+                self.guide_category = None
+                items = self.guide_items()
+                idx = next((i for i, item in enumerate(items) if item["key"] == key), None)
+            if idx is not None:
+                self.guide_selected = idx
+                self._remember_guide()
+            return
+        self._tune(key)
 
     def _digit_press(self, digit: str) -> None:
-        if self._digit_buffer == "1" and digit in "0123456789":
-            number = "1" + digit
-            self._digit_buffer = None
-            self._resolve_number(number)
+        if len(digit) != 1 or not digit.isdigit():
             return
-        if self._digit_buffer == "2" and digit in "0123456789":
-            # CH 20-24 Ambient Collection and CH 25/26 story channels.
-            number = "2" + digit
-            self._digit_buffer = None
-            self._resolve_number(number)
-            return
-        if self._digit_buffer == "3" and digit in "0123456789":
-            # CH 30-33 Ambient Collection channels.
-            number = "3" + digit
-            self._digit_buffer = None
-            self._resolve_number(number)
-            return
-        if self._digit_buffer == "4" and digit in "0123456789":
-            if digit == "7":
-                number = "47"  # CH 47 Aviation Live
-                self._digit_buffer = None
-                self._resolve_number(number)
-                return
-            # 4 can only become CH 47; otherwise tune CH 04 and treat this
-            # digit as a fresh entry.
-            self._digit_buffer = None
-            self._resolve_number("4")
-            self._digit_press(digit)
-            return
-        if self._digit_buffer == "9" and digit in "789":
-            number = "9" + digit  # CH 97 Daily Briefing, CH 98 Tasks, CH 99 Customer Info
-            self._digit_buffer = None
-            self._resolve_number(number)
-            return
-        if digit == "0":
-            # CH 00 is VulnWatch: read-only while surfing, interactive only
-            # when explicitly selected in the guide.
-            if self._digit_buffer is not None:
-                previous = self._digit_buffer
-                self._digit_buffer = None
-                self._resolve_number(previous)
-            if self.guide_open:
-                items = self.guide_items()
-                for idx, item in enumerate(items):
-                    if item["key"] == "vulnwatch":
-                        self.guide_selected = idx
-                        self._remember_guide()
-                        break
-            else:
-                self._tune("vulnwatch")
-            return
-        if digit in "12349":
-            # 1 may become 10-19; 2 may become 20-26; 3 may become 30-33;
-            # 4 may become 47; 9 may become 97-99. Wait briefly, then resolve
-            # to CH 01 / CH 02 / CH 03 / CH 04 / CH 09 if no second digit arrives.
-            if self._digit_buffer is not None:
-                previous = self._digit_buffer
-                self._digit_buffer = None
-                self._resolve_number(previous)
+        if self._digit_buffer is None:
             self._digit_buffer = digit
-            self._digit_deadline = time.monotonic() + DIGIT_TIMEOUT
+        elif len(self._digit_buffer) < MAX_CHANNEL_DIGITS:
+            self._digit_buffer += digit
+        else:
             return
-        if self._digit_buffer is not None:
-            previous = self._digit_buffer
+        self._digit_deadline = time.monotonic() + float(self.channel_entry_timeout)
+
+    def _backspace_channel_entry(self) -> bool:
+        if self._digit_buffer is None:
+            return False
+        self._digit_buffer = self._digit_buffer[:-1]
+        if not self._digit_buffer:
             self._digit_buffer = None
-            self._resolve_number(previous)
+            self._digit_deadline = 0.0
+        else:
+            self._digit_deadline = time.monotonic() + float(self.channel_entry_timeout)
+        return True
+
+    def _confirm_channel_entry(self) -> bool:
+        if self._digit_buffer is None:
+            return False
+        number = self._digit_buffer
         self._digit_buffer = None
-        self._resolve_number(digit)
+        self._digit_deadline = 0.0
+        self._resolve_number(number)
+        return True
+
+    def _cancel_channel_entry(self) -> bool:
+        if self._digit_buffer is None:
+            return False
+        self._digit_buffer = None
+        self._digit_deadline = 0.0
+        return True
 
     def resolve_pending_digit(self, force: bool = False) -> Optional[str]:
-        """Resolve a pending single digit (for example 1 -> CH 01, 9 -> CH 09)."""
+        """Resolve the collected channel digits after timeout or on demand."""
         if self._digit_buffer is None:
             return None
         if not force and time.monotonic() < self._digit_deadline:
             return None
         number = self._digit_buffer
         self._digit_buffer = None
+        self._digit_deadline = 0.0
         self._resolve_number(number)
         return number
+
+    def toggle_last_channel(self) -> bool:
+        """Toggle between the two most recently watched tunable channels."""
+        current = self.controller.channel_key
+        target = self._previous_channel_key
+        if not target or target == current or target not in TUNABLE_KEYS:
+            self.notify("NO PREVIOUS CHANNEL", seconds=2.0)
+            return False
+        try:
+            info = channel_info(target)
+        except KeyError:
+            return False
+        if not is_channel_enabled(info):
+            self.notify("Channel unavailable", seconds=2.0)
+            return False
+        if self.guide_open:
+            self.guide_open = False
+            self.guide_from_startup = False
+            self.guide_category = None
+        self._cancel_channel_entry()
+        self._tune(target)
+        return True
+
+    def _draw_channel_entry(self, frame: Frame) -> None:
+        if self._digit_buffer is None or self.cat_mode or not self.ui_visible:
+            return
+        key = resolve_channel_number(self._digit_buffer)
+        draw_channel_entry_overlay(
+            frame,
+            self._digit_buffer,
+            key=key,
+            channel_name=channel_name_for(self._digit_buffer) if key else "",
+            t=time.monotonic(),
+        )
 
     def _return_to_vulnwatch(self) -> None:
         self.return_to_vulnwatch = True
@@ -4456,6 +4492,12 @@ class MattFlixApp:
     def _handle_live_key(self, key: int) -> None:
         if ord("0") <= key <= ord("9"):
             self._digit_press(chr(key))
+            return
+        if key in BACKSPACE_KEYS:
+            self._backspace_channel_entry()
+            return
+        if key in (ord("z"), ord("Z")):
+            self.toggle_last_channel()
             return
         # CH 98 uses arrows/Enter/Space/R for its task list; other channels
         # decline and fall through to the global bindings below.
@@ -4580,6 +4622,12 @@ class MattFlixApp:
             return
         if ord("0") <= key <= ord("9"):
             self._digit_press(chr(key))
+            return
+        if key in BACKSPACE_KEYS:
+            self._backspace_channel_entry()
+            return
+        if key in (ord("z"), ord("Z")):
+            self.toggle_last_channel()
             return
         if key in (ord("a"), ord("A")):
             self._set_guide_category(None if self.guide_category == "ambient" else "ambient")
@@ -4767,7 +4815,40 @@ class MattFlixApp:
             self.paused = not self.paused
             self.notify("Paused" if self.paused else "Resumed")
 
-    def handle_key(self, key: int) -> None:
+    def _read_normalized_input(self) -> int:
+        """Read a key, translating raw keypad escape sequences from console/SSH."""
+        try:
+            key = self.stdscr.getch()
+        except curses.error:
+            return -1
+        if key != 27:
+            return normalize_key_event(key)
+        extras: list[int] = []
+        for _ in range(2):
+            try:
+                nxt = self.stdscr.getch()
+            except curses.error:
+                nxt = -1
+            if nxt == -1:
+                break
+            extras.append(nxt)
+        if len(extras) == 2:
+            decoded = decode_keypad_sequence(bytes([27] + extras))
+            if decoded is not None:
+                return decoded
+        unget = getattr(self.stdscr, "ungetch", None)
+        if extras and callable(unget):
+            for extra in reversed(extras):
+                try:
+                    unget(extra)
+                except Exception:
+                    break
+        return 27
+
+    def handle_key(self, key: Any) -> None:
+        key = normalize_key_event(key)
+        if not isinstance(key, int):
+            return
         if self.up_next.visible:
             action = self.up_next.handle_key(key)
             self._handle_up_next_action(action)
@@ -4812,8 +4893,18 @@ class MattFlixApp:
         if self.home_open:
             self._handle_home_key(key)
             return
-        if not (ord("0") <= key <= ord("9")):
-            self._digit_buffer = None
+        if self._digit_buffer is not None:
+            if key == 27:
+                self._cancel_channel_entry()
+                return
+            if key in ENTER_KEYS or key == curses.KEY_ENTER:
+                self._confirm_channel_entry()
+                return
+            if key in BACKSPACE_KEYS:
+                self._backspace_channel_entry()
+                return
+            if not (ord("0") <= key <= ord("9")):
+                self._cancel_channel_entry()
         if key == 27:
             if self.guide_open:
                 if self.guide_from_startup:
@@ -4979,6 +5070,7 @@ class MattFlixApp:
                 draw_battery_notification(
                     frame, notification, ascii_only=getattr(self.renderer, "ascii_only", False)
                 )
+            self._draw_channel_entry(frame)
             return
         self.controller.render(frame)
         ambient_hud_hidden = (
@@ -5011,6 +5103,7 @@ class MattFlixApp:
                 draw_battery_notification(
                     frame, notification, ascii_only=getattr(self.renderer, "ascii_only", False)
                 )
+        self._draw_channel_entry(frame)
 
     # -- main loop -----------------------------------------------------------
 
@@ -5141,7 +5234,7 @@ class MattFlixApp:
                 # Drain all pending keys without blocking the animation.
                 key_seen_at: Optional[float] = None
                 while True:
-                    key = self.stdscr.getch()
+                    key = self._read_normalized_input()
                     if key == -1:
                         break
                     if key == curses.KEY_RESIZE:

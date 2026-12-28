@@ -222,6 +222,7 @@ class StoryTuningTests(unittest.TestCase):
 
         app.handle_key(ord("2"))
         app.handle_key(ord("5"))
+        app.handle_key(10)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "bible")
         self.assertEqual(ctrl.current.name, "Bible Stories TV")
@@ -232,6 +233,7 @@ class StoryTuningTests(unittest.TestCase):
 
         app.handle_key(ord("2"))
         app.handle_key(ord("6"))
+        app.handle_key(10)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "classics")
         self.assertEqual(ctrl.current.name, "The Classics")
@@ -240,6 +242,7 @@ class StoryTuningTests(unittest.TestCase):
         self.assertTrue(app.guide_open)
         app.handle_key(ord("2"))
         app.handle_key(ord("5"))
+        app.handle_key(10)
         items = app.guide_items()
         self.assertEqual(items[app.guide_selected]["key"], "bible")
         self.assertEqual(ctrl.channel_key, "classics")  # no tuning until Enter

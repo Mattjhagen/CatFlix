@@ -185,3 +185,19 @@ Each milestone will be implemented in order, with focused tests and a separate c
 ## Immediate next step
 
 After owner review of this Milestone 0 checkpoint, start **Milestone 1 — Global Midnight theme** in a fresh implementation pass. Do not begin Milestone 1 or deploy any build until that review/approval is recorded.
+
+## Milestone 7 — Cast, Multi-Device Media Ecosystem & Settings (2026-12-28)
+
+- `casting.py`, `cast_screen.py`, `tests/test_cast_jellyfin.py`: verified-only destination registry (never reports a device available unless locally detected, explicitly configured and verified, or discovered by SSDP), distinct native casting, companion-app playback, DLNA browsing and screen mirroring capabilities, Play On menu on movie/episode detail (`O`), destination routing with `auto`/local/remote, and preserved auto-advance destination.
+- `jellyfin.py`: optional read-only Jellyfin config/client helpers for catalogs, seasons/episodes, resume state, artwork, sessions and direct-play URLs; no R510 setup or library changes. `JELLYFIN_FIT_ASSESSMENT` remains a proposal only.
+- Settings pages 0–3: startup/playback/autoplay/sleep, default destination, streaming quality, direct play preference, transcode limit, Discover, device discovery, paired devices, forget device, disconnect playback and clear watch history (confirm).
+- Validation: `tests/test_cast_jellyfin.py` (8 tests) plus existing Home/playback/rebrand suites pass. No R510 installation, firewall change, MiniDLNA change or deployment was performed; real casting devices and a live Jellyfin server were not available for physical verification.
+
+## Milestone 8 — Traditional Numeric Channel Tuning (2026-12-28)
+
+- `channel_entry.py`: collects up to three digits (CH 00–CH 999), preserves leading zeros, auto-tunes after a configurable timeout (default 1.2 s, env `CATFLIX_CHANNEL_ENTRY_TIMEOUT` / `MATTFLIX_CHANNEL_ENTRY_TIMEOUT`, legacy precedence documented in `brand_compat.py`), Enter/keypad Enter confirms, Backspace deletes the last digit, and Escape cancels.
+- Numeric keypad input supports ASCII digits (Num Lock on), VT100/xterm SS3 and CSI keypad sequences and keypad Enter (Num Lock off), without changing Spotlight or arrow navigation. Raw escape sequences are normalized in the main input loop with `ungetch` fallback.
+- Upper-right Midnight black/amber overlay shows the entered digits live with the channel name when valid or `Channel unavailable` when invalid. Invalid confirmation or timeout leaves the current channel unchanged and shows a toast. No intermediate channel switches occur while typing.
+- Guide number entry moves the guide selection to the matching channel (clearing a category filter only if needed) without tuning until Enter. CH 00 direct entry remains read-only; interactive VulnWatch requires explicit guide selection. Numeric typing is not intercepted in Home/Settings, search fields, media detail, YouTube, Cinema browser, Discover, Play On or Up Next overlays.
+- `Z` toggles Last Channel between the two most recently watched tunable channels, persists `previous_channel` with existing state migration compatibility, and restores across restart.
+- Validation: `tests/test_numeric_tuning.py` (10 tests) covers leading zeros, 00–999 availability, timeout env precedence, keypad sequences/Enter, no intermediate tuning, invalid overlay/current channel, guide selection, CH 00 read-only vs guide interactive, last channel, persistence and input isolation; updated legacy digit tests to the new Enter/timeout contract. Existing Spotlight, circular surfing, Eco, 80x30 and VulnWatch behavior is preserved.

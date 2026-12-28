@@ -240,7 +240,9 @@ class CustomerInfoLoopContentTests(unittest.TestCase):
         self.assertIn("ch 99 is customer information", all_text)
         self.assertIn("ch 00 vulnwatch is a read-only broadcast", all_text)
         self.assertIn("vulnwatch never joins shuffle", all_text)
-        self.assertIn("9 then 9", all_text)
+        self.assertIn("00 to 999", all_text)
+        self.assertIn("press enter to confirm", all_text)
+        self.assertIn("z toggles the last channel", all_text)
         self.assertIn("excluded from automatic shuffle by default", all_text)
         # Planned features are never advertised as currently available.
         upcoming = by_id["upcoming"]
@@ -432,8 +434,8 @@ class CustomerInfoRenderingTests(unittest.TestCase):
                 "KEY_RIGHT", "KEY_LEFT", "previous channel", "next channel",
                 "Long-press is not supported",
             ),
-            "guide": ("NAVIGATING THE CLASSIC GUIDE", "HALF-HOUR", "PAGEUP, PAGEDOWN", "9 then 9 for CH 99", "ESC returns"),
-            "channels": ("CHANGING CHANNELS & PROGRAMS", "9 then 9 for CH 99", "classic gold channel banner", "excluded from automatic shuffle"),
+            "guide": ("NAVIGATING THE CLASSIC GUIDE", "HALF-HOUR", "PAGEUP, PAGEDOWN", "press Enter or wait 1.2 seconds", "ESC returns"),
+            "channels": ("CHANGING CHANNELS & PROGRAMS", "00 to 999", "classic gold channel banner", "excluded from automatic shuffle"),
             "modes": ("PAUSE, SHUFFLE & PERFORMANCE MODES", "SPACE pauses", "30 to 90 seconds", "Eco 12 FPS", "Balanced 20 FPS", "Smooth 30 FPS"),
             "battery": ("BLUETOOTH & REMOTE BATTERY", "Bluetooth settings", "BlueZ D-Bus", "charging", "--diagnostics"),
             "quicklaunch": ("QUICKLAUNCH TRIPLE-CLICK", "disabled by default", "1000 ms", "tty4", "Eco mode"),
@@ -587,6 +589,8 @@ class CustomerInfoAppTests(unittest.TestCase):
         self.assertEqual(app._digit_buffer, "9")
         self.assertEqual(ctrl.channel_key, "mice")
         app.handle_key(ord("9"))
+        self.assertEqual(app._digit_buffer, "99")
+        app.handle_key(10)
         self.assertIsNone(app._digit_buffer)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "customerinfo")
@@ -613,6 +617,7 @@ class CustomerInfoAppTests(unittest.TestCase):
         app2.open_guide()
         app2.handle_key(ord("9"))
         app2.handle_key(ord("9"))
+        app2.handle_key(10)
         self.assertTrue(app2.guide_open)
         self.assertEqual(app2.guide_items()[app2.guide_selected]["key"], "customerinfo")
         app2.handle_key(10)

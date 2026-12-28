@@ -113,11 +113,13 @@ class NumericAndOfflineValidationTests(Phase4Fixture):
         for digits, key in ((("9", "7"), "dailybrief"), (("9", "8"), "tasks"), (("9", "9"), "customerinfo")):
             for digit in digits:
                 app.handle_key(ord(digit))
+            app.handle_key(10)
             ctrl.update(0.7)
             self.assertEqual(ctrl.channel_key, key)
         app.open_guide()
         app.handle_key(ord("9"))
         app.handle_key(ord("8"))
+        app.handle_key(10)
         self.assertEqual(app.guide_items()[app.guide_selected]["key"], "tasks")
 
     def test_utility_channels_render_offline_without_network(self) -> None:

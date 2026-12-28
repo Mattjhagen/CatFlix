@@ -246,9 +246,11 @@ class LifecycleAndFallbackTests(unittest.TestCase):
             # Numeric two-digit entry resolves CH 34-37 and CH 47.
             app._digit_press("3")
             app._digit_press("4")
+            app._confirm_channel_entry()
             self.assertEqual(ctrl.channel_key, "capitol_live")
             app._digit_press("4")
             app._digit_press("7")
+            app._confirm_channel_entry()
             self.assertEqual(ctrl.channel_key, "aviation_live")
             ctrl.update(0.7)
             frame = renderer.frame

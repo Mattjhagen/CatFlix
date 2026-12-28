@@ -107,6 +107,7 @@ class AviationRegistryTests(unittest.TestCase):
             )
             app._digit_press("4")
             app._digit_press("7")
+            app._confirm_channel_entry()
             self.assertEqual(app.controller.channel_key, "aviation_live")
             app.controller.update(0.7)
             frame = renderer.frame

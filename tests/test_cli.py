@@ -377,6 +377,7 @@ class AppControlTests(unittest.TestCase):
         self.assertIsNotNone(ctrl.easter.active)
 
         app.handle_key(ord("6"))
+        app.handle_key(10)
         self.assertEqual(app.toast_text, "Tuned to Cozy Fireplace")
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "fireplace")
@@ -519,6 +520,7 @@ class AppControlTests(unittest.TestCase):
         app.handle_key(ord("c"))
         self.assertEqual(ctrl.laser_color, "yellow")
         app.handle_key(ord("6"))
+        app.handle_key(10)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "fireplace")
         app.handle_key(ord("s"))
@@ -697,10 +699,10 @@ class PtyIntegrationTests(unittest.TestCase):
         self.assertIn(b"COZY MODE ENABLED", clean)
         self.assertTrue(_restored(out))
 
-        # Pressing 6 from another channel immediately tunes to the fireplace.
+        # Pressing 6 then Enter from another channel tunes to the fireplace.
         rc2, out2, timed_out2 = _run_pty(
             ["--channel", "mice", "--no-logo", "--fps", "20", "--seed", "4"],
-            [(0.7, b"6"), (1.9, b"q")],
+            [(0.7, b"6"), (0.9, b"\r"), (2.1, b"q")],
         )
         self.assertFalse(timed_out2)
         self.assertEqual(rc2, 0, out2[-500:])
