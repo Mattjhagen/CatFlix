@@ -60,9 +60,16 @@ def movie_entry(movie_id: str, title: str, path: str, **extra):
 class FakeCinema:
     def __init__(self, movies):
         self._movies = list(movies)
+        self.genres = {}
 
     def movies(self):
         return list(self._movies)
+
+    def find_movie(self, movie_id):
+        return next((m for m in self._movies if getattr(m, "movie_id", "") == movie_id), None)
+
+    def set_movie_genres(self, movie, genres):
+        self.genres[movie.movie_id] = tuple(genres)
 
 
 class FilenameNormalizationTests(unittest.TestCase):
@@ -221,6 +228,34 @@ class MetadataLookupPhase2Tests(unittest.TestCase):
             self.assertEqual(lookup.candidates[0].match_type, "original_exact")
 
 
+class ProviderIdFallbackTests(unittest.TestCase):
+    def test_trailing_numeric_provider_id_retry_only_when_empty(self) -> None:
+        from tests.test_metadata_matching import movie_entry
+        from tests.test_metadata import FakeTmdbTransport
+
+        class ExactOnlyTransport(FakeTmdbTransport):
+            def __call__(self, url, headers, timeout):
+                parsed = urlparse(url)
+                query = parse_qs(parsed.query)
+                if parsed.path.endswith("/search/movie"):
+                    if query.get("query", [""])[0] != "Fixture Film":
+                        self.calls.append((url, dict(headers)))
+                        return {"results": []}
+                return super().__call__(url, headers, timeout)
+
+        with tempfile.TemporaryDirectory() as td:
+            transport = ExactOnlyTransport()
+            service = meta_service(td, transport)
+            movie = movie_entry(
+                "m-provider", "Fixture Film 5806",
+                os.path.join(td, "Fixture Film_5806_360p.mkv"),
+            )
+            lookup = service.lookup(movie)
+            self.assertEqual(lookup.status, "matched")
+            self.assertEqual(lookup.record.title, "Fixture Film")
+            self.assertIsNotNone(service.match_for(movie))
+
+
 class BulkReviewTests(unittest.TestCase):
     def make_review(self, td: str):
         movies = [
@@ -262,6 +297,8 @@ class BulkReviewTests(unittest.TestCase):
             self.assertEqual(movie_item.status, "confirmed")
             self.assertTrue(meta.match_for(movie_item.movie)["manual"])
             self.assertEqual(review.summary()["confirmed"], 1)
+            # Owner-confirmed metadata genres reach every movie in the group.
+            self.assertIn("Drama", review.cinema_service.genres.get(movie_item.movie_id, ()))
             # Reset removes the saved confirmation.
             self.assertTrue(review.reset_item(movie_item))
             self.assertEqual(movie_item.status, "pending")

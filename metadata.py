@@ -663,25 +663,40 @@ class MetadataService:
         if not title:
             return MetadataLookup(record=None, status="none", message="NO TITLE TO MATCH")
         media_type = self._media_type_for(movie)
-        try:
+
+        def _search(search_title: str) -> List[Dict[str, Any]]:
             results = self._api(f"/search/{'tv' if media_type == 'tv' else 'movie'}", {
-                "query": title, "include_adult": "false", "page": 1,
+                "query": search_title, "include_adult": "false", "page": 1,
                 **({"year": year} if year and media_type == "movie" else {}),
                 **({"first_air_date_year": year} if year and media_type == "tv" else {}),
             })
+            items = results.get("results") if isinstance(results, Mapping) else []
+            return [dict(item) for item in (items if isinstance(items, list) else []) if isinstance(item, Mapping)][:max(1, int(limit))]
+
+        try:
+            raw_items = _search(title)
+            effective_title = title
+            if not raw_items:
+                # Library folders/files can append an underscore provider ID
+                # (for example "Show_119" or "Title_5806_360p").  Retry
+                # once without one trailing numeric group; scores are checked
+                # against the fallback title so fuzzy guesses cannot auto-save.
+                fallback = re.sub(r"(?i)\s+\d{1,10}$", "", title).strip()
+                if fallback and fallback != title:
+                    raw_items = _search(fallback)
+                    if raw_items:
+                        effective_title = fallback
         except Exception as exc:
             self.last_error = type(exc).__name__
             return MetadataLookup(
                 record=None, status="unavailable",
                 message="TMDB UNAVAILABLE - CACHED DATA USED WHEN AVAILABLE",
             )
-        items = results.get("results") if isinstance(results, Mapping) else []
-        raw_items = [dict(item) for item in (items if isinstance(items, list) else []) if isinstance(item, Mapping)][:max(1, int(limit))]
         if not raw_items:
             return MetadataLookup(record=None, status="none", candidates=(), message="NO TMDB MATCH - PRESS M TO SEARCH")
         base = [candidate_from_result(item, media_type) for item in raw_items]
         decision = choose_match(
-            title, year,
+            effective_title, year,
             [
                 {"title": item.title, "original_title": item.original_title, "year": item.year}
                 for item in base
