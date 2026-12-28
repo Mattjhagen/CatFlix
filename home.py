@@ -408,13 +408,42 @@ def draw_home_settings(
     availability: Optional[Dict[str, Any]] = None,
     page: int = 0,
     app_settings: Any = None,
+    extra_rows: Optional[Sequence[Tuple[str, str]]] = None,
+    extra_title: str = "",
 ) -> None:
-    """Draw the startup/playback settings modal or the autoplay settings page."""
+    """Draw startup/playback, autoplay or cast/device settings pages."""
     w, h = frame.w, frame.h
     ascii_only = bool(ascii_only or getattr(frame, "ascii_only", False))
     # Clear the screen underneath so the modal stays calm and uncluttered.
     frame.clear()
     frame.bg_style = None
+    if int(page or 0) >= 2:
+        rows = list(extra_rows or [])
+        total = max(1, len(rows))
+        selected = max(0, min(total - 1, int(selected)))
+        pw = min(68, max(28, w - 4))
+        ph = 19
+        px, py = max(0, (w - pw) // 2), max(0, (h - ph) // 2)
+        px, py, pw, ph = min(px, max(0, w - pw)), min(py, max(0, h - ph)), min(pw, w), min(ph, h)
+        frame.fill(px, py, pw, ph, " ", DEFAULT)
+        frame.box(px, py, pw, ph, YELLOW, double=False)
+        title = _clip(extra_title or "SETTINGS", pw - 4)
+        frame.text(px + 2, py + 1, title, YELLOW, max_width=pw - 4)
+        inner_w = max(8, pw - 4)
+        marker = ">" if ascii_only else "▶"
+        for idx, (label, value) in enumerate(rows):
+            y = py + 3 + idx
+            if y >= py + ph - 2:
+                break
+            line = f"{label}: {value}"
+            if idx == selected:
+                frame.fill(px + 1, y, pw - 2, 1, " ", SELECT_BAR)
+                frame.text(px + 2, y, _clip(f"{marker} {line}", inner_w), SELECT_BAR, max_width=inner_w)
+            else:
+                frame.text(px + 2, y, _clip(f"  {line}", inner_w), WHITE, max_width=inner_w)
+        hint = "↑↓ CHOOSE  ENTER APPLY  TAB PAGE  ESC BACK" if not ascii_only else "^v CHOOSE  ENTER APPLY  TAB PAGE  ESC BACK"
+        frame.text(px + 2, py + ph - 2, _clip(hint, inner_w), CYAN, max_width=inner_w)
+        return
     if int(page or 0) == 1:
         from app_settings import SETTING_ROWS, format_setting
         total = len(SETTING_ROWS)
@@ -440,12 +469,20 @@ def draw_home_settings(
                 frame.text(px + 2, y, _clip(f"{marker} {line}", inner_w), SELECT_BAR, max_width=inner_w)
             else:
                 frame.text(px + 2, y, _clip(f"  {line}", inner_w), WHITE, max_width=inner_w)
+        nav_idx = len(SETTING_ROWS)
+        nav_y = py + 3 + nav_idx
+        nav_line = "CAST & DEVICE SETTINGS"
+        if nav_idx == selected:
+            frame.fill(px + 1, nav_y, pw - 2, 1, " ", SELECT_BAR)
+            frame.text(px + 2, nav_y, _clip(f"{marker} {nav_line}", inner_w), SELECT_BAR, max_width=inner_w)
+        else:
+            frame.text(px + 2, nav_y, _clip(f"  {nav_line}", inner_w), WHITE, max_width=inner_w)
         note = "Markers are used only when owner-verified; timestamps are never guessed."
-        frame.text(px + 2, py + 11, _clip(note, inner_w), SKY, max_width=inner_w)
+        frame.text(px + 2, py + 12, _clip(note, inner_w), SKY, max_width=inner_w)
         hint = "↑↓ CHOOSE  ENTER CHANGE  TAB PAGE  ESC BACK" if not ascii_only else "^v CHOOSE  ENTER CHANGE  TAB PAGE  ESC BACK"
         frame.text(px + 2, py + ph - 2, _clip(hint, inner_w), CYAN, max_width=inner_w)
         return
-    total = len(STARTUP_OPTIONS) + len(PLAYBACK_MODES)
+    total = len(STARTUP_OPTIONS) + len(PLAYBACK_MODES) + 1
     selected = max(0, min(total - 1, int(selected)))
     avail_map = dict(availability or {})
     pw = min(64, max(26, w - 4))
@@ -496,9 +533,18 @@ def draw_home_settings(
             frame.text(px + 2, y, _clip(f"  {line}", inner_w), WHITE, max_width=inner_w)
     if py + 12 < py + ph - 2:
         frame.text(px + 2, py + 12, _clip("CURRENT PLAYBACK: " + PLAYBACK_LABELS.get(playback_mode, playback_mode), inner_w), GREEN, max_width=inner_w)
+    nav_idx = len(STARTUP_OPTIONS) + len(PLAYBACK_MODES)
+    nav_y = py + 13
+    if nav_y < py + ph - 2:
+        nav_line = "MORE SETTINGS - AUTOPLAY, CAST & DEVICES"
+        if nav_idx == selected:
+            frame.fill(px + 1, nav_y, pw - 2, 1, " ", SELECT_BAR)
+            frame.text(px + 2, nav_y, _clip(f"{marker} {nav_line}", inner_w), SELECT_BAR, max_width=inner_w)
+        else:
+            frame.text(px + 2, nav_y, _clip(f"  {nav_line}", inner_w), WHITE, max_width=inner_w)
     note = "Full Settings hub is planned for Milestone 9."
-    if py + 14 < py + ph - 2:
-        frame.text(px + 2, py + 14, _clip(note, inner_w), SKY, max_width=inner_w)
+    if py + 15 < py + ph - 2:
+        frame.text(px + 2, py + 15, _clip(note, inner_w), SKY, max_width=inner_w)
     hint = "↑↓ CHOOSE  ENTER APPLY  TAB AUTOPLAY  ESC BACK" if not ascii_only else "^v CHOOSE  ENTER APPLY  TAB AUTOPLAY  ESC BACK"
     if py + 16 < py + ph - 1:
         frame.text(px + 2, py + 16, _clip(hint, inner_w), CYAN, max_width=inner_w)

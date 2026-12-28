@@ -295,6 +295,12 @@ class MediaDetail:
             return {"action": "artwork", "path": path, "title": getattr(self.record, "display_title", "Artwork")}
         if key in (ord("p"), ord("P")):
             return {"action": "choose_mode"}
+        if key in (ord("o"), ord("O")):
+            target = self.target_movie()
+            if target is None:
+                return None
+            title = getattr(self.base_movie, "title", "") or getattr(target, "title", "Movie")
+            return {"action": "play_on", "movie_id": target.movie_id, "title": title}
         if key in (ord("m"), ord("M")):
             if not getattr(self.metadata_service, "configured", False):
                 self._set_message("TMDB KEY NOT SET - SET CATFLIX_TMDB_API_KEY")
@@ -593,11 +599,11 @@ class MediaDetail:
             if self.message:
                 frame.text(1, hint_y, _fit(self.message, w - 2), YELLOW, max_width=w - 2)
             else:
-                controls = "ENTER WATCH  R RESUME  B BEGIN  T TRAILER  V ART  F FAV  P MODE  S SUBS  M MATCH  ESC"
+                controls = "ENTER WATCH  O PLAY ON  R RESUME  T TRAILER  V ART  F FAV  P MODE  M MATCH  ESC"
                 if display_width(controls) > w - 2:
-                    controls = "ENTER WATCH  T TRAILER  V ART  F FAV  P MODE  M MATCH  ESC"
+                    controls = "ENTER WATCH  O PLAY ON  T TRAILER  V ART  F FAV  P MODE  M MATCH  ESC"
                 if self.is_series() and display_width(controls) > w - 2:
-                    controls = "ENTER WATCH  ^v EP  <> SEASON  T TRAILER  F FAV  ES"
+                    controls = "ENTER WATCH  O PLAY ON  ^v EP  <> SEASON  T TRAILER  F FAV  ES"
                 frame.text(1, hint_y, _fit(controls, w - 2), CYAN, max_width=w - 2)
             frame.fill(1, footer_y, w - 2, 1, " ", DEFAULT)
             if self.is_series():

@@ -33,7 +33,7 @@ class AppSettings:
     sleep_timer_minutes: int = 0
     skip_intro: bool = True
     skip_credits: bool = True
-    default_destination: str = "local_ascii"
+    default_destination: str = "auto"
     preferred_quality: str = "auto"
     direct_play: bool = True
     max_transcodes: int = 1

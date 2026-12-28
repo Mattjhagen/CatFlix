@@ -83,6 +83,8 @@ from up_next import UpNextController
 from discover import DiscoverEngine
 from discover_screen import DiscoverScreen
 from acquisition import AcquisitionQueue
+from casting import CastManager, DESTINATION_LABELS, DESTINATION_MODE, LOCAL_DESTINATIONS, capability_for
+from cast_screen import CastScreen
 from media_detail import MediaDetail
 from metadata import MetadataService
 from aviation import AVIATION_YOUTUBE_STREAMS_URL
@@ -2484,6 +2486,8 @@ class MattFlixApp:
         metadata_service: Any = None,
         youtube_service: Any = None,
         settings_store: Any = None,
+        cast_manager: Any = None,
+        jellyfin_client: Any = None,
     ) -> None:
         self.renderer = renderer
         self.stdscr = stdscr
@@ -2595,6 +2599,12 @@ class MattFlixApp:
         self.playback_session_factory = playback_session_factory
         self._player_env = dict(player_env) if player_env is not None else None
         self._player_socket_dir = player_socket_dir
+        if cast_manager is None:
+            cast_manager = CastManager(
+                playback_availability=lambda mode: detect_player(
+                    mode, env=self._player_env, socket_dir=self._player_socket_dir,
+                ),
+            )
         self._playback_poll_interval = 0.05
         self.playback_chooser_open = False
         self.playback_chooser_selected = 0
@@ -2615,6 +2625,11 @@ class MattFlixApp:
         self.discover_engine: Any = None
         self.discover_screen: Any = None
         self.acquisition_queue: Any = None
+        self.cast_manager = cast_manager
+        self.jellyfin_client = jellyfin_client
+        self.play_on_screen: Any = None
+        self._settings_clear_confirm = False
+        self._playback_destination_override = ""
         self.continuous_watch_seconds = 0.0
         self.sleep_timer_deadline: Optional[float] = None
         self.home_settings_page = 0
@@ -2986,6 +3001,72 @@ class MattFlixApp:
         minutes = int(getattr(self.app_settings, "sleep_timer_minutes", 0) or 0)
         self.sleep_timer_deadline = time.monotonic() + minutes * 60.0 if minutes > 0 else None
 
+    def _settings_cast_rows(self) -> List[Any]:
+        return [
+            ("DEFAULT DESTINATION", self._destination_label()),
+            ("STREAMING QUALITY", str(getattr(self.app_settings, "preferred_quality", "auto")).upper()),
+            ("DIRECT PLAY PREFERENCE", "ON" if getattr(self.app_settings, "direct_play", True) else "OFF"),
+            ("TRANSCODING LIMIT", f"{int(getattr(self.app_settings, 'max_transcodes', 1) or 1)} CONCURRENT"),
+            ("DEVICE DISCOVERY", "PRESS ENTER TO DISCOVER LOCAL DEVICES"),
+            ("PAIRED DEVICES & HISTORY", f"{self.cast_manager.paired_count()} PAIRED - PRESS ENTER"),
+            ("BACK TO AUTOPLAY SETTINGS", "PRESS ENTER"),
+        ]
+
+    def _paired_devices(self) -> List[Any]:
+        try:
+            return list(self.cast_manager.registry.paired)
+        except Exception:
+            return []
+
+    def _settings_device_rows(self) -> List[Any]:
+        rows: List[Any] = []
+        for item in self._paired_devices():
+            _cap, label = capability_for(str(item.get("kind") or ""))
+            rows.append((f"FORGET {str(item.get('name') or 'DEVICE').upper()}", f"{label} - PRESS ENTER"))
+        active = getattr(self.cast_manager, "active_session", None)
+        active_text = "NONE"
+        if isinstance(active, dict):
+            active_text = f"{str(active.get('name') or active.get('device_id') or 'DEVICE')} - PRESS ENTER"
+        rows.append(("DISCONNECT PLAYBACK", active_text))
+        try:
+            history_count = len(self.cinema_service.state.recent)
+        except Exception:
+            history_count = 0
+        rows.append(("CLEAR WATCH HISTORY", f"{history_count} RECENT ITEMS - PRESS ENTER"))
+        rows.append(("BACK TO CAST SETTINGS", "PRESS ENTER"))
+        return rows
+
+    def _destination_label(self) -> str:
+        dest = str(getattr(self.app_settings, "default_destination", "auto") or "auto")
+        if dest in DESTINATION_LABELS:
+            return DESTINATION_LABELS[dest].upper()
+        for device in self.cast_manager.available_devices():
+            if device.get("device_id") == dest:
+                return f"{device.get('name')} ({str(device.get('label') or '').title()})".upper()
+        return "SYSTEM DEFAULT (PLAYBACK MODE)"
+
+    def _destination_choices(self) -> List[str]:
+        choices = ["auto"] + list(LOCAL_DESTINATIONS)
+        for item in self._paired_devices():
+            did = str(item.get("device_id") or "")
+            if did and did not in choices:
+                choices.append(did)
+        return choices
+
+    def _home_settings_total(self) -> int:
+        if self.home_settings_page == 1:
+            return len(SETTING_ROWS) + 1
+        if self.home_settings_page == 2:
+            return len(self._settings_cast_rows())
+        if self.home_settings_page == 3:
+            return len(self._settings_device_rows())
+        return len(STARTUP_OPTIONS) + len(PLAYBACK_MODES) + 1
+
+    def _set_settings_page(self, page: int) -> None:
+        self.home_settings_page = max(0, min(3, int(page)))
+        self.home_settings_selected = 0
+        self._settings_clear_confirm = False
+
     def _apply_home_setting(self, index: int, page: Optional[int] = None) -> None:
         page = self.home_settings_page if page is None else int(page)
         if page == 1:
@@ -2996,6 +3077,75 @@ class MattFlixApp:
                 if field == "sleep_timer_minutes":
                     self._reset_sleep_timer()
                 self.notify(f"{label}: {format_setting(self.app_settings, field)}", seconds=2.0)
+            elif index == len(SETTING_ROWS):
+                self._set_settings_page(2)
+            return
+        if page == 2:
+            if index == 0:
+                choices = self._destination_choices()
+                current = str(getattr(self.app_settings, "default_destination", "auto") or "auto")
+                nxt = choices[(choices.index(current) + 1) % len(choices)] if current in choices else choices[0]
+                self.app_settings.default_destination = nxt
+                self.cast_manager.registry.default_destination = nxt
+                self._save_app_settings()
+                self.cast_manager.registry.save()
+                self.notify("DEFAULT DESTINATION: " + self._destination_label(), seconds=2.2)
+            elif index == 1:
+                qualities = ("auto", "original", "1080p", "720p", "480p")
+                current = str(getattr(self.app_settings, "preferred_quality", "auto") or "auto")
+                self.app_settings.preferred_quality = qualities[(qualities.index(current) + 1) % len(qualities)] if current in qualities else "auto"
+                self._save_app_settings()
+                self.notify("STREAMING QUALITY: " + self.app_settings.preferred_quality.upper(), seconds=2.0)
+            elif index == 2:
+                self.app_settings.direct_play = not bool(getattr(self.app_settings, "direct_play", True))
+                self._save_app_settings()
+                self.notify("DIRECT PLAY: " + ("ON" if self.app_settings.direct_play else "OFF"), seconds=2.0)
+            elif index == 3:
+                limits = (1, 2, 3, 4)
+                current = int(getattr(self.app_settings, "max_transcodes", 1) or 1)
+                self.app_settings.max_transcodes = limits[(limits.index(current) + 1) % len(limits)] if current in limits else 1
+                self._save_app_settings()
+                self.notify(f"TRANSCODING LIMIT: {self.app_settings.max_transcodes} CONCURRENT", seconds=2.0)
+            elif index == 4:
+                found = self.cast_manager.discover(timeout=0.5)
+                self.notify(f"DEVICE DISCOVERY COMPLETE - {len(found)} NEW DEVICE(S)", seconds=2.8)
+            elif index == 5:
+                self._set_settings_page(3)
+            elif index == 6:
+                self._set_settings_page(1)
+            return
+        if page == 3:
+            paired = self._paired_devices()
+            if 0 <= index < len(paired):
+                device_id = str(paired[index].get("device_id") or "")
+                name = str(paired[index].get("name") or device_id)
+                self.cast_manager.registry.forget(device_id)
+                if str(getattr(self.app_settings, "default_destination", "")) == device_id:
+                    self.app_settings.default_destination = "auto"
+                    self._save_app_settings()
+                self.notify(f"FORGOT DEVICE: {name}", seconds=2.2)
+                self.home_settings_selected = min(self.home_settings_selected, max(0, len(self._settings_device_rows()) - 1))
+            elif index == len(paired):
+                self.cast_manager.disconnect()
+                self.notify("PLAYBACK DISCONNECTED", seconds=2.0)
+            elif index == len(paired) + 1:
+                if not self._settings_clear_confirm:
+                    self._settings_clear_confirm = True
+                    self.notify("PRESS ENTER AGAIN TO CLEAR WATCH HISTORY", seconds=3.0)
+                else:
+                    self._settings_clear_confirm = False
+                    try:
+                        state = self.cinema_service.state
+                        state.progress.clear()
+                        state.recent.clear()
+                        state.save()
+                        if self.discover_engine is not None:
+                            self.discover_engine.refresh()
+                        self.notify("WATCH HISTORY CLEARED", seconds=2.2)
+                    except Exception:
+                        self.notify("WATCH HISTORY COULD NOT BE CLEARED", seconds=2.2)
+            elif index == len(paired) + 2:
+                self._set_settings_page(2)
             return
         if 0 <= index < len(STARTUP_OPTIONS):
             screen = STARTUP_OPTIONS[index][0]
@@ -3007,33 +3157,34 @@ class MattFlixApp:
             mode = PLAYBACK_MODES[play_index]
             if self._set_playback_mode(mode):
                 self.notify("Playback mode: " + PLAYBACK_LABELS[mode], seconds=2.0)
-
-    def _home_settings_total(self) -> int:
-        if self.home_settings_page == 1:
-            return len(SETTING_ROWS)
-        return len(STARTUP_OPTIONS) + len(PLAYBACK_MODES)
+            return
+        if index == len(STARTUP_OPTIONS) + len(PLAYBACK_MODES):
+            self._set_settings_page(1)
 
     def _handle_home_settings_key(self, key: int) -> None:
         total = self._home_settings_total()
         if key in (9, curses.KEY_BTAB):
-            self.home_settings_page = 1 if self.home_settings_page == 0 else 0
-            self.home_settings_selected = 0
+            step = -1 if key == curses.KEY_BTAB else 1
+            self._set_settings_page((self.home_settings_page + step) % 4)
             return
         if key in (curses.KEY_UP, ord("k"), ord("K")):
             self.home_settings_selected = (self.home_settings_selected - 1) % total
+            self._settings_clear_confirm = False
             return
         if key in (curses.KEY_DOWN, ord("j"), ord("J")):
             self.home_settings_selected = (self.home_settings_selected + 1) % total
+            self._settings_clear_confirm = False
             return
         if key in (10, 13, curses.KEY_ENTER, ord(" ")):
             self._apply_home_setting(self.home_settings_selected)
             return
         if key in (27, curses.KEY_LEFT, ord("g"), ord("G")):
-            if key in (curses.KEY_LEFT, ord("g"), ord("G")) and self.home_settings_page == 1:
-                self.home_settings_page = 0
-                self.home_settings_selected = 0
+            if self.home_settings_page > 0:
+                self._set_settings_page(self.home_settings_page - 1)
                 return
-            self.home_settings_open = False
+            if key in (27, ord("g"), ord("G")):
+                self.home_settings_open = False
+                return
             return
 
     # -- Discover and acquisition --------------------------------------------
@@ -3552,6 +3703,69 @@ class MattFlixApp:
             ok = self._play_cinema_movie(movie_id, from_beginning=from_beginning)
             if not ok:
                 self.notify("MOVIE COULD NOT START")
+        elif name == "play_on":
+            self.open_cast_screen(
+                str(action.get("movie_id") or ""), str(action.get("title") or "Movie"),
+                return_to_detail=True,
+            )
+
+    # -- Cast / Play On ------------------------------------------------------
+    def open_cast_screen(self, movie_id: str, title: str = "Movie", *, return_to_detail: bool = False) -> bool:
+        if self.cat_mode or not movie_id:
+            return False
+        self.play_on_screen = CastScreen(
+            self.cast_manager, movie_id, title, return_to_detail=return_to_detail,
+        )
+        return True
+
+    def close_cast_screen(self) -> bool:
+        if self.play_on_screen is None:
+            return False
+        self.play_on_screen.close()
+        self.play_on_screen = None
+        return True
+
+    def _handle_cast_action(self, action: Any) -> None:
+        if not isinstance(action, dict):
+            return
+        name = str(action.get("action") or "")
+        if name == "close":
+            self.close_cast_screen()
+            return
+        if name == "play_on":
+            movie_id = str(action.get("movie_id") or "")
+            device_id = str(action.get("device_id") or "")
+            return_to_detail = bool(action.get("return_to_detail", False))
+            movie = self.cinema_service.find_movie(movie_id) if movie_id else None
+            if movie is None:
+                self.notify("ITEM NO LONGER IN LOCAL CATALOG")
+                self.close_cast_screen()
+                return
+            result = self.cast_manager.play_on(movie, device_id, from_beginning=False)
+            action_name = str(result.get("action") or "")
+            if action_name == "unavailable":
+                self.notify(str(result.get("reason") or "DEVICE UNAVAILABLE"), seconds=3.0)
+                self.close_cast_screen()
+                if return_to_detail and self.media_detail is None:
+                    self.open_media_detail(movie_id)
+                return
+            if action_name == "dlna_browse":
+                self.notify(str(result.get("reason") or "DLNA BROWSING ONLY"), seconds=4.0)
+                self.close_cast_screen()
+                if return_to_detail and self.media_detail is None:
+                    self.open_media_detail(movie_id)
+                return
+            mode = str(result.get("mode") or self.playback_mode)
+            if action_name == "remote_play":
+                self.notify(f"PLAYING ON {device_id.upper()} ({str(result.get('capability') or '').upper()})", seconds=3.0)
+                self.close_cast_screen()
+                return
+            self.close_cast_screen()
+            if self.media_detail is not None:
+                self.close_media_detail()
+            self._playback_destination_override = device_id
+            self._play_cinema_movie(movie_id, from_beginning=False, destination=device_id)
+            return
 
     def _open_artwork_path(self, path: str, title: str = "Artwork") -> bool:
         """Open one private cached artwork file fullscreen in Chromium if possible."""
@@ -3707,16 +3921,43 @@ class MattFlixApp:
             pass
         return max(0.0, start)
 
-    def _play_cinema_movie(self, movie_id: str, *, from_beginning: bool = False) -> bool:
+    def _play_cinema_movie(
+        self, movie_id: str, *, from_beginning: bool = False, destination: str = "",
+    ) -> bool:
         if not movie_id or self.cat_mode:
             return False
+        override = self._playback_destination_override
+        self._playback_destination_override = ""
+        dest = str(destination or override or self.cast_manager.default_destination(self.app_settings) or "auto")
         movie = self.cinema_service.find_movie(movie_id)
-        if movie is not None and self.playback_mode in ("vlc", "chromium"):
-            return self._play_movie_external(movie, from_beginning=from_beginning)
+        if dest not in DESTINATION_MODE and dest != "auto" and movie is not None:
+            result = self.cast_manager.play_on(movie, dest, from_beginning=from_beginning)
+            result_name = str(result.get("action") or "")
+            if result_name == "local_play":
+                dest = str(result.get("device_id") or dest)
+            elif result_name == "remote_play":
+                self.notify(f"PLAYING ON {dest} ({str(result.get('capability') or '').upper()})", seconds=3.0)
+                return True
+            elif result_name == "dlna_browse":
+                self.notify(str(result.get("reason") or "DLNA BROWSING ONLY"), seconds=4.0)
+                return True
+            else:
+                self.notify(str(result.get("reason") or "DEVICE UNAVAILABLE"), seconds=3.0)
+                return False
+        mode = DESTINATION_MODE.get(dest, self.playback_mode)
+        play_dest = dest if dest in DESTINATION_MODE else f"local_{mode}"
+        if movie is not None and mode in ("vlc", "chromium"):
+            return self._play_movie_external(
+                movie, from_beginning=from_beginning, mode_override=mode, destination=play_dest,
+            )
         return self._play_cinema_movie_ascii(movie_id, from_beginning=from_beginning)
 
-    def _play_movie_external(self, movie: Any, *, from_beginning: bool = False) -> bool:
-        mode = self.playback_mode
+    def _play_movie_external(
+        self, movie: Any, *, from_beginning: bool = False,
+        mode_override: Optional[str] = None, destination: Optional[str] = None,
+    ) -> bool:
+        mode = normalize_playback_mode(mode_override, self.playback_mode) if mode_override else self.playback_mode
+        play_dest = destination if destination in LOCAL_DESTINATIONS else f"local_{mode}"
         label = PLAYBACK_LABELS.get(mode, mode)
         availability = detect_player(mode, env=self._player_env, socket_dir=self._player_socket_dir)
         if not availability.available:
@@ -3762,7 +4003,7 @@ class MattFlixApp:
                 if self.app_settings is not None and not self.app_settings.autoplay_next:
                     self.notify(f"AUTOPLAY OFF - NEXT EPISODE: {next_episode.title}", seconds=2.6)
                     return True
-                self._start_up_next(movie, next_episode, destination=f"local_{mode}")
+                self._start_up_next(movie, next_episode, destination=play_dest)
                 return True
             if is_episode:
                 self.notify(f"FINAL EPISODE COMPLETE: {movie.title}", seconds=2.4)
@@ -3885,8 +4126,10 @@ class MattFlixApp:
             if not next_id and self.up_next.pending_next_id:
                 next_movie = self.cinema_service.find_movie(self.up_next.pending_next_id)
                 next_id = self.up_next.next_movie_id if next_movie is not None else ""
+            destination = self.up_next.destination
             self.up_next.hide()
             if next_id:
+                self._playback_destination_override = destination if destination not in ("", "auto") else ""
                 if not self._play_cinema_movie(next_id, from_beginning=True):
                     self.notify("NEXT EPISODE FILE UNAVAILABLE", seconds=2.8)
                     if source_id:
@@ -4447,6 +4690,9 @@ class MattFlixApp:
         if self.up_next.visible:
             self._handle_up_next_action(self.up_next.handle_spotlight(str(kind or "")))
             return
+        if self.play_on_screen is not None:
+            self._handle_cast_action(self.play_on_screen.handle_spotlight(str(kind or "")))
+            return
         if self.discover_screen is not None:
             self._handle_discover_action(self.discover_screen.handle_spotlight(str(kind or "")))
             return
@@ -4525,6 +4771,9 @@ class MattFlixApp:
         if self.up_next.visible:
             action = self.up_next.handle_key(key)
             self._handle_up_next_action(action)
+            return
+        if self.play_on_screen is not None:
+            self._handle_cast_action(self.play_on_screen.handle_key(key))
             return
         if self.discover_screen is not None:
             self._handle_discover_action(self.discover_screen.handle_key(key))
@@ -4643,6 +4892,9 @@ class MattFlixApp:
         if self.up_next.visible and self.ui_visible and not self.cat_mode:
             self.up_next.render(frame)
             return
+        if self.play_on_screen is not None and self.ui_visible and not self.cat_mode:
+            self.play_on_screen.render(frame)
+            return
         if self.discover_screen is not None and self.ui_visible and not self.cat_mode:
             self.discover_screen.render(frame)
             return
@@ -4669,6 +4921,8 @@ class MattFlixApp:
                     availability=self._playback_availability(),
                     page=self.home_settings_page,
                     app_settings=self.app_settings,
+                    extra_rows=(self._settings_cast_rows() if self.home_settings_page == 2 else (self._settings_device_rows() if self.home_settings_page == 3 else ())),
+                    extra_title=("SETTINGS · CAST & PLAYBACK QUALITY" if self.home_settings_page == 2 else "SETTINGS · PAIRED DEVICES & HISTORY") if self.home_settings_page >= 2 else "",
                 )
             notification = self.current_battery_notification()
             if notification is not None:
