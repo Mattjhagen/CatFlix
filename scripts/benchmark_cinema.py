@@ -63,6 +63,9 @@ def benchmark(duration: float, fps: int, width: int, height: int) -> dict:
         service = make_service(td)
         channel = CinemaChannel("cinema", width, height, service=service)
         frame = Frame(width, height)
+        # On-demand playback keeps the synthetic benchmark deterministic even
+        # when wall-clock broadcast time is in an intermission/bumper block.
+        channel.start_on_demand("synthetic-signal", from_beginning=True)
         channel.draw(frame)
         if not wait_live(channel, frame, 2.0):
             raise RuntimeError("synthetic cinema channel did not reach live state")
@@ -98,7 +101,7 @@ def benchmark(duration: float, fps: int, width: int, height: int) -> dict:
         rss = rss_kb()
         actual_fps = frames / elapsed
         result = {
-            "mode": "synthetic_local",
+            "mode": "synthetic_local_on_demand",
             "terminal": f"{width}x{height}",
             "target_fps": fps,
             "duration_seconds": round(elapsed, 3),
