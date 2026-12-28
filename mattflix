@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# MattFlix launcher. Legacy catflix/CatFlix launchers remain unchanged.
+set -euo pipefail
+cd "$(dirname "$0")"
+exec python3 catflix.py "$@"

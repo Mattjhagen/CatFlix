@@ -1,7 +1,7 @@
-"""CatFlix V2.5 Personal Cinema Network engine.
+"""MattFlix V2.5 Personal Cinema Network engine.
 
 The private movie library stays on the owner's Dell R510 (or in an explicitly
-configured local test directory).  CatFlix reads metadata read-only and
+configured local test directory).  MattFlix reads metadata read-only and
 prefers decoding on the R510 with its existing FFmpeg, receiving only small
 RGB frames over the existing passwordless SSH connection; local decoding and
 synthetic footage remain available as fallbacks.  The catalog is stored in a
@@ -42,50 +42,50 @@ from media_catalog import MediaCatalog, is_ignored_part, parse_movie_filename
 # proof of concept.
 CINEMA_CHANNEL_META: List[Dict[str, str]] = [
     {
-        "key": "cinema", "number": "38", "name": "CatFlix Cinema", "station": "CINE",
+        "key": "cinema", "number": "38", "name": "MattFlix Cinema", "station": "CINE",
         "category": "cinema", "enabled": "1", "genres": "all",
         "tagline": "Authorized movies from the owner's R510 library, scheduled by wall clock, with optional on-demand browsing and playlists.",
         "source_summary": "AUTHORIZED LOCAL MOVIE LIBRARY - READ-ONLY R510 OVER SSH",
     },
     {
-        "key": "cinema_action", "number": "39", "name": "CatFlix Action", "station": "ACTN",
+        "key": "cinema_action", "number": "39", "name": "MattFlix Action", "station": "ACTN",
         "category": "cinema", "enabled": "0", "genres": "action",
-        "tagline": "Reserved CH 39 for the CatFlix Action genre channel (not enabled yet).",
+        "tagline": "Reserved CH 39 for the MattFlix Action genre channel (not enabled yet).",
     },
     {
-        "key": "cinema_comedy", "number": "40", "name": "CatFlix Comedy", "station": "COM",
+        "key": "cinema_comedy", "number": "40", "name": "MattFlix Comedy", "station": "COM",
         "category": "cinema", "enabled": "0", "genres": "comedy",
-        "tagline": "Reserved CH 40 for the CatFlix Comedy genre channel (not enabled yet).",
+        "tagline": "Reserved CH 40 for the MattFlix Comedy genre channel (not enabled yet).",
     },
     {
-        "key": "cinema_scifi", "number": "41", "name": "CatFlix Sci-Fi", "station": "SCFI",
+        "key": "cinema_scifi", "number": "41", "name": "MattFlix Sci-Fi", "station": "SCFI",
         "category": "cinema", "enabled": "0", "genres": "sci-fi",
-        "tagline": "Reserved CH 41 for the CatFlix Sci-Fi genre channel (not enabled yet).",
+        "tagline": "Reserved CH 41 for the MattFlix Sci-Fi genre channel (not enabled yet).",
     },
     {
-        "key": "cinema_classics", "number": "42", "name": "CatFlix Classics", "station": "CLSC",
+        "key": "cinema_classics", "number": "42", "name": "MattFlix Classics", "station": "CLSC",
         "category": "cinema", "enabled": "0", "genres": "classics",
-        "tagline": "Reserved CH 42 for the CatFlix Classics genre channel (not enabled yet).",
+        "tagline": "Reserved CH 42 for the MattFlix Classics genre channel (not enabled yet).",
     },
     {
-        "key": "cinema_documentary", "number": "43", "name": "CatFlix Documentary", "station": "DOC",
+        "key": "cinema_documentary", "number": "43", "name": "MattFlix Documentary", "station": "DOC",
         "category": "cinema", "enabled": "0", "genres": "documentary",
-        "tagline": "Reserved CH 43 for the CatFlix Documentary genre channel (not enabled yet).",
+        "tagline": "Reserved CH 43 for the MattFlix Documentary genre channel (not enabled yet).",
     },
     {
-        "key": "cinema_late_night", "number": "44", "name": "CatFlix Late Night", "station": "LATE",
+        "key": "cinema_late_night", "number": "44", "name": "MattFlix Late Night", "station": "LATE",
         "category": "cinema", "enabled": "0", "genres": "late-night",
-        "tagline": "Reserved CH 44 for the CatFlix Late Night genre channel (not enabled yet).",
+        "tagline": "Reserved CH 44 for the MattFlix Late Night genre channel (not enabled yet).",
     },
     {
-        "key": "cinema_series", "number": "45", "name": "CatFlix Series", "station": "SERI",
+        "key": "cinema_series", "number": "45", "name": "MattFlix Series", "station": "SERI",
         "category": "cinema", "enabled": "0", "genres": "series",
         "tagline": "Reserved CH 45 for ordered television series and episodes (not enabled yet).",
     },
     {
-        "key": "cinema_on_demand", "number": "46", "name": "CatFlix On Demand", "station": "ONDM",
+        "key": "cinema_on_demand", "number": "46", "name": "MattFlix On Demand", "station": "ONDM",
         "category": "cinema", "enabled": "0", "genres": "all",
-        "tagline": "Reserved CH 46 for the CatFlix On Demand library channel (not enabled yet).",
+        "tagline": "Reserved CH 46 for the MattFlix On Demand library channel (not enabled yet).",
     },
 ]
 CINEMA_CHANNELS: List[Dict[str, str]] = [dict(item) for item in CINEMA_CHANNEL_META if item.get("enabled") == "1"]
@@ -387,7 +387,7 @@ def synthetic_movie_cues(movie: MovieEntry) -> List[Cue]:
     lines = (
         f"{movie.title} - original synthetic test footage.",
         "No copyrighted film, frame, subtitle or real library path is shown.",
-        "CatFlix Cinema renders local ASCII video on a true black background.",
+        "MattFlix Cinema renders local ASCII video on a true black background.",
         "Subtitles are synchronized to the movie playback clock.",
         "Press T to select another subtitle track, or O to browse the library.",
     )
@@ -426,7 +426,7 @@ def _safe_int(value: Any, default: int = 0) -> int:
 
 
 def _parse_probe_dict(raw: Any) -> Dict[str, Any]:
-    """Normalize FFprobe JSON into the small metadata set CatFlix needs."""
+    """Normalize FFprobe JSON into the small metadata set MattFlix needs."""
     if not isinstance(raw, dict):
         return {}
     fmt = raw.get("format") if isinstance(raw.get("format"), dict) else {}
@@ -1033,7 +1033,7 @@ class CinemaLibrary:
     def source_summary(self) -> str:
         mode = self.mode
         if mode == "synthetic":
-            return "SYNTHETIC TEST FOOTAGE - ORIGINAL CATFLIX TEST PATTERN"
+            return "SYNTHETIC TEST FOOTAGE - ORIGINAL MATTFLIX TEST PATTERN"
         if mode == "local":
             return "LOCAL AUTHORIZED MOVIE DIRECTORY (READ-ONLY)"
         if mode == "ssh":

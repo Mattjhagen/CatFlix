@@ -1,4 +1,4 @@
-"""Tests for the Kali-owned VulnWatch/CatFlix terminal controller."""
+"""Tests for the Kali-owned VulnWatch/MattFlix terminal controller."""
 
 from __future__ import annotations
 
@@ -104,7 +104,7 @@ class ControllerCommandTests(unittest.TestCase):
                 host="r510", runner=runner, out=out, catflix_script=os.path.join(ROOT, "missing-catflix.py"),
             )
             self.assertEqual(rc, 2)
-            self.assertIn("CatFlix was not found", out.getvalue())
+            self.assertIn("MattFlix was not found", out.getvalue())
         self.assertEqual(called, [])
 
 
@@ -144,7 +144,7 @@ class ControllerLoopTests(unittest.TestCase):
         self.assertNotIn("--open-guide", calls[0])
         self.assertNotIn("--vulnwatch-status", calls[0])
         self.assertEqual(sum(1 for c in calls if c[0] == "ssh"), 0)
-        self.assertIn("Starting local CatFlix", output)
+        self.assertIn("Starting local MattFlix", output)
         self.assertIn("Controller exiting", output)
 
     def test_explicit_guide_selection_attaches_then_quit_exits_controller(self) -> None:
@@ -163,7 +163,7 @@ class ControllerLoopTests(unittest.TestCase):
         self.assertIn("--open-guide", calls[2])
         self.assertIn("--vulnwatch-guide-channel", calls[2])
         self.assertIn("vulnwatch", calls[2])
-        self.assertIn("Opening local CatFlix guide", output)
+        self.assertIn("Opening local MattFlix guide", output)
         # Quitting the guide does not reconnect to interactive VulnWatch.
         self.assertEqual(sum(1 for c in calls if c[0] == "ssh"), 1)
         self.assertEqual(sum(1 for c in calls if "--resume-last" in c), 1)
@@ -201,7 +201,7 @@ class ControllerLoopTests(unittest.TestCase):
         self.assertEqual(rc, 3)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][0], sys.executable)
-        self.assertIn("CatFlix exited with status 3", output)
+        self.assertIn("MattFlix exited with status 3", output)
         self.assertEqual(sum(1 for c in calls if c[0] == "ssh"), 0)
 
     def test_ctrl_c_during_initial_local_catflix_returns_130(self) -> None:

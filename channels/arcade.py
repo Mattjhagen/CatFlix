@@ -1,4 +1,4 @@
-"""Channel 17: CatFlix Arcade.
+"""Channel 17: MattFlix Arcade.
 
 An original retro arcade-inspired autonomous animation: a little pixel cat
 ship glides along the lower playfield catching falling stars and gems while
@@ -30,7 +30,7 @@ from engine import (
 )
 from sprites import draw_art
 
-NAME = "CatFlix Arcade"
+NAME = "MattFlix Arcade"
 NUMBER = 17
 TAGLINE = "Original retro arcade action: sprites, collectibles, combos, and colorful effects."
 

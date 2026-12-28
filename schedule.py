@@ -1,8 +1,8 @@
-"""Extensible half-hour programming schedule for the CatFlix satellite guide.
+"""Extensible half-hour programming schedule for the MattFlix satellite guide.
 
 The guide works without network access or external data.  Its default schedule
 is deterministic placeholder programming derived from the channel registry.
-Future schedule sources (for example CatFlix Studio AI or a local JSON feed)
+Future schedule sources (for example MattFlix Studio AI or a local JSON feed)
 can subclass :class:`ScheduleProvider` and return :class:`Program` objects for
 each channel and half-hour slot.  Programs are explicitly marked as actual
 scheduled programming only when the provider sets ``actual=True``; everything
@@ -112,14 +112,14 @@ _PLACEHOLDER_TITLES: Dict[str, Sequence[str]] = {
     "haunted": ("Haunted House", "Friendly Ghost", "Fog Watch", "Spider Web"),
     "dinosaur": ("Dinosaur World", "Volcano Day", "Dino Stomp", "Fossil Hunt"),
     "duckpond": ("Duck Pond", "Duckling Swim", "Pond Ripples", "Lily Pads"),
-    "arcade": ("CatFlix Arcade", "High Score", "Pixel Pounce", "Bonus Round"),
-    "news": ("CatFlix News", "News Brief", "The Daily Purr", "Headline Hour"),
+    "arcade": ("MattFlix Arcade", "High Score", "Pixel Pounce", "Bonus Round"),
+    "news": ("MattFlix News", "News Brief", "The Daily Purr", "Headline Hour"),
     "aviation_live": ("Aviation Live", "Airport Camera", "Silent Approach", "Weather at the Field"),
     "dailybrief": ("Daily Briefing", "Morning Briefing", "Weather Watch", "Headlines"),
     "tasks": ("Daily Dashboard", "Today's Tasks", "Task Check-In", "Up Next"),
     "customerinfo": (
         "Customer Information",
-        "Welcome to CatFlix",
+        "Welcome to MattFlix",
         "Spotlight Remote Controls",
         "Classic Guide Tour",
         "Changing Channels",
@@ -133,7 +133,7 @@ _PLACEHOLDER_TITLES: Dict[str, Sequence[str]] = {
     "earth_from_space": ("Earth from Space", "ISS Live Watch", "NASA+ Live", "Orbital View"),
     "wildlife_live": ("Wildlife Live", "Osprey Watch", "Deer Feeder", "Wildlife Camera"),
     "omaha_live": ("Omaha Live", "KETV Skycam", "Omaha Weather Watch", "Skyline View"),
-    "shuffle": ("CatFlix Shuffle", "Random Scene", "Surprise Show", "Next Up"),
+    "shuffle": ("MattFlix Shuffle", "Random Scene", "Surprise Show", "Next Up"),
     "vulnwatch": ("VulnWatch Gateway", "Safe Preview", "Gateway Info", "Remote Desk"),
 }
 
@@ -202,7 +202,7 @@ def station_id(item: Mapping[str, Any]) -> str:
 
 def _title_for(item: Mapping[str, Any], slot_index: int, slot_ts: float) -> str:
     key = str(item.get("key") or "")
-    name = _clean(item.get("name") or key.title() or "CatFlix", 60) or "CatFlix"
+    name = _clean(item.get("name") or key.title() or "MattFlix", 60) or "MattFlix"
     titles = _PLACEHOLDER_TITLES.get(key)
     if not titles:
         titles = (name, f"More {name}", f"{name} Classic", f"The {name} Show")
@@ -215,14 +215,14 @@ def _title_for(item: Mapping[str, Any], slot_index: int, slot_ts: float) -> str:
 def _placeholder_cached(
     key: str, raw_name: str, raw_tagline: str, slot_ts: float, slot_index: int
 ) -> Program:
-    name = _clean(raw_name, 60) or "CatFlix"
+    name = _clean(raw_name, 60) or "MattFlix"
     tagline = _clean(raw_tagline, 180)
     item = {"key": key, "name": name, "tagline": tagline}
     title = _title_for(item, slot_index, slot_ts)
     if key == "vulnwatch":
         description = "Placeholder programming: read-only VulnWatch broadcast only. Select CH 00 in the guide for interactive mode; no session is started."
     elif key == "shuffle":
-        description = "Random CatFlix scenes every 30 to 90 seconds. Placeholder schedule entry."
+        description = "Random MattFlix scenes every 30 to 90 seconds. Placeholder schedule entry."
     elif tagline:
         description = f"Placeholder programming for {name}. {tagline}"
     else:
@@ -246,7 +246,7 @@ def placeholder_program(
 ) -> Program:
     """Build one clearly-labelled placeholder program for a channel/slot."""
     key = str(item.get("key") or "")
-    raw_name = str(item.get("name") or key.title() or "CatFlix")
+    raw_name = str(item.get("name") or key.title() or "MattFlix")
     raw_tagline = str(item.get("tagline") or "")
     return _placeholder_cached(key, raw_name, raw_tagline, round(float(slot_ts), 3), int(slot_index))
 
@@ -288,7 +288,7 @@ def _coerce_program(value: Any, item: Mapping[str, Any], slot_ts: float) -> Opti
 
 
 class ScheduleProvider:
-    """Base interface for schedule sources such as a future CatFlix Studio AI.
+    """Base interface for schedule sources such as a future MattFlix Studio AI.
 
     Implementations return a mapping of channel key to a sequence containing one
     ``Program`` (or dict with the same fields) per half-hour slot.  Missing or

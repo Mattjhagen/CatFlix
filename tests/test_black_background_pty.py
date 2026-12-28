@@ -3,7 +3,7 @@
 These tests run the real curses application inside an 80x30 Linux PTY and
 parse the raw ANSI stream into a screen buffer, so they inspect the terminal
 background attributes that curses actually emits rather than only checking
-CatFlix's internal frame palette.
+MattFlix's internal frame palette.
 """
 
 from __future__ import annotations
@@ -310,7 +310,7 @@ BASE_ENV = {
 
 
 class PtySession:
-    """Run CatFlix (or a small curses helper) in a real 80x30 TERM=linux PTY."""
+    """Run MattFlix (or a small curses helper) in a real 80x30 TERM=linux PTY."""
 
     def __init__(self, channel: str | None = None, *, args=(), env_extra=None,
                  rows: int = 30, cols: int = 80, command=None, temp_dir: str) -> None:
@@ -478,7 +478,7 @@ class BlackBackgroundPtyTests(unittest.TestCase):
                 session = self._session(key)
                 try:
                     ready = session.wait_for(
-                        lambda scr: "CATFLIX" in scr.text() and scr.stats()["black"] > 500,
+                        lambda scr: "MATTFLIX" in scr.text() and scr.stats()["black"] > 500,
                         timeout=5.0,
                     )
                     self.assertTrue(ready, f"{key}: cold playback frame did not render\n{session.screen.text()}")
@@ -500,7 +500,7 @@ class BlackBackgroundPtyTests(unittest.TestCase):
                     closed = session.wait_for(
                         lambda scr: scr.stats()["blue"] == 0
                         and "CHANNEL GUIDE" not in scr.text()
-                        and "CATFLIX" in scr.text(),
+                        and "MATTFLIX" in scr.text(),
                         timeout=3.0,
                     )
                     self.assertTrue(closed, f"{key}: guide close failed: {session.screen.stats()}")
@@ -516,7 +516,7 @@ class BlackBackgroundPtyTests(unittest.TestCase):
         session = self._session(None, command=command)
         try:
             self.assertTrue(session.wait_for(
-                lambda scr: "CATFLIX" in scr.text() and "Watch TV" in scr.text()
+                lambda scr: "MATTFLIX" in scr.text() and "Watch TV" in scr.text()
                 and scr.stats()["black"] > 500,
                 timeout=5.0,
             ), session.screen.text())
@@ -536,7 +536,7 @@ class BlackBackgroundPtyTests(unittest.TestCase):
             session.send(b"\x1b")
             self.assertTrue(session.wait_for(
                 lambda scr: "CHANNEL GUIDE" not in scr.text()
-                and "CATFLIX" in scr.text() and scr.stats()["black"] > 500,
+                and "MATTFLIX" in scr.text() and scr.stats()["black"] > 500,
                 timeout=4.0,
             ), session.screen.text())
             session.assert_playback_black(self, "Home guide closed to playback")
@@ -631,7 +631,7 @@ class BlackBackgroundPtyTests(unittest.TestCase):
         session = self._session("dailybrief", args=("--ascii",))
         try:
             self.assertTrue(session.wait_for(
-                lambda scr: "CATFLIX" in scr.text() and scr.stats()["black"] > 500, timeout=5.0
+                lambda scr: "MATTFLIX" in scr.text() and scr.stats()["black"] > 500, timeout=5.0
             ))
             session.assert_playback_black(self, "CH 97 ASCII cold startup")
             self.assertNotIn("CHANNEL GUIDE", session.screen.text())
@@ -655,7 +655,7 @@ class BlackBackgroundPtyTests(unittest.TestCase):
                 session.resize(rows, cols)
                 resized = session.wait_for(
                     lambda scr: scr.rows == rows and scr.cols == cols
-                    and "CATFLIX" in scr.text() and scr.stats()["black"] > 500,
+                    and "MATTFLIX" in scr.text() and scr.stats()["black"] > 500,
                     timeout=4.0,
                 )
                 self.assertTrue(resized, f"resize to {rows}x{cols} did not repaint")
@@ -675,7 +675,7 @@ class BlackBackgroundPtyTests(unittest.TestCase):
                 session = self._session(channel, env_extra=env_extra)
                 try:
                     ready = session.wait_for(
-                        lambda scr: "CATFLIX" in scr.text()
+                        lambda scr: "MATTFLIX" in scr.text()
                         and scr.stats()["black"] > 500
                         and any(marker in scr.text().upper() for marker in markers),
                         timeout=5.0,

@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Kali-owned terminal controller for VulnWatch (R510) and local CatFlix.
+"""Kali-owned terminal controller for VulnWatch (R510) and local MattFlix.
 
 CH 00 has two modes:
 
-* Read-only broadcast: local CatFlix shows a background non-interactive
+* Read-only broadcast: local MattFlix shows a background non-interactive
   capture/status of an existing remote tmux session.  It never accepts
   remote input and never creates a duplicate interactive session.
 * Interactive VulnWatch: launched/attached only when CH 00 is selected in
-  the CatFlix guide (Enter or Spotlight select).  The interactive display is
+  the MattFlix guide (Enter or Spotlight select).  The interactive display is
   an SSH attach to the existing remote tmux session.  A double press of the
   Spotlight Top pointer is intercepted locally: the controller sends SIGTERM
   to its local SSH client only (never Escape/Ctrl+C to R510), which detaches
-  the display while the remote tmux session and monitoring stay alive.  CatFlix
+  the display while the remote tmux session and monitoring stay alive.  MattFlix
   then reopens the local guide with CH 00 highlighted.
 
 No credentials are stored here and no SSH host-key checking is disabled.
@@ -235,9 +235,9 @@ def catflix_command(
     open_guide: bool = False,
     no_spotlight: bool = False,
 ) -> List[str]:
-    """Build the local Kali CatFlix command.
+    """Build the local Kali MattFlix command.
 
-    By default CatFlix starts locally and restores the last watched channel,
+    By default MattFlix starts locally and restores the last watched channel,
     or opens the guide when no channel is saved.  ``open_guide=True`` is used
     only after the interactive display detaches and for the offline fallback.
     Non-offline commands never claim a connection before one is verified.
@@ -391,7 +391,7 @@ def controller_diagnostics(
     script_path = catflix_script or default_catflix_script()
     session = tmux_session or ""
     lines = [
-        "VulnWatch + CatFlix controller diagnostics",
+        "VulnWatch + MattFlix controller diagnostics",
         f"SSH client: {ssh_bin}",
         f"SSH host/alias: {host}",
         f"Interactive attach: {ssh_bin} -t {host} tmux attach-session -t {session}" if session else "Interactive mode: direct legacy VulnWatch TUI (no tmux detach safety)",
@@ -399,11 +399,11 @@ def controller_diagnostics(
         f"Legacy direct fallback (explicit --tmux-session ''): {ssh_bin} -t {host} env VULNWATCH_CATFLIX_HANDOFF=signal {remote_bin} tui",
         "SSH host-key checking: normal SSH defaults (not disabled)",
         f"tmux session name: {session or '(disabled)'} (owner-verified existing session; configurable with --tmux-session or VULNWATCH_TMUX_SESSION; never created or checked at startup)",
-        "Startup: local CatFlix first (restores last watched channel, or opens the guide); interactive VulnWatch attaches only after explicit CH 00 guide selection; quitting CatFlix exits the controller",
-        f"CatFlix script: {script_path} ({'found' if os.path.isfile(script_path) else 'missing'})",
+        "Startup: local MattFlix first (restores last watched channel, or opens the guide); interactive VulnWatch attaches only after explicit CH 00 guide selection; quitting MattFlix exits the controller",
+        f"MattFlix script: {script_path} ({'found' if os.path.isfile(script_path) else 'missing'})",
         f"Local double-click window: {double_click_ms}ms",
         (
-            "Spotlight isolation: controller grabs Bluetooth 046d:b503 (preferred) or USB 046d:c53e while VulnWatch is shown; double-press Top detaches the local SSH display with SIGTERM and opens the local CatFlix guide with CH 00 highlighted; fail closed if grab is unavailable"
+            "Spotlight isolation: controller grabs Bluetooth 046d:b503 (preferred) or USB 046d:c53e while VulnWatch is shown; double-press Top detaches the local SSH display with SIGTERM and opens the local MattFlix guide with CH 00 highlighted; fail closed if grab is unavailable"
             if spotlight_enabled
             else "Spotlight isolation: disabled (--no-spotlight, CATFLIX_DISABLE_SPOTLIGHT=1, or SSH preview guard); physical Spotlight devices are not opened; interactive SSH runs without remote ownership"
         ),
@@ -426,12 +426,12 @@ def run_controller(
     ssh_runner: Optional[Callable[[Sequence[str], Any, TextIO], int]] = None,
     no_spotlight: bool = False,
 ) -> int:
-    """Run local CatFlix first, attach only on explicit request, and exit cleanly.
+    """Run local MattFlix first, attach only on explicit request, and exit cleanly.
 
-    Startup never connects to R510.  CatFlix restores the last watched channel,
+    Startup never connects to R510.  MattFlix restores the last watched channel,
     or opens the guide when no channel is saved.  Interactive SSH starts only
-    when CatFlix returns the explicit CH 00 guide-selection status.  A double
-    Top detach reopens the local guide; quitting that CatFlix exits the
+    when MattFlix returns the explicit CH 00 guide-selection status.  A double
+    Top detach reopens the local guide; quitting that MattFlix exits the
     controller instead of reconnecting.  The remote tmux session is never
     created or stopped.
     """
@@ -439,22 +439,22 @@ def run_controller(
     runner = runner or _run_process
     host_error = validate_host(host)
     if host_error:
-        print(f"VulnWatch CatFlix controller: {host_error}", file=stream)
+        print(f"VulnWatch MattFlix controller: {host_error}", file=stream)
         return 2
     session_error = validate_tmux_session(tmux_session)
     if session_error:
-        print(f"VulnWatch CatFlix controller: {session_error}", file=stream)
+        print(f"VulnWatch MattFlix controller: {session_error}", file=stream)
         return 2
     bin_error = validate_remote_bin(remote_bin)
     if bin_error:
-        print(f"VulnWatch CatFlix controller: {bin_error}", file=stream)
+        print(f"VulnWatch MattFlix controller: {bin_error}", file=stream)
         return 2
     if not shutil.which(ssh_bin):
-        print(f"VulnWatch CatFlix controller: SSH client {ssh_bin!r} was not found.", file=stream)
+        print(f"VulnWatch MattFlix controller: SSH client {ssh_bin!r} was not found.", file=stream)
         return 2
     script_path = catflix_script or default_catflix_script()
     if not os.path.isfile(script_path):
-        print(f"VulnWatch CatFlix controller: CatFlix was not found at {script_path}.", file=stream)
+        print(f"VulnWatch MattFlix controller: MattFlix was not found at {script_path}.", file=stream)
         return 2
     ssh_cmd = build_ssh_command(
         host=host, remote_bin=remote_bin, ssh_bin=ssh_bin, tmux_session=tmux_session
@@ -511,16 +511,16 @@ def run_controller(
 
     def report_local(status: int) -> Optional[int]:
         if status == 0:
-            print("Local CatFlix closed. Controller exiting.", file=stream)
+            print("Local MattFlix closed. Controller exiting.", file=stream)
             return 0
         if status == INTERACTIVE_REQUEST_EXIT_CODE:
             return None
-        print(f"CatFlix exited with status {status}.", file=stream)
+        print(f"MattFlix exited with status {status}.", file=stream)
         return status if status > 0 else 1
 
     try:
         print(
-            "Starting local CatFlix on Kali. Restoring the last watched channel, "
+            "Starting local MattFlix on Kali. Restoring the last watched channel, "
             "or opening the guide when no channel is saved.",
             file=stream,
         )
@@ -537,7 +537,7 @@ def run_controller(
                 restart_error = start_spotlight()
                 if restart_error:
                     print(
-                        "VulnWatch CatFlix controller: Spotlight cannot be isolated "
+                        "VulnWatch MattFlix controller: Spotlight cannot be isolated "
                         f"({restart_error}). Refusing to forward Spotlight events to VulnWatch. "
                         "Check permissions or ask before installing a Spotlight-only (046d:c53e/b503) udev rule.",
                         file=stream,
@@ -552,7 +552,7 @@ def run_controller(
                     print(
                         f"VULNWATCH INTERACTIVE MODE - attaching to existing tmux session "
                         f"{tmux_session!r} on {host}. Double-press Spotlight Top to return "
-                        "to the CatFlix guide; the remote session keeps running.",
+                        "to the MattFlix guide; the remote session keeps running.",
                         file=stream,
                     )
                 else:
@@ -573,7 +573,7 @@ def run_controller(
             if status == SPOTLIGHT_SAFETY_EXIT_CODE:
                 stop_spotlight()
                 print(
-                    "VulnWatch CatFlix controller: Spotlight isolation was lost or unavailable; "
+                    "VulnWatch MattFlix controller: Spotlight isolation was lost or unavailable; "
                     "stopped the VulnWatch display to avoid forwarding Spotlight events. "
                     "Ask before installing a Spotlight-only (046d:c53e/b503) udev rule if permissions are the cause.",
                     file=stream,
@@ -584,8 +584,8 @@ def run_controller(
                 guard.restore()
                 print(
                     "Interactive VulnWatch display detached. Remote VulnWatch and its "
-                    "tmux/monitoring session are preserved. Opening local CatFlix guide "
-                    "with CH 00 highlighted. Quit CatFlix to exit the controller.",
+                    "tmux/monitoring session are preserved. Opening local MattFlix guide "
+                    "with CH 00 highlighted. Quit MattFlix to exit the controller.",
                     file=stream,
                 )
                 try:
@@ -604,7 +604,7 @@ def run_controller(
             guard.restore()
             print(
                 f"VulnWatch on {host} is unavailable (SSH status {status}). "
-                "Local CatFlix entertainment still works without R510.",
+                "Local MattFlix entertainment still works without R510.",
                 file=stream,
             )
             try:
@@ -614,11 +614,11 @@ def run_controller(
             except KeyboardInterrupt:
                 return 130
             if offline_status != 0:
-                print(f"CatFlix exited with status {offline_status}.", file=stream)
+                print(f"MattFlix exited with status {offline_status}.", file=stream)
                 if offline_status == INTERACTIVE_REQUEST_EXIT_CODE:
                     return 1
                 return offline_status if offline_status > 0 else 1
-            print("Local CatFlix closed. Controller exiting.", file=stream)
+            print("Local MattFlix closed. Controller exiting.", file=stream)
             return 1
     finally:
         stop_spotlight()
@@ -629,7 +629,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vulnwatch-catflix",
         description=(
-            "Show CH 00 VulnWatch as a read-only broadcast in local CatFlix, "
+            "Show CH 00 VulnWatch as a read-only broadcast in local MattFlix, "
             "attach to the existing remote tmux session from the guide, and "
             "detach with a double-press of Spotlight Top."
         ),
@@ -649,7 +649,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-spotlight", action="store_true",
                         help="Do not open or grab the physical Spotlight devices (SSH sessions do this automatically).")
     parser.add_argument("--diagnostics", action="store_true",
-                        help="Print SSH, CatFlix and Spotlight diagnostics without connecting.")
+                        help="Print SSH, MattFlix and Spotlight diagnostics without connecting.")
     return parser
 
 

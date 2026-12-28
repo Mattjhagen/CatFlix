@@ -291,7 +291,7 @@ class YouTubeServiceTests(unittest.TestCase):
             self.assertNotIn("oauth-access-secret", transport.calls[-1][0])
             # Public search still works without an API key while signed in.
             self.assertTrue(service.search_videos("fixture").status == "ok")
-            # Sign out removes only CatFlix's local token.
+            # Sign out removes only MattFlix's local token.
             self.assertTrue(service.sign_out())
             self.assertFalse(service.signed_in)
             self.assertFalse(os.path.exists(service.token_path))
@@ -348,7 +348,7 @@ class YouTubeAppTests(unittest.TestCase):
                     text = frame.to_text()
                     self.assertGreater(frame.nonblank(), 0)
                     if w >= 80 and h >= 30:
-                        self.assertIn("CATFLIX YOUTUBE", text)
+                        self.assertIn("MATTFLIX YOUTUBE", text)
                         self.assertIn("GUEST MODE", text)
                         self.assertIn("SEARCH", text)
                         self.assertIn("MIDNIGHT TEST PATTERN", text)
@@ -467,7 +467,7 @@ class YouTubeAppTests(unittest.TestCase):
             frame = renderer.frame
             frame.clear()
             app.render(frame)
-            self.assertIn("CATFLIX YOUTUBE", frame.to_text())
+            self.assertIn("MATTFLIX YOUTUBE", frame.to_text())
             # Enter hands off to the shared Chromium path; with no display the
             # app stays open and reports the real reason without crashing.
             unavailable = playback.PlayerAvailability(mode="chromium", available=False, reason="NO DISPLAY")
@@ -478,12 +478,12 @@ class YouTubeAppTests(unittest.TestCase):
             message = app.youtube_app.message
             self.assertIn("YOUTUBE UNAVAILABLE - NO DISPLAY", message)
             self.assertIn("https://www.youtube.com/watch?v=YTFIXTURE01", message)
-            # Esc returns to CatFlix and resumes the channel.
+            # Esc returns to MattFlix and resumes the channel.
             app.handle_key(27)
             self.assertIsNone(app.youtube_app)
             self.assertFalse(app.home_open)
             self.assertIsNotNone(app.controller.current)
-            # Q closes only the YouTube app, not CatFlix itself.
+            # Q closes only the YouTube app, not MattFlix itself.
             app.open_youtube_app()
             app.handle_key(ord("q"))
             self.assertIsNone(app.youtube_app)

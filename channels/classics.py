@@ -1,4 +1,4 @@
-"""CatFlix V2.4 CH 26 -- The Classics.
+"""MattFlix V2.4 CH 26 -- The Classics.
 
 Animated graphic-novel read-along episodes from public-domain works.
 Quotations keep the public-domain translation wording and are labelled with

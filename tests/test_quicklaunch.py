@@ -1,4 +1,4 @@
-"""Tests for CatFlix QuickLaunch: gestures, safety, handoff and zsh integration."""
+"""Tests for MattFlix QuickLaunch: gestures, safety, handoff and zsh integration."""
 
 from __future__ import annotations
 
@@ -346,7 +346,7 @@ class SpotlightListenerTests(unittest.TestCase):
                 second.request_stop()
                 self.assertEqual(second.run(io.StringIO()), 0)
 
-            # Existing CatFlix process: three clicks are ignored; after it exits,
+            # Existing MattFlix process: three clicks are ignored; after it exits,
             # a fresh triple-click launches normally.
             fake_pid = 424242
             fake_dir = os.path.join(proc_root, str(fake_pid))
@@ -574,7 +574,7 @@ class PtyShell:
 
 
 def _make_integration_helpers(tmp: str) -> dict:
-    """Create a fake listener CLI and stub CatFlix command for zsh PTY tests."""
+    """Create a fake listener CLI and stub MattFlix command for zsh PTY tests."""
     fake_cli = os.path.join(tmp, "fake-quicklaunch")
     with open(fake_cli, "w", encoding="utf-8") as handle:
         handle.write(
@@ -718,14 +718,14 @@ class ZshIntegrationTests(unittest.TestCase):
                 pid2 = _wait_listener_pid(pidfile, old_pid=pid1)
                 self.assertNotEqual(pid1, pid2)
 
-                # A LAUNCH notification runs CatFlix directly in the foreground
-                # with --eco; the listener is stopped while CatFlix runs.
+                # A LAUNCH notification runs MattFlix directly in the foreground
+                # with --eco; the listener is stopped while MattFlix runs.
                 shell.clear()
                 open(helpers["trigger"], "w", encoding="utf-8").close()
-                _wait_until(lambda: os.path.exists(helpers["marker"]), message="stub CatFlix start")
+                _wait_until(lambda: os.path.exists(helpers["marker"]), message="stub MattFlix start")
                 with open(helpers["marker"], "r", encoding="utf-8") as handle:
                     self.assertEqual(handle.read().strip(), "--eco")
-                _wait_until(lambda: not _pid_alive(pid2), message="listener stopped before CatFlix")
+                _wait_until(lambda: not _pid_alive(pid2), message="listener stopped before MattFlix")
                 self.assertFalse(os.path.exists(pidfile))
                 open(helpers["release"], "w", encoding="utf-8").close()
                 shell.wait_for_prompt()
@@ -733,7 +733,7 @@ class ZshIntegrationTests(unittest.TestCase):
                 self.assertTrue(_pid_alive(pid3))
 
                 # If the user has typed a partial line, LAUNCH must not replace
-                # it or run CatFlix; the listener restarts and the buffer stays.
+                # it or run MattFlix; the listener restarts and the buffer stays.
                 os.unlink(helpers["marker"])
                 shell.clear()
                 shell.send("abc")

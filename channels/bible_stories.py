@@ -1,4 +1,4 @@
-"""CatFlix V2.4 CH 25 -- Bible Stories TV.
+"""MattFlix V2.4 CH 25 -- Bible Stories TV.
 
 Deep animated graphic-novel read-along episodes drawn with the shared
 storytelling engine. Scripture quotations use the King James Version

@@ -1,6 +1,6 @@
-# CatFlix preview recordings
+# MattFlix preview recordings
 
-The GIFs in `assets/gifs/` are recorded directly from the real running CatFlix
+The GIFs in `assets/gifs/` are recorded directly from the real running MattFlix
 application.  They are not simplified documentation animations.
 
 ## How the recordings are made
@@ -19,7 +19,7 @@ application.  They are not simplified documentation animations.
    and writes an animated GIF with an infinite loop.
 4. For `catflix-trailer.gif`, records the real startup logo, sends real tuning
    keys to the running app to capture all six channels and the actual static
-   transition wipes, then appends a closing card built from CatFlix's own logo
+   transition wipes, then appends a closing card built from MattFlix's own logo
    art with the text “Made for cats. Enjoyed by humans.”
 
 `channels.json` holds every recording definition: output name, channel number,
@@ -103,4 +103,4 @@ renderer.  Run
 to rebuild the README GIFs.  CH 18 captures use the live public feeds; pass
 `--news-offline` in `catflix.py` manually or set `news_offline` in a recording
 spec for a deterministic offline recording.  CH 99 is offline and uses no
-network data; its captures contain only original CatFlix content.
+network data; its captures contain only original MattFlix content.

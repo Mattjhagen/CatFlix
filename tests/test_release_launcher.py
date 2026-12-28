@@ -96,7 +96,7 @@ class ProductionLauncherTests(unittest.TestCase):
             bin_dir.mkdir(parents=True)
             old_target = base / "old-catflix.py"
             old_target.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
-            old_link = bin_dir / "CatFlix"
+            old_link = bin_dir / "MattFlix"
             os.symlink(old_target, old_link)
             release_root = base / "CatFlix-release"
             backup_root = base / "backups"
@@ -112,7 +112,7 @@ class ProductionLauncherTests(unittest.TestCase):
                 env=env, capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            for name in ("catflix", "CatFlix"):
+            for name in ("catflix", "MattFlix"):
                 path = bin_dir / name
                 self.assertTrue(path.is_file() and not path.is_symlink())
                 self.assertTrue(os.access(path, os.X_OK))

@@ -123,7 +123,7 @@ class DigitTests(unittest.TestCase):
             def keypad(self, _on):
                 pass
 
-        app = catflix.CatFlixApp(
+        app = catflix.MattFlixApp(
             renderer, Screen(), cat_mode=False, mode="single",
             start_channel="mice", duration_seconds=None, fps=30, seed=2,
         )
@@ -217,7 +217,7 @@ class TasksChannelTests(TasksEnvMixin, unittest.TestCase):
         self.write_tasks()
         screen = FakeScreen(80, 30)
         renderer = HeadlessRenderer(80, 30)
-        app = catflix.CatFlixApp(
+        app = catflix.MattFlixApp(
             renderer, screen, cat_mode=False, mode="single", start_channel="tasks",
             duration_seconds=None, fps=30, seed=2,
         )
@@ -285,7 +285,7 @@ class InfoChannelTests(TasksEnvMixin, unittest.TestCase):
     def test_render_80x30_title_card_and_segments(self) -> None:
         self.write_tasks()
         ch = legacy_info.create(80, 30)
-        for t, needle in ((1.0, "WELCOME TO CATFLIX"), (40.0, "SPOTLIGHT"),
+        for t, needle in ((1.0, "WELCOME TO MATTFLIX"), (40.0, "SPOTLIGHT"),
                           (200.0, "TODAY'S TASKS")):
             ch.time = t
             frame = Frame(80, 30)
@@ -353,7 +353,7 @@ class NewsTests(TasksEnvMixin, unittest.TestCase):
         frame = Frame(80, 30)
         ch.draw(frame)
         text = frame.to_text()
-        self.assertIn("CATFLIX NEWS", text)           # panel at 80x30
+        self.assertIn("MATTFLIX NEWS", text)           # panel at 80x30
         self.assertIn("County outage update", text)
         self.assertIn("MR. WHISKERS:", text)          # high-priority lower-third
         self.assertIn("3 NEWS", text)                 # header count
@@ -362,7 +362,7 @@ class NewsTests(TasksEnvMixin, unittest.TestCase):
         ch_small.time = 1.0
         frame = Frame(80, 18)
         ch_small.draw(frame)
-        self.assertNotIn("CATFLIX NEWS", frame.to_text())
+        self.assertNotIn("MATTFLIX NEWS", frame.to_text())
         # ASCII fallback stays pure ASCII with news present.
         ch_ascii = create_channel("tasks", 80, 30, ascii_only=True)
         ch_ascii.time = 1.0
@@ -388,7 +388,7 @@ class NewsTests(TasksEnvMixin, unittest.TestCase):
         ch.time = start + 5.0  # past title card
         frame = Frame(80, 30)
         ch.draw(frame)
-        self.assertIn("CATFLIX NEWS", frame.to_text())
+        self.assertIn("MATTFLIX NEWS", frame.to_text())
         self.assertIn("County outage update", frame.to_text())
 
 

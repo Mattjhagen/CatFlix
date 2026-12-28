@@ -152,7 +152,7 @@ class SpotlightOwnershipTests(unittest.TestCase):
 
             def safety_error(self):
                 return (
-                    "Spotlight input devices are owned by another CatFlix/controller instance "
+                    "Spotlight input devices are owned by another MattFlix/controller instance "
                     "(pid 1234: python3 catflix.py); only one instance can control the remote"
                 )
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Install the stable CatFlix production checkout and launchers.
+# Install the stable MattFlix production checkout and launchers.
 #
 # Run only after owner approval of the physical acceptance checks.  The
 # script backs up existing launchers, creates a separate pinned release
-# checkout, and installs both `catflix` and `CatFlix` in ~/.local/bin.
+# checkout, and installs both `catflix` and `MattFlix` in ~/.local/bin.
 set -euo pipefail
 
 SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -52,8 +52,8 @@ fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
     echo "[dry-run] release checkout: $RELEASE_ROOT at ref $RELEASE_REF from $SOURCE_REPO"
-    echo "[dry-run] backup existing catflix/CatFlix launchers in $BIN_DIR and $HOME/bin under $BACKUP_ROOT"
-    echo "[dry-run] install $BIN_DIR/catflix and $BIN_DIR/CatFlix"
+    echo "[dry-run] backup existing catflix/MattFlix launchers in $BIN_DIR and $HOME/bin under $BACKUP_ROOT"
+    echo "[dry-run] install $BIN_DIR/catflix and $BIN_DIR/MattFlix"
     exit 0
 fi
 
@@ -80,7 +80,7 @@ backup_dir="$BACKUP_ROOT/launcher-backup-$timestamp"
 mkdir -p "$backup_dir/files"
 manifest="$backup_dir/manifest.tsv"
 : > "$manifest"
-for name in catflix CatFlix; do
+for name in catflix MattFlix; do
     for dir in "$BIN_DIR" "$HOME/bin"; do
         path="$dir/$name"
         if [[ -e "$path" || -L "$path" ]]; then
@@ -104,12 +104,12 @@ tmp_wrapper="$(mktemp)"
 sed "s#/home/matt/CatFlix-release#$RELEASE_ROOT#g" \
     "$SCRIPT_ROOT/scripts/catflix-production-launcher" > "$tmp_wrapper"
 install -m 0755 "$tmp_wrapper" "$BIN_DIR/catflix"
-install -m 0755 "$tmp_wrapper" "$BIN_DIR/CatFlix"
+install -m 0755 "$tmp_wrapper" "$BIN_DIR/MattFlix"
 rm -f "$tmp_wrapper"
 
-echo "Installed $BIN_DIR/catflix and $BIN_DIR/CatFlix"
+echo "Installed $BIN_DIR/catflix and $BIN_DIR/MattFlix"
 echo "Release checkout: $RELEASE_ROOT ($(git -C "$RELEASE_ROOT" rev-parse HEAD))"
-for name in catflix CatFlix; do
+for name in catflix MattFlix; do
     resolved="$(PATH="$BIN_DIR:$PATH" command -v "$name" || true)"
     if [[ "$resolved" != "$BIN_DIR/$name" ]]; then
         echo "Warning: '$name' resolves to '${resolved:-nothing}', not $BIN_DIR/$name; check PATH order." >&2

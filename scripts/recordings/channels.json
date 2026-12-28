@@ -127,7 +127,7 @@
       "channel_key": "arcade",
       "seed": 17,
       "duration": 9.0,
-      "title": "CH 17 - CatFlix Arcade"
+      "title": "CH 17 - MattFlix Arcade"
     },
     {
       "name": "catflix-news",
@@ -135,7 +135,7 @@
       "channel_key": "news",
       "seed": 5,
       "duration": 10.0,
-      "title": "CH 18 - CatFlix News Network"
+      "title": "CH 18 - MattFlix News Network"
     },
     {
       "name": "bible-stories",
@@ -331,7 +331,7 @@
       "channel_key": "cinema",
       "seed": 7,
       "duration": 5.0,
-      "title": "CH 38 - CatFlix Cinema (Synthetic Test Source)",
+      "title": "CH 38 - MattFlix Cinema (Synthetic Test Source)",
       "env": {
         "CATFLIX_CINEMA_TEST_SOURCE": "1",
         "CATFLIX_CINEMA_STATE_DIR": "/tmp/catflix-gif-cinema-state",
@@ -345,7 +345,7 @@
       "channel_key": "cinema",
       "seed": 7,
       "duration": 6.0,
-      "title": "CH 38 - CatFlix Cinema On-Demand Browser (Synthetic Test Library)",
+      "title": "CH 38 - MattFlix Cinema On-Demand Browser (Synthetic Test Library)",
       "open_guide": true,
       "key_events": [
         {"at": 0.7, "key": "o"},
@@ -393,7 +393,7 @@
       "channel_key": "fireplace",
       "seed": 14,
       "duration": 9.0,
-      "title": "CatFlix Classic Satellite Guide",
+      "title": "MattFlix Classic Satellite Guide",
       "open_guide": true,
       "key_events": [
         {"at": 2.0, "key": "Down"},

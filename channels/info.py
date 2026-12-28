@@ -1,10 +1,10 @@
-"""CH 99: CatFlix Customer Information Network.
+"""CH 99: MattFlix Customer Information Network.
 
 A looping, early-2000s satellite-TV style help channel: deep-blue field,
 golden headings, white text, retro title cards, a scrolling ticker,
 lower-third captions, and Mr. Whiskers presenting.  All content is original
-CatFlix material.  Segments are data-driven (``SEGMENTS``) so the loop is
-easy to extend as CatFlix evolves, and the loop is purely time-based, so it
+MattFlix material.  Segments are data-driven (``SEGMENTS``) so the loop is
+easy to extend as MattFlix evolves, and the loop is purely time-based, so it
 stays compatible with pause and low-power/Eco rendering.
 
 Only implemented features are presented as available.  Bluetooth remote
@@ -40,7 +40,7 @@ from channels.tasks import (
 
 NAME = "Customer Information"
 NUMBER = 99
-TAGLINE = "Mr. Whiskers explains your CatFlix: remote, guide, tasks, and troubleshooting."
+TAGLINE = "Mr. Whiskers explains your MattFlix: remote, guide, tasks, and troubleshooting."
 
 # ---------------------------------------------------------------------------
 # Segment list.  Durations sum to roughly five minutes.  Add a dict to extend
@@ -50,11 +50,11 @@ TAGLINE = "Mr. Whiskers explains your CatFlix: remote, guide, tasks, and trouble
 SEGMENTS: List[Dict[str, Any]] = [
     {
         "id": "welcome",
-        "title": "WELCOME TO CATFLIX",
+        "title": "WELCOME TO MATTFLIX",
         "duration": 25.0,
         "kind": "text",
         "lines": [
-            "Welcome to the CatFlix Customer Information Network.",
+            "Welcome to the MattFlix Customer Information Network.",
             "",
             "I am Mr. Whiskers, and this channel loops all day with",
             "help for you and entertainment guidance for your cats.",
@@ -150,7 +150,7 @@ SEGMENTS: List[Dict[str, Any]] = [
     },
     {
         "id": "news",
-        "title": "CATFLIX NEWS",
+        "title": "MATTFLIX NEWS",
         "duration": 35.0,
         "kind": "news",
         "lines": [
@@ -168,7 +168,7 @@ SEGMENTS: List[Dict[str, Any]] = [
             "Picture frozen? Press SPACE - you may be paused.",
             "",
             "Task list looks old? Tune to CH 98 and press R",
-            "to refresh. Offline, CatFlix shows the last list",
+            "to refresh. Offline, MattFlix shows the last list",
             "it synced and keeps your check-offs safe locally.",
             "",
             "Text looks broken on an old console? Start with",
@@ -180,7 +180,7 @@ SEGMENTS: List[Dict[str, Any]] = [
     },
     {
         "id": "previews",
-        "title": "COMING UP ON CATFLIX",
+        "title": "COMING UP ON MATTFLIX",
         "duration": 35.0,
         "kind": "previews",
         "lines": [
@@ -203,7 +203,7 @@ SEGMENTS: List[Dict[str, Any]] = [
             "Until they ship, the keyboard and your current",
             "remote setup work exactly as shown today.",
             "",
-            "Thank you for watching CatFlix.",
+            "Thank you for watching MattFlix.",
         ],
         "caption": "COMING SOON - NOT YET AVAILABLE",
     },
@@ -259,7 +259,7 @@ PREVIEW_CHANNELS: Tuple[Tuple[str, str], ...] = (
     ("07", "Laser Chase"), ("08", "Winter Wonderland"), ("09", "Cat City"),
     ("10", "Rainforest"), ("11", "Deep Sea"), ("12", "Farm Life"),
     ("13", "Mouse Maze"), ("14", "Haunted House"), ("15", "Dinosaur World"),
-    ("16", "Duck Pond"), ("17", "CatFlix Arcade"),
+    ("16", "Duck Pond"), ("17", "MattFlix Arcade"),
     ("98", "Daily Tasks"), ("99", "Customer Information"),
 )
 
@@ -327,7 +327,7 @@ class CustomerInfoChannel(BaseChannel):
         seg, into = segment_at(t)
 
         # Header band.
-        frame.text_center(1, "CATFLIX  CH 99  -  CUSTOMER INFORMATION NETWORK", INFO_GOLD)
+        frame.text_center(1, "MATTFLIX  CH 99  -  CUSTOMER INFORMATION NETWORK", INFO_GOLD)
         frame.hline(2, 1, w - 2, "=", INFO_GOLD)
 
         # Retro title card for the first three seconds of each segment.
@@ -337,7 +337,7 @@ class CustomerInfoChannel(BaseChannel):
             card_y = max(4, h // 2 - 4)
             frame.box(card_x, card_y, card_w, 7, INFO_GOLD, double=True)
             frame.fill(card_x + 1, card_y + 1, card_w - 2, 5, " ", INFO_BG)
-            frame.text_center(card_y + 2, "CATFLIX PRESENTS", INFO_DIM)
+            frame.text_center(card_y + 2, "MATTFLIX PRESENTS", INFO_DIM)
             frame.text_center(card_y + 3, seg["title"][: max(0, w - 12)], INFO_GOLD)
             draw_ticker(frame, h - 3, "CH 98 DAILY TASKS  +++  CH 99 HELP AND INFORMATION  +++  "
                         "PRESS LEFT OR RIGHT FOR THE GUIDE", t)
@@ -398,7 +398,7 @@ class CustomerInfoChannel(BaseChannel):
             "S FOR SHUFFLE  +++  SPACE TO PAUSE  +++  Q TO QUIT",
             t,
         )
-        frame.text_center(h - 2, "CATFLIX CUSTOMER INFORMATION - LOOPING ALL DAY", INFO_DIM)
+        frame.text_center(h - 2, "MATTFLIX CUSTOMER INFORMATION - LOOPING ALL DAY", INFO_DIM)
 
 
 def create(

@@ -101,7 +101,7 @@ class AviationRegistryTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CATFLIX_LIVE_TEST_SOURCE": "1"}, clear=False):
             screen = FakeScreen(80, 30)
             renderer = HeadlessRenderer(80, 30)
-            app = catflix.CatFlixApp(
+            app = catflix.MattFlixApp(
                 renderer, screen, cat_mode=False, mode="single", start_channel="mice",
                 duration_seconds=None, fps=12, seed=2,
             )

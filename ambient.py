@@ -1,9 +1,9 @@
-"""Shared deterministic ambient scene engine for CatFlix.
+"""Shared deterministic ambient scene engine for MattFlix.
 
 Scene motion is a pure function of elapsed time and a fixed per-channel seed,
 so tests and recordings are deterministic.  No sockets, files or external
 state are used.  All scenes draw inside the full viewport using ASCII glyphs
-and the existing CatFlix colour styles.
+and the existing MattFlix colour styles.
 """
 
 from __future__ import annotations
@@ -585,7 +585,7 @@ def draw_back_to_2002(frame: Frame, t: float, seed: str, ascii_only: bool = Fals
     sx, sy, sw, sh = mx + 2, my + 2, mw - 4, mh - 5
     frame.fill(sx, sy, sw, sh, " ", NAVY)
     frame.text(sx, sy, "+" + "-" * max(2, sw - 2) + "+", CYAN, max_width=sw)
-    frame.text(sx + 1, sy + 1, "CATFLIX 2002", WHITE, max_width=max(2, sw - 2))
+    frame.text(sx + 1, sy + 1, "MATTFLIX 2002", WHITE, max_width=max(2, sw - 2))
     for i in range(3):
         _clip(frame, sx + 2 + i * 4, sy + 3, "*", NAVY_GOLD if i % 2 else CYAN)
         _clip(frame, sx + 2 + i * 4, sy + 4, ".", NAVY_DIM)

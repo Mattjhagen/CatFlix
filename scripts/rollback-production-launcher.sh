@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Restore CatFlix launchers from the backup made by the install script.
+# Restore MattFlix launchers from the backup made by the install script.
 set -euo pipefail
 
 home_bin="${HOME}/bin"
@@ -21,7 +21,7 @@ if [[ ! -f "$manifest" ]]; then
     exit 1
 fi
 
-for name in catflix CatFlix; do
+for name in catflix MattFlix; do
     rm -f "$BIN_DIR/$name" "$home_bin/$name"
 done
 

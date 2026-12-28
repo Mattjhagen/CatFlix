@@ -120,7 +120,7 @@ def draw_vulnwatch_broadcast(
         banner_y = y + h - 2
         if snapshot.state == "offline":
             frame.fill(x, banner_y, w, 1, " ", RED)
-            frame.text(x + 1, banner_y, "R510 OFFLINE - CATFLIX CONTINUES - NO MONITORING DATA", WHITE, max_width=max(0, w - 2))
+            frame.text(x + 1, banner_y, "R510 OFFLINE - MATTFLIX CONTINUES - NO MONITORING DATA", WHITE, max_width=max(0, w - 2))
         elif snapshot.state == "stale":
             frame.fill(x, banner_y, w, 1, " ", NAVY_DIM)
             frame.text(x + 1, banner_y, "STALE READ-ONLY DATA - LAST KNOWN VULNWATCH STATUS", YELLOW, max_width=max(0, w - 2))

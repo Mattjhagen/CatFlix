@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerate every README GIF (and the trailer) from the real CatFlix app.
+# Regenerate every README GIF (and the trailer) from the real MattFlix app.
 #
 # Usage:
 #   scripts/generate-previews.sh                # all six channels + trailer

@@ -1,6 +1,6 @@
 """Milestone 6: reusable official YouTube URL handler.
 
-Normalizes only official YouTube viewing pages.  CatFlix never extracts
+Normalizes only official YouTube viewing pages.  MattFlix never extracts
 manifests, proxies video, mirrors pages, skips ads or bypasses provider
 restrictions.  The handler is shared by the optional YouTube app, movie
 trailers, Aviation, News and public-broadcast links.
@@ -28,7 +28,7 @@ YOUTUBE_CHANNEL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 YOUTUBE_CHANNEL_SUFFIXES = frozenset({"", "streams", "videos", "live", "featured", "playlists", "shorts"})
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
-# Official provider pages used by the YouTube quick-links tab and CatFlix
+# Official provider pages used by the YouTube quick-links tab and MattFlix
 # integrations.  These are ordinary YouTube channel/stream listings, not
 # guaranteed continuous streams and never direct manifest URLs.
 PROVIDER_LINKS: Tuple[Dict[str, str], ...] = (

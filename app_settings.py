@@ -1,7 +1,7 @@
-"""Persistent private app settings for MattFlix/CatFlix.
+"""Persistent private app settings for MattFlix/MattFlix.
 
 The store keeps playback, autoplay, sleep, casting and discover preferences in
-a private JSON file (0600) under the existing compatible CatFlix config folder.
+a private JSON file (0600) under the existing compatible MattFlix config folder.
 No credential, media path or viewing history is stored here.
 """
 

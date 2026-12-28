@@ -200,7 +200,7 @@ class Fireplace247V24Tests(unittest.TestCase):
         channel.draw(frame)
         text = frame.to_text()
         self.assertNotIn("FIREPLACE 24/7", text)
-        self.assertNotIn("CATFLIX", text)
+        self.assertNotIn("MATTFLIX", text)
         self.assertNotIn("CH 19", text)
         for forbidden in ("CAT", "WINDOW", "STOCKING", "SANTA", "MERRY", "RUG", "MANTEL"):
             self.assertNotIn(forbidden, text)

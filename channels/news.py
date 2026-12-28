@@ -1,4 +1,4 @@
-"""CH 18: CatFlix News Network — an animated terminal-native news broadcast.
+"""CH 18: MattFlix News Network — an animated terminal-native news broadcast.
 
 Real headlines come only from the asynchronous RSS/Atom service in ``news.py``.
 Walter Catkite and Katie Purric are fictional cat anchors; dialogue is built
@@ -33,7 +33,7 @@ from engine import (
 from news import NewsService, default_service, format_published, sanitize_text
 from sprites import draw_mouse
 
-NAME = "CatFlix News Network"
+NAME = "MattFlix News Network"
 NUMBER = 18
 TAGLINE = "Real headlines from verified public feeds, read by fictional cat anchors Walter Catkite and Katie Purric."
 
@@ -232,7 +232,7 @@ class NewsChannel(BaseChannel):
         else:
             if status == "offline":
                 self._lower_first = " NEWS OFFLINE - NO VERIFIED HEADLINES AVAILABLE"
-                self._lower_second = " REAL NEWS FEED UNAVAILABLE · CATFLIX ANCHORS ARE FICTIONAL"
+                self._lower_second = " REAL NEWS FEED UNAVAILABLE · MATTFLIX ANCHORS ARE FICTIONAL"
             elif status == "stale":
                 self._lower_first = " STALE CACHED NEWS - NO NEW HEADLINES"
                 self._lower_second = " CACHED FEED UNAVAILABLE · FICTIONAL CAT ANCHORS"
@@ -362,7 +362,7 @@ class NewsChannel(BaseChannel):
         if w >= 32:
             frame.text(1, y, "● " if not frame.ascii_only else "O ", NAVY_RED if blink else NAVY_DIM, max_width=3)
             frame.text(3, y, "ON AIR", NAVY_RED, max_width=7)
-            title = "CATFLIX NEWS NETWORK"
+            title = "MATTFLIX NEWS NETWORK"
             if w >= len(title) + 26:
                 frame.text(max(12, (w - len(title)) // 2), y, title, NAVY_GOLD, max_width=len(title))
             stamp = time.strftime("%H:%M", time.localtime(now))
@@ -432,7 +432,7 @@ class NewsChannel(BaseChannel):
         frame.hline(desk_y, 0, w - 1, "─", NAVY_GOLD)
         if desk_h >= 2:
             frame.fill(0, desk_y + 1, w, desk_h - 1, " ", NAVY)
-            label = "CATFLIX NEWS NETWORK"
+            label = "MATTFLIX NEWS NETWORK"
             placed_names: List[Tuple[int, int]] = []
             if len(self.anchor_rects) >= 2:
                 names = ("WALTER CATKITE", "KATIE PURRIC")
@@ -545,9 +545,9 @@ class NewsChannel(BaseChannel):
         w, y = self.w, self.ticker_y
         if y < 0 or y >= self.h:
             return
-        line = " +++ " + self._ticker_text + " +++ CATFLIX NEWS NETWORK "
+        line = " +++ " + self._ticker_text + " +++ MATTFLIX NEWS NETWORK "
         if not self._ticker_text:
-            line = " CATFLIX NEWS NETWORK "
+            line = " MATTFLIX NEWS NETWORK "
         repeat = line * max(2, (w // max(1, len(line))) + 2)
         offset = int(self.scene_time * 8.0) % max(1, len(line))
         chunk = repeat[offset: offset + w]

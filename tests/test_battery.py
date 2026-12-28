@@ -599,7 +599,7 @@ class BatteryDrawingTests(unittest.TestCase):
                 self.assertEqual(status, "normal")
                 self.assertIn(full, row0)
                 self.assertIn("CHANNEL GUIDE", row0)
-                self.assertIn("CATFLIX", row0)
+                self.assertIn("MATTFLIX", row0)
                 clock = catflix._guide_clock(FIXED_NOW)
                 self.assertIn(clock, row0)
                 title_idx = row0.find("CHANNEL GUIDE")
@@ -675,7 +675,7 @@ class BatteryDrawingTests(unittest.TestCase):
                         now=FIXED_NOW, battery_snapshot=_snap(42, charging=True),
                     )
                     text = frame.to_text()
-                    self.assertIn("CATFLIX", text)
+                    self.assertIn("MATTFLIX", text)
                     if ascii_only:
                         self.assertTrue(all(ord(ch) < 128 for ch in frame.chars))
                     self.assertEqual(len(frame.chars), w * h)
@@ -709,7 +709,7 @@ class BatteryAppTests(unittest.TestCase):
     def _make_app(self, monitor=None, w=80, h=30, ascii_only=False, **kwargs):
         screen = FakeScreen(w, h)
         renderer = HeadlessRenderer(w, h, ascii_only=ascii_only)
-        app = catflix.CatFlixApp(
+        app = catflix.MattFlixApp(
             renderer, screen, cat_mode=kwargs.pop("cat_mode", False), mode="single",
             start_channel="mice", duration_seconds=None, fps=12, seed=2,
             battery_monitor=monitor, **kwargs,

@@ -1,4 +1,4 @@
-"""Verified public live-television sources and metadata for CatFlix V2.5.
+"""Verified public live-television sources and metadata for MattFlix V2.5.
 
 Every resolver below uses official public pages/APIs or explicitly authorized
 public webcam embeds.  No resolver invents a stream URL, bypasses DRM or an
@@ -37,7 +37,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from aviation import AVIATION_CHANNEL_META, resolve_aviation_source
 from live_video import ResolvedSource, SourceResolution, parse_captions
 
-USER_AGENT = "CatFlix/2.5 (live ASCII television; public-source resolver)"
+USER_AGENT = "MattFlix/2.5 (live ASCII television; public-source resolver)"
 
 
 def _truthy(value: Any) -> bool:
@@ -517,7 +517,7 @@ _RESOLVERS = {
 SYNTHETIC_CAPTION_VTT = """WEBVTT
 
 00:00:00.000 --> 00:00:04.000
-Synthetic CatFlix live television test pattern.
+Synthetic MattFlix live television test pattern.
 
 00:00:04.000 --> 00:00:08.000
 Aspect ratio correction, colour ASCII and captions are working.

@@ -1,4 +1,4 @@
-"""CH 38 on-demand movie browser for CatFlix Cinema.
+"""CH 38 on-demand movie browser for MattFlix Cinema.
 
 A lightweight, decoder-free library browser controlled by the keyboard or the
 Spotlight remote.  It browses the private local catalog, searches titles,
@@ -472,13 +472,13 @@ class CinemaBrowser:
         frame.fill(0, 0, w, h, " ", DEFAULT)
         frame.bg_style = None
         if w < 20 or h < 6:
-            frame.text(0, 0, _fit("CATFLIX CINEMA", w), YELLOW)
+            frame.text(0, 0, _fit("MATTFLIX CINEMA", w), YELLOW)
             return
 
         movie = self.selected_movie()
         movies_count = len(self.service.movies())
         # Header.
-        brand = "> CATFLIX CINEMA" if frame.ascii_only else "▶ CATFLIX CINEMA"
+        brand = "> MATTFLIX CINEMA" if frame.ascii_only else "▶ MATTFLIX CINEMA"
         frame.text(1, 0, brand, YELLOW, max_width=max(0, w - 2))
         center = "ON-DEMAND MOVIE BROWSER"
         if w >= len(brand) + len(center) + 10:

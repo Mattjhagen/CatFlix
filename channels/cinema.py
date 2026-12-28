@@ -1,4 +1,4 @@
-"""CH 38 CatFlix Cinema: scheduled and on-demand local movie playback.
+"""CH 38 MattFlix Cinema: scheduled and on-demand local movie playback.
 
 The channel starts one FFmpeg decoder only while it is actually watched.  It
 uses deterministic wall-clock scheduling for broadcast mode, keeps the bottom
@@ -82,7 +82,7 @@ def draw_cinema_slate(
     frame.bg_style = None
     number = str(info.get("number") or "38").strip()
     station = _clean_upper(info.get("station") or "CINE")
-    name = _clean_upper(info.get("name") or "CATFLIX CINEMA")
+    name = _clean_upper(info.get("name") or "MATTFLIX CINEMA")
     blink = int(float(t) * 2.0) % 2 == 0
     accent = YELLOW if blink else ORANGE
 
@@ -101,7 +101,7 @@ def draw_cinema_slate(
     inner_x, inner_y = 2, 2
     inner_w, inner_h = w - 4, h - 4
     frame.box(inner_x, inner_y, inner_w, inner_h, YELLOW, double=True)
-    title_tag = "CATFLIX CINEMA"
+    title_tag = "MATTFLIX CINEMA"
     _center_text(frame, inner_y + 1, title_tag, YELLOW, x=inner_x + 1, width=inner_w - 2)
     station_tag = f"CH {number}  {station}".strip()
     if w >= 58:
@@ -183,14 +183,14 @@ def draw_cinema_bumper_slate(
     countdown: float = 0.0,
     ascii_only: bool = False,
 ) -> None:
-    """Draw original CatFlix Cinema continuity: ident, intro or intermission."""
+    """Draw original MattFlix Cinema continuity: ident, intro or intermission."""
     w, h = frame.w, frame.h
     frame.fill(0, 0, w, h, " ", DEFAULT)
     frame.bg_style = None
     number = str(info.get("number") or "38").strip()
     station = _clean_upper(info.get("station") or "CINE")
     labels = {
-        "ident": ("ORIGINAL STATION IDENT", "CATFLIX CINEMA"),
+        "ident": ("ORIGINAL STATION IDENT", "MATTFLIX CINEMA"),
         "intro": ("MOVIE INTRODUCTION", "UP NEXT"),
         "intermission": ("INTERMISSION", "UP NEXT"),
     }
@@ -199,7 +199,7 @@ def draw_cinema_bumper_slate(
     accent = YELLOW if blink else ORANGE
     if w < 30 or h < 10:
         _center_text(frame, 0, f"CH {number} {station}".strip(), YELLOW)
-        _center_text(frame, 1, "CATFLIX CINEMA", CYAN)
+        _center_text(frame, 1, "MATTFLIX CINEMA", CYAN)
         _center_text(frame, 2, right_tag, accent)
         if movie_title:
             _center_text(frame, 3, _clean_upper(movie_title), WHITE)
@@ -210,7 +210,7 @@ def draw_cinema_bumper_slate(
     inner_w, inner_h = w - 4, h - 4
     frame.box(inner_x, inner_y, inner_w, inner_h, YELLOW, double=True)
     frame.text(inner_x + 3, inner_y + 1, f"CH {number} {station}".strip(), CYAN, max_width=max(0, inner_w // 3))
-    _center_text(frame, inner_y + 1, "CATFLIX CINEMA", YELLOW, x=inner_x + 1, width=inner_w - 2)
+    _center_text(frame, inner_y + 1, "MATTFLIX CINEMA", YELLOW, x=inner_x + 1, width=inner_w - 2)
     if w >= 58:
         frame.text(inner_x + inner_w - 3 - len(right_tag), inner_y + 1, right_tag, accent, max_width=len(right_tag) + 2)
     headline_y = inner_y + 4
@@ -223,7 +223,7 @@ def draw_cinema_bumper_slate(
         strip = "".join(marquee[(col + int(float(t) * 8.0)) % len(marquee)] for col in range(min(body_w, 44)))
         frame.text(body_x, y, strip, YELLOW, max_width=body_w)
         y += 2
-        for line in ("ORIGINAL CATFLIX CINEMA PRESENTATION", "AUTHORIZED LOCAL MOVIES - CH 38 CINE"):
+        for line in ("ORIGINAL MATTFLIX CINEMA PRESENTATION", "AUTHORIZED LOCAL MOVIES - CH 38 CINE"):
             _center_text(frame, y, line, CYAN, x=inner_x + 2, width=inner_w - 4)
             y += 1
         y += 1
@@ -254,7 +254,7 @@ def draw_cinema_bumper_slate(
         strip = "".join(ramp[(col + phase_i) % len(ramp)] for col in range(min(body_w, 44)))
         frame.text(body_x, y, strip, DIM, max_width=body_w)
         y += 1
-        _center_text(frame, y, "CATFLIX CINEMA INTERMISSION", DIM, x=inner_x + 2, width=inner_w - 4)
+        _center_text(frame, y, "MATTFLIX CINEMA INTERMISSION", DIM, x=inner_x + 2, width=inner_w - 4)
     footer = "O: BROWSE  T: SUBTITLES  LEFT/RIGHT: GUIDE"
     footer_y = inner_y + inner_h - 2
     _center_text(frame, footer_y, footer, YELLOW, x=inner_x + 2, width=inner_w - 4)

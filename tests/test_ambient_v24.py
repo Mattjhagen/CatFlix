@@ -1,4 +1,4 @@
-"""V2.4 regression tests for the CatFlix Ambient Collection."""
+"""V2.4 regression tests for the MattFlix Ambient Collection."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ ALL_AMBIENT_KEYS = ["fireplace", "fireplace247"] + NEW_AMBIENT_KEYS
 def make_app(start: str = "rainy_night", w: int = 120, h: int = 40, **kwargs):
     screen = FakeScreen(w, h)
     renderer = HeadlessRenderer(w, h)
-    app = catflix.CatFlixApp(
+    app = catflix.MattFlixApp(
         renderer, screen, cat_mode=False, mode="single", start_channel=start,
         duration_seconds=None, fps=12, seed=2, **kwargs,
     )

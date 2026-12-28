@@ -1,4 +1,4 @@
-# CatFlix Daily Briefing — Appointments, Travel & Weather Contract (v2)
+# MattFlix Daily Briefing — Appointments, Travel & Weather Contract (v2)
 
 Status: **APPROVED by Matty Dec 24, 2026, with the additions in this v2;
 implemented locally in `feature/catflix-consolidation` for review.**
@@ -12,11 +12,11 @@ and synthetic tests only live in the public repository.
 
 - Backward compatible: `tasks.json` and `tasks-state.json` contracts are
   preserved exactly. All additions are optional top-level arrays/fields;
-  old CatFlix builds ignore unknown fields, new builds treat absence as
+  old MattFlix builds ignore unknown fields, new builds treat absence as
   "no appointments/news/weather".
 - Private: calendar details and addresses live ONLY in the private
   `Mattjhagen/catflix-tasks` repo. Nothing personal ever goes in the public
-  CatFlix repo, its README, GIFs, or sample data. All examples in this
+  MattFlix repo, its README, GIFs, or sample data. All examples in this
   document are fictional. Never commit credentials, private departure
   coordinates, or personal data to the public repo.
 - Never invent travel estimates. Distance/duration/departure appear only
@@ -96,7 +96,7 @@ and synthetic tests only live in the public repository.
 
 - `id`: stable string, same convention as tasks. Required.
 - `source`: `"muse"` (written by Lyra, primary) or `"caldav"` (read by
-  CatFlix from the optional direct calendar fallback). Required in v2;
+  MattFlix from the optional direct calendar fallback). Required in v2;
   absent means `"muse"` for backward compatibility.
 - `title`, `start` (ISO 8601 with offset): required. `end` optional/null.
 - `kind`: `in_person` | `virtual` | `phone` | `unknown`. Virtual/phone
@@ -181,11 +181,11 @@ Both sources may describe the same real appointment. Rules:
   printed, echoed in errors, or included in diagnostics/screenshots.
 - Access is **read-only**: fetch today's (+ tomorrow preview) events only.
   No writes, no deletes, no calendar modification of any kind.
-- CatFlix must work fully without the file: absent/unreadable/invalid
+- MattFlix must work fully without the file: absent/unreadable/invalid
   credentials = fallback silently disabled, Muse-written data only, no
   error screen, at most a discreet sync-note in the ticker.
 - Fallback events become `source: "caldav"` appointments in memory only.
-  They are NOT written back into the private repo by CatFlix (Muse remains
+  They are NOT written back into the private repo by MattFlix (Muse remains
   primary writer); they exist to cover gaps when Muse's write is stale or
   an event was added after the morning write.
 - Credential handling: read env file at startup/refresh, keep values in
@@ -241,7 +241,7 @@ tasks.json object. Justification: weather updates on a different cadence
 (hourly/alerts) than the daily briefing; a separate file lets either writer
 refresh weather intraday without rewriting tasks/appointments (no merge
 conflicts with check-off state or briefing edits), keeps tasks.json stable
-for old readers, and lets CatFlix cache/label staleness independently.
+for old readers, and lets MattFlix cache/label staleness independently.
 Backward compatible: absent weather.json = no weather display, exactly
 today's behaviour.
 
@@ -304,7 +304,7 @@ Rules:
   ticker-only on short screens). Ticker: `NEXT: <time> <title>`, inside
   2 hours of departure `LEAVE BY <time>`, reminder takeovers per above,
   weather items per weather contract.
-- CH 99: "Today's Schedule" segment after Today's Tasks, before CatFlix
+- CH 99: "Today's Schedule" segment after Today's Tasks, before MattFlix
   News; "No appointments today" when empty. Loop retimed to stay
   ~5 minutes.
 - Full address on screen only if Matty opts in AND privacy mode is off

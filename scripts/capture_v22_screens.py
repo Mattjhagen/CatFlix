@@ -54,7 +54,7 @@ def capture(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Capture live CatFlix v2.2 screenshots.")
+    parser = argparse.ArgumentParser(description="Capture live MattFlix v2.2 screenshots.")
     parser.add_argument("--out", default=str(DEFAULT_OUT))
     args = parser.parse_args(argv)
     out_dir = Path(args.out)

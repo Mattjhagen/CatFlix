@@ -371,7 +371,7 @@ class MediaDetailIntegrationTests(unittest.TestCase):
             frame = Frame(80, 30)
             detail.render(frame)
             text = frame.to_text()
-            self.assertIn("CATFLIX CINEMA", text)
+            self.assertIn("MATTFLIX CINEMA", text)
             self.assertIn("SYNTHETIC MOVIE: SIGNAL BEYOND", text)
             self.assertIn("FICTIONAL SAMPLE", text)
             self.assertIn("GENRE:", text)
@@ -402,7 +402,7 @@ class MediaDetailIntegrationTests(unittest.TestCase):
             # App integration with no graphical display: trailer fails gracefully.
             screen = FakeScreen(80, 30)
             renderer = HeadlessRenderer(80, 30)
-            app = catflix.CatFlixApp(
+            app = catflix.MattFlixApp(
                 renderer, screen, cat_mode=False, mode="single", start_channel="mice",
                 duration_seconds=None, fps=12, seed=2, cinema_service=service,
             )

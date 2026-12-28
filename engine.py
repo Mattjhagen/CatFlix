@@ -1,4 +1,4 @@
-"""Core engine for CatFlix: frame buffer, curses renderer, channels, shuffle.
+"""Core engine for MattFlix: frame buffer, curses renderer, channels, shuffle.
 
 The renderer is double-buffered twice over: every scene draws into a
 :class:`Frame` (our own buffer), then :class:`CursesRenderer` copies that frame

@@ -458,11 +458,11 @@ def _synthetic_record(movie: Any) -> Tuple[MetadataRecord, str]:
         "synthetic-signal": ("A fictional crew follows an impossible signal across a quiet moon.", "Sci-Fi", "Drama", 86, 7.8, "Ava Sample", ("Milo Fixture", "Rae Example")),
         "synthetic-garden": ("A fictional documentary about a garden growing in orbit.", "Documentary", "Short", 25, 7.4, "Nora Example", ("Iris Fixture",)),
         "synthetic-tram": ("A fictional night conductor takes the last tram through a sleeping city.", "Drama", "Mystery", 30, 7.6, "Theo Sample", ("Luca Fixture", "Mina Example")),
-        "synthetic-reel": ("An original colour-bar test reel for CatFlix Cinema.", "Test", "Short", 15, 6.0, "CatFlix Sample Unit", ("Test Pattern",)),
+        "synthetic-reel": ("An original colour-bar test reel for MattFlix Cinema.", "Test", "Short", 15, 6.0, "MattFlix Sample Unit", ("Test Pattern",)),
     }
     overview, g1, g2, runtime, rating, director, cast = samples.get(
         movie_id,
-        ("An original fictional CatFlix sample title used only for offline previews.", "Sample", "Short", 20, 7.0, "CatFlix Sample Unit", ("Sample Performer",)),
+        ("An original fictional MattFlix sample title used only for offline previews.", "Sample", "Short", 20, 7.0, "MattFlix Sample Unit", ("Sample Performer",)),
     )
     poster = SAMPLE_POSTER_PATH if os.path.isfile(SAMPLE_POSTER_PATH) else ""
     return MetadataRecord(

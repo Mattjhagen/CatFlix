@@ -1,4 +1,4 @@
-"""Tests for Logitech Spotlight input, CatFlix mappings and controller handoff."""
+"""Tests for Logitech Spotlight input, MattFlix mappings and controller handoff."""
 
 from __future__ import annotations
 
@@ -370,7 +370,7 @@ class BluetoothDiscoveryTests(unittest.TestCase):
             )
             for node in ("event71", "event72"):
                 open(os.path.join(dev, node), "w").close()
-            # Isolate the read-only diagnostics probe from any live CatFlix
+            # Isolate the read-only diagnostics probe from any live MattFlix
             # instance that may own the user's real ownership lock.
             lock_env = {"CATFLIX_SPOTLIGHT_LOCK_FILE": os.path.join(tmp, "spotlight.lock")}
             with mock.patch.dict(os.environ, lock_env, clear=False):
@@ -885,7 +885,7 @@ class FakeSpotlightAppInput:
 def _make_app(**kwargs):
     screen = FakeScreen(120, 40)
     renderer = HeadlessRenderer(120, 40)
-    app = catflix.CatFlixApp(
+    app = catflix.MattFlixApp(
         renderer, screen, cat_mode=False, mode="single", start_channel=kwargs.pop("start", "mice"),
         duration_seconds=None, fps=kwargs.pop("fps", 12), seed=2, **kwargs,
     )
@@ -905,7 +905,7 @@ class FakeMenuSpotlight:
         return self.suppress.get(direction, False)
 
 
-class CatFlixSpotlightMappingTests(unittest.TestCase):
+class MattFlixSpotlightMappingTests(unittest.TestCase):
     def test_reversed_navigation_mapping_in_playback_and_guide(self) -> None:
         app, _screen = _make_app(start="mice")
         # Middle emits back (up/previous); Bottom emits next (down/next).
@@ -1233,7 +1233,7 @@ class ControllerSpotlightTests(unittest.TestCase):
             script_statuses=[controller.INTERACTIVE_REQUEST_EXIT_CODE, 0],
         )
         self.assertEqual(rc, 0)
-        # Local CatFlix starts first without grabbing Spotlight.  The controller
+        # Local MattFlix starts first without grabbing Spotlight.  The controller
         # grabs only for the explicit interactive attach, then releases it for
         # the local guide; quitting the guide exits without reconnecting.
         self.assertEqual((spot.started, spot.stopped), (1, 1))
@@ -1245,7 +1245,7 @@ class ControllerSpotlightTests(unittest.TestCase):
         self.assertIn("--resume-last", local_calls[0])
         self.assertNotIn("--open-guide", local_calls[0])
         self.assertIn("--open-guide", local_calls[1])
-        self.assertIn("Opening local CatFlix guide", output)
+        self.assertIn("Opening local MattFlix guide", output)
 
     def test_controller_safety_failures_return_2_without_opening_ssh(self) -> None:
         spot = FakeControllerSpotlight(safety="permission denied")
@@ -1275,7 +1275,7 @@ class ControllerSpotlightTests(unittest.TestCase):
                 host="r510", ssh_bin="ssh", remote_bin="vulnwatch",
                 catflix_script=temp.name, double_click_ms=500,
             )
-        self.assertIn("VulnWatch + CatFlix controller diagnostics", text)
+        self.assertIn("VulnWatch + MattFlix controller diagnostics", text)
         self.assertIn("VULNWATCH_CATFLIX_HANDOFF=signal", text)
         self.assertIn("not disabled", text)
         self.assertIn("Spotlight input:", text)

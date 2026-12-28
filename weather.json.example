@@ -1,5 +1,5 @@
 {
-  "_comment": "Fictional sample weather.json for CH 97/98. Copy to weather.json in the PRIVATE catflix-tasks repo (never the public CatFlix repo). All values below are fictional examples, not a real forecast.",
+  "_comment": "Fictional sample weather.json for CH 97/98. Copy to weather.json in the PRIVATE catflix-tasks repo (never the public MattFlix repo). All values below are fictional examples, not a real forecast.",
   "generated_at": "2027-01-05T07:48:00-06:00",
   "source": "National Weather Service (api.weather.gov) - fictional sample",
   "zone_label": "Example City, NE",

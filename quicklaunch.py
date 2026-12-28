@@ -1,10 +1,10 @@
-"""CatFlix QuickLaunch: triple-click the Spotlight Top button at an idle prompt.
+"""MattFlix QuickLaunch: triple-click the Spotlight Top button at an idle prompt.
 
 QuickLaunch is a lightweight, unprivileged shell integration for the physical
 Kali console (tty4 by default).  A small listener owns only the Spotlight
 pointer interface while zsh is idle at the prompt.  Three Top-button presses
 within 1000 ms make the listener release the device and notify the shell
-integration through a pipe.  The shell then runs CatFlix --eco directly in the
+integration through a pipe.  The shell then runs MattFlix --eco directly in the
 foreground, never by injecting keystrokes into the terminal.
 
 Safety model:
@@ -12,7 +12,7 @@ Safety model:
 * Only the configured physical TTY is targeted (default /dev/tty4).
 * SSH, tmux, screen and Freebuff/Codebuff environments are rejected.
 * The shell must own the terminal foreground process group and be alive.
-* An existing CatFlix/VulnWatch process or another QuickLaunch listener
+* An existing MattFlix/VulnWatch process or another QuickLaunch listener
   prevents launch/start; the listener lock prevents duplicate listeners.
 * Spotlight discovery/validation/reconnect comes from spotlight.py; only the
   pointer role is opened, and the grab is released before notifying the shell.
@@ -162,7 +162,7 @@ def _is_catflix_cmdline(argv: Sequence[str]) -> bool:
     interpreter = first_base.startswith("python") or first_base in ("pypy3", "python")
     for arg in argv:
         base = os.path.basename(arg)
-        if base in ("catflix.py", "CatFlix") and (interpreter or first_base == "CatFlix"):
+        if base in ("catflix.py", "MattFlix") and (interpreter or first_base == "MattFlix"):
             return True
         if base == "vulnwatch-catflix" and interpreter:
             return True
@@ -174,7 +174,7 @@ def find_catflix_processes(
     uid: Optional[int] = None,
     exclude_pids: Optional[Iterable[int]] = None,
 ) -> List[Dict[str, Any]]:
-    """Return running CatFlix/VulnWatch controller processes for this user."""
+    """Return running MattFlix/VulnWatch controller processes for this user."""
     owner_uid = os.getuid() if uid is None else uid
     excluded = {int(pid) for pid in (exclude_pids or ())} | {os.getpid()}
     found: List[Dict[str, Any]] = []
@@ -464,7 +464,7 @@ def launch_block_reason(
     processes = find_catflix_processes(proc_root=proc_root, exclude_pids=excluded_pids)
     if processes:
         first = processes[0]
-        return f"CatFlix/VulnWatch is already running (pid {first['pid']}: {first['cmdline']})"
+        return f"MattFlix/VulnWatch is already running (pid {first['pid']}: {first['cmdline']})"
     return None
 
 
@@ -632,7 +632,7 @@ class QuickLaunchListener:
                     self.gesture.reset()
                     continue
                 # Release the Spotlight grab and stop the reader before the
-                # shell starts CatFlix, so there is no ownership overlap.
+                # shell starts MattFlix, so there is no ownership overlap.
                 self._stop_input()
                 self._started = False
                 if stream is not None:
@@ -709,7 +709,7 @@ def diagnostics_lines(
     except OSError:
         current_tty = ""
     lines = [
-        "CatFlix QuickLaunch diagnostics",
+        "MattFlix QuickLaunch diagnostics",
         f"enabled={'yes' if is_enabled(state, source) else 'no'} state_file={state}",
         f"target_tty={target} current_tty={current_tty or 'none'}",
         f"env_block={environment_block_reason(source) or 'none'}",
@@ -729,11 +729,11 @@ def diagnostics_lines(
     processes = find_catflix_processes(proc_root=proc_root)
     if processes:
         lines.append(
-            "running CatFlix/VulnWatch: "
+            "running MattFlix/VulnWatch: "
             + ", ".join(f"pid={item['pid']} {item['cmdline']}" for item in processes)
         )
     else:
-        lines.append("running CatFlix/VulnWatch: none")
+        lines.append("running MattFlix/VulnWatch: none")
     if include_spotlight:
         lines.extend(spotlight_diagnostics_lines())
     return lines

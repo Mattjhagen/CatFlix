@@ -1,4 +1,4 @@
-"""Configurable authorized still-image aviation feeds for CatFlix CH 47.
+"""Configurable authorized still-image aviation feeds for MattFlix CH 47.
 
 The default feed is a public camera operated by AviationWX.org at Scappoose
 Airport (KSPB), an access_type=public, permission_required=false airport
@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from live_video import BaseDecoder, DecodedFrame, DecoderError, ResolvedSource, SourceResolution
 
-USER_AGENT = "CatFlix/2.5 (aviation camera ASCII display; current image only)"
+USER_AGENT = "MattFlix/2.5 (aviation camera ASCII display; current image only)"
 
 DEFAULT_FEEDS_FILE = "~/.config/catflix/aviation_feeds.json"
 DEFAULT_REFRESH_SECONDS = 60

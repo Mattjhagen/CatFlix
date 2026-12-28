@@ -37,7 +37,7 @@ GUIDE_STYLES = {GUIDE, GUIDE_CYAN, GUIDE_DIM, GUIDE_GOLD, GUIDE_RED, SELECT_BAR}
 def make_app(w: int = 80, h: int = 30, start: str = "mice", **kwargs):
     screen = FakeScreen(w, h)
     renderer = HeadlessRenderer(w, h)
-    app = catflix.CatFlixApp(
+    app = catflix.MattFlixApp(
         renderer, screen, cat_mode=False, mode="single", start_channel=start,
         duration_seconds=None, fps=12, seed=2, **kwargs,
     )
@@ -185,7 +185,7 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
         text = frame.to_text()
         lines = [frame.row_text(y) for y in range(30)]
         # Gold brand, guide title, battery and local date/time share the header.
-        self.assertIn("CATFLIX", lines[0])
+        self.assertIn("MATTFLIX", lines[0])
         self.assertIn("CHANNEL GUIDE", lines[0])
         self.assertIn("BAT", lines[0])
         self.assertIn("100%", lines[0])
@@ -298,7 +298,7 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
                     )
                     text = frame.to_text()
                     self.assertEqual(len(frame.chars), w * h)
-                    self.assertIn("CATFLIX", text)
+                    self.assertIn("MATTFLIX", text)
                     for word in items[sel]["name"].upper().split():
                         self.assertIn(word, text)
                     metrics = catflix._guide_metrics(w, h, len(items))
@@ -490,7 +490,7 @@ class ClassicChannelBannerTests(unittest.TestCase):
     def test_cat_mode_skips_banner_and_keeps_toast_text_untouched(self) -> None:
         screen = FakeScreen(80, 30)
         renderer = HeadlessRenderer(80, 30)
-        app = catflix.CatFlixApp(
+        app = catflix.MattFlixApp(
             renderer, screen, cat_mode=True, mode="single", start_channel="mice",
             duration_seconds=None, fps=12, seed=2,
         )

@@ -1,7 +1,7 @@
-"""Shared CatFlix cinematic storytelling and character dialogue engine.
+"""Shared MattFlix cinematic storytelling and character dialogue engine.
 
 Standard library only.  The module is intentionally independent of any one
-channel so CatFlix News, weather presenters, Bible Stories TV, The Classics and
+channel so MattFlix News, weather presenters, Bible Stories TV, The Classics and
 future educational channels can reuse the same dialogue queue, reading-speed
 pacing, anchored speech bubbles, narration/quote boxes, collision-aware layout
 and character animation helpers.
@@ -223,7 +223,7 @@ def build_beats(
 class DialogueEngine:
     """Time-based dialogue queue with typewriter reveal and reading controls.
 
-    Defaults follow the CatFlix storytelling specification: 150 words per
+    Defaults follow the MattFlix storytelling specification: 150 words per
     minute reveal speed and an additional 2-second hold after a bubble is
     fully revealed.  The hold is never shorter than 2 seconds by default.
     Global navigation (guide, channel changes, quit) stays outside this class.

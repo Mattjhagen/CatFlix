@@ -10,7 +10,7 @@ turns an image into either:
 
 PNG decoding works with the Python standard library.  Pillow is used when it
 is already installed (for example JPEG artwork); no package is installed by
-CatFlix.
+MattFlix.
 """
 
 from __future__ import annotations

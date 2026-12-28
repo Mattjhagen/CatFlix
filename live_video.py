@@ -1,4 +1,4 @@
-"""Reusable live video -> ASCII terminal television engine for CatFlix.
+"""Reusable live video -> ASCII terminal television engine for MattFlix.
 
 FFmpeg is an optional external dependency.  The engine has no X11, Wayland,
 desktop or graphical player requirement.  It decodes one authorized HLS or
@@ -6,8 +6,8 @@ direct video source at a time only while a live channel is being watched,
 keeps a bounded frame buffer, and terminates its subprocesses cleanly.
 
 The module is intentionally independent from curses so it can be reused by
-CatFlix or by a small terminal client.  ``AsciiFrame.to_ansi()`` renders
-24-bit ANSI colour; the CatFlix adapter maps cells to the existing curses
+MattFlix or by a small terminal client.  ``AsciiFrame.to_ansi()`` renders
+24-bit ANSI colour; the MattFlix adapter maps cells to the existing curses
 palette in ``channels/live_tv.py``.
 """
 
@@ -65,7 +65,7 @@ _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _TAG_RE = re.compile(r"<[^>]+>")
 _ASS_TAG_RE = re.compile(r"\{[^}]*\}")
 
-# Approximate RGB values for the existing CatFlix 16-colour screen palette.
+# Approximate RGB values for the existing MattFlix 16-colour screen palette.
 # The live converter uses these to pick a readable coloured style while
 # keeping every background cell black.
 STYLE_RGB: Tuple[Tuple[int, Tuple[int, int, int]], ...] = (
@@ -492,7 +492,7 @@ class LiveRenderSettings:
 
 
 def nearest_palette_style(rgb: Tuple[int, int, int]) -> int:
-    """Return the closest existing CatFlix foreground colour style."""
+    """Return the closest existing MattFlix foreground colour style."""
     r, g, b = rgb
     best_style = WHITE
     best_dist = 10 ** 9
@@ -843,7 +843,7 @@ def build_ffmpeg_command(
     *,
     ffmpeg: str = "ffmpeg",
     extra_args: Optional[Sequence[str]] = None,
-    user_agent: str = "CatFlix/2.5 (live ASCII television)",
+    user_agent: str = "MattFlix/2.5 (live ASCII television)",
     threads: Optional[int] = 2,
 ) -> List[str]:
     """Build a bounded rawvideo FFmpeg command for one live stream."""
@@ -1553,7 +1553,7 @@ class LiveVideoPlayer:
     def fetch_captions(url: str, kind: str = "broadcaster", timeout: float = 5.0) -> List[Cue]:
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "CatFlix/2.5 (live captions)"},
+            headers={"User-Agent": "MattFlix/2.5 (live captions)"},
         )
         with urllib.request.urlopen(req, timeout=timeout) as response:
             raw = response.read(1_000_000).decode("utf-8", "replace")

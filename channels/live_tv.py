@@ -1,6 +1,6 @@
-"""CatFlix V2.5 live television channels CH 34-37.
+"""MattFlix V2.5 live television channels CH 34-37.
 
-This adapter connects the reusable :mod:`live_video` engine to the CatFlix
+This adapter connects the reusable :mod:`live_video` engine to the MattFlix
 channel model.  It decodes a live source only while the channel is watched,
 draws colored or grayscale ASCII with a true black background, reserves the
 bottom 3-4 rows for captions, and shows an offline broadcast slate whenever a
@@ -116,7 +116,7 @@ def draw_offline_slate(
     inner_x, inner_y = 2, 2
     inner_w, inner_h = w - 4, h - 4
     frame.box(inner_x, inner_y, inner_w, inner_h, YELLOW, double=True)
-    title_tag = "CATFLIX LIVE TELEVISION"
+    title_tag = "MATTFLIX LIVE TELEVISION"
     _center_text(frame, inner_y + 1, title_tag, YELLOW, x=inner_x + 1, width=inner_w - 2)
     station_tag = f"CH {number}  {station}".strip()
     if w >= 58:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render deterministic v2.1 CatFlix screens to PNG for visual comparisons."""
+"""Render deterministic v2.1 MattFlix screens to PNG for visual comparisons."""
 
 from __future__ import annotations
 

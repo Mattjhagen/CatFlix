@@ -1,5 +1,5 @@
 {
-    "_comment": "Fictional sample tasks.json for CH 97/98. Copy to tasks.json in the PRIVATE catflix-tasks repo (never the public CatFlix repo). Lyra rewrites this file each morning; CatFlix only reads it. Check-offs go to tasks-state.json.",
+    "_comment": "Fictional sample tasks.json for CH 97/98. Copy to tasks.json in the PRIVATE catflix-tasks repo (never the public MattFlix repo). Lyra rewrites this file each morning; MattFlix only reads it. Check-offs go to tasks-state.json.",
     "date": "Tuesday, January 5, 2027",
     "generated_at": "2027-01-05T07:48:00-06:00",
     "tasks": [

@@ -1,4 +1,4 @@
-"""Logitech Spotlight receiver/Bluetooth input for CatFlix.
+"""Logitech Spotlight receiver/Bluetooth input for MattFlix.
 
 The hardware mapping was verified on Kali with evtest:
 
@@ -7,7 +7,7 @@ The hardware mapping was verified on Kali with evtest:
   BTN_LEFT (272) = Top/Pointer.
 * Direct Bluetooth 046d:b503 (bus 0005): SPOTLIGHT Keyboard has the same
   KEY_RIGHT/KEY_LEFT buttons; SPOTLIGHT Mouse has BTN_LEFT = Top/Pointer.
-* CatFlix maps Middle (KEY_RIGHT) to UP / previous and Bottom (KEY_LEFT) to
+* MattFlix maps Middle (KEY_RIGHT) to UP / previous and Bottom (KEY_LEFT) to
   DOWN / next, matching the physical remote layout confirmed by the owner.
 * The separate Logitech receiver 046d:c534 is never opened or grabbed.
 
@@ -778,7 +778,7 @@ class SpotlightInput:
             pid = info.get("pid") if info.get("pid") is not None else "unknown"
             owner = info.get("cmdline") or info.get("label") or "another process"
             self._ownership_error = (
-                "Spotlight input devices are owned by another CatFlix/controller instance "
+                "Spotlight input devices are owned by another MattFlix/controller instance "
                 f"(pid {pid}: {owner}); only one instance can control the remote"
             )
         else:
@@ -790,7 +790,7 @@ class SpotlightInput:
         try:
             raw = self._discovery()
             result = _normalize_discovery(raw)
-        except Exception as exc:  # never let a broken sysfs/device stop CatFlix
+        except Exception as exc:  # never let a broken sysfs/device stop MattFlix
             with self._lock:
                 self._discovery_error = str(exc)
                 self._connection_state = "discovery_error"
@@ -1103,7 +1103,7 @@ class SpotlightInput:
         """Return why Spotlight cannot be isolated, or None when safe.
 
         Used by the VulnWatch controller, which must never forward Spotlight
-        events to the remote TUI.  CatFlix playback can run in fallback mode
+        events to the remote TUI.  MattFlix playback can run in fallback mode
         without a grab (with terminal-arrow deduplication).
         """
         with self._lock:
@@ -1194,7 +1194,7 @@ def spotlight_diagnostics_lines(
     double_click_ms: int = DEFAULT_DOUBLE_CLICK_MS,
     enabled: bool = True,
 ) -> List[str]:
-    """Safe diagnostics for CatFlix --diagnostics and controller --diagnostics.
+    """Safe diagnostics for MattFlix --diagnostics and controller --diagnostics.
 
     Performs a read-only openability probe to verify unprivileged access.  It
     never grabs devices or changes permissions.

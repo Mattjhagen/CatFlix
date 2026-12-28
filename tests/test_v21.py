@@ -1,4 +1,4 @@
-"""CatFlix v2.1 tests: performance modes, viewport, integration and diagnostics."""
+"""MattFlix v2.1 tests: performance modes, viewport, integration and diagnostics."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ ALL_SIZES = (
 def make_app(w: int = 120, h: int = 40, start: str = "mice", **kwargs):
     screen = FakeScreen(w, h)
     renderer = HeadlessRenderer(w, h)
-    app = catflix.CatFlixApp(
+    app = catflix.MattFlixApp(
         renderer, screen, cat_mode=False, mode="single", start_channel=start,
         duration_seconds=None, fps=kwargs.pop("fps", 12), seed=2, **kwargs,
     )
@@ -245,7 +245,7 @@ class ViewportTests(unittest.TestCase):
         frame.clear()
         app.render(frame)
         lines = frame.to_text().splitlines()
-        self.assertIn("CATFLIX", lines[0])
+        self.assertIn("MATTFLIX", lines[0])
         self.assertIn("LIVE", lines[-1])
         for w, h in ((160, 50), (40, 12), (80, 24), (200, 60)):
             screen.w, screen.h = w, h
@@ -262,13 +262,13 @@ class ViewportTests(unittest.TestCase):
                 app.open_guide()
             frame.clear()
             app.render(frame)
-            self.assertIn("CATFLIX", frame.to_text())
+            self.assertIn("MATTFLIX", frame.to_text())
             screen.w, screen.h = max(30, w - 20), max(10, h - 4)
             self.assertTrue(app.handle_resize())
             frame = renderer.frame
             frame.clear()
             app.render(frame)
-            self.assertIn("CATFLIX", frame.to_text())
+            self.assertIn("MATTFLIX", frame.to_text())
             app.close_guide()
             screen.w, screen.h = w, h
             app.handle_resize()
@@ -305,7 +305,7 @@ class ViewportTests(unittest.TestCase):
             cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("CatFlix", proc.stdout)
+        self.assertIn("MattFlix", proc.stdout)
         self.assertIn("performance profile: eco (target 12 FPS", proc.stdout)
 
 

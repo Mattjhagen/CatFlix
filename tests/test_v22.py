@@ -1,4 +1,4 @@
-"""CatFlix v2.2 tests: retro TV guide, CH18 news broadcast, RSS/Atom service."""
+"""MattFlix v2.2 tests: retro TV guide, CH18 news broadcast, RSS/Atom service."""
 
 from __future__ import annotations
 
@@ -123,7 +123,7 @@ def make_cached_service(tmp: str, items: list, fetched_at: float, now: float, **
 def make_app(w: int = 120, h: int = 40, start: str = "mice", **kwargs):
     screen = FakeScreen(w, h)
     renderer = HeadlessRenderer(w, h)
-    app = catflix.CatFlixApp(
+    app = catflix.MattFlixApp(
         renderer, screen, cat_mode=False, mode="single", start_channel=start,
         duration_seconds=None, fps=12, seed=2, **kwargs,
     )
@@ -147,7 +147,7 @@ class GuideLayoutV22Tests(unittest.TestCase):
                             )
                             text = frame.to_text()
                             self.assertGreater(frame.nonblank(), 0)
-                            self.assertIn("CATFLIX", text)
+                            self.assertIn("MATTFLIX", text)
                             for word in items[selected]["name"].upper().split():
                                 self.assertIn(word, text)
                             # Full-screen dark blue background: every cell
@@ -208,7 +208,7 @@ class GuideLayoutV22Tests(unittest.TestCase):
         self.assertGreater(metrics["preview"][2], 20)
         self.assertGreater(metrics["info"][2], 30)
         text = frame.to_text()
-        self.assertIn("CH 18 · CATFLIX NEWS NETWORK", text)
+        self.assertIn("CH 18 · MATTFLIX NEWS NETWORK", text)
         self.assertIn("REAL NEWS FEED", text)
         self.assertIn("CHANNEL GUIDE", text)
         self.assertIn("PLAYING", text)
@@ -624,7 +624,7 @@ class NewsChannelV22Tests(unittest.TestCase):
                         if w >= 80 and h >= 24:
                             text = frame.to_text()
                             self.assertIn("ON AIR", text)
-                            self.assertIn("CATFLIX NEWS NETWORK", text)
+                            self.assertIn("MATTFLIX NEWS NETWORK", text)
                             self.assertIn("REAL NEWS", text)
                             self.assertIn("TEST WIRE", text)
                             self.assertIn("FICTIONAL CAT ANCHORS", text)
@@ -737,7 +737,7 @@ class NewsChannelV22Tests(unittest.TestCase):
         frame = renderer.frame
         frame.clear()
         app.render(frame)
-        self.assertIn("CATFLIX NEWS NETWORK", frame.to_text())
+        self.assertIn("MATTFLIX NEWS NETWORK", frame.to_text())
         app.guide_selected = 0
         self.assertFalse(app._news_active())
         app.close_guide()
@@ -795,7 +795,7 @@ class NativeConsoleV22Tests(unittest.TestCase):
             self.assertNotIn(b"Traceback", out)
             self.assertTrue(_restored(out), "terminal was not restored on TERM=linux")
             clean = re.sub(rb"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\([A-Z0-9]|\x1b[=>]", b"", out)
-            self.assertIn(b"CATFLIX", clean)
+            self.assertIn(b"MATTFLIX", clean)
 
             rc, out, timed_out = _run_pty(
                 ["--channel", "news", "--no-logo", "--mode", "eco", "--news-offline"],
@@ -807,7 +807,7 @@ class NativeConsoleV22Tests(unittest.TestCase):
             self.assertNotIn(b"Traceback", out)
             self.assertTrue(_restored(out))
             clean = re.sub(rb"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\([A-Z0-9]|\x1b[=>]", b"", out)
-            self.assertIn(b"CATFLIX", clean)
+            self.assertIn(b"MATTFLIX", clean)
 
 
 if __name__ == "__main__":

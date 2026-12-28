@@ -1,7 +1,7 @@
 """Read-only reader for the private catflix-insights editorial controls.
 
 This module only reads three JSON files from a private checkout outside the
-public CatFlix repository:
+public MattFlix repository:
 
     editorial/preferences.json
     sources/chatgpt.json

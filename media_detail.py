@@ -444,11 +444,11 @@ class MediaDetail:
         frame.bg_style = None
         ascii_only = bool(getattr(frame, "ascii_only", False))
         if w < 24 or h < 8:
-            frame.text(0, 0, _fit("CATFLIX CINEMA DETAIL", w), YELLOW)
+            frame.text(0, 0, _fit("MATTFLIX CINEMA DETAIL", w), YELLOW)
             return
         movie = self.target_movie()
         record = self.record
-        brand = "> CATFLIX CINEMA" if ascii_only else "▶ CATFLIX CINEMA"
+        brand = "> MATTFLIX CINEMA" if ascii_only else "▶ MATTFLIX CINEMA"
         frame.text(1, 0, _fit(brand, max(4, w - 24)), YELLOW, max_width=max(4, w - 24))
         source_badge = {
             "matched": "TMDB", "synthetic": "SAMPLE", "ambiguous": "MATCH?",

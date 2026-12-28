@@ -64,7 +64,7 @@ class Phase4Fixture(unittest.TestCase):
     def make_app(self, w=80, h=30):
         screen = FakeScreen(w, h)
         renderer = HeadlessRenderer(w, h)
-        app = catflix.CatFlixApp(
+        app = catflix.MattFlixApp(
             renderer, screen, cat_mode=False, mode="single", start_channel="mice",
             duration_seconds=None, fps=12, seed=2,
         )

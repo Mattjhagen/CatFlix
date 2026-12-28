@@ -38,7 +38,7 @@ controller = SourceFileLoader("vulnwatch_catflix_dual_controller", CONTROLLER).l
 def make_app(start="mice", w=80, h=30, **kwargs):
     screen = FakeScreen(w, h)
     renderer = HeadlessRenderer(w, h)
-    app = catflix.CatFlixApp(
+    app = catflix.MattFlixApp(
         renderer, screen, cat_mode=False, mode="single", start_channel=start,
         duration_seconds=None, fps=12, seed=2, **kwargs,
     )
@@ -372,7 +372,7 @@ class ControllerDualModeTests(unittest.TestCase):
         self.assertIn("custom-vw-session", local)
         self.assertNotIn("--vulnwatch-status", local)
         self.assertEqual([c for c in calls if c and c[0] == "ssh"], [])
-        self.assertIn("Starting local CatFlix", out.getvalue())
+        self.assertIn("Starting local MattFlix", out.getvalue())
 
     def test_invalid_tmux_session_fails_closed_without_processes(self) -> None:
         calls = []

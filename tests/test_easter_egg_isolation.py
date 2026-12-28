@@ -41,7 +41,7 @@ def _render(ctrl: ShowController, frame: Frame, dt: float = 0.2) -> None:
 def _make_app(start: str):
     screen = FakeScreen(80, 30)
     renderer = HeadlessRenderer(80, 30)
-    app = catflix.CatFlixApp(
+    app = catflix.MattFlixApp(
         renderer, screen, cat_mode=False, mode="single", start_channel=start,
         duration_seconds=None, fps=12, seed=2,
     )

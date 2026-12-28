@@ -1,4 +1,4 @@
-"""CatFlix test package.
+"""MattFlix test package.
 
 Run the whole suite from the project root with::
 

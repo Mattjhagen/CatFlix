@@ -1,7 +1,7 @@
-# CatFlix CH 97 / CH 98 / CH 99 — Daily Briefing, Dashboard and Information Contract
+# MattFlix CH 97 / CH 98 / CH 99 — Daily Briefing, Dashboard and Information Contract
 
 The contract between **Lyra** (Muse, writes the daily list, appointments,
-travel and weather), **CatFlix** (CH 97 broadcasts the briefing, CH 98 shows
+travel and weather), **MattFlix** (CH 97 broadcasts the briefing, CH 98 shows
 the interactive dashboard and Matty checks items off, CH 99 explains the
 service) and the **private companion repositories** that carry the data.
 
@@ -11,15 +11,15 @@ approval.
 
 - Private tasks repo: <https://github.com/Mattjhagen/catflix-tasks.git>
   (SSH clone URL: `git@github.com:Mattjhagen/catflix-tasks.git`)
-- The CatFlix repo is public. **Tasks never go in it.** Only
+- The MattFlix repo is public. **Tasks never go in it.** Only
   `tasks.json.example` (fictional sample data) lives there.
-- On the CatFlix machine the tasks repo is cloned to
+- On the MattFlix machine the tasks repo is cloned to
   `~/.local/share/catflix-tasks` (override: `CATFLIX_TASKS_REPO`, or point
   `CATFLIX_TASKS_FILE` at a specific `tasks.json`).
 
 ## Files in the private repo
 
-### `tasks.json` — written by Lyra each morning, read by CatFlix
+### `tasks.json` — written by Lyra each morning, read by MattFlix
 
 ```json
 {
@@ -112,16 +112,16 @@ write, the Omaha outage watch (material changes), and ad-hoc items Matty
 gives Lyra in chat ("put that on the channel"). Lyra may rewrite
 `tasks.json` intraday to add/update/expire news; ids stay stable so updates
 replace rather than duplicate. Display: CH 98 ticker (interleaved after the
-task count, high first, max 5 + "+N more"), a CATFLIX NEWS panel under the
+task count, high first, max 5 + "+N more"), a MATTFLIX NEWS panel under the
 tasks when the screen is tall enough (80x30 included; short screens are
 ticker-only with a headline count in the header), a rotating high-priority
-lower-third (~12s each), and a CatFlix News segment in the CH 99 loop
+lower-third (~12s each), and a MattFlix News segment in the CH 99 loop
 ("No news is good news" when empty).
 
 Order tasks as they should be read top to bottom (most important first).
 Keep the list honest: only real, current items — never invent tasks.
 
-### `tasks-state.json` — written by CatFlix, read by Lyra
+### `tasks-state.json` — written by MattFlix, read by Lyra
 
 ```json
 {
@@ -134,7 +134,7 @@ Keep the list honest: only real, current items — never invent tasks.
 
 - `checked[id]` = Matty checked it off on the TV at that UTC time.
 - `unchecked[id]` = Matty deliberately unchecked it (overrides `done: true`).
-- CatFlix writes this file atomically, then best-effort
+- MattFlix writes this file atomically, then best-effort
   `git add tasks-state.json && git commit && git push` in the background.
   Offline or auth failure keeps the local file and retries on the next
   toggle or `R` refresh. The UI never blocks on git.
@@ -148,7 +148,7 @@ Keep the list honest: only real, current items — never invent tasks.
    Commit the new `tasks.json` to `catflix-tasks` (message like
    `Tasks for 2026-12-25`). Lyra needs the Muse GitHub App granted access
    to the `catflix-tasks` repository to do this.
-2. **On the TV (CatFlix):** CH 98 runs `git pull --ff-only` when the channel
+2. **On the TV (MattFlix):** CH 98 runs `git pull --ff-only` when the channel
    opens, hourly while open, and on `R`. Silent failure = show the cached
    list; the header shows when it was last loaded.
 3. **Check-off (Matty):** ↑/↓ (or `j`/`k`, or remote top/bottom) moves the
@@ -240,7 +240,7 @@ Summary:
 - Optional iCloud CalDAV fallback: credentials machine-local at
   `~/.config/catflix/calendar.env`, read-only, never logged/printed/
   committed; absent = silently disabled; fallback appointments are
-  in-memory only, never written back by CatFlix. **Not implemented in this
+  in-memory only, never written back by MattFlix. **Not implemented in this
   milestone:** `briefing.py` consumes verified appointments already present
   in private `tasks.json` and fails closed when absent; live CalDAV network
   fetching requires separate approval.
@@ -261,4 +261,4 @@ Summary:
 - One daily automation (Lyra ~7:48 AM America/Chicago), expanded, never
   duplicated; intraday rewrites for material changes. Never commit
   credentials, private departure coordinates, or personal data to the
-  public CatFlix repo.
+  public MattFlix repo.

@@ -1,4 +1,4 @@
-# CatFlix Shared Storytelling Engine and V2.4 Story Channels
+# MattFlix Shared Storytelling Engine and V2.4 Story Channels
 
 Status: **implemented on `feature/catflix-v2.4-storytelling`; offline, tested and not deployed. Not merged into `main`.**
 

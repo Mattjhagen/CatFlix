@@ -14,7 +14,7 @@ execute it directly, standalone.)
 
 ---
 
-You are instructing Freebuff, an AI coding agent working in the CatFlix
+You are instructing Freebuff, an AI coding agent working in the MattFlix
 repository (`https://github.com/Mattjhagen/CatFlix`, Python 3 + curses,
 standard library only, zero runtime dependencies). Produce a single
 paste-ready prompt for Freebuff that implements the specification below
@@ -24,7 +24,7 @@ Freebuff must report the conflict instead of silently changing behaviour.
 
 ## Context Freebuff must respect
 
-- CatFlix is a terminal cat TV: 17 entertainment channels (CH 01–17),
+- MattFlix is a terminal cat TV: 17 entertainment channels (CH 01–17),
   CH 00 reserved for the remote VulnWatch dashboard, a scrollable animated
   channel guide with two-digit selection, shuffle mode (`S` key) rotating
   CH 01–17 only, Cat Mode, ASCII fallback, golden TV overlay.
@@ -61,9 +61,9 @@ broadcast, branding, footage, or dialogue.
 - Animated ASCII illustration of the three-button Logitech Spotlight
   remote, highlighting each button in turn while it is explained.
 - Retro title cards, scrolling announcement ticker, TV-style transitions,
-  classic lower-third captions, CatFlix branding.
+  classic lower-third captions, MattFlix branding.
 - Continuous ~5-minute loop of data-driven segments (extensible list):
-  1. Welcome to CatFlix
+  1. Welcome to MattFlix
   2. Spotlight remote controls
   3. Navigating the classic program guide
   4. Changing channels and selecting programming
@@ -71,8 +71,8 @@ broadcast, branding, footage, or dialogue.
   6. Bluetooth pairing and remote battery (coming soon unless verified)
   7. QuickLaunch triple-click gesture (coming soon unless verified)
   8. Troubleshooting common problems
-  9. Promotional previews of other CatFlix channels
-  10. Upcoming CatFlix features
+  9. Promotional previews of other MattFlix channels
+  10. Upcoming MattFlix features
   11. Today's Tasks summary (read-only, from the same `tasks.json` as CH 98)
 - Reserve channel 99; direct two-digit selection (`9` then `9`); include in
   the classic program guide with animated preview; exclude from
@@ -87,10 +87,10 @@ broadcast, branding, footage, or dialogue.
   Enter/Space (remote middle) toggles done with a paw-stamp animation;
   `R` refreshes. Scrolling ticker: date, done count, tomorrow preview.
 - Data source: `tasks.json` in the **private** companion repository
-  `https://github.com/Mattjhagen/catflix-tasks.git`, cloned on the CatFlix
+  `https://github.com/Mattjhagen/catflix-tasks.git`, cloned on the MattFlix
   machine to `~/.local/share/catflix-tasks` (SSH clone
   `git@github.com:Mattjhagen/catflix-tasks.git` so push-back works).
-  The CatFlix repo is public — tasks must never be committed there.
+  The MattFlix repo is public — tasks must never be committed there.
 - Path resolution order: `$CATFLIX_TASKS_FILE`, then
   `$CATFLIX_TASKS_REPO/tasks.json` (default repo dir above), then
   `~/.config/catflix/tasks.json`, then `./tasks.json`.
@@ -107,7 +107,7 @@ broadcast, branding, footage, or dialogue.
 
 ## Data schemas
 
-`tasks.json` (written by Lyra each morning, read by CatFlix):
+`tasks.json` (written by Lyra each morning, read by MattFlix):
 
 ```json
 {
@@ -126,7 +126,7 @@ broadcast, branding, footage, or dialogue.
   the same id. `title` required; `detail`, `due`, `priority`, `done`
   optional. `high`/`urgent` priority gets a marker.
 
-`tasks-state.json` (written by CatFlix, read by Lyra):
+`tasks-state.json` (written by MattFlix, read by Lyra):
 
 ```json
 {
@@ -181,14 +181,14 @@ and why; and confirmation that nothing was pushed, merged, or changed on
 the R510.
 
 
-## Update (Dec 24, 2026): CatFlix News
+## Update (Dec 24, 2026): MattFlix News
 
 Matty asked for news (outages, and anything he gives Lyra) on the channel.
 Implemented on this branch: optional `news` array in tasks.json
 ({id, headline, detail, source, ts, priority high/normal, expires});
-CH 98 ticker interleaves headlines high-first, CATFLIX NEWS panel under the
+CH 98 ticker interleaves headlines high-first, MATTFLIX NEWS panel under the
 tasks at 80x30 (ticker-only + header count on short screens), rotating
-high-priority Mr. Whiskers lower-third (~12s), CH 99 CatFlix News segment.
+high-priority Mr. Whiskers lower-third (~12s), CH 99 MattFlix News segment.
 Expired/malformed entries are hidden/skipped; absent news = old behaviour.
 Verify: seed tasks.json with high+normal+expired+malformed news, confirm
 ticker order, panel, lower-third rotation, CH 99 segment, expiry hiding,

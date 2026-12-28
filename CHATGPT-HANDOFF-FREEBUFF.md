@@ -1,8 +1,8 @@
-# CatFlix CH98/CH99 — Handoff for ChatGPT → Freebuff
+# MattFlix CH98/CH99 — Handoff for ChatGPT → Freebuff
 
 > **Update Dec 24, 2026:** Superseded by
 > `CONSOLIDATED-HANDOFF-CHATGPT-FREEBUFF.md` in this repo, which covers
-> everything below plus CatFlix News and the approved
+> everything below plus MattFlix News and the approved
 > appointments/travel/weather contract v2 (`BRIEFING-SCHEMA-PROPOSAL.md`).
 > Use the consolidated handoff; do not deploy the v2 contract until it is
 > agreed.
@@ -11,11 +11,11 @@ Paste everything below the line into ChatGPT. It tells ChatGPT what was already 
 
 ---
 
-You are coordinating a build handoff for my project CatFlix. Read this entire brief, then produce the exact instructions I should give Freebuff (my terminal coding agent) to finish and verify the work. Do not redesign anything. Do not invent features. Where this brief says something is done, treat it as done and have Freebuff verify it rather than redo it.
+You are coordinating a build handoff for my project MattFlix. Read this entire brief, then produce the exact instructions I should give Freebuff (my terminal coding agent) to finish and verify the work. Do not redesign anything. Do not invent features. Where this brief says something is done, treat it as done and have Freebuff verify it rather than redo it.
 
 ## The project
 
-CatFlix (github.com/Mattjhagen/CatFlix) is a terminal cat TV: Python 3 + curses, standard library only, no network at runtime. 17 entertainment channels (CH 01-17), CH 00 reserved for a VulnWatch dashboard gateway, scrollable animated guide, two-digit channel selection, shuffle mode (non-numbered, rotates CH 01-17 only). It runs on my Kali mini PC; the cats watch the server monitors. A nested v2 implementation exists at ~/CatFlix/CatFlix (ignored by the outer repo) with Bluetooth/QuickLaunch/battery work — do not modify it.
+MattFlix (github.com/Mattjhagen/CatFlix) is a terminal cat TV: Python 3 + curses, standard library only, no network at runtime. 17 entertainment channels (CH 01-17), CH 00 reserved for a VulnWatch dashboard gateway, scrollable animated guide, two-digit channel selection, shuffle mode (non-numbered, rotates CH 01-17 only). It runs on my Kali mini PC; the cats watch the server monitors. A nested v2 implementation exists at ~/CatFlix/CatFlix (ignored by the outer repo) with Bluetooth/QuickLaunch/battery work — do not modify it.
 
 ## What was already built (Dec 24, 2026, by Lyra/Muse)
 
@@ -25,7 +25,7 @@ Branch: `feature/ch98-ch99-tasks-info` on github.com/Mattjhagen/CatFlix, pushed 
 - Mr. Whiskers (animated feline presenter) presents my daily task list: deep blue background, golden-yellow headings, white text, checkbox rows with detail + due lines, gold highlight bar, paw-stamp animation on check-off, scrolling ticker (date, done count, tomorrow preview).
 - Controls: Up/Down + j/k move highlight, Enter/Space toggle done, R refresh. On CH 98 arrows move the highlight instead of stepping channels; leave via guide (Left/Right) or typing a channel number. Footer says so.
 - Data: reads tasks.json from, in order: $CATFLIX_TASKS_FILE, $CATFLIX_TASKS_REPO/tasks.json (default repo dir ~/.local/share/catflix-tasks), ~/.config/catflix/tasks.json, ./tasks.json.
-- Git sync with the PRIVATE repo github.com/Mattjhagen/catflix-tasks (already created, already cloned on Kali at ~/.local/share/catflix-tasks, HTTPS + classic PAT stored via git credential helper — do not touch credentials): git pull --ff-only on channel open, hourly, and on R, in a background thread with timeout; silent failure shows cached list with last-updated time. On toggle: atomic tasks-state.json write, then best-effort background git add/commit/push ("CatFlix check-offs" commit); failures keep local state and retry. Never blocks UI, never crashes on git/file errors. Push-back verified end-to-end against a local bare remote.
+- Git sync with the PRIVATE repo github.com/Mattjhagen/catflix-tasks (already created, already cloned on Kali at ~/.local/share/catflix-tasks, HTTPS + classic PAT stored via git credential helper — do not touch credentials): git pull --ff-only on channel open, hourly, and on R, in a background thread with timeout; silent failure shows cached list with last-updated time. On toggle: atomic tasks-state.json write, then best-effort background git add/commit/push ("MattFlix check-offs" commit); failures keep local state and retry. Never blocks UI, never crashes on git/file errors. Push-back verified end-to-end against a local bare remote.
 - Missing/empty/malformed tasks.json shows a friendly Mr. Whiskers setup screen.
 - Time-based rendering, pause/Eco compatible, fits 80x30, ASCII fallback consistent with existing channels.
 
@@ -48,9 +48,9 @@ Branch: `feature/ch98-ch99-tasks-info` on github.com/Mattjhagen/CatFlix, pushed 
 1. On Kali: cd ~/CatFlix && git fetch && git checkout feature/ch98-ch99-tasks-info. Confirm clean tree first; preserve any uncommitted work — no reset, no force-push, no branch deletion, no rebase.
 2. Run the full test suite; report exact pass/fail counts. All 100 must pass before anything else.
 3. Regenerate or restore the two GIFs (assets/gifs/daily-tasks.gif, assets/gifs/customer-info.gif) using the repo recorder with sample tasks data; visually confirm deep-blue field, highlight bar, ticker. Commit and push to the same branch.
-4. Run python3 catflix.py --channel 98 and --channel 99 on the real console. Verify: tasks from ~/.local/share/catflix-tasks/tasks.json display; check one task off with Enter; within a few seconds git -C ~/.local/share/catflix-tasks log --oneline -2 shows a "CatFlix check-offs" commit and the same commit appears on GitHub in catflix-tasks. Verify CH 99 loop segments advance and the tasks summary matches CH 98. Verify guide shows CH 98/99, two-digit tuning works, shuffle never lands on 98/99/00.
+4. Run python3 catflix.py --channel 98 and --channel 99 on the real console. Verify: tasks from ~/.local/share/catflix-tasks/tasks.json display; check one task off with Enter; within a few seconds git -C ~/.local/share/catflix-tasks log --oneline -2 shows a "MattFlix check-offs" commit and the same commit appears on GitHub in catflix-tasks. Verify CH 99 loop segments advance and the tasks summary matches CH 98. Verify guide shows CH 98/99, two-digit tuning works, shuffle never lands on 98/99/00.
 5. Test failure modes: rename tasks.json (setup screen appears, no crash), break the JSON (same), disconnect network (cached list, check-off persists locally and pushes later).
-6. Constraints: standard library only; offline at runtime; 80x30 fit; ASCII fallback; exclude CH 98/99 from shuffle; never advertise Bluetooth/QuickLaunch/battery as available until implemented in the outer codebase; do not modify the nested ~/CatFlix/CatFlix v2; do not modify R510 production services; do not merge into main without my explicit approval; never print or commit tokens/credentials; tasks data only ever goes in the private catflix-tasks repo, never the public CatFlix repo.
+6. Constraints: standard library only; offline at runtime; 80x30 fit; ASCII fallback; exclude CH 98/99 from shuffle; never advertise Bluetooth/QuickLaunch/battery as available until implemented in the outer codebase; do not modify the nested ~/CatFlix/CatFlix v2; do not modify R510 production services; do not merge into main without my explicit approval; never print or commit tokens/credentials; tasks data only ever goes in the private catflix-tasks repo, never the public MattFlix repo.
 7. Report back in this format: branch + commit SHAs; test counts; GIF paths and how captured; CH 98/99 on-hardware verification results (including remote key mapping); push-back verification evidence (commit hash); failure-mode results; anything unverified or deviating from this brief, stated plainly.
 
 ## Your job, ChatGPT
@@ -58,14 +58,14 @@ Branch: `feature/ch98-ch99-tasks-info` on github.com/Mattjhagen/CatFlix, pushed 
 Turn the above into one clean, paste-ready prompt I can hand to Freebuff as-is. Keep every fact, path, command, and constraint. Do not add features, do not remove the honesty rule about unimplemented features, do not soften the no-merge/no-R510/no-credentials constraints. If anything in this brief is ambiguous, list your questions separately after the prompt instead of guessing inside it.
 
 
-## Update (Dec 24, 2026): CatFlix News
+## Update (Dec 24, 2026): MattFlix News
 
 Matty asked for news (outages, and anything he gives Lyra) on the channel.
 Implemented on this branch: optional `news` array in tasks.json
 ({id, headline, detail, source, ts, priority high/normal, expires});
-CH 98 ticker interleaves headlines high-first, CATFLIX NEWS panel under the
+CH 98 ticker interleaves headlines high-first, MATTFLIX NEWS panel under the
 tasks at 80x30 (ticker-only + header count on short screens), rotating
-high-priority Mr. Whiskers lower-third (~12s), CH 99 CatFlix News segment.
+high-priority Mr. Whiskers lower-third (~12s), CH 99 MattFlix News segment.
 Expired/malformed entries are hidden/skipped; absent news = old behaviour.
 Verify: seed tasks.json with high+normal+expired+malformed news, confirm
 ticker order, panel, lower-third rotation, CH 99 segment, expiry hiding,

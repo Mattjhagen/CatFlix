@@ -1,4 +1,4 @@
-"""Shared playback modes and safe graphical-player integration for CatFlix.
+"""Shared playback modes and safe graphical-player integration for MattFlix.
 
 Milestone 3 keeps **ASCII Theater** as the built-in, display-free engine and
 adds two optional fullscreen players:

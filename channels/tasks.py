@@ -1,7 +1,7 @@
 """CH 98: Daily Tasks, presented by Mr. Whiskers.
 
 Reads ``tasks.json`` from a private companion git repository (never from the
-public CatFlix repo: the list is personal).  Lyra commits a fresh list each
+public MattFlix repo: the list is personal).  Lyra commits a fresh list each
 morning; this channel pulls it, lets the viewer check items off with the
 remote/keyboard, writes ``tasks-state.json`` next to it, and pushes the state
 back so Lyra can close the loop.
@@ -430,7 +430,7 @@ class GitSync:
             code, _ = self._git("diff", "--cached", "--quiet")
             if code != 0:  # staged changes exist
                 stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
-                code, out = self._git("commit", "--quiet", "-m", f"CatFlix check-offs {stamp}")
+                code, out = self._git("commit", "--quiet", "-m", f"MattFlix check-offs {stamp}")
                 if code != 0:
                     self.last_error = out.splitlines()[-1] if out else "git commit failed"
                     return
@@ -701,7 +701,7 @@ class DailyTasksChannel(BaseChannel):
         w = frame.w
         panel_w = max(10, w - x - 2)
         frame.hline(y, x, panel_w, "-", INFO_DIM)
-        heading = "CATFLIX NEWS"
+        heading = "MATTFLIX NEWS"
         if len(self.news) > 3:
             heading += f"  ({len(self.news)} HEADLINES - MORE ON CH 99)"
         frame.text(x, y + 1, heading, INFO_GOLD, max_width=panel_w)
@@ -724,7 +724,7 @@ class DailyTasksChannel(BaseChannel):
         now = self._now()
         # Header band.
         frame.fill(0, 1, w, 1, " ", INFO_BG)
-        frame.text_center(1, "CATFLIX  CH 98  -  DAILY DASHBOARD", INFO_GOLD)
+        frame.text_center(1, "MATTFLIX  CH 98  -  DAILY DASHBOARD", INFO_GOLD)
         date = self.data.get("date") or datetime.now().strftime("%A, %B %d, %Y")
         sub = date
         if self.tasks:

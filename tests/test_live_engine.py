@@ -59,7 +59,7 @@ class RendererAndAsciiTests(unittest.TestCase):
         gray = a.to_ansi(color=False)
         self.assertIn("\x1b[97m", gray)
         self.assertNotIn("\x1b[38;2;", gray)
-        # Style IDs are valid CatFlix palette styles (no background fills).
+        # Style IDs are valid MattFlix palette styles (no background fills).
         self.assertTrue(all(style != DEFAULT or ch == " " for ch, style in zip(a.chars, a.styles)))
 
     def test_grayscale_mode_has_no_colour_and_brightness_contrast_change_output(self) -> None:

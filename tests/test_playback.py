@@ -159,7 +159,7 @@ def make_app(start="mice", *, service=None, playback_mode=None, env=None,
              spotlight=None):
     screen = FakeScreen(80, 30)
     renderer = HeadlessRenderer(80, 30)
-    app = catflix.CatFlixApp(
+    app = catflix.MattFlixApp(
         renderer, screen, cat_mode=False, mode="single", start_channel=start,
         duration_seconds=None, fps=12, seed=2, cinema_service=service,
         playback_mode=playback_mode, playback_session_factory=factory,
@@ -430,7 +430,7 @@ class MovieBrowserIntegrationTests(unittest.TestCase):
             self.assertFalse(renderer.terminal_suspended)
             self.assertIs(app.cinema_browser, browser)
             self.assertEqual(browser.selected, 0)
-            self.assertIn("RETURNED TO CATFLIX", app.toast_text or "")
+            self.assertIn("RETURNED TO MATTFLIX", app.toast_text or "")
             self.assertAlmostEqual(service.state.position(movie.movie_id), 47.5, places=2)
             # Re-render the previous menu after return.
             frame = renderer.frame
@@ -561,7 +561,7 @@ class LivePlaybackIntegrationTests(unittest.TestCase):
                 "mice", playback_mode="vlc", env=env, socket_dir=sock_dir,
                 spotlight=FakeSpotlight([
                     [SimpleNamespace(kind="pointer_single")],  # chooser select
-                    [SimpleNamespace(kind="pointer_double")],  # return to CatFlix
+                    [SimpleNamespace(kind="pointer_double")],  # return to MattFlix
                 ]),
             )
             old = ctrl.current
@@ -584,7 +584,7 @@ class LivePlaybackIntegrationTests(unittest.TestCase):
                 self.assertGreaterEqual(fake_channel.resume_calls, 1)
                 self.assertEqual(ctrl.channel_key, "capitol_live")
                 self.assertEqual(renderer.terminal_restore_count, 1)
-                self.assertIn("RETURNED TO CATFLIX", app.toast_text or "")
+                self.assertIn("RETURNED TO MATTFLIX", app.toast_text or "")
             finally:
                 ctrl.current = old
                 ctrl.close()

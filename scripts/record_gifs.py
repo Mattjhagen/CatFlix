@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record CatFlix README GIFs directly from the real running application.
+"""Record MattFlix README GIFs directly from the real running application.
 
 Every channel GIF is captured from a live ``python3 catflix.py --channel N``
 process running inside a tmux pseudo-terminal at a fixed size.  The recorder
@@ -288,7 +288,7 @@ def _find_font(candidates: Sequence[str], env_var: str) -> str:
         if Path(path).is_file():
             return path
     raise SystemExit(
-        "A DejaVu Sans Mono font is required to render CatFlix GIFs.\n"
+        "A DejaVu Sans Mono font is required to render MattFlix GIFs.\n"
         "Install your distribution's DejaVu fonts package or set "
         f"{env_var}=/path/to/DejaVuSansMono.ttf"
     )
@@ -430,7 +430,7 @@ def _require_tmux() -> str:
     path = shutil.which("tmux")
     if not path:
         raise SystemExit(
-            "tmux is required to record CatFlix GIFs from the running app.\n"
+            "tmux is required to record MattFlix GIFs from the running app.\n"
             "Install tmux with your package manager, then run this script again."
         )
     return path
@@ -463,7 +463,7 @@ def start_app_session(
 ) -> str:
     session = _session_name(name)
     _tmux("kill-session", "-t", session)
-    # Forward CatFlix tasks-channel settings so CH 98 can be recorded with
+    # Forward MattFlix tasks-channel settings so CH 98 can be recorded with
     # sample data (and git sync disabled) instead of a real private list.
     # Live TV recordings use only the local synthetic test source unless a
     # recording definition explicitly opts in to a real public source.
@@ -650,7 +650,7 @@ def _logo_lines() -> Sequence[str]:
 
         return catflix.LOGO_LINES
     except Exception:
-        return ("CATFLIX",)
+        return ("MATTFLIX",)
 
 
 def build_closing_screen(
@@ -673,7 +673,7 @@ def build_closing_screen(
             if 0 <= x < cols and ch != " ":
                 screen[y][x] = (ch, fg, bold, False, TERMINAL_BG)
 
-    # Golden/blue CatFlix logo built from the app's own startup art.
+    # Golden/blue MattFlix logo built from the app's own startup art.
     for li, line in enumerate(logo):
         y = start_y + li
         x0 = max(0, (cols - logo_w) // 2)
@@ -820,7 +820,7 @@ def _progress_printer(label: str) -> Callable[[int, int], None]:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Record the real CatFlix app as README GIFs using tmux + Pillow.",
+        description="Record the real MattFlix app as README GIFs using tmux + Pillow.",
     )
     parser.add_argument("--config", default=str(DEFAULT_CONFIG), help="Recording definitions JSON.")
     parser.add_argument(
@@ -892,7 +892,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     renderer = TerminalRenderer(cols, rows, font_size=font_size)
     print(
-        f"CatFlix GIF recorder: terminal {cols}x{rows}, {fps} fps, "
+        f"MattFlix GIF recorder: terminal {cols}x{rows}, {fps} fps, "
         f"image {renderer.width}x{renderer.height}, output {output_dir}",
         flush=True,
     )

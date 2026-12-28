@@ -376,7 +376,7 @@ class YouTubeApp:
             return None
         if key in (ord("o"), ord("O")):
             self.service.sign_out()
-            self._set_message("SIGNED OUT OF CATFLIX - BROWSER COOKIES UNTOUCHED", 4.0)
+            self._set_message("SIGNED OUT OF MATTFLIX - BROWSER COOKIES UNTOUCHED", 4.0)
             if self.tab_index in (3, 4, 5):
                 self._load_tab(self.tab_index)
             return None
@@ -511,7 +511,7 @@ class YouTubeApp:
             return
         item = self.details_item if self.mode == "details" else self._selected_item()
         if item is None:
-            frame.text(x, y, "CATFLIX YOUTUBE", YELLOW, max_width=width)
+            frame.text(x, y, "MATTFLIX YOUTUBE", YELLOW, max_width=width)
             lines = [
                 "OFFICIAL YOUTUBE VIEWING ONLY",
                 "Guest mode works without Google login.",
@@ -573,7 +573,7 @@ class YouTubeApp:
         frame.clear()
         w, h = frame.w, frame.h
         ascii_only = bool(getattr(frame, "ascii_only", False))
-        frame.text(1, 0, _fit("▶ CATFLIX YOUTUBE" if not ascii_only else "CATFLIX YOUTUBE", w - 20), YELLOW, max_width=max(1, w - 20))
+        frame.text(1, 0, _fit("▶ MATTFLIX YOUTUBE" if not ascii_only else "MATTFLIX YOUTUBE", w - 20), YELLOW, max_width=max(1, w - 20))
         badge = self.service.account_label
         if display_width(badge) + 2 <= w:
             frame.text(w - display_width(badge) - 1, 0, badge, GREEN if self.service.signed_in else SKY, max_width=display_width(badge))

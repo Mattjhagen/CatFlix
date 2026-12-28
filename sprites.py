@@ -1,4 +1,4 @@
-"""Sprite art, ASCII fallbacks, and drawing helpers for CatFlix.
+"""Sprite art, ASCII fallbacks, and drawing helpers for MattFlix.
 
 This module has no imports from the engine or the channels, so every other
 module can use it without a circular import.  Art is made from single-width

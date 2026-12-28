@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Benchmark Eco, Balanced and Smooth profiles at 120x40 for >=60s each.
 
-Runs real CatFlix processes inside a 120x40 PTY, samples /proc for CPU/RSS,
+Runs real MattFlix processes inside a 120x40 PTY, samples /proc for CPU/RSS,
 sends HUD-toggle keys to exercise input responsiveness, and exits with q so
-CatFlix writes its own frame-pacing stats JSON.
+MattFlix writes its own frame-pacing stats JSON.
 """
 
 from __future__ import annotations
@@ -140,7 +140,7 @@ def run_profile(
                     samples.append(data)
                 sample_next = now + 0.25
             time.sleep(0.02)
-        # Ask CatFlix to exit cleanly and let it restore the terminal / write stats.
+        # Ask MattFlix to exit cleanly and let it restore the terminal / write stats.
         try:
             os.write(master, b"q")
         except OSError:

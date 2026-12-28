@@ -1,4 +1,4 @@
-"""Channel registry for CatFlix.
+"""Channel registry for MattFlix.
 
 Numbered channels are CH 01-CH 18 (entertainment and news), CH 19 Fireplace
 24/7, CH 25 Bible Stories TV, CH 26 The Classics, plus the utility channels
@@ -40,8 +40,8 @@ CHANNELS: List[Dict[str, str]] = [
     {"key": "haunted", "number": "14", "name": "Haunted House", "station": "HAUN", "tagline": "Haunted mansion, bats, friendly ghosts, spiders, drifting fog, and moonlight."},
     {"key": "dinosaur", "number": "15", "name": "Dinosaur World", "station": "DINO", "tagline": "Prehistoric vegetation, walking dinosaurs, flying reptiles, and animated volcanoes."},
     {"key": "duckpond", "number": "16", "name": "Duck Pond", "station": "DUCK", "tagline": "Ducks, ducklings, frogs, lily pads, dragonflies, fish, and water ripples."},
-    {"key": "arcade", "number": "17", "name": "CatFlix Arcade", "station": "ARCD", "tagline": "Original retro arcade action: moving sprites, collectibles, and colorful effects."},
-    {"key": "news", "number": "18", "name": "CatFlix News Network", "station": "NEWS", "tagline": "Real headlines from verified public feeds, read by fictional cat anchors Walter Catkite and Katie Purric."},
+    {"key": "arcade", "number": "17", "name": "MattFlix Arcade", "station": "ARCD", "tagline": "Original retro arcade action: moving sprites, collectibles, and colorful effects."},
+    {"key": "news", "number": "18", "name": "MattFlix News Network", "station": "NEWS", "tagline": "Real headlines from verified public feeds, read by fictional cat anchors Walter Catkite and Katie Purric."},
 ]
 
 # Additional registered channels outside the core CH 01-CH 18 lineup.  They
@@ -85,7 +85,7 @@ LIVE_CHANNELS: List[Dict[str, str]] = [dict(item) for item in LIVE_CHANNEL_META]
 # ASCII.  Configurable in aviation.py; excluded from automatic shuffle.
 AVIATION_CHANNELS: List[Dict[str, str]] = [dict(item) for item in AVIATION_CHANNEL_META]
 
-# Personal Cinema Network (CH 38 CatFlix Cinema active; CH 39-46 reserved for
+# Personal Cinema Network (CH 38 MattFlix Cinema active; CH 39-46 reserved for
 # future genre channels and therefore not tunable yet).
 
 # Shuffle is a non-numbered mode.  It never occupies a channel number and is
@@ -94,7 +94,7 @@ SHUFFLE_INFO: Dict[str, str] = {
     "key": "shuffle",
     "number": "",
     "station": "SHUF",
-    "name": "CatFlix Shuffle",
+    "name": "MattFlix Shuffle",
     "tagline": "A new random scene every 30 to 90 seconds. Never the same show twice.",
 }
 

@@ -99,7 +99,7 @@ def make_app(
 ):
     screen = FakeScreen(w, h)
     renderer = HeadlessRenderer(w, h)
-    app = catflix.CatFlixApp(
+    app = catflix.MattFlixApp(
         renderer, screen, cat_mode=False, mode="single", start_channel=start,
         duration_seconds=None, fps=12, seed=2, cinema_service=service,
         open_guide=guide_open,
@@ -211,7 +211,7 @@ class CinemaRegistryScheduleTests(unittest.TestCase):
         self.assertEqual(normalize_channel("38"), "cinema")
         self.assertEqual(normalize_channel("cinema"), "cinema")
         self.assertEqual(normalize_channel("movies"), "cinema")
-        self.assertEqual(channel_info("38")["name"], "CatFlix Cinema")
+        self.assertEqual(channel_info("38")["name"], "MattFlix Cinema")
         self.assertIsNone(normalize_channel("39"))
         self.assertIsNone(normalize_channel("44"))
         self.assertIsNone(normalize_channel("45"))
@@ -290,7 +290,7 @@ class CinemaRegistryScheduleTests(unittest.TestCase):
             app.render(frame)
             text = frame.to_text()
             slot = service.slot_at(time.time())
-            self.assertIn("CATFLIX CINEMA", text)
+            self.assertIn("MATTFLIX CINEMA", text)
             self.assertIn("MOVIE:", text.upper())
             self.assertIn("BROWSE ON-DEMAND", text)
             self.assertIn("*", text)  # actual schedule marker
@@ -824,7 +824,7 @@ class CinemaChannelTests(unittest.TestCase):
                 channel.draw(frame)
                 text = frame.to_text()
                 self.assertIn("ORIGINAL STATION IDENT", text)
-                self.assertIn("CATFLIX CINEMA", text)
+                self.assertIn("MATTFLIX CINEMA", text)
                 self.assertIsNone(channel._player)
             with mock.patch("channels.cinema.time.time", return_value=base + 9.0):
                 frame.clear()

@@ -44,7 +44,7 @@ FIXED_NOW = 1766580000.0
 def make_app(start: str = "mice", w: int = 80, h: int = 30, **kwargs):
     screen = FakeScreen(w, h)
     renderer = HeadlessRenderer(w, h)
-    app = catflix.CatFlixApp(
+    app = catflix.MattFlixApp(
         renderer, screen, cat_mode=False, mode="single", start_channel=start,
         duration_seconds=None, fps=12, seed=2, **kwargs,
     )

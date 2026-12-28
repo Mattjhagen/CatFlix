@@ -522,7 +522,7 @@ class DailyBriefingChannel:
         draw_info_background(frame, t)
         compact = h < 24 or w < 72
         frame.fill(0, 1, w, 1, " ", INFO_BG)
-        frame.text_center(1, "CATFLIX  CH 97  -  DAILY BRIEFING BROADCAST", INFO_GOLD)
+        frame.text_center(1, "MATTFLIX  CH 97  -  DAILY BRIEFING BROADCAST", INFO_GOLD)
         segment, into = segment_at(t)
         seg_index = SEGMENTS.index(segment)
         dots = " ".join("*" if i == seg_index else "." for i in range(len(SEGMENTS)))

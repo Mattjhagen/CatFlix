@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Command-line interface for CatFlix QuickLaunch."""
+"""Command-line interface for MattFlix QuickLaunch."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def _common(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="catflix-quicklaunch",
-        description="Lightweight Spotlight triple-click launcher for CatFlix on the physical tty4 console.",
+        description="Lightweight Spotlight triple-click launcher for MattFlix on the physical tty4 console.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -79,7 +79,7 @@ def _status_lines(args: argparse.Namespace) -> list[str]:
         f"Listener: {'running pid=' + str(lock_info.get('pid')) if lock_info.get('held') and lock_info.get('alive') else 'not running'}",
         f"Shell integration in ~/.zshrc: {'installed' if quicklaunch._read_zshrc_integration() else 'not installed'}",
         f"Environment block: {env_reason or 'none'}",
-        f"Running CatFlix/VulnWatch: {len(processes)}",
+        f"Running MattFlix/VulnWatch: {len(processes)}",
     ]
     for item in processes:
         lines.append(f"  pid={item['pid']} {item['cmdline']}")

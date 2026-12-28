@@ -322,7 +322,7 @@ class DashboardTests(BriefingFixture):
         for needle in (
             "DAILY DASHBOARD", "First fictional task", "[ ]", "[x]",
             "UP NEXT", "Example dentist appointment", "OSRM basic estimate, no live traffic",
-            "WEATHER:", "28", "Light snow", "CATFLIX NEWS", "Example headline about weather",
+            "WEATHER:", "28", "Light snow", "MATTFLIX NEWS", "Example headline about weather",
         ):
             self.assertIn(needle, text)
         # Persistent check-off state survives a fresh channel instance.

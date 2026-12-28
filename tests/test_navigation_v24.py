@@ -17,7 +17,7 @@ from tests.test_cli import FakeScreen
 def make_app(start: str = "mice", w: int = 120, h: int = 40, **kwargs):
     screen = FakeScreen(w, h)
     renderer = HeadlessRenderer(w, h)
-    app = catflix.CatFlixApp(
+    app = catflix.MattFlixApp(
         renderer, screen, cat_mode=False, mode="single", start_channel=start,
         duration_seconds=None, fps=12, seed=2, **kwargs,
     )

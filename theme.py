@@ -1,4 +1,4 @@
-"""CatFlix Midnight Design System.
+"""MattFlix Midnight Design System.
 
 One centralized palette and token set for the whole application.  The UI never
 paints a blue base background: every channel, menu, overlay and guide uses

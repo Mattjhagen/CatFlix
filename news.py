@@ -35,7 +35,7 @@ DEFAULT_MAX_BYTES = 512 * 1024
 DEFAULT_MAX_ITEMS = 40
 TITLE_LIMIT = 180
 SUMMARY_LIMIT = 320
-USER_AGENT = "CatFlix/2.2 (+https://github.com/Mattjhagen/CatFlix; terminal RSS reader)"
+USER_AGENT = "MattFlix/2.2 (+https://github.com/Mattjhagen/CatFlix; terminal RSS reader)"
 
 # Verified public feeds (checked during v2.2 development; all returned valid
 # XML with HTTP 200 and no API key).  `local` (Omaha/Nebraska) is optional and

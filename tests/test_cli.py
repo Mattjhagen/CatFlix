@@ -1,4 +1,4 @@
-"""CLI, screens, controls, and real pseudo-terminal tests for CatFlix."""
+"""CLI, screens, controls, and real pseudo-terminal tests for MattFlix."""
 
 from __future__ import annotations
 
@@ -180,13 +180,13 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("Mouse Hunt", proc.stdout)
         self.assertIn("Cozy Fireplace", proc.stdout)
-        self.assertIn("CatFlix Shuffle", proc.stdout)
-        self.assertIn("CatFlix News Network", proc.stdout)
+        self.assertIn("MattFlix Shuffle", proc.stdout)
+        self.assertIn("MattFlix News Network", proc.stdout)
         version = subprocess.run(
             [sys.executable, CATFLIX_PY, "--version"], cwd=ROOT, capture_output=True, text=True, timeout=20
         )
         self.assertEqual(version.returncode, 0)
-        self.assertIn("CatFlix", version.stdout)
+        self.assertIn("MattFlix", version.stdout)
 
     def test_non_tty_refuses_cleanly(self) -> None:
         proc = subprocess.run(
@@ -230,8 +230,8 @@ class ScreenDrawingTests(unittest.TestCase):
         frame = Frame(100, 30)
         catflix.draw_channel_menu(frame, len(MENU_ITEMS) - 1, 1.7)
         text = frame.to_text()
-        self.assertIn("CATFLIX SHUFFLE", text)
-        self.assertIn("S CATFLIX SHUFFLE", text)
+        self.assertIn("MATTFLIX SHUFFLE", text)
+        self.assertIn("S MATTFLIX SHUFFLE", text)
         ascii_frame = Frame(100, 30, ascii_only=True)
         catflix.draw_channel_menu(ascii_frame, 7, 2.3, ascii_only=True)
         self.assertTrue(all(ord(ch) < 128 for ch in ascii_frame.chars))
@@ -253,7 +253,7 @@ class ScreenDrawingTests(unittest.TestCase):
         catflix.draw_hud(frame, ctrl, False, 1.25, 754.0)
         text = frame.to_text()
         for expected in (
-            "CATFLIX", "CH 01 · Mouse Hunt", "● LIVE · Mouse Hunt", "PURR MODE ENABLED",
+            "MATTFLIX", "CH 01 · Mouse Hunt", "● LIVE · Mouse Hunt", "PURR MODE ENABLED",
             "SPEED 1.25x", "LEFT 12:34", "LASER OFF", "Q QUIT",
         ):
             self.assertIn(expected, text)
@@ -267,7 +267,7 @@ class ScreenDrawingTests(unittest.TestCase):
         ctrl.joke_timer = 2.0
         catflix.draw_hud(frame, ctrl, False, 1.25, 754.0)
         text = frame.to_text()
-        self.assertIn("Previously on CatFlix...", text)
+        self.assertIn("Previously on MattFlix...", text)
         self.assertIn("the red dot got away.", text)
 
         ctrl.joke_timer = 0.0
@@ -289,7 +289,7 @@ class ScreenDrawingTests(unittest.TestCase):
         catflix.draw_hud(frame, ctrl, False, 1.0, 900.0)
         text = frame.to_text()
         for expected in (
-            "CATFLIX",
+            "MATTFLIX",
             "CH 06 · Cozy Fireplace",
             "LIVE · Cozy Fireplace",
             "COZY MODE ENABLED",
@@ -314,7 +314,7 @@ class AppControlTests(unittest.TestCase):
     def test_key_controls_in_normal_mode(self) -> None:
         screen = FakeScreen(100, 30)
         renderer = HeadlessRenderer(100, 30)
-        app = catflix.CatFlixApp(
+        app = catflix.MattFlixApp(
             renderer, screen, cat_mode=False, mode="single", start_channel="mice",
             duration_seconds=None, fps=30, seed=2,
         )
@@ -323,7 +323,7 @@ class AppControlTests(unittest.TestCase):
         ctrl.update(0.1)
         frame.clear()
         app.render(frame)
-        self.assertIn("CATFLIX", frame.to_text())
+        self.assertIn("MATTFLIX", frame.to_text())
 
         app.handle_key(ord("+"))
         self.assertAlmostEqual(app.speed, 1.25)
@@ -368,7 +368,7 @@ class AppControlTests(unittest.TestCase):
         self.assertFalse(ctrl.ui_visible)
         frame.clear()
         app.render(frame)
-        self.assertNotIn("CATFLIX", frame.to_text())
+        self.assertNotIn("MATTFLIX", frame.to_text())
         app.handle_key(ord("h"))
         self.assertTrue(app.ui_visible)
         self.assertTrue(ctrl.ui_visible)
@@ -411,7 +411,7 @@ class AppControlTests(unittest.TestCase):
     def test_arrow_keys_cycle_channels(self) -> None:
         screen = FakeScreen(100, 30)
         renderer = HeadlessRenderer(100, 30)
-        app = catflix.CatFlixApp(
+        app = catflix.MattFlixApp(
             renderer, screen, cat_mode=False, mode="single", start_channel="mice",
             duration_seconds=None, fps=30, seed=2,
         )
@@ -454,7 +454,7 @@ class AppControlTests(unittest.TestCase):
     def test_space_tunes_all_six_required_channels(self) -> None:
         screen = FakeScreen(100, 30)
         renderer = HeadlessRenderer(100, 30)
-        app = catflix.CatFlixApp(
+        app = catflix.MattFlixApp(
             renderer, screen, cat_mode=False, mode="single", start_channel="mice",
             duration_seconds=None, fps=30, seed=2,
         )
@@ -478,7 +478,7 @@ class AppControlTests(unittest.TestCase):
 
     def test_escape_and_ctrl_c_quit(self) -> None:
         for key in (27, 3):
-            app = catflix.CatFlixApp(
+            app = catflix.MattFlixApp(
                 HeadlessRenderer(80, 24), FakeScreen(80, 24), cat_mode=False, mode="single",
                 start_channel="bugs", duration_seconds=None, fps=30, seed=1,
             )
@@ -488,7 +488,7 @@ class AppControlTests(unittest.TestCase):
     def test_cat_mode_has_no_text_and_ignores_h(self) -> None:
         screen = FakeScreen(100, 30)
         renderer = HeadlessRenderer(100, 30)
-        app = catflix.CatFlixApp(
+        app = catflix.MattFlixApp(
             renderer, screen, cat_mode=True, mode="shuffle", start_channel="city",
             duration_seconds=60.0, fps=30, seed=4,
         )
@@ -510,7 +510,7 @@ class AppControlTests(unittest.TestCase):
         frame.clear()
         app.render(frame)
         text = frame.to_text()
-        for forbidden in ("CATFLIX", "SPEED", "PAUSED", "CH 7", "WINTER", "SHUFFLE"):
+        for forbidden in ("MATTFLIX", "SPEED", "PAUSED", "CH 7", "WINTER", "SHUFFLE"):
             self.assertNotIn(forbidden, text)
         self.assertNotIn(channel.encounter["caption"], text)
 
@@ -629,7 +629,7 @@ class PtyIntegrationTests(unittest.TestCase):
             ["--channel", "mice", "--no-logo", "--fps", "30", "--seed", "1"],
             [(0.8, b"bmflc+-  hhs" + b"6"), (1.8, b"q")],
         )
-        self.assertFalse(timed_out, "CatFlix did not exit")
+        self.assertFalse(timed_out, "MattFlix did not exit")
         self.assertEqual(rc, 0)
         self.assertNotIn(b"Traceback", out)
         self.assertGreater(len(out), 500)
@@ -653,7 +653,7 @@ class PtyIntegrationTests(unittest.TestCase):
         self.assertEqual(rc, 0, out[-500:])
         self.assertNotIn(b"Traceback", out)
         self.assertGreater(len(out), 200)
-        for forbidden in (b"CATFLIX", b"Mouse Hunt", b"PAUSED", b"SPEED", b"Q QUIT"):
+        for forbidden in (b"MATTFLIX", b"Mouse Hunt", b"PAUSED", b"SPEED", b"Q QUIT"):
             self.assertNotIn(forbidden, out)
         self.assertTrue(_restored(out), "cursor/alternate screen was not restored")
 
@@ -668,7 +668,7 @@ class PtyIntegrationTests(unittest.TestCase):
         self.assertFalse(timed_out)
         self.assertEqual(rc, 0, out[-500:])
         self.assertNotIn(b"Traceback", out)
-        self.assertIn(b"CATFLIX", out)
+        self.assertIn(b"MATTFLIX", out)
         self.assertIn(b"HOME", out)
         self.assertIn(b"WATCH TV", out)
         self.assertIn(b"CHANNEL GUIDE", out)

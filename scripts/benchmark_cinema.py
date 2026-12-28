@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Benchmark CatFlix Cinema's synthetic playback pipeline at 80x30 Eco FPS.
+"""Benchmark MattFlix Cinema's synthetic playback pipeline at 80x30 Eco FPS.
 
 This measures the real CinemaChannel + AsciiRenderer loop using original
 synthetic footage only: CPU time, peak/current RSS, rendered FPS, subtitle
@@ -151,7 +151,7 @@ def main() -> int:
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
-        print("CatFlix Cinema benchmark (synthetic footage, 80x30 Eco)")
+        print("MattFlix Cinema benchmark (synthetic footage, 80x30 Eco)")
         for key in (
             "target_fps", "actual_fps", "cpu_percent_of_one_core", "cpu_seconds",
             "rss_mb", "render_ms_avg", "render_ms_max",

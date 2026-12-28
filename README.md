@@ -1,12 +1,14 @@
-# CatFlix
+# MattFlix
+
+**MattFlix Midnight Edition** · *Your television. Your world.*
 
 ### All the entertainment. None of the subscription fees. Just paws.
 
-CatFlix turns a terminal into a full-screen television for cats: forty-two numbered channels, a classic early-2000s satellite-receiver program guide, a golden TV overlay, bright moving objects, layered ASCII scenery, relaxing Ambient Collection programming for humans, live ASCII television on CH 34–CH 37, Personal Cinema on CH 38, a silent Aviation Live airport camera on CH 47, and smooth, gentle animation. It is built for a real cat watching from across the room — and for the humans who enjoy the show too.
+MattFlix turns a terminal into a full-screen television for cats: forty-two numbered channels, a classic early-2000s satellite-receiver program guide, a golden TV overlay, bright moving objects, layered ASCII scenery, relaxing Ambient Collection programming for humans, live ASCII television on CH 34–CH 37, Personal Cinema on CH 38, a silent Aviation Live airport camera on CH 47, and smooth, gentle animation. It is built for a real cat watching from across the room — and for the humans who enjoy the show too.
 
 - Python 3 and `curses`; **no required runtime dependencies beyond the standard library**. Live television and Personal Cinema use **optional** external FFmpeg/FFprobe (and optionally local Whisper for live TV or an explicit one-movie cinema transcript); CH 47 Aviation Live uses optional Pillow (`python3-pil`) for still-image JPEG/PNG/WebP camera feeds and does not need FFmpeg; all other channels plus the synthetic live/aviation/cinema test sources work without them.
-- Works on Linux and macOS. No accounts, paid services, API keys, root access, or extra packages. Entertainment channels stay offline; CH 18 optionally fetches public RSS/Atom headlines asynchronously and works offline from a local cache. Live channels (CH 34–CH 37) resolve verified public sources only while watched and show an offline slate when unavailable. CH 47 Aviation Live fetches one authorized public airport camera image at a time into memory (default AviationWX.org, 60-second refresh) and shows a clear offline slate when unavailable. CH 38 CatFlix Cinema reads authorized local movies from the owner's R510 over the existing passwordless SSH connection, read-only, preferring remote FFmpeg decode with private local state.
-- Forty-two numbered channels: CH 01–CH 18 entertainment and news, **CH 19 Fireplace 24/7**, story channels **CH 25 Bible Stories TV** and **CH 26 The Classics**, the 14-channel **Ambient Collection** (CH 06, CH 19–CH 24, CH 27–CH 33), **Live Television CH 34 Capitol Live**, **CH 35 Earth from Space**, **CH 36 Wildlife Live**, **CH 37 Omaha Live**, **CH 38 CatFlix Cinema**, **CH 47 Aviation Live** (silent authorized camera image in ASCII), plus utility channels **CH 97 Daily Briefing Broadcast**, **CH 98 Interactive Daily Dashboard**, and **CH 99 Customer Information Network**. CH 39–CH 46 are reserved for future cinema channels (Action, Comedy, Sci-Fi, Classics, Documentary, Late Night, Series, On Demand) and are not enabled yet.
+- Works on Linux and macOS. No accounts, paid services, API keys, root access, or extra packages. Entertainment channels stay offline; CH 18 optionally fetches public RSS/Atom headlines asynchronously and works offline from a local cache. Live channels (CH 34–CH 37) resolve verified public sources only while watched and show an offline slate when unavailable. CH 47 Aviation Live fetches one authorized public airport camera image at a time into memory (default AviationWX.org, 60-second refresh) and shows a clear offline slate when unavailable. CH 38 MattFlix Cinema reads authorized local movies from the owner's R510 over the existing passwordless SSH connection, read-only, preferring remote FFmpeg decode with private local state.
+- Forty-two numbered channels: CH 01–CH 18 entertainment and news, **CH 19 Fireplace 24/7**, story channels **CH 25 Bible Stories TV** and **CH 26 The Classics**, the 14-channel **Ambient Collection** (CH 06, CH 19–CH 24, CH 27–CH 33), **Live Television CH 34 Capitol Live**, **CH 35 Earth from Space**, **CH 36 Wildlife Live**, **CH 37 Omaha Live**, **CH 38 MattFlix Cinema**, **CH 47 Aviation Live** (silent authorized camera image in ASCII), plus utility channels **CH 97 Daily Briefing Broadcast**, **CH 98 Interactive Daily Dashboard**, and **CH 99 Customer Information Network**. CH 39–CH 46 are reserved for future cinema channels (Action, Comedy, Sci-Fi, Classics, Documentary, Late Night, Series, On Demand) and are not enabled yet.
 - Shuffle is a non-numbered mode (`S` key) and never occupies a numbered channel. Automatic shuffle rotates CH 01–CH 18 by default; CH 18 is optional with `--no-news-in-shuffle`. CH 97, CH 98, live channels CH 34–CH 37, CH 38 Cinema, CH 47 Aviation Live, reserved CH 39–CH 46, and ambient/story channels are never part of shuffle; CH 99 is excluded by default and can be opted in with `--ci-in-shuffle`.
 - **CH 00 is reserved** for the remote VulnWatch dashboard and is never included in standalone shuffle.
 - **v2.2 CH 99:** a looping, five-minute, completely offline Customer Information Network with Mr. Whiskers, an animated three-button Spotlight remote, retro title cards, scrolling announcements, TV-style transitions, lower-third captions and an animated guide preview. It fits 80×30, works in ASCII mode, and tunes with `9` then `9`.
@@ -20,12 +22,12 @@ CatFlix turns a terminal into a full-screen television for cats: forty-two numbe
 - **Interactive Dashboard CH 98:** task checkboxes with persistent local/private-repo state, UP NEXT with departure reminders, verified travel details, weather, appointments on taller screens, and a sourced news panel. Tune with `9` then `8`.
 - **Private insights reader:** optional local, read-only `insights.py` consumes approved private editorial topics and ranks already-retrieved public news locally with a strict 50% personalization ceiling. It fails closed to unpersonalized news and never sends private profiles to AI or external searches.
 - **v2.1 / v2.2:** one responsive terminal viewport shared by the logo, menu, guide, HUD, and all 19 numbered channels, including the physical 80×30 Kali console. Layouts recalculate on resize and stay inside the visible terminal.
-- **v2.2:** CH 18 CatFlix News Network uses real headlines from verified public feeds, fictional cat anchors Walter Catkite and Katie Purric, animated speech bubbles, lower thirds, ticker, world map, and honest stale/offline labels.
+- **v2.2:** CH 18 MattFlix News Network uses real headlines from verified public feeds, fictional cat anchors Walter Catkite and Katie Purric, animated speech bubbles, lower thirds, ticker, world map, and honest stale/offline labels.
 - **v2.2:** guide previews render in-process and are clipped to their own viewport; CH 00 shows a safe informational preview only (never a monitoring session).
-- **v2.1:** `CatFlix --diagnostics` reports TTY, kernel/curses sizes, viewport, encoding, profile, Spotlight devices, and SSH/tmux status; `--hud-diagnostics` shows measured FPS and estimated CPU use in the HUD.
+- **v2.1:** `MattFlix --diagnostics` reports TTY, kernel/curses sizes, viewport, encoding, profile, Spotlight devices, and SSH/tmux status; `--hud-diagnostics` shows measured FPS and estimated CPU use in the HUD.
 - **v2.1 / v2.2 Spotlight input:** the Logitech Spotlight works over the USB receiver (`046d:c53e`, bus `0003`) or direct Bluetooth (`046d:b503`, bus `0005`) as Middle/Bottom/Top buttons during playback and in the guide, with configurable double-click pause/resume. V2.4.1 uses the owner-confirmed mapping: Middle = up/previous and Bottom = down/next. Bluetooth is preferred when both transports are present. Devices are detected by bus/ID, identity and capabilities, never by fixed event numbers, and recover automatically after USB/Bluetooth disconnect or sleep/reconnect. No root is needed.
 - **v2.2 Spotlight battery:** read-only BlueZ D-Bus battery percentage, compact Roku-style upper-right notifications (connection, disconnection, percentage, low, critical, verified charging) that dismiss after 5 seconds, and a guide battery indicator. Event-driven, non-blocking, ASCII fallback, and honest charging state only when explicitly exposed by hardware/OS.
-- **v2.2 QuickLaunch (physical `tty4`):** at an idle zsh prompt, triple-clicking the Spotlight Top button within 1000 ms launches CatFlix in Eco mode in that terminal; exiting returns to the original shell and listening resumes. Single/double/slow clicks, movement, repeats, busy terminals, SSH/tmux/Freebuff, and existing CatFlix instances never launch. Explicit enable/disable and diagnostics; no root, startup files, udev, systemd or permissions are changed by the repository.
+- **v2.2 QuickLaunch (physical `tty4`):** at an idle zsh prompt, triple-clicking the Spotlight Top button within 1000 ms launches MattFlix in Eco mode in that terminal; exiting returns to the original shell and listening resumes. Single/double/slow clicks, movement, repeats, busy terminals, SSH/tmux/Freebuff, and existing MattFlix instances never launch. Explicit enable/disable and diagnostics; no root, startup files, udev, systemd or permissions are changed by the repository.
 
 - **v2.4 — Cozy Fireplace, Fireplace 24/7 and storytelling:** CH 06 is now the year-round **Cozy Fireplace** (cabin hearth, sleeping cat, seasonal window themes; optional Christmas theme via `T` manual selection or `CATFLIX_FIREPLACE_THEME=christmas`). **CH 19 Fireplace 24/7** fills the whole terminal with a layered procedural fire and fades its tune-in brand. Circular channel navigation now wraps in both directions across the actual enabled registered channel list. **CH 25 Bible Stories TV** and **CH 26 The Classics** launch the shared animated graphic-novel storytelling engine with character movement and gestures, cinematic transitions, character-coloured speech bubbles, typewriter dialogue, narration boxes, adjustable reading speed, pause/replay/advance controls, and clearly labelled scripture and literary references.
 - **v2.4 story controls (CH 25/26):** `Space` pauses/resumes, `N` or `Enter` advances, `B` replays the previous beat, `R` restarts the scene, `[`/`]` adjust reading speed (or set `CATFLIX_STORY_WPM`), and `Left`/`Right` opens the guide. Dial `25`/`26` or use `--channel bible` / `--channel classics`. Both channels use 80×30 ASCII, Eco mode, Spotlight navigation, offline playback and animated guide previews.
@@ -35,7 +37,15 @@ CatFlix turns a terminal into a full-screen television for cats: forty-two numbe
 
 V2.4.1 is a release-acceptance audit of all 37 tunable channels (CH 00 and CH 01–CH 33, CH 97–CH 99). It fixes numeric tuning for CH 20–CH 24 and CH 27–CH 33, adds a guard so SSH preview/testing sessions never open or grab the physical Spotlight, adds `--no-spotlight` to the VulnWatch controller, and sets the verified `vulnwatch-tui` remote tmux session as the default. It also reverses the physical Spotlight navigation mapping to the owner-confirmed layout: Middle (`KEY_RIGHT`) = up/previous and Bottom (`KEY_LEFT`) = down/next across playback, guide, startup menu and interactive dashboards, while keyboard arrows remain unchanged. Playback keeps a true black background with bright foreground colours; only the classic satellite guide stays blue-and-gold. The full audit, channel results, launcher installation/rollback commands and remaining physical checks are in [`V2.4.1-RELEASE-ACCEPTANCE.md`](V2.4.1-RELEASE-ACCEPTANCE.md).
 
-The production commands are `catflix` and `CatFlix` (both in `~/.local/bin`, which precedes `~/bin` on `PATH`). Installed launchers start the integrated VulnWatch controller with the verified session when called with no arguments, and pass explicit arguments to CatFlix's own CLI. Installation is documented for owner approval and is not applied by this branch.
+The new launch commands are `mattflix` and `MattFlix` (repo wrappers and the optional `scripts/install-mattflix-launchers.sh --apply`). The existing production launchers `catflix` and `CatFlix` in `~/.local/bin` are preserved unchanged; their existing installed wrappers start the integrated VulnWatch controller with the verified session when called with no arguments, and pass explicit arguments to MattFlix's own CLI. The original cat entertainment channels are retained as the branded **CatFlix Collection** inside MattFlix. No production launcher, service, directory or repository is renamed, migrated or installed by this branch.
+
+### MattFlix brand compatibility, `MATTFLIX_*` precedence and migration
+
+- **Visible brand:** MattFlix Midnight Edition · *Your television. Your world.* Pure black backgrounds, warm amber accents, white primary type, premium television layout.
+- **Environment variables:** any `MATTFLIX_*` name is accepted as the new form of the corresponding legacy `CATFLIX_*` name. `MATTFLIX_*` takes precedence; if it is absent, `CATFLIX_*` is still read exactly as before. At startup the app bridges configured `MATTFLIX_*` values onto their legacy `CATFLIX_*` equivalents (without overriding a present `MATTFLIX_*` value).
+- **Migration:** set the new `MATTFLIX_*` names when convenient; keep or remove legacy `CATFLIX_*` names at your own pace. No environment migration is required for existing installations.
+- **State and configuration:** existing `~/.config/catflix`, `~/.cache/catflix` and `~/.local/share/catflix` locations remain in use, so watch history, favorites, playback progress, QuickLaunch, Spotlight settings, TMDB credentials and private catalog state are preserved. They are not renamed or copied.
+- **Unchanged names:** existing `catflix` / `CatFlix` launchers, `/home/matt/CatFlix` and `/home/matt/CatFlix-release` paths, `mattflix` / `MattFlix` new wrappers, `catflix.py`, `catflix-tasks`, `catflix-insights`, systemd units and GitHub repository names are not renamed. `catflix-tasks` and `catflix-insights` are untouched.
 
 ## V2.5 — Live Television, Personal Cinema and ASCII Video (feature branch)
 
@@ -58,11 +68,11 @@ No resolver invents a URL, bypasses DRM/authentication/subscriptions/provider re
 | --- | --- | --- | --- |
 | CH 47 | Aviation Live | AVIA | **AviationWX.org public API** camera: Scappoose Airport (KSPB) North Runway, operator `aviationwx`, `access_type: public`, `permission_required: false`, camera `refresh_seconds: 60` |
 
-**Flightradar24 / YouTube research result:** the page `https://www.youtube.com/@Flightradar24DotCom/streams` is a YouTube channel streams listing, not a playable stream URL; individual feeds are YouTube live videos and may be offline. Flightradar24's Terms of Service restrict automated access/retrieval/display to a human-operated browser/app (and prohibit unauthorized scraping/copying), while YouTube's embed terms require the YouTube player and prohibit extracting the underlying media. CatFlix therefore does **not** fetch, scrape, extract, proxy or transcode Flightradar24 or YouTube feeds. No claim is made that any particular Flightradar24 feed is live or accessible.
+**Flightradar24 / YouTube research result:** the page `https://www.youtube.com/@Flightradar24DotCom/streams` is a YouTube channel streams listing, not a playable stream URL; individual feeds are YouTube live videos and may be offline. Flightradar24's Terms of Service restrict automated access/retrieval/display to a human-operated browser/app (and prohibit unauthorized scraping/copying), while YouTube's embed terms require the YouTube player and prohibit extracting the underlying media. MattFlix therefore does **not** fetch, scrape, extract, proxy or transcode Flightradar24 or YouTube feeds. No claim is made that any particular Flightradar24 feed is live or accessible.
 
-**Why AviationWX.org:** it publishes a documented public API intended for programmatic weather-camera access, with anonymous limits of 50 requests/minute, 500/hour and 2,000/day; the KSPB camera is listed as a public airport camera with no permission requirement and an explicit attribution string. CatFlix fetches only the current still image (`?size=360`, a 640×360 JPEG, about 29.6 KB at verification) into memory, converts it to aspect-preserving ASCII on a true black background with black letterbox bars, and keeps no file, recording, proxy or redistribution. Default polling is **60 seconds** (clamped 60–900 seconds), which is at most 1 request/minute, 60/hour and 1,440/day even if watched continuously for 24 hours; the decoder is active only while CH 47 is watched. The bottom footer shows `Weather data from AviationWX.org`, the camera label and `SILENT CAMERA`; there is no audio or caption path. Live images need Pillow; if Pillow is absent the channel shows an offline slate explaining that instead of crashing. Image fetch/decode failure ends the decoder and the channel shows its offline slate with the error and automatic retry.
+**Why AviationWX.org:** it publishes a documented public API intended for programmatic weather-camera access, with anonymous limits of 50 requests/minute, 500/hour and 2,000/day; the KSPB camera is listed as a public airport camera with no permission requirement and an explicit attribution string. MattFlix fetches only the current still image (`?size=360`, a 640×360 JPEG, about 29.6 KB at verification) into memory, converts it to aspect-preserving ASCII on a true black background with black letterbox bars, and keeps no file, recording, proxy or redistribution. Default polling is **60 seconds** (clamped 60–900 seconds), which is at most 1 request/minute, 60/hour and 1,440/day even if watched continuously for 24 hours; the decoder is active only while CH 47 is watched. The bottom footer shows `Weather data from AviationWX.org`, the camera label and `SILENT CAMERA`; there is no audio or caption path. Live images need Pillow; if Pillow is absent the channel shows an offline slate explaining that instead of crashing. Image fetch/decode failure ends the decoder and the channel shows its offline slate with the error and automatic retry.
 
-**Access, playback and licensing limitations (report):** AviationWX.org data is provided as-is, is not for life-safety use and should be verified against official sources; abusive use can lead to blocking. Its API attribution is required when using the data, and the camera image remains subject to the camera operator's rights: CatFlix displays the current image locally only and does not record, store or redistribute it (tests and README previews use synthetic generated images only, never real camera frames). Because these are still images, updates are typically once per minute rather than continuous video, and ASCII loses fine detail, especially at night or in poor weather. FAA WeatherCams (`https://weathercams.faa.gov`) was also investigated: it is an official FAA supplementary product with images generally updated about every 10 minutes, includes FAA-owned and third-party cameras, and states images may only be used to improve situational awareness and not for regulatory flight decisions. It is not enabled by default; an owner may add an authorized camera image feed only after confirming that feed's permission and attribution terms. Additional feeds are configurable (below); the channel tries configured feeds in order and uses the first with fresh metadata and no recent fetch error.
+**Access, playback and licensing limitations (report):** AviationWX.org data is provided as-is, is not for life-safety use and should be verified against official sources; abusive use can lead to blocking. Its API attribution is required when using the data, and the camera image remains subject to the camera operator's rights: MattFlix displays the current image locally only and does not record, store or redistribute it (tests and README previews use synthetic generated images only, never real camera frames). Because these are still images, updates are typically once per minute rather than continuous video, and ASCII loses fine detail, especially at night or in poor weather. FAA WeatherCams (`https://weathercams.faa.gov`) was also investigated: it is an official FAA supplementary product with images generally updated about every 10 minutes, includes FAA-owned and third-party cameras, and states images may only be used to improve situational awareness and not for regulatory flight decisions. It is not enabled by default; an owner may add an authorized camera image feed only after confirming that feed's permission and attribution terms. Additional feeds are configurable (below); the channel tries configured feeds in order and uses the first with fresh metadata and no recent fetch error.
 
 **Configuration:**
 
@@ -102,10 +112,10 @@ Optional Pillow (`python3-pil`; Pillow 12.3.0 was present on the build machine) 
 ### Architecture
 
 - `live_video.py` is the reusable, curses-independent engine: `ResolvedSource`/`SourceResolution`, WebVTT/SRT parsers, `CaptionManager`, `AsciiRenderer`/`AsciiFrame`, `SyntheticVideoSource`, `SyntheticDecoder`, `FfmpegDecoder`, `LiveVideoPlayer`, `AdaptiveFrameRate`, optional `WhisperCaptionWorker` and decoder-free `draw_live_preview`.
-- `live_sources.py` holds channel metadata and the source resolvers described above. `channels/live_tv.py` is the CatFlix adapter (`LiveTVChannel`) and offline slate.
+- `live_sources.py` holds channel metadata and the source resolvers described above. `channels/live_tv.py` is the MattFlix adapter (`LiveTVChannel`) and offline slate.
 - FFmpeg is an optional external process with no X11, Wayland, desktop or graphical player requirement. It decodes authorized HLS or direct video to raw RGB at `cols × (content_rows × 2)` with aspect-preserving scale and black letterbox; the renderer downsamples vertical pixel pairs into terminal cells (`cell_aspect = 0.5`).
 - Rendering supports grayscale and ANSI coloured ASCII (default; 24-bit `to_ansi()` foreground on true black `\x1b[40m`; the curses adapter maps cells to the existing foreground palette), luminance ramp ` .:-=+*#%@` (dark cells stay blank), brightness/contrast adjustment, automatic aspect correction and bounded frame buffers (3 frames by default).
-- Adaptive live rendering targets 8–12 FPS (based on measured work), separate from CatFlix's Eco/Balanced/Smooth screen FPS profiles. Only the live channel currently being watched starts one decoder; construction/`update()` do not.
+- Adaptive live rendering targets 8–12 FPS (based on measured work), separate from MattFlix's Eco/Balanced/Smooth screen FPS profiles. Only the live channel currently being watched starts one decoder; construction/`update()` do not.
 - `LiveVideoPlayer` reconnects with bounded exponential backoff, rotates to the next verified source when a candidate fails, refreshes resolution after an offline period, and runs its decoder in a daemon thread. `close()` terminates the process group (SIGTERM then SIGKILL) and joins the reader; Whisper worker processes and temp files are stopped on channel change, guide open and exit.
 - Opening the guide suspends the live decoder; guide/menu previews use `draw_live_preview` (animated status/TV frame, no FFmpeg, no network, no decoder). Rapid channel switching stops the previous decoder immediately and closes it when the wipe completes.
 
@@ -113,7 +123,7 @@ Optional Pillow (`python3-pil`; Pillow 12.3.0 was present on the build machine) 
 
 - The bottom 3–4 terminal rows are reserved for captions (label row plus up to 3 wrapped lines; 4 rows at 80×30, 3 on medium terminals, 0 on very short terminals). Live TV's HUD leaves the bottom rows free so subtitles remain readable; the classic channel banner is positioned above the live caption area.
 - The label row always distinguishes **`CC BROADCASTER`** (preferred; official WebVTT/SRT and matching cues synchronized to the video frame clock), **`AI CAPTIONS (WHISPER)`** (optional local Whisper CLI when no broadcaster captions are available) and **`CAPTIONS UNAVAILABLE`**. The local synthetic test source uses a separate clearly labelled **`CC SYNTHETIC TEST`** track.
-- Whisper is **off by default**. Enable with `CATFLIX_LIVE_WHISPER=1`; CatFlix looks for `whisper`, `whisper-cli` or `whisper.cpp`, or `CATFLIX_WHISPER_CMD`. A locally installed FFmpeg captures short audio chunks; the worker never invents dialogue, and no speech-to-text service is contacted. Whisper latency/accuracy has not been measured on the physical console here.
+- Whisper is **off by default**. Enable with `CATFLIX_LIVE_WHISPER=1`; MattFlix looks for `whisper`, `whisper-cli` or `whisper.cpp`, or `CATFLIX_WHISPER_CMD`. A locally installed FFmpeg captures short audio chunks; the worker never invents dialogue, and no speech-to-text service is contacted. Whisper latency/accuracy has not been measured on the physical console here.
 - Broadcaster VTT/SRT cues are synchronized against the live playback clock since joining the stream. If a broadcaster's caption timestamps are relative to the event start instead of the HLS join point, cues may be offset until that broadcaster supplies aligned timestamps; no dialogue is fabricated to fill gaps.
 
 ### Environment variables
@@ -139,31 +149,31 @@ If FFmpeg is not installed, a real live channel shows its offline slate with **`
 - CH 99 Customer Information Network now mentions CH 34–CH 37, their shuffle exclusion, offline slate, caption labels and guide status-only previews in its existing chapters/announcements without changing its 300-second loop structure.
 - CH 97/98 and all existing channels are preserved. No R510 or VulnWatch code is changed.
 
-### Personal Cinema Network — CH 38 CatFlix Cinema (CH 39–CH 46 reserved)
+### Personal Cinema Network — CH 38 MattFlix Cinema (CH 39–CH 46 reserved)
 
-CH 38 turns the shared ASCII video engine into a private, owner-only movie channel. The movie library stays on the owner's Dell R510. By default CatFlix **prefers decoding on the R510 with its existing FFmpeg/FFprobe** and receives only small RGB frames (via SSH stdout) for Kali to convert to ASCII; Kali still runs the UI, ASCII conversion, subtitle rendering, scheduling and private catalog/state. Local decoding (`CATFLIX_CINEMA_DECODE_MODE=local`) remains available as a fallback. Access uses the existing passwordless SSH connection to the `r510` alias, batch mode, read-only; it never disables host-key checking and never weakens authentication. If Tailscale SSH asks for owner authentication, CatFlix reports that clearly and asks the owner to run `ssh r510` once. No R510 software is installed, no R510 configuration or media is changed, and no new externally accessible service is created. The library is never exposed publicly, no movie is downloaded from the internet and no DRM is bypassed.
+CH 38 turns the shared ASCII video engine into a private, owner-only movie channel. The movie library stays on the owner's Dell R510. By default MattFlix **prefers decoding on the R510 with its existing FFmpeg/FFprobe** and receives only small RGB frames (via SSH stdout) for Kali to convert to ASCII; Kali still runs the UI, ASCII conversion, subtitle rendering, scheduling and private catalog/state. Local decoding (`CATFLIX_CINEMA_DECODE_MODE=local`) remains available as a fallback. Access uses the existing passwordless SSH connection to the `r510` alias, batch mode, read-only; it never disables host-key checking and never weakens authentication. If Tailscale SSH asks for owner authentication, MattFlix reports that clearly and asks the owner to run `ssh r510` once. No R510 software is installed, no R510 configuration or media is changed, and no new externally accessible service is created. The library is never exposed publicly, no movie is downloaded from the internet and no DRM is bypassed.
 
 | Channel | Name | Station | Status |
 | --- | --- | --- | --- |
-| CH 38 | CatFlix Cinema | CINE | **Enabled working proof of concept** |
-| CH 39 | CatFlix Action | ACTN | Reserved, not tunable/registered yet |
-| CH 40 | CatFlix Comedy | COM | Reserved, not tunable/registered yet |
-| CH 41 | CatFlix Sci-Fi | SCFI | Reserved, not tunable/registered yet |
-| CH 42 | CatFlix Classics | CLSC | Reserved, not tunable/registered yet |
-| CH 43 | CatFlix Documentary | DOC | Reserved, not tunable/registered yet |
-| CH 44 | CatFlix Late Night | LATE | Reserved, not tunable/registered yet |
-| CH 45 | CatFlix Series | SERI | Reserved, not tunable/registered yet |
-| CH 46 | CatFlix On Demand | ONDM | Reserved, not tunable/registered yet |
+| CH 38 | MattFlix Cinema | CINE | **Enabled working proof of concept** |
+| CH 39 | MattFlix Action | ACTN | Reserved, not tunable/registered yet |
+| CH 40 | MattFlix Comedy | COM | Reserved, not tunable/registered yet |
+| CH 41 | MattFlix Sci-Fi | SCFI | Reserved, not tunable/registered yet |
+| CH 42 | MattFlix Classics | CLSC | Reserved, not tunable/registered yet |
+| CH 43 | MattFlix Documentary | DOC | Reserved, not tunable/registered yet |
+| CH 44 | MattFlix Late Night | LATE | Reserved, not tunable/registered yet |
+| CH 45 | MattFlix Series | SERI | Reserved, not tunable/registered yet |
+| CH 46 | MattFlix On Demand | ONDM | Reserved, not tunable/registered yet |
 
 **Media catalog:** read-only discovery walks the configured library root (max depth 6) and indexes MP4, MKV, AVI, MOV and WebM files into a private local SQLite database on Kali (`~/.config/catflix/cinema/cinema.sqlite3`, owner-only permissions, untracked). It records FFprobe metadata when available: duration, video codec, resolution, audio tracks, embedded subtitle tracks, title tags and episode identifiers. New or changed files (by size/mtime) are probed incrementally with bounded concurrency (`CATFLIX_CINEMA_PROBE_WORKERS`, default 4); unchanged files reuse the SQLite row without another FFprobe or SSH call. Files are classified as movie, episode, clip or incomplete without assuming every video is a unique movie. Series/episode fields are searchable and sorted by series, season and episode. When FFprobe is unavailable or has no metadata, a conservative 90-minute fallback duration is used and playback still works with FFmpeg; no metadata is guessed beyond the filename classification rules.
 
 **Media support:** authorized unencrypted local MP4, MKV, AVI, MOV and WebM. Embedded text subtitle tracks and sidecar SRT, VTT, ASS/SSA files are supported; embedded text subtitles are extracted on the R510 over SSH in remote mode, and sidecars are read read-only. Bitmap subtitle streams are skipped honestly. Audio is always disabled by default (`-an`); there is no audio output path. Rendering supports grayscale or coloured ASCII, high-contrast mode, aspect-ratio correction, letterboxing, true black backgrounds, readable synchronized subtitles labelled **`CC MOVIE SUBTITLES`**, resume positions, favorites, recently watched, and seeking where supported.
 
-**Broadcast scheduler and continuity:** each cinema channel has a deterministic wall-clock schedule anchored at 2024-01-01 UTC, cycling through the sorted authorized movie list. Each movie slot includes a 30-second original continuity block after the feature: first a **station identification bumper** (`ORIGINAL STATION IDENT`), then an **upcoming-movie introduction** (`MOVIE INTRODUCTION` / `UP NEXT`), then an **intermission** countdown with `UP NEXT`. These are original CatFlix slates; no decoder runs during them, and they are included in the guide description. Movies logically progress when the user is watching something else because the scheduler is a pure function of wall-clock time; no decoder or SSH fetch runs for an unwatched channel. Tuning back calculates the current movie and its exact playback timestamp and starts at that offset. The classic guide shows actual movie titles (`*`), start/end times, durations and upcoming programming through the cinema schedule provider; guide/menu previews are decoder-free status previews (`CINEMA PREVIEW`).
+**Broadcast scheduler and continuity:** each cinema channel has a deterministic wall-clock schedule anchored at 2024-01-01 UTC, cycling through the sorted authorized movie list. Each movie slot includes a 30-second original continuity block after the feature: first a **station identification bumper** (`ORIGINAL STATION IDENT`), then an **upcoming-movie introduction** (`MOVIE INTRODUCTION` / `UP NEXT`), then an **intermission** countdown with `UP NEXT`. These are original MattFlix slates; no decoder runs during them, and they are included in the guide description. Movies logically progress when the user is watching something else because the scheduler is a pure function of wall-clock time; no decoder or SSH fetch runs for an unwatched channel. Tuning back calculates the current movie and its exact playback timestamp and starts at that offset. The classic guide shows actual movie titles (`*`), start/end times, durations and upcoming programming through the cinema schedule provider; guide/menu previews are decoder-free status previews (`CINEMA PREVIEW`).
 
 **On-demand mode:** with CH 38 highlighted in the guide, press `O` to open the on-demand browser (or press `O` while watching CH 38). The browser browses the local catalog, searches titles, resumes playback, shows recently watched and favorites, plays from the beginning, and selects subtitle tracks. Keyboard: `↑`/`↓` move, `PageUp`/`PageDown`/`Home`/`End` jump, `1`–`5` or `Tab`/`←`/`→` choose ALL/RESUME/RECENT/FAVORITES/SEARCH, `/` searches, `Enter`/`Space` plays or resumes, `B` plays from the beginning, `F` toggles favorite, `S` cycles subtitles, `W` explicitly transcribes one selected movie with local Whisper when enabled, `R` refreshes the library, `Esc` closes. Spotlight: Next/Back move, Top single selects/plays, Top double toggles favorite. During CH 38 playback: `T` cycles subtitles, `,`/`.` (or `<`/`>`) seek back/forward 10 seconds, `B` restarts from the beginning in on-demand mode, `R` retries after a fetch error, and `O` opens the library browser. Seeking or playing from the beginning switches that playback to on-demand mode so wall-clock scheduling does not snap the movie back.
 
-**Optional one-movie Whisper captions:** local Whisper is **off by default**. Set `CATFLIX_CINEMA_WHISPER=1` and press `W` in the browser for one selected movie; the full library is never processed automatically. CatFlix extracts mono 16 kHz audio with FFmpeg (on the R510 over read-only SSH in remote mode, or with local FFmpeg), runs the locally installed Whisper CLI (`whisper`/`whisper-cli`/`whisper.cpp` or `CATFLIX_WHISPER_CMD`), and caches the timestamped SRT separately under `~/.config/catflix/cinema/transcripts/<movie_id>.whisper.srt` (owner-only, never next to original media). These cues are clearly labelled **`AI CAPTIONS (WHISPER)`** and the subtitle track is labelled automated transcription; they stay synchronized to the movie clock and an empty/unparseable transcript is an error, so no dialogue is invented. Real Whisper accuracy/performance was not tested here because Whisper is not installed on this build machine.
+**Optional one-movie Whisper captions:** local Whisper is **off by default**. Set `CATFLIX_CINEMA_WHISPER=1` and press `W` in the browser for one selected movie; the full library is never processed automatically. MattFlix extracts mono 16 kHz audio with FFmpeg (on the R510 over read-only SSH in remote mode, or with local FFmpeg), runs the locally installed Whisper CLI (`whisper`/`whisper-cli`/`whisper.cpp` or `CATFLIX_WHISPER_CMD`), and caches the timestamped SRT separately under `~/.config/catflix/cinema/transcripts/<movie_id>.whisper.srt` (owner-only, never next to original media). These cues are clearly labelled **`AI CAPTIONS (WHISPER)`** and the subtitle track is labelled automated transcription; they stay synchronized to the movie clock and an empty/unparseable transcript is an error, so no dialogue is invented. Real Whisper accuracy/performance was not tested here because Whisper is not installed on this build machine.
 
 **Privacy and local state:** the real movie catalog and filesystem paths stay in the private local SQLite database `~/.config/catflix/cinema/cinema.sqlite3`, and watch history, resume positions, favorites and subtitle choices stay in `~/.config/catflix/cinema/state.json` (override `CATFLIX_CINEMA_STATE_DIR`). Remote mode streams only small RGB frames and does not copy full movies to Kali; if local-decode fallback is enabled, fetched remote copies are cached read-only under `~/.cache/catflix/cinema/` (`CATFLIX_CINEMA_CACHE_DIR`). Private files are created with owner-only permissions where supported. Nothing in this repository contains real movie listings, paths, frames, subtitles, watch history, credentials or copyrighted media; README GIFs and tests use original synthetic test footage only.
 
@@ -176,7 +186,7 @@ CH 38 turns the shared ASCII video engine into a private, owner-only movie chann
 | `CATFLIX_CINEMA_SSH_HOST` | `r510` | Existing passwordless SSH host alias |
 | `CATFLIX_CINEMA_SSH` | `ssh` | SSH executable (tests use a fake script) |
 | `CATFLIX_CINEMA_DECODE_MODE` | `auto` | `auto`/`remote`: decode on R510 with remote FFmpeg; `local`: fetch read-only into private cache and decode on Kali |
-| `CATFLIX_CINEMA_REMOTE_FFMPEG` | `ffmpeg` | FFmpeg executable name on the R510 (existing installation; never installed by CatFlix) |
+| `CATFLIX_CINEMA_REMOTE_FFMPEG` | `ffmpeg` | FFmpeg executable name on the R510 (existing installation; never installed by MattFlix) |
 | `CATFLIX_CINEMA_REMOTE_FFPROBE` | `ffprobe` | FFprobe executable name on the R510 |
 | `CATFLIX_CINEMA_PROBE_WORKERS` | `4` | Bounded concurrent probe workers during catalog indexing |
 | `CATFLIX_CINEMA_REPROBE` | `0` | `1` re-probes unchanged files on the next refresh; default reuses SQLite catalog rows incrementally |
@@ -209,9 +219,9 @@ CATFLIX_CINEMA_REMOTE_ROOT='/srv/storage/MBMovies/MBDownload' CATFLIX_CINEMA_DEC
 
 These GIFs are captured from the real `catflix.py` process at 120×36 using the local synthetic video test source and synthetic test captions only; no public broadcast, webcam, NASA/KETV content, real R510 movie, filename, frame or subtitle is recorded.
 
-![CH 38 CatFlix Cinema synthetic ASCII preview](assets/gifs/cinema.gif)
+![CH 38 MattFlix Cinema synthetic ASCII preview](assets/gifs/cinema.gif)
 
-![CH 38 CatFlix Cinema on-demand browser synthetic preview](assets/gifs/cinema-browser.gif)
+![CH 38 MattFlix Cinema on-demand browser synthetic preview](assets/gifs/cinema-browser.gif)
 
 ![CH 34 Capitol Live synthetic ASCII preview](assets/gifs/capitol-live.gif)
 
@@ -232,7 +242,7 @@ These GIFs are captured from the real `catflix.py` process at 120×36 using the 
 
 ## Midnight Entertainment OS — Home and Guide (v2.5 feature branch)
 
-CatFlix now starts on an original true-black **Midnight Home** launcher unless you choose another startup screen.
+MattFlix now starts on an original true-black **Midnight Home** launcher unless you choose another startup screen.
 
 - **Home:** Watch TV, Live TV, Movies, TV Series, YouTube, Aviation, Ambient, Bible & Classics, My Day and Settings, with a live featured preview, Continue Watching, Recently Watched, Favorites, What's On Now, clock, network status and battery. YouTube is READY (optional official app); TV Series remains marked `SOON` with an honest unavailable slate until its dedicated UI ships.
 - **Startup:** choose Home, Program guide or Last channel in **Home → Settings → Startup screen**, or use `--startup home|guide|last` / `CATFLIX_STARTUP`. Explicit `--channel`, `--open-guide`, `--resume-last` and `--ambient-mode` keep their existing behaviour.
@@ -251,7 +261,7 @@ Animated previews: [Home](assets/gifs/home-midnight.gif) · [Guide](assets/gifs/
 
 ## Shared playback engine — ASCII Theater, Fullscreen VLC and Fullscreen Chromium
 
-CatFlix keeps its physical 80×30 terminal as the primary interface. Movies and authorized live broadcasts can use one shared playback preference with three modes:
+MattFlix keeps its physical 80×30 terminal as the primary interface. Movies and authorized live broadcasts can use one shared playback preference with three modes:
 
 1. **ASCII Theater** (default) — the built-in terminal engine; no display or extra player is needed.
 2. **Fullscreen VLC** — fullscreen VLC on an existing graphical display, paused/seeked through the VLC rc interface.
@@ -259,15 +269,15 @@ CatFlix keeps its physical 80×30 terminal as the primary interface. Movies and 
 
 **Choose a mode:** press `P` during playback or in the CH 38 movie browser to open the Midnight playback chooser (`↑/↓` or Spotlight Next/Back, Enter/Top to apply, Esc to cancel), or set it in **Home → Settings → Playback mode**. The preference is saved in `state.json` for movies and live broadcasts. CLI: `--playback-mode ascii|vlc|chromium`; environment: `CATFLIX_PLAYBACK_MODE`.
 
-**What happens:** before launch, CatFlix verifies a non-root user, the selected player executable and an existing graphical display socket. It suspends the controller and terminal, runs the player, and restores the terminal plus the previous menu/browser/guide selection on return. Double-press Spotlight Top returns to CatFlix. While VLC is active, Spotlight Top pauses/resumes and Next/Back seek ±10 s; keyboard Space, Left/Right, `q`/Esc also work. Chromium supports return and `q`/Esc only; pause/seek are not claimed there. Movie positions are tracked and saved to private Cinema state; VLC resumes with `--start-time`, Chromium with `#t=`. Player processes run in their own process group and are stopped, escalated if needed and reaped so none are orphaned.
+**What happens:** before launch, MattFlix verifies a non-root user, the selected player executable and an existing graphical display socket. It suspends the controller and terminal, runs the player, and restores the terminal plus the previous menu/browser/guide selection on return. Double-press Spotlight Top returns to MattFlix. While VLC is active, Spotlight Top pauses/resumes and Next/Back seek ±10 s; keyboard Space, Left/Right, `q`/Esc also work. Chromium supports return and `q`/Esc only; pause/seek are not claimed there. Movie positions are tracked and saved to private Cinema state; VLC resumes with `--start-time`, Chromium with `#t=`. Player processes run in their own process group and are stopped, escalated if needed and reaped so none are orphaned.
 
-**Honest fallback:** if no graphical session, player or display socket exists, the mode is unavailable, the movie is synthetic, the file is missing, or the player fails/exits unexpectedly, CatFlix reports the real reason and continues in ASCII Theater. Synthetic live test sources also stay in ASCII Theater. External live playback is limited to the verified public channels **CH 34–37**. **CH 47 remains Aviation Live** and is never overwritten; future local television channels must use currently unused numbers.
+**Honest fallback:** if no graphical session, player or display socket exists, the mode is unavailable, the movie is synthetic, the file is missing, or the player fails/exits unexpectedly, MattFlix reports the real reason and continues in ASCII Theater. Synthetic live test sources also stay in ASCII Theater. External live playback is limited to the verified public channels **CH 34–37**. **CH 47 remains Aviation Live** and is never overwritten; future local television channels must use currently unused numbers.
 
 ### Owner-approved graphical setup (not applied by this code)
 
-CatFlix never starts an X server, changes display-manager/Xorg/boot configuration, changes permissions, or launches VLC/Chromium as root. The workstation currently has VLC, Chromium, Xorg, `startx`, `Xvfb`, `xfwm4` and `xterm` installed, but the worktree shell exports no `DISPLAY`/Wayland display. In this build environment the installed VLC snap fails (`missing profile snap-update-ns.vlc` / `snapd.apparmor` disabled), so VLC currently falls back to ASCII even when a display is present. Repairing that snap or starting a session requires owner approval.
+MattFlix never starts an X server, changes display-manager/Xorg/boot configuration, changes permissions, or launches VLC/Chromium as root. The workstation currently has VLC, Chromium, Xorg, `startx`, `Xvfb`, `xfwm4` and `xterm` installed, but the worktree shell exports no `DISPLAY`/Wayland display. In this build environment the installed VLC snap fails (`missing profile snap-update-ns.vlc` / `snapd.apparmor` disabled), so VLC currently falls back to ASCII even when a display is present. Repairing that snap or starting a session requires owner approval.
 
-1. **Check your user and tools** (never use `sudo` to run CatFlix or a player):
+1. **Check your user and tools** (never use `sudo` to run MattFlix or a player):
 
    ```sh
    id -u                 # must not be 0
@@ -276,7 +286,7 @@ CatFlix never starts an X server, changes display-manager/Xorg/boot configuratio
    echo "DISPLAY=${DISPLAY:-}" WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}"
    ```
 
-2. **Use an existing graphical session**, if you already have one. Run CatFlix from a terminal inside that session (so `DISPLAY`, `XAUTHORITY` and `WAYLAND_DISPLAY` are inherited), or explicitly point at its display and authorization file, for example:
+2. **Use an existing graphical session**, if you already have one. Run MattFlix from a terminal inside that session (so `DISPLAY`, `XAUTHORITY` and `WAYLAND_DISPLAY` are inherited), or explicitly point at its display and authorization file, for example:
 
    ```sh
    DISPLAY=:0 XAUTHORITY="$HOME/.Xauthority" python3 catflix.py
@@ -284,7 +294,7 @@ CatFlix never starts an X server, changes display-manager/Xorg/boot configuratio
 
    If Chromium reports `Authorization required`, the `XAUTHORITY`/`WAYLAND_DISPLAY` of the active session is not available to that terminal; fix that per-session environment rather than disabling X authorization.
 
-3. **Optional lightweight viewing session without a desktop environment** (owner-approved, manual, not persistent): from a text console as the normal user, an unused display number and unused VT can host only Xorg + `xfwm4` + one 80×30 `xterm` running CatFlix:
+3. **Optional lightweight viewing session without a desktop environment** (owner-approved, manual, not persistent): from a text console as the normal user, an unused display number and unused VT can host only Xorg + `xfwm4` + one 80×30 `xterm` running MattFlix:
 
    ```sh
    mkdir -p "$HOME/.config/catflix"
@@ -307,7 +317,7 @@ CatFlix never starts an X server, changes display-manager/Xorg/boot configuratio
    vlc --version
    ```
 
-   Do not run VLC/Chromium or CatFlix with `sudo`. If you do not approve this change, use Fullscreen Chromium or ASCII Theater.
+   Do not run VLC/Chromium or MattFlix with `sudo`. If you do not approve this change, use Fullscreen Chromium or ASCII Theater.
 
 5. **Optional environment overrides:** `CATFLIX_PLAYER_DISPLAY` selects a display without changing `DISPLAY`; `CATFLIX_VLC_BIN` and `CATFLIX_CHROMIUM_BIN` select alternate executables; `CATFLIX_CHROMIUM_PROFILE_DIR` overrides the private Chromium profile; `CATFLIX_X11_SOCKET_DIR` overrides the local X socket directory check (for example in isolated tests).
 
@@ -321,15 +331,15 @@ Validation on this worktree: `tests/test_playback.py` covers availability/root/d
 
 ### Classic satellite-receiver program guide
 
-![CatFlix classic satellite guide at 80x30](assets/v22/guide-80x30.png)
+![MattFlix classic satellite guide at 80x30](assets/v22/guide-80x30.png)
 
-*Real live capture of the classic satellite guide at the physical 80×30 console size. Gold CATFLIX branding, `CHANNEL GUIDE`, Spotlight battery, and local date/time sit across the header. The clipped animated preview is upper-left, the selected program's title/description/duration/status is upper-right, and a full-width rectangular half-hour grid fills the lower half with `01 MICE` channel/station cells, time columns, placeholder markers, and gold selected program cells.*
+*Real live capture of the classic satellite guide at the physical 80×30 console size. Gold MATTFLIX branding, `CHANNEL GUIDE`, Spotlight battery, and local date/time sit across the header. The clipped animated preview is upper-left, the selected program's title/description/duration/status is upper-right, and a full-width rectangular half-hour grid fills the lower half with `01 MICE` channel/station cells, time columns, placeholder markers, and gold selected program cells.*
 
 The guide captures the look of an early-2000s satellite receiver with terminal-native colours: a deep navy/royal-blue background, gold brand and selection cells, white/pale-cyan text, single rectangular borders, tight rows, and no rounded streaming-service cards. It works at **40×12, 80×24, 80×30, 120×40, 128×48, 160×50 and 240×67** (80×30 is the priority physical console size). The header always shows the brand, guide title, local date/time, and the Spotlight battery indicator when available. The upper-left preview is drawn into its own inner `Frame` and blitted cell-by-cell, so nothing leaks outside the preview box; no separate playback process is started. The upper-right panel shows the selected channel and the selected program's title, description, duration, and status (`NOW`/`UPCOMING`, `PLACEHOLDER PROGRAMMING` or `ACTUAL SCHEDULE`).
 
 The full-width grid below has a left column with channel number and abbreviated station identifier (`01 MICE`, `02 FISH`, `18 NEWS`, `00 VULN`), followed by current and upcoming **half-hour columns** (`6:30 AM NOW`, `7:00 AM`, `7:30 AM`, ...). The first column is the current half-hour; later columns are upcoming programming. The visible grid adapts to the terminal: 80×30 uses compact one-line rows (15 channels visible, automatic scrolling), while larger screens use two- or three-line rows and more half-hour columns so the grid stays tightly filled instead of leaving large empty areas. `↑`/`↓` scrolls channels; inside the guide, `←`/`→` moves the selected half-hour column and updates the selected-program panel. The bottom row carries classic remote hints. ASCII mode (`--ascii` / ASCII frames) uses `+`, `-`, and `|` borders and ASCII arrows/markers.
 
-The default schedule is deterministic **placeholder programming** generated from each channel's metadata; it is clearly marked with `~` in program cells, a `~ PLACEHOLDER  * ACTUAL` legend, `PLACEHOLDER PROGRAMMING` in the info panel and banner, and `PLACEHOLDER` in larger two-line grid cells. Actual scheduled programming is supported through the standard-library `schedule.py` provider API (`ScheduleProvider.programs_for(...)`); entries marked `actual=True` use `*`, `ACTUAL SCHEDULE`, and gold/cyan styling. Missing, malformed, or failing provider entries fall back to placeholder programming and can never block or break the guide. The API is ready for future CatFlix Studio AI integration without changing the renderer.
+The default schedule is deterministic **placeholder programming** generated from each channel's metadata; it is clearly marked with `~` in program cells, a `~ PLACEHOLDER  * ACTUAL` legend, `PLACEHOLDER PROGRAMMING` in the info panel and banner, and `PLACEHOLDER` in larger two-line grid cells. Actual scheduled programming is supported through the standard-library `schedule.py` provider API (`ScheduleProvider.programs_for(...)`); entries marked `actual=True` use `*`, `ACTUAL SCHEDULE`, and gold/cyan styling. Missing, malformed, or failing provider entries fall back to placeholder programming and can never block or break the guide. The API is ready for future MattFlix Studio AI integration without changing the renderer.
 
 ```python
 from schedule import Program, ScheduleProvider
@@ -346,18 +356,18 @@ class StudioSchedule(ScheduleProvider):
             ],
         }
 
-# Pass an instance as CatFlixApp(..., schedule_provider=StudioSchedule()).
+# Pass an instance as MattFlixApp(..., schedule_provider=StudioSchedule()).
 ```
 
 A second live guide capture shows CH 18 selected with its live news preview. CH 00 shows a shield/label preview and **SAFE PREVIEW - NO SESSION** only; it never opens SSH or starts monitoring:
 
-![CatFlix classic guide with CH 18 selected at 80x30](assets/v22/guide-news-80x30.png)
+![MattFlix classic guide with CH 18 selected at 80x30](assets/v22/guide-news-80x30.png)
 
-![CatFlix classic guide recording at 120x36](assets/gifs/retro-guide.gif)
+![MattFlix classic guide recording at 120x36](assets/gifs/retro-guide.gif)
 
 *Guide recording: the real `catflix.py` process at 120×36; the recorder presses Right to open the guide, then scrolls channels and half-hour columns with real key presses while capturing the live preview and grid.*
 
-![CatFlix guide at 120x40](assets/v22/guide-120x40.png)
+![MattFlix guide at 120x40](assets/v22/guide-120x40.png)
 
 *Larger-terminal adaptation at 120×40: six half-hour columns and two-line grid rows fill the space cleanly.*
 
@@ -365,17 +375,17 @@ A second live guide capture shows CH 18 selected with its live news preview. CH 
 
 Changing channels (keyboard, digit entry, guide Enter, or Spotlight Middle/Bottom) shows a compact classic satellite-receiver banner above the bottom HUD for four seconds. It has a gold channel-number/station badge, channel name, local time, and the current program title with placeholder/actual status and duration. The existing `Tuned to ...` toast text remains available to tests and callers, and Cat Mode suppresses the banner with the rest of the interface.
 
-![CatFlix classic channel information banner at 80x30](assets/v22/banner-80x30.png)
+![MattFlix classic channel information banner at 80x30](assets/v22/banner-80x30.png)
 
 *Real live capture of the classic channel banner after changing to CH 02 Fish Tank. The selected program can be real (`* ACTUAL SCHEDULE`) or default placeholder programming (`~ PLACEHOLDER PROGRAMMING`).*
 
-### CH 18 · CatFlix News Network
+### CH 18 · MattFlix News Network
 
-![CH 18 CatFlix News Network at 80x30](assets/v22/news-80x30.png)
+![CH 18 MattFlix News Network at 80x30](assets/v22/news-80x30.png)
 
 *Real live capture at 80×30 showing headlines fetched from the public feeds during capture. Anchors Walter Catkite and Katie Purric are fictional cat characters; the headline, source and timestamp are real RSS/Atom data.*
 
-![CH 18 CatFlix News Network recording](assets/gifs/catflix-news.gif)
+![CH 18 MattFlix News Network recording](assets/gifs/catflix-news.gif)
 
 CH 18 is an animated terminal-native news broadcast: two animated cat anchors, a professional news desk with nameplates, a world-map backdrop, blinking `ON AIR` indicator, scrolling ticker, lower-third headline banner with source/category/UTC timestamp, animated speech bubbles that wrap correctly and never overlap the anchors, ticker or HUD, and an occasional harmless studio-mouse joke. Anchors alternate turns deterministically using templates around the verified headline and description; no extra facts are invented. A persistent label distinguishes **REAL NEWS** from **FICTIONAL CAT ANCHORS**.
 
@@ -410,9 +420,9 @@ Feeds checked but **not enabled**: Positive News returned HTTP 403 (Cloudflare c
 
 **CH 97** is a television-style morning briefing built from the same private `tasks.json` and `weather.json` files as CH 98. It rotates four time-based segments with animated ASCII presenters **Mittens** (morning host) and **Barometer Bea** (weather desk), anchored speech bubbles, a scrolling ticker, and an explicit lower-third for departure reminders or weather alerts. Its panels show today's priorities, upcoming appointments with verified travel only, a five-day forecast with missing days clearly labelled unavailable, and sourced headlines with source, published time, and detail. Press `R` to reload private files and the insights snapshot immediately.
 
-**CH 98** remains the interactive dashboard: `↑`/`↓` or `j`/`k` select a task, `Enter`/`Space` toggles its checkbox (saved immediately to `tasks-state.json`), and `R` refreshes. Spotlight Middle/Bottom also move the task highlight up/down; Spotlight Top keeps its existing playback behavior (single = open guide, double = pause/resume). The dashboard also shows `UP NEXT`, departure reminders, travel details, a weather line, an appointments panel on taller screens, and a `CATFLIX NEWS` panel. Task check-offs persist across reloads and offline restarts and are pushed to the private tasks repository when it is available.
+**CH 98** remains the interactive dashboard: `↑`/`↓` or `j`/`k` select a task, `Enter`/`Space` toggles its checkbox (saved immediately to `tasks-state.json`), and `R` refreshes. Spotlight Middle/Bottom also move the task highlight up/down; Spotlight Top keeps its existing playback behavior (single = open guide, double = pause/resume). The dashboard also shows `UP NEXT`, departure reminders, travel details, a weather line, an appointments panel on taller screens, and a `MATTFLIX NEWS` panel. Task check-offs persist across reloads and offline restarts and are pushed to the private tasks repository when it is available.
 
-**Verified data only:** appointments, travel and weather are read by `briefing.py` from the optional `appointments[]` array in `tasks.json` and from `weather.json`. Missing, malformed, unverified, or stale data is labelled clearly (`WEATHER UNAVAILABLE`, `weather as of ...`, `address unverified - no travel estimate`, `travel estimate unavailable`, `STALE`). CatFlix never invents travel times, traffic, weather values, forecasts or alerts. A basic routing estimate is labelled `OSRM basic estimate, no live traffic`; a traffic-aware estimate appears only with genuine live traffic. Departure reminders (30/15/5 minutes before `depart_by`) show only when verified travel exists; the optional bell is off by default (`CATFLIX_REMINDER_BELL=1`). Privacy mode (`CATFLIX_PRIVACY=1` or machine-local settings) hides appointment titles and locations while keeping travel and reminders useful. See `BRIEFING-SCHEMA-PROPOSAL.md` and `TASKS-CHANNEL-SPEC.md` for the full contract.
+**Verified data only:** appointments, travel and weather are read by `briefing.py` from the optional `appointments[]` array in `tasks.json` and from `weather.json`. Missing, malformed, unverified, or stale data is labelled clearly (`WEATHER UNAVAILABLE`, `weather as of ...`, `address unverified - no travel estimate`, `travel estimate unavailable`, `STALE`). MattFlix never invents travel times, traffic, weather values, forecasts or alerts. A basic routing estimate is labelled `OSRM basic estimate, no live traffic`; a traffic-aware estimate appears only with genuine live traffic. Departure reminders (30/15/5 minutes before `depart_by`) show only when verified travel exists; the optional bell is off by default (`CATFLIX_REMINDER_BELL=1`). Privacy mode (`CATFLIX_PRIVACY=1` or machine-local settings) hides appointment titles and locations while keeping travel and reminders useful. See `BRIEFING-SCHEMA-PROPOSAL.md` and `TASKS-CHANNEL-SPEC.md` for the full contract.
 
 **Private files, never public:** calendar details, addresses, `tasks.json`, `tasks-state.json` and `weather.json` live only in the private `catflix-tasks` repository on Kali. The public repo contains only fictional examples (`tasks.json.example`, `weather.json.example`) and synthetic tests. Overrides: `CATFLIX_TASKS_FILE`, `CATFLIX_WEATHER_FILE`, `CATFLIX_TASKS_NO_GIT=1`.
 
@@ -432,7 +442,7 @@ CH 99 is a dedicated, original early-2000s satellite-style help channel. It runs
 
 The loop covers these chapters in order:
 
-1. Welcome to CatFlix.
+1. Welcome to MattFlix.
 2. Spotlight remote controls (animated ASCII three-button remote; each button highlights while its function is explained).
 3. Navigating the classic program guide.
 4. Changing channels and selecting programming (including `9` then `9` for CH 99).
@@ -440,8 +450,8 @@ The loop covers these chapters in order:
 6. Bluetooth pairing and remote battery information (verified read-only BlueZ status, thresholds and honest charging state).
 7. QuickLaunch triple-click gesture (clearly labelled **disabled by default**, with the enable command and tty4 rules).
 8. Troubleshooting common problems (`TERM=xterm-256color`, `--ascii`, `--diagnostics`, `--no-spotlight`, `--news-offline`).
-9. Promotional previews of other CatFlix channels (uses the real channel registry; rotates preview cards).
-10. Upcoming CatFlix features (roadmap only; every item says **PLANNED ONLY - NOT AVAILABLE YET** and **ROADMAP ONLY - NOT IN THIS BUILD**).
+9. Promotional previews of other MattFlix channels (uses the real channel registry; rotates preview cards).
+10. Upcoming MattFlix features (roadmap only; every item says **PLANNED ONLY - NOT AVAILABLE YET** and **ROADMAP ONLY - NOT IN THIS BUILD**).
 
 Instructions come from implemented and verified features only. The planned roadmap mentions the ready `ScheduleProvider` API, real `actual=True` schedule data and expandable CH 99 chapters, and never presents them as available.
 
@@ -450,7 +460,7 @@ Instructions come from implemented and verified features only. The planned roadm
 - **Direct tuning:** during playback press `9` then `9` to tune CH 99. Pressing `9` once still tunes CH 09 immediately; another `9` within the short timeout tunes CH 99 instead. A timeout never retunes CH 09. Enter in the guide works too, and the classic channel banner shows `CH 99` / `INFO`.
 - **Shuffle:** CH 99 is excluded from automatic shuffle and Cat Mode shuffle by default. Use `--ci-in-shuffle` (or `CATFLIX_CI_IN_SHUFFLE=1`) to include it; `--no-ci-in-shuffle` keeps it out. CH 00 is always excluded.
 - **Responsive and ASCII-safe:** priority layout is 80×30, with compact layouts for 40×12 and 80×24 and full layouts for larger screens (up to 240×67 tested). Every glyph is ASCII or maps to ASCII; the channel uses only the black-background white/gold/cyan/dim/red playback palette and leaves the HUD rows clear for the app overlay.
-- **Extensible content:** the loop is data-driven from `InstructionSegment` entries in `SEGMENTS` (`channels/customer_info.py`). Each segment carries a title, subtitle, caption beats, hint, focus button, beats and duration. `CustomerInformationChannel(..., segments=...)` accepts a replacement sequence, so chapters can be added, reordered or shortened as CatFlix evolves. `segment_at()`, `beat_at()`, `loop_seconds()` and `promo_channels()` are reusable helpers.
+- **Extensible content:** the loop is data-driven from `InstructionSegment` entries in `SEGMENTS` (`channels/customer_info.py`). Each segment carries a title, subtitle, caption beats, hint, focus button, beats and duration. `CustomerInformationChannel(..., segments=...)` accepts a replacement sequence, so chapters can be added, reordered or shortened as MattFlix evolves. `segment_at()`, `beat_at()`, `loop_seconds()` and `promo_channels()` are reusable helpers.
 - **Offline and time-based:** the loop uses elapsed time only, so it works at Eco 12 FPS, Balanced 20 FPS, Smooth 30 FPS and custom speeds without changing its chapter timing. CH 18 news does not activate while CH 99 is playing or previewed.
 
 ![CH 99 selected in the classic satellite guide at 80x30](assets/v22/guide-ch99-80x30.png)
@@ -459,7 +469,7 @@ Instructions come from implemented and verified features only. The planned roadm
 
 ### v2.2 performance at 80×30
 
-Measured with `scripts/benchmark_profiles.py` (real PTY, 15 s per run, `/proc` sampling + CatFlix stats; one run, not a general guarantee):
+Measured with `scripts/benchmark_profiles.py` (real PTY, 15 s per run, `/proc` sampling + MattFlix stats; one run, not a general guarantee):
 
 | Screen | Profile | Target / actual FPS | External CPU (% one core) | Internal CPU | Peak RSS | Dropped | Max gap |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -479,13 +489,13 @@ The guide run includes the Right-arrow open action and full grid/preview renderi
 
 | Profile | Target | Notes |
 | --- | --- | --- |
-| **Eco** (default) | 12 FPS | Preferred default for unattended CatFlix sessions and remote SSH terminals. |
+| **Eco** (default) | 12 FPS | Preferred default for unattended MattFlix sessions and remote SSH terminals. |
 | **Balanced** | 20 FPS | Middle setting. |
 | **Smooth** | 30 FPS | Full animation rate. |
 
-Use `--mode eco|balanced|smooth`, the `--eco` shorthand, or press uppercase `E` while CatFlix is running to cycle Eco → Balanced → Smooth → Eco. Lowercase `e` still triggers the existing Easter egg. Explicit `--fps N` (1–60) takes precedence over `--mode`/`--eco`; the HUD shows `CUSTOM N FPS` when overridden. The HUD always shows the active mode, and `--hud-diagnostics` adds measured FPS and estimated CPU percentage. Frame pacing uses a monotonic scheduler with `time.sleep` between frames (no busy-wait), skips bottom-right writes, and does not redraw unchanged cells. Scenes remain time-based, so switching FPS does not change animation speed. Fireplace and Mouse Maze cache static scenery layers.
+Use `--mode eco|balanced|smooth`, the `--eco` shorthand, or press uppercase `E` while MattFlix is running to cycle Eco → Balanced → Smooth → Eco. Lowercase `e` still triggers the existing Easter egg. Explicit `--fps N` (1–60) takes precedence over `--mode`/`--eco`; the HUD shows `CUSTOM N FPS` when overridden. The HUD always shows the active mode, and `--hud-diagnostics` adds measured FPS and estimated CPU percentage. Frame pacing uses a monotonic scheduler with `time.sleep` between frames (no busy-wait), skips bottom-right writes, and does not redraw unchanged cells. Scenes remain time-based, so switching FPS does not change animation speed. Fireplace and Mouse Maze cache static scenery layers.
 
-Measured with `scripts/benchmark_profiles.py` on this Kali machine (real PTY at 120×40, `fireplace`, seed 5, 62 s per profile, `/proc` sampling and CatFlix's own stats JSON; one run, not a general guarantee):
+Measured with `scripts/benchmark_profiles.py` on this Kali machine (real PTY at 120×40, `fireplace`, seed 5, 62 s per profile, `/proc` sampling and MattFlix's own stats JSON; one run, not a general guarantee):
 
 | Profile | Target / actual FPS | External CPU (% one core) | Peak RSS | Dropped frames | Max frame gap | Max key→present latency |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -493,34 +503,34 @@ Measured with `scripts/benchmark_profiles.py` on this Kali machine (real PTY at 
 | Balanced | 20 / 19.99 | 5.98% | 24.9 MB | 0 of 1,238 | 52.0 ms | 5.33 ms |
 | Smooth | 30 / 29.99 | 8.56% | 24.9 MB | 0 of 1,857 | 35.4 ms | 2.05 ms |
 
-CPU values are the external process-life average; CatFlix's internal run-loop CPU was 3.64% / 5.87% / 8.47%. Two `h` keys were sent during each run to exercise input handling; all processes exited 0.
+CPU values are the external process-life average; MattFlix's internal run-loop CPU was 3.64% / 5.87% / 8.47%. Two `h` keys were sent during each run to exercise input handling; all processes exited 0.
 
 ### Responsive viewport and physical display fix
 
-All screens use the same `Viewport` bounds derived from the authoritative kernel TTY size (TIOCGWINSZ), with a curses resizeterm fallback. `CatFlix --diagnostics` prints the terminal type, actual rows/columns, kernel TTY dimensions, curses rows/columns, renderer viewport, `COLUMNS`/`LINES` overrides, Unicode/ASCII mode, current profile/target FPS, and whether the session is SSH or tmux. It never prints credentials or unrelated environment values. The diagnostic command works without a TTY; on a TTY it briefly probes curses and restores the terminal.
+All screens use the same `Viewport` bounds derived from the authoritative kernel TTY size (TIOCGWINSZ), with a curses resizeterm fallback. `MattFlix --diagnostics` prints the terminal type, actual rows/columns, kernel TTY dimensions, curses rows/columns, renderer viewport, `COLUMNS`/`LINES` overrides, Unicode/ASCII mode, current profile/target FPS, and whether the session is SSH or tmux. It never prints credentials or unrelated environment values. The diagnostic command works without a TTY; on a TTY it briefly probes curses and restores the terminal.
 
 ### VulnWatch terminal integration
 
-VulnWatch stays on the Dell R510; CatFlix stays on Kali. The preferred integrated launcher is the Kali-owned controller:
+VulnWatch stays on the Dell R510; MattFlix stays on Kali. The preferred integrated launcher is the Kali-owned controller:
 
 ```sh
 cd /home/matt/CatFlix
 scripts/vulnwatch-catflix
 ```
 
-The controller starts **local CatFlix first** on Kali with `--no-logo --vulnwatch --resume-last --mode eco`. CatFlix restores the last watched channel from `~/.config/catflix/state.json` (override with `CATFLIX_STATE_FILE`), or opens the guide when no channel is saved. Startup does not connect to R510 and does not assume a remote tmux session exists. Last watched channel and guide selection are saved in the same state file.
+The controller starts **local MattFlix first** on Kali with `--no-logo --vulnwatch --resume-last --mode eco`. MattFlix restores the last watched channel from `~/.config/catflix/state.json` (override with `CATFLIX_STATE_FILE`), or opens the guide when no channel is saved. Startup does not connect to R510 and does not assume a remote tmux session exists. Last watched channel and guide selection are saved in the same state file.
 
-CH 00 is a read-only broadcast during normal surfing and guide preview. Its feed refreshes in the background only while CH 00 is playing or previewed, using a non-interactive `ssh -T -o BatchMode=yes -o ConnectTimeout=4 <host> tmux capture-pane -p -t <session>` or an explicit status file/text. It never forwards keyboard or Spotlight input, never invents results and never creates a remote session. An R510 outage shows an honest `OFFLINE`, `STALE` or `NO LIVE DATA` state and never freezes CatFlix.
+CH 00 is a read-only broadcast during normal surfing and guide preview. Its feed refreshes in the background only while CH 00 is playing or previewed, using a non-interactive `ssh -T -o BatchMode=yes -o ConnectTimeout=4 <host> tmux capture-pane -p -t <session>` or an explicit status file/text. It never forwards keyboard or Spotlight input, never invents results and never creates a remote session. An R510 outage shows an honest `OFFLINE`, `STALE` or `NO LIVE DATA` state and never freezes MattFlix.
 
-Interactive VulnWatch opens **only** when CH 00 is explicitly selected in the guide with Enter or Spotlight select. CatFlix returns status 43 to the controller, which grabs Spotlight and attaches to the existing remote session with `ssh -t <host> tmux attach-session -t <session>`. It never uses `new-session`. `Esc` and `q` in local CatFlix quit cleanly and exit the controller; they never reconnect to interactive VulnWatch.
+Interactive VulnWatch opens **only** when CH 00 is explicitly selected in the guide with Enter or Spotlight select. MattFlix returns status 43 to the controller, which grabs Spotlight and attaches to the existing remote session with `ssh -t <host> tmux attach-session -t <session>`. It never uses `new-session`. `Esc` and `q` in local MattFlix quit cleanly and exit the controller; they never reconnect to interactive VulnWatch.
 
-While interactive SSH is shown, the controller exclusively grabs the Spotlight interfaces (Bluetooth `046d:b503` preferred, or USB `046d:c53e`) so button presses cannot reach VulnWatch administrative controls. A **double-press of Top** is intercepted locally: the controller sends `SIGTERM` to its local SSH client only, preserves the remote tmux session and monitoring, restores the terminal and reopens the local CatFlix guide with CH 00 highlighted. Single Top clicks and Middle/Bottom are consumed and dropped; they never reach R510. If Spotlight cannot be grabbed, the controller fails closed with exit status 2 before opening SSH. Quitting the reopened guide exits the controller. Selecting CH 00 again re-enters interactive mode, one SSH process at a time.
+While interactive SSH is shown, the controller exclusively grabs the Spotlight interfaces (Bluetooth `046d:b503` preferred, or USB `046d:c53e`) so button presses cannot reach VulnWatch administrative controls. A **double-press of Top** is intercepted locally: the controller sends `SIGTERM` to its local SSH client only, preserves the remote tmux session and monitoring, restores the terminal and reopens the local MattFlix guide with CH 00 highlighted. Single Top clicks and Middle/Bottom are consumed and dropped; they never reach R510. If Spotlight cannot be grabbed, the controller fails closed with exit status 2 before opening SSH. Quitting the reopened guide exits the controller. Selecting CH 00 again re-enters interactive mode, one SSH process at a time.
 
-If the explicit interactive attach fails because R510 is unavailable, the controller prints the failure and opens local CatFlix once with an honest `R510 OFFLINE` guide status. Local entertainment still works without R510, and closing CatFlix exits the controller. SSH host-key verification is never disabled and no credentials are stored.
+If the explicit interactive attach fails because R510 is unavailable, the controller prints the failure and opens local MattFlix once with an honest `R510 OFFLINE` guide status. Local entertainment still works without R510, and closing MattFlix exits the controller. SSH host-key verification is never disabled and no credentials are stored.
 
-The remote tmux session name is configurable with `--tmux-session NAME` or `VULNWATCH_TMUX_SESSION=NAME` (default `vulnwatch-tui`, the owner-verified existing R510 session). The controller never creates or checks the session at startup. Passing `--tmux-session ''` keeps the explicit legacy direct `vulnwatch tui` fallback; that path has no safe tmux detach. `scripts/vulnwatch-catflix --diagnostics` prints SSH, tmux-session, CatFlix and Spotlight diagnostics without connecting.
+The remote tmux session name is configurable with `--tmux-session NAME` or `VULNWATCH_TMUX_SESSION=NAME` (default `vulnwatch-tui`, the owner-verified existing R510 session). The controller never creates or checks the session at startup. Passing `--tmux-session ''` keeps the explicit legacy direct `vulnwatch tui` fallback; that path has no safe tmux detach. `scripts/vulnwatch-catflix --diagnostics` prints SSH, tmux-session, MattFlix and Spotlight diagnostics without connecting.
 
-To revert the integration safely: stop using `scripts/vulnwatch-catflix` and launch `CatFlix` or `bin/vulnwatch-tui` directly. No R510 service, firewall, SSH config, or host-key setting is modified by this repository. Remove `~/.config/catflix/state.json` if you want to clear saved guide/channel selection. To roll back code, check out the previous commit on the feature branch or the base branch; no production R510 changes were made. Full physical-console acceptance, deployment and rollback steps are in `V2.4-FINAL-ACCEPTANCE-DEPLOY-ROLLBACK.md`.
+To revert the integration safely: stop using `scripts/vulnwatch-catflix` and launch `MattFlix` or `bin/vulnwatch-tui` directly. No R510 service, firewall, SSH config, or host-key setting is modified by this repository. Remove `~/.config/catflix/state.json` if you want to clear saved guide/channel selection. To roll back code, check out the previous commit on the feature branch or the base branch; no production R510 changes were made. Full physical-console acceptance, deployment and rollback steps are in `V2.4-FINAL-ACCEPTANCE-DEPLOY-ROLLBACK.md`.
 
 ### Logitech Spotlight: USB receiver (`046d:c53e`) and Bluetooth (`046d:b503`)
 
@@ -533,23 +543,23 @@ Verified hardware identities on the Kali workstation:
 
 Both transports use the same verified button mapping and existing playback/guide/controller actions:
 
-| Spotlight button | Hardware event | During CatFlix playback | Inside the channel guide | While `scripts/vulnwatch-catflix` shows VulnWatch |
+| Spotlight button | Hardware event | During MattFlix playback | Inside the channel guide | While `scripts/vulnwatch-catflix` shows VulnWatch |
 | --- | --- | --- | --- | --- |
 | Middle | `EV_KEY`, `KEY_RIGHT` (106), MSC_SCAN `7004f` | Previous channel | Move selection up | Consumed and dropped (never forwarded) |
 | Bottom | `EV_KEY`, `KEY_LEFT` (105), MSC_SCAN `70050` | Next channel | Move selection down | Consumed and dropped (never forwarded) |
-| Top/Pointer, single click | `EV_KEY`, `BTN_LEFT` (272), MSC_SCAN `90001` | Open channel guide | Select highlighted channel | Open local CatFlix guide on Kali |
-| Top/Pointer, double click | Two distinct `BTN_LEFT` press/release pairs | Pause/resume | Select highlighted channel | Open local CatFlix guide on Kali |
+| Top/Pointer, single click | `EV_KEY`, `BTN_LEFT` (272), MSC_SCAN `90001` | Open channel guide | Select highlighted channel | Open local MattFlix guide on Kali |
+| Top/Pointer, double click | Two distinct `BTN_LEFT` press/release pairs | Pause/resume | Select highlighted channel | Open local MattFlix guide on Kali |
 
 V2.4.1 reverses the earlier Middle/Bottom actions after owner physical acceptance: **Middle (`KEY_RIGHT`) navigates up and tunes to the previous channel; Bottom (`KEY_LEFT`) navigates down and tunes to the next channel.** This applies consistently in channel playback, the channel guide, the startup menu, and interactive dashboards such as CH 98 (task highlight up/down). Top keeps its contextual behavior (open guide / select / double-click pause) and QuickLaunch triple-click is unchanged. Physical keyboard arrow mappings are unchanged; circular channel wrap (including CH 00 and last -> first) is preserved.
 
 - `spotlight.py` validates `/sys/class/input/event*/device/id/{bustype,vendor,product}`, device identity (`uniq` or shared sysfs device path) and capabilities before opening or grabbing anything. Supported pairs are USB `046d:c53e` on bus `0003` and Bluetooth `046d:b503` on bus `0005`; bus mismatches are rejected and never opened. Interfaces are never selected by fixed event numbers.
 - **Bluetooth is preferred when both transports are available.** Only one transport is selected at a time (no USB + Bluetooth duplication). At most one interface per role is opened; the keyboard/mouse pair is matched by device identity where possible. The Bluetooth `SPOTLIGHT Keyboard` reports `EV_REL` and extra keys, so the buttons role requires `KEY_LEFT` + `KEY_RIGHT` without `BTN_LEFT`; the pointer role requires `BTN_LEFT` + `EV_REL` without `KEY_LEFT`/`KEY_RIGHT`. On the current Kali check the Bluetooth interfaces resolved dynamically to `/dev/input/event9` (`SPOTLIGHT Keyboard`) and `/dev/input/event10` (`SPOTLIGHT Mouse`).
 - The separate Logitech receiver `046d:c534` and its paired keyboard/mouse interfaces (for example `046d:4023`/`046d:4091`), and unrelated keys/mice/Bluetooth devices (different vendor/product or unsupported capabilities), are never opened or grabbed. `046d:c534` remains recorded as excluded in diagnostics.
-- A background `select()` reader is event-driven (sleeps until a key event, click deadline or rescan). It reads raw `input_event` records, ignores releases, key repeats, pointer movement and unrelated keys, and auto-recovers from USB/Bluetooth sleep, disconnect and reconnect. It also rediscovers the Spotlight after a full Bluetooth controller/adapter disconnect and reconnect, including new event numbers and a new device identity, without an application restart (covered by a regression test). CatFlix never resets or reloads system Bluetooth drivers; recovery uses normal device rediscovery only. It detects recreated device nodes even when the event number stays the same (sysfs device identity plus `stat`/`fstat` node metadata), disconnects stale descriptors, clears old buffers, and reopens/regrabs the new interfaces. Duplicate discovery entries and duplicate role ownership are prevented. It needs no root, never forwards Spotlight events, and releases grabs on exit or `Ctrl+C`.
-- While CatFlix runs, the reader tries `EVIOCGRAB` on the selected interfaces so their keys are not also delivered to the terminal. A per-user ownership lock (`~/.cache/catflix-spotlight.lock`, override `CATFLIX_SPOTLIGHT_LOCK_FILE`) lets only one CatFlix/controller instance open the devices. A competing instance opens nothing, reports `owned_by_other` with the owner PID, and can take over after the owner exits. If a grab is refused by a legacy process that does not hold the lock, CatFlix still reads events and suppresses the matching duplicate terminal arrow for a short dedupe window; real keyboard Left/Right keep working normally. Automated tests, benchmarks and GIF recording subprocesses set `CATFLIX_DISABLE_SPOTLIGHT=1` and `CATFLIX_DISABLE_BATTERY=1`. SSH sessions also disable Spotlight and battery by default (`CATFLIX_SPOTLIGHT_ALLOW_SSH=1` is an explicit override); the controller has its own `--no-spotlight` option and uses the same SSH guard.
+- A background `select()` reader is event-driven (sleeps until a key event, click deadline or rescan). It reads raw `input_event` records, ignores releases, key repeats, pointer movement and unrelated keys, and auto-recovers from USB/Bluetooth sleep, disconnect and reconnect. It also rediscovers the Spotlight after a full Bluetooth controller/adapter disconnect and reconnect, including new event numbers and a new device identity, without an application restart (covered by a regression test). MattFlix never resets or reloads system Bluetooth drivers; recovery uses normal device rediscovery only. It detects recreated device nodes even when the event number stays the same (sysfs device identity plus `stat`/`fstat` node metadata), disconnects stale descriptors, clears old buffers, and reopens/regrabs the new interfaces. Duplicate discovery entries and duplicate role ownership are prevented. It needs no root, never forwards Spotlight events, and releases grabs on exit or `Ctrl+C`.
+- While MattFlix runs, the reader tries `EVIOCGRAB` on the selected interfaces so their keys are not also delivered to the terminal. A per-user ownership lock (`~/.cache/catflix-spotlight.lock`, override `CATFLIX_SPOTLIGHT_LOCK_FILE`) lets only one MattFlix/controller instance open the devices. A competing instance opens nothing, reports `owned_by_other` with the owner PID, and can take over after the owner exits. If a grab is refused by a legacy process that does not hold the lock, MattFlix still reads events and suppresses the matching duplicate terminal arrow for a short dedupe window; real keyboard Left/Right keep working normally. Automated tests, benchmarks and GIF recording subprocesses set `CATFLIX_DISABLE_SPOTLIGHT=1` and `CATFLIX_DISABLE_BATTERY=1`. SSH sessions also disable Spotlight and battery by default (`CATFLIX_SPOTLIGHT_ALLOW_SSH=1` is an explicit override); the controller has its own `--no-spotlight` option and uses the same SSH guard.
 - Double-click detection is configurable with `--spotlight-double-click-ms` (50–2000 ms, default 350) or `CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS`. A single Top click is delayed until the double-click window closes, so the single-click guide action is not triggered before a double-click can be recognized. Use the same option on `scripts/vulnwatch-catflix` so its Top handoff uses the same window.
 - **Long-press Middle/Bottom is not verified and is not claimed.** Key repeats (`value == 2`) are ignored; only distinct press/release clicks are handled. Do not expect long-press actions.
-- **Permissions:** on this Kali account, `matt` has read/write ACL access to the current Bluetooth `/dev/input/event9` and `/dev/input/event10`; no system permissions, udev rules, Bluetooth pairing or systemd configuration were modified. Unprivileged `open()` succeeded for both interfaces and `EVIOCGRAB` succeeded and released on the keyboard interface; the pointer grab returned `EBUSY` during the check because an already-running CatFlix process owned it (not a permission error). If another account or fresh install lacks access, CatFlix reports `permission_denied` and the controller fails closed. Do not assume a successful `sudo evtest` proves unprivileged access; check `Diagnostics` as the normal user. Do not install a udev rule without approval. A proposed narrow rule (only if access is actually missing, and only after approval) is:
+- **Permissions:** on this Kali account, `matt` has read/write ACL access to the current Bluetooth `/dev/input/event9` and `/dev/input/event10`; no system permissions, udev rules, Bluetooth pairing or systemd configuration were modified. Unprivileged `open()` succeeded for both interfaces and `EVIOCGRAB` succeeded and released on the keyboard interface; the pointer grab returned `EBUSY` during the check because an already-running MattFlix process owned it (not a permission error). If another account or fresh install lacks access, MattFlix reports `permission_denied` and the controller fails closed. Do not assume a successful `sudo evtest` proves unprivileged access; check `Diagnostics` as the normal user. Do not install a udev rule without approval. A proposed narrow rule (only if access is actually missing, and only after approval) is:
 
 ```udev
 # /etc/udev/rules.d/70-catflix-spotlight.rules
@@ -558,10 +568,10 @@ SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="046d", ATTRS{idProduct}=
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="b503", TAG+="uaccess"
 ```
 
-- Diagnostics: `CatFlix --diagnostics` and `scripts/vulnwatch-catflix --diagnostics` report available transports, selected transport (Bluetooth preferred / USB fallback), selection policy, selected roles and paths, bus/product/identity, capabilities, readability, writability, openability (read-only probe), connection state (`available`, `permission_denied`, `open_failed`, `no_devices`), and excluded/ignored devices. Neither command grabs devices or prints credentials. Runtime `SpotlightInput.diagnostics_lines()` reports `runtime_selected_transport`, `connection_state`, active devices/grabs, reconnect count, last disconnect and open/grab errors.
+- Diagnostics: `MattFlix --diagnostics` and `scripts/vulnwatch-catflix --diagnostics` report available transports, selected transport (Bluetooth preferred / USB fallback), selection policy, selected roles and paths, bus/product/identity, capabilities, readability, writability, openability (read-only probe), connection state (`available`, `permission_denied`, `open_failed`, `no_devices`), and excluded/ignored devices. Neither command grabs devices or prints credentials. Runtime `SpotlightInput.diagnostics_lines()` reports `runtime_selected_transport`, `connection_state`, active devices/grabs, reconnect count, last disconnect and open/grab errors.
 - In local same-terminal VulnWatch development mode (running the VulnWatch TUI directly on the same machine instead of through `scripts/vulnwatch-catflix`), Spotlight handling is not active; use the controller for the verified Spotlight handoff.
 
-**Bluetooth Spotlight acceptance commands** (close any other CatFlix instance first; run on the physical console or the active terminal):
+**Bluetooth Spotlight acceptance commands** (close any other MattFlix instance first; run on the physical console or the active terminal):
 
 ```sh
 cd /home/matt/CatFlix
@@ -571,11 +581,11 @@ python3 -m unittest tests.test_spotlight tests.test_vulnwatch_controller -q
 ./catflix.py --no-logo --mode eco --channel fireplace   # test Top/Middle/Bottom/double-click; let it sleep/reconnect
 ```
 
-Expected: Bluetooth is selected when present; USB is used when Bluetooth is absent; one button press produces one action; Middle = previous channel/up, Bottom = next channel/down, Top = guide/select, double-click = pause/resume; sleep/disconnect/reconnect recovers without restarting CatFlix, including after a Bluetooth adapter/controller failure (CatFlix only rediscovers devices; it never resets system Bluetooth drivers). Full physical acceptance steps are in `CHATGPT-HANDOFF-LATEST.md`.
+Expected: Bluetooth is selected when present; USB is used when Bluetooth is absent; one button press produces one action; Middle = previous channel/up, Bottom = next channel/down, Top = guide/select, double-click = pause/resume; sleep/disconnect/reconnect recovers without restarting MattFlix, including after a Bluetooth adapter/controller failure (MattFlix only rediscovers devices; it never resets system Bluetooth drivers). Full physical acceptance steps are in `CHATGPT-HANDOFF-LATEST.md`.
 
 ## Spotlight battery notifications (BlueZ D-Bus)
 
-CatFlix reads the Bluetooth Spotlight battery from BlueZ through read-only D-Bus calls (`busctl --system` one-shot snapshot plus `gdbus monitor --system --dest org.bluez` event stream). There is no periodic polling loop. `org.bluez.Battery1.Percentage` and `Source` and `org.bluez.Device1.Connected` are read from the connected Spotlight; the current hardware exposes `Percentage = 100` and `Source = "GATT Battery Service"`, but does **not** expose `Charging` or `Status`. Charging is therefore reported as `unknown (not exposed by BlueZ Battery1)`. CatFlix never infers charging from a rising percentage; it shows charging only when hardware/OS explicitly exposes `org.bluez.Battery1.Charging = true` or a charging `Status` string.
+MattFlix reads the Bluetooth Spotlight battery from BlueZ through read-only D-Bus calls (`busctl --system` one-shot snapshot plus `gdbus monitor --system --dest org.bluez` event stream). There is no periodic polling loop. `org.bluez.Battery1.Percentage` and `Source` and `org.bluez.Device1.Connected` are read from the connected Spotlight; the current hardware exposes `Percentage = 100` and `Source = "GATT Battery Service"`, but does **not** expose `Charging` or `Status`. Charging is therefore reported as `unknown (not exposed by BlueZ Battery1)`. MattFlix never infers charging from a rising percentage; it shows charging only when hardware/OS explicitly exposes `org.bluez.Battery1.Charging = true` or a charging `Status` string.
 
 ### Notifications and guide indicator
 
@@ -589,7 +599,7 @@ CatFlix reads the Bluetooth Spotlight battery from BlueZ through read-only D-Bus
 
 `./catflix.py --diagnostics` adds a read-only `Spotlight battery (BlueZ D-Bus)` section: enabled state, `org.bluez.Battery1` interface, event monitor/`busctl` availability, `battery_available`, percentage, connected state, charging and its source, `Source`, `device_path`, `address`, and `error` if any. `BatteryMonitor.diagnostics_lines()` also reports runtime monitor state, refreshes, restarts, events, last event, percentage/connection/charging and device path. Diagnostics never write Bluetooth properties, change pairing, or alter system/R510 services.
 
-Live read-only check on 2026-12-24: `/org/bluez/hci0/dev_F1_37_2F_5C_39_D2` (`F1:37:2F:5C:39:D2`), `Connected = true`, `org.bluez.Battery1.Percentage = 100`, `Source = "GATT Battery Service"`; `charging` is `unknown (not exposed by BlueZ Battery1)`. A stale bonded `dev_F1_37_2F_5C_39_D0` is disconnected and has no `Battery1`; CatFlix selects the connected Spotlight and accepts BlueZ device property signals globally so a reconnect under another object path is not missed. Live diagnostics output was verified unprivileged; no Bluetooth settings, pairing, R510 services or controller files were changed.
+Live read-only check on 2026-12-24: `/org/bluez/hci0/dev_F1_37_2F_5C_39_D2` (`F1:37:2F:5C:39:D2`), `Connected = true`, `org.bluez.Battery1.Percentage = 100`, `Source = "GATT Battery Service"`; `charging` is `unknown (not exposed by BlueZ Battery1)`. A stale bonded `dev_F1_37_2F_5C_39_D0` is disconnected and has no `Battery1`; MattFlix selects the connected Spotlight and accepts BlueZ device property signals globally so a reconnect under another object path is not missed. Live diagnostics output was verified unprivileged; no Bluetooth settings, pairing, R510 services or controller files were changed.
 
 ### Battery checks and physical acceptance
 
@@ -606,18 +616,18 @@ python3 -m unittest tests.test_battery tests.test_v22 tests.test_quicklaunch tes
 
 Manual physical checks: at startup the upper-right `SPOTLIGHT Connected - ...%` card appears and auto-dismisses after 5 seconds; opening the guide shows the battery indicator in the header without clipping at 80×30; letting the Spotlight sleep/power off shows `Disconnected` and `BAT OFF`, and reconnecting shows a fresh connection event; existing remote controls still work and Eco remains 12 FPS; quitting with `q` restores the console. Current hardware does not expose charging and the battery was at 100%, so physical charging, low, critical and drain-to-low transitions still need hardware that reports those states; they are covered by automated tests. No system Bluetooth setting or production R510 service was modified.
 
-## CatFlix QuickLaunch — Spotlight Top triple-click
+## MattFlix QuickLaunch — Spotlight Top triple-click
 
-QuickLaunch adds a lightweight, unprivileged launcher for the physical Kali console (`tty4`). At an idle zsh prompt, triple-clicking the Spotlight Top button within 1000 ms runs CatFlix in Eco mode directly in the active terminal; quitting CatFlix returns to the original shell and QuickLaunch resumes listening.
+QuickLaunch adds a lightweight, unprivileged launcher for the physical Kali console (`tty4`). At an idle zsh prompt, triple-clicking the Spotlight Top button within 1000 ms runs MattFlix in Eco mode directly in the active terminal; quitting MattFlix returns to the original shell and QuickLaunch resumes listening.
 
 ### Behaviour and safety
 
 - Only the Spotlight pointer role's Top button (`EV_KEY BTN_LEFT`, 272) counts. Three presses within **1000 ms** launch; single clicks, double clicks, slow/incomplete gestures, pointer movement, releases, key repeats and duplicate press events (within 25 ms) do nothing.
 - QuickLaunch uses the same dynamic discovery, bus/vendor/product/identity/capability validation, Bluetooth preference (`046d:b503`) and USB fallback (`046d:c53e`) as Spotlight input. It never opens unrelated keyboards/mice, the `046d:c534` receiver or the Spotlight keyboard/buttons role. Bluetooth sleep/disconnect/reconnect recovery is provided by `spotlight.py`.
-- While CatFlix runs, the listener has already stopped and released its grab, so existing remote controls keep ownership and QuickLaunch never competes for input. It never starts a second CatFlix instance.
+- While MattFlix runs, the listener has already stopped and released its grab, so existing remote controls keep ownership and QuickLaunch never competes for input. It never starts a second MattFlix instance.
 - The shell listener starts only while zsh is idle at the prompt. `preexec` stops it before **any** command, so it never interrupts active commands and never listens over VulnWatch, SSH, tmux or Freebuff. Target defaults to `/dev/tty4`; `TMUX`, `SSH_CONNECTION`, `SSH_TTY`, `FREEBUFF`, `CODEBUFF` and `STY` block it. The owner shell must be alive, have the target TTY as stdin, and be the terminal's foreground process group (checked through `/proc/<pid>/stat` `tpgid`).
-- A per-user non-blocking `flock` lock prevents duplicate listeners. Existing CatFlix/VulnWatch processes block launch. The explicit state file is `~/.config/catflix/quicklaunch.enabled` (`CATFLIX_QUICKLAUNCH_STATE_FILE` overrides it for tests).
-- `scripts/catflix-quicklaunch.zsh` integrates with the existing zsh via `precmd`, `preexec`, `zshexit` and a `zle -F` pipe handler. It launches `run.sh --eco` **directly in the foreground** (or `CATFLIX_QUICKLAUNCH_BIN` for tests); no keystrokes or commands are injected into the terminal. Before launch it captures the current ZLE buffer through a registered widget: if the user has typed a partial line, CatFlix is not started and the line is preserved. After CatFlix exits the listener restarts and the prompt redraws.
+- A per-user non-blocking `flock` lock prevents duplicate listeners. Existing MattFlix/VulnWatch processes block launch. The explicit state file is `~/.config/catflix/quicklaunch.enabled` (`CATFLIX_QUICKLAUNCH_STATE_FILE` overrides it for tests).
+- `scripts/catflix-quicklaunch.zsh` integrates with the existing zsh via `precmd`, `preexec`, `zshexit` and a `zle -F` pipe handler. It launches `run.sh --eco` **directly in the foreground** (or `CATFLIX_QUICKLAUNCH_BIN` for tests); no keystrokes or commands are injected into the terminal. Before launch it captures the current ZLE buffer through a registered widget: if the user has typed a partial line, MattFlix is not started and the line is preserved. After MattFlix exits the listener restarts and the prompt redraws.
 - No root, udev rules, systemd units, permissions, Bluetooth pairing, R510 services or shell startup files are modified by repository code. The existing zsh (`/usr/bin/zsh`) and `~/.zshrc` were inspected read-only; QuickLaunch is **disabled by default** and its integration line is not installed in `~/.zshrc`.
 
 ### Enable, install and disable
@@ -636,7 +646,7 @@ Installation requires your approval because it edits your shell startup file. No
 source /home/matt/CatFlix/scripts/catflix-quicklaunch.zsh
 ```
 
-Run `scripts/catflix-quicklaunch enable` once. If another CatFlix instance is running, exit it normally (`q`); do not kill unrelated processes. `status` and `diagnostics` run from tmux/SSH report `env_block` because those environments are intentionally blocked; run them on physical `tty4` for physical status. Any command typed at the integrated prompt stops the listener for the duration of that command (`preexec`); it restarts automatically when the prompt returns. To inspect a live listener, run diagnostics from another terminal with the tty4 shell PID and `--tty /dev/tty4` (use `env -u TMUX -u SSH_CONNECTION -u SSH_TTY` if you only want the diagnostic process's environment block out of the report).
+Run `scripts/catflix-quicklaunch enable` once. If another MattFlix instance is running, exit it normally (`q`); do not kill unrelated processes. `status` and `diagnostics` run from tmux/SSH report `env_block` because those environments are intentionally blocked; run them on physical `tty4` for physical status. Any command typed at the integrated prompt stops the listener for the duration of that command (`preexec`); it restarts automatically when the prompt returns. To inspect a live listener, run diagnostics from another terminal with the tty4 shell PID and `--tty /dev/tty4` (use `env -u TMUX -u SSH_CONNECTION -u SSH_TTY` if you only want the diagnostic process's environment block out of the report).
 
 Uninstall:
 
@@ -651,18 +661,18 @@ catflix-quicklaunch-unload    # in the integrated zsh; or close/reopen the tty4 
 
 ### Idle resource usage
 
-Measured in an isolated private-PTY zsh prompt with a clean environment, running `scripts/catflix-quicklaunch listen` with real Spotlight discovery/`SpotlightInput` and sampling `/proc/<pid>/stat` for 10 s: **3 CPU ticks over 10 s (30 ms) = 0.30% of one core**, RSS start/end **18.3 MB / 18.3 MB**. The listener is event-driven (`select`); it wakes on input, an optional click deadline, device rescans (1 s) and a 1 s owner/tty liveness check. The existing tty4 CatFlix process owned the pointer grab during this measurement, so the grab was unavailable; this is a single-run harness measurement, not a physical grab-held measurement. Re-measure on physical tty4 after closing other CatFlix instances if needed.
+Measured in an isolated private-PTY zsh prompt with a clean environment, running `scripts/catflix-quicklaunch listen` with real Spotlight discovery/`SpotlightInput` and sampling `/proc/<pid>/stat` for 10 s: **3 CPU ticks over 10 s (30 ms) = 0.30% of one core**, RSS start/end **18.3 MB / 18.3 MB**. The listener is event-driven (`select`); it wakes on input, an optional click deadline, device rescans (1 s) and a 1 s owner/tty liveness check. The existing tty4 MattFlix process owned the pointer grab during this measurement, so the grab was unavailable; this is a single-run harness measurement, not a physical grab-held measurement. Re-measure on physical tty4 after closing other MattFlix instances if needed.
 
 ### Physical acceptance commands and checks
 
-Run on the physical Kali console at an idle `tty4` zsh prompt (close any running CatFlix normally with `q` first; never kill unrelated processes):
+Run on the physical Kali console at an idle `tty4` zsh prompt (close any running MattFlix normally with `q` first; never kill unrelated processes):
 
 ```sh
 cd /home/matt/CatFlix
 
-# 1. Confirm branch/clean tree and that only one CatFlix will be used
+# 1. Confirm branch/clean tree and that only one MattFlix will be used
 python3 scripts/catflix-quicklaunch status
-ps -eo pid,tty,args | grep -E 'CatFlix|catflix.py|vulnwatch-catflix' | grep -v grep || true
+ps -eo pid,tty,args | grep -E 'MattFlix|catflix.py|vulnwatch-catflix' | grep -v grep || true
 
 # 2. Enable QuickLaunch and source the integration temporarily in the existing
 #    tty4 zsh. This does NOT edit ~/.zshrc and needs no startup-file approval:
@@ -679,16 +689,16 @@ python3 -m unittest discover -s tests -q
 
 Manual physical checks:
 
-1. **No launch on incomplete gestures:** single Top click, double Top click, and three deliberately slow clicks (total more than 1000 ms) must not launch CatFlix or type into the terminal.
-2. **Triple-click launch:** three quick Top clicks within 1000 ms (previous physical tests were ~520 ms and ~632 ms) launch CatFlix in Eco mode in the same terminal. Press `q`; CatFlix exits, the original zsh prompt returns, and QuickLaunch resumes listening (a subsequent triple-click works again).
-3. **Remote controls while running:** while CatFlix runs, Top/Middle/Bottom, guide navigation, and double-click pause/resume behave as before; there is no competing listener or second CatFlix instance.
+1. **No launch on incomplete gestures:** single Top click, double Top click, and three deliberately slow clicks (total more than 1000 ms) must not launch MattFlix or type into the terminal.
+2. **Triple-click launch:** three quick Top clicks within 1000 ms (previous physical tests were ~520 ms and ~632 ms) launch MattFlix in Eco mode in the same terminal. Press `q`; MattFlix exits, the original zsh prompt returns, and QuickLaunch resumes listening (a subsequent triple-click works again).
+3. **Remote controls while running:** while MattFlix runs, Top/Middle/Bottom, guide navigation, and double-click pause/resume behave as before; there is no competing listener or second MattFlix instance.
 4. **Busy command:** run `sleep 5` at the tty4 prompt; triple-click Top during `sleep` — nothing launches and `sleep` is not interrupted. After it finishes, triple-click launches normally.
 5. **Blocked environments:** from SSH/tmux, `status`/`diagnostics` report `env_block` and no listener starts; no launch over VulnWatch, SSH, tmux or Freebuff.
-6. **Duplicate instance:** with another CatFlix already running, triple-clicking at tty4 must not start a second instance (diagnostics lists the running instance).
+6. **Duplicate instance:** with another MattFlix already running, triple-clicking at tty4 must not start a second instance (diagnostics lists the running instance).
 7. **Bluetooth disconnect/sleep:** let the Spotlight sleep/disconnect and reconnect; a subsequent triple-click must still launch and existing buttons must keep working.
 
 <p align="center">
-  <img src="assets/gifs/catflix-trailer.gif" alt="CatFlix trailer: startup logo, live previews across the channel lineup with TV-static transitions, and the closing message Made for cats. Enjoyed by humans." width="860">
+  <img src="assets/gifs/catflix-trailer.gif" alt="MattFlix trailer: startup logo, live previews across the channel lineup with TV-static transitions, and the closing message Made for cats. Enjoyed by humans." width="860">
 </p>
 
 *Trailer: the real startup logo, live previews across the channel lineup (including CH 10–CH 17) with the actual transition wipes, and the closing card — “Made for cats. Enjoyed by humans.”*
@@ -905,8 +915,8 @@ These eight channels use the same real-app recorder and golden TV overlay. Every
       Mallard ducks paddle with ducklings trailing behind, frogs hop between lily pads, dragonflies dart, fish swim below the surface, reeds sway, and ripples expand.
     </td>
     <td align="center" width="50%">
-      <a href="assets/gifs/catflix-arcade.gif"><img src="assets/gifs/catflix-arcade.gif" alt="CH 17 CatFlix Arcade — original retro arcade animation with moving sprites, collectibles, and effects" width="100%"></a>
-      <br><strong>CH 17 · CatFlix Arcade</strong><br>
+      <a href="assets/gifs/catflix-arcade.gif"><img src="assets/gifs/catflix-arcade.gif" alt="CH 17 MattFlix Arcade — original retro arcade animation with moving sprites, collectibles, and effects" width="100%"></a>
+      <br><strong>CH 17 · MattFlix Arcade</strong><br>
       An original retro arcade-inspired autonomous game: a pixel cat ship catches falling stars and gems, dodges bouncing hazards, and triggers colorful particle bursts.
     </td>
   </tr>
@@ -932,8 +942,8 @@ These eight channels use the same real-app recorder and golden TV overlay. Every
 | `14` | CH 14 | **Haunted House** | Haunted mansion, bats, friendly ghosts, spiders, spiderwebs, drifting fog, gravestones, pumpkins, and moonlight. |
 | `15` | CH 15 | **Dinosaur World** | Prehistoric ferns and cycads, walking dinosaurs, flying reptiles, and animated volcanoes with lava and ash. |
 | `16` | CH 16 | **Duck Pond** | Ducks with trailing ducklings, frogs, lily pads, dragonflies, fish, reeds, and expanding water ripples. |
-| `17` | CH 17 | **CatFlix Arcade** | Original retro arcade-inspired autonomous action with moving sprites, collectibles, and colorful effects. |
-| `18` | CH 18 | **CatFlix News Network** | Real headlines from verified public feeds read by fictional cat anchors Walter Catkite and Katie Purric, with desk, world map, ON AIR, ticker, lower thirds, and speech bubbles. |
+| `17` | CH 17 | **MattFlix Arcade** | Original retro arcade-inspired autonomous action with moving sprites, collectibles, and colorful effects. |
+| `18` | CH 18 | **MattFlix News Network** | Real headlines from verified public feeds read by fictional cat anchors Walter Catkite and Katie Purric, with desk, world map, ON AIR, ticker, lower thirds, and speech bubbles. |
 | `19` | CH 19 | **Fireplace 24/7** | Full-screen physical-fireplace look: layered procedural flames, large logs, glowing charcoal, embers, ash and sparks; brief tune-in brand fades; no cats, furniture, windows or persistent captions. |
 | `25` | CH 25 | **Bible Stories TV** | Animated read-along episodes <em>The Birth of Jesus</em>, <em>David and Goliath</em> and <em>The Sermon on the Mount</em>; KJV quotations labelled with references and original narration marked separately. |
 | `26` | CH 26 | **The Classics** | Animated read-along episodes <em>Plato's Allegory of the Cave</em>, <em>The Trial of Socrates</em>, <em>Plato's Sophist</em>, <em>Augustine's City of God</em> and <em>The Pilgrim's Progress</em>; public-domain quotations with references. |
@@ -951,7 +961,7 @@ These eight channels use the same real-app recorder and golden TV overlay. Every
 | `33` | CH 33 | **Ocean Sunset** | Slow sun arc over layered waves, sun glitter, clouds and a distant sail. Ambient category. |
 | `98` | CH 98 | **Daily Tasks** | Mr. Whiskers presents today's task list from Lyra (private `catflix-tasks` repo). Check items off with the remote; state syncs back. Never in shuffle. |
 | `99` | CH 99 | **Customer Information Network** | Looping offline five-minute help channel: Mr. Whiskers, animated Spotlight remote, classic guide, modes, battery, QuickLaunch, troubleshooting, promos and planned-feature roadmap. Excluded from automatic shuffle by default. |
-| `S` (not numbered) | — | **CatFlix Shuffle** | A new random scene every 30–90 seconds from CH 01–CH 18 (CH 18 optional with `--no-news-in-shuffle`; CH 99 excluded by default, opt in with `--ci-in-shuffle`). Shuffle never occupies a channel number. |
+| `S` (not numbered) | — | **MattFlix Shuffle** | A new random scene every 30–90 seconds from CH 01–CH 18 (CH 18 optional with `--no-news-in-shuffle`; CH 99 excluded by default, opt in with `--ci-in-shuffle`). Shuffle never occupies a channel number. |
 | — | CH 00 | **VulnWatch** *(reserved)* | Reserved for the actual remote VulnWatch dashboard. Never assigned to shuffle and never included in automatic shuffle. Shown in the guide only with `--vulnwatch`. |
 
 The six original channels, the eight v2.0 channels, CH 18, the 14-channel Ambient Collection (CH 06, CH 19–CH 24, CH 27–CH 33), CH 25, CH 26 and CH 99 make up the lineup. The three bonus scenes remain available on keys `7`–`9` and in automatic shuffle. CH 19, CH 25, CH 26, the Ambient Collection channels and CH 99 are excluded from automatic shuffle. CLI aliases include `19`/`fireplace247`/`24/7`/`flame`, `25`/`ch25`/`bible`/`bible stories`/`scripture`, `26`/`ch26`/`classics`/`the classics`/`plato`, `20`/`rainy`/`rainy night`, `21`/`library`/`old library`, `22`/`midnight`/`train`, `23`/`mountain`, `24`/`cafe`, `27`/`lighthouse`, `28`/`zen`, `29`/`aurora`/`northern lights`, `30`/`orbit`/`observatory`, `31`/`2002`/`back to 2002`, `32`/`sanctuary`, `33`/`sunset`, `fish`, `fish tank`, `aquarium`, `bird`, `bug`, `space`, `space cats`, `fire`, `xmas`, `christmas`, `snow`, `cats`, `rainforest`/`rain`/`jungle`, `deepsea`/`deep sea`/`ocean`, `farm`/`farm life`, `maze`/`mouse maze`, `haunted`/`haunted house`, `dinosaur`/`dino`, `duckpond`/`duck pond`/`pond`, `arcade`/`game`, `news`/`catflix news`/`cfnn`, `99`/`ch99`/`customerinfo`/`customer info`/`info`/`ci`/`cin`, and `shuffle` for shuffle. `--channel 0` is rejected because CH 00 is reserved.
@@ -960,7 +970,7 @@ The six original channels, the eight v2.0 channels, CH 18, the 14-channel Ambien
 
 Every channel draws the same television chrome over the scene:
 
-- **Upper-left:** golden `▶ CATFLIX` branding.
+- **Upper-left:** golden `▶ MATTFLIX` branding.
 - **Upper-right:** channel number and title, for example `CH 01 · Mouse Hunt` or `CH 06 · Cozy Fireplace`.
 - **Lower-left:** live status, for example `● LIVE · Space Cats`, `● LIVE · Cozy Fireplace` or `● LIVE · Bible Stories TV`.
 - **Lower-right:** mode indicator — `PURR MODE ENABLED`, `ZEN MODE ENABLED`, `TWEET MODE ENABLED`, `BUZZ MODE ENABLED`, `COSMIC MODE ENABLED`, `COZY MODE ENABLED`, and so on.
@@ -972,17 +982,17 @@ Every channel draws the same television chrome over the scene:
 
 ### Linux
 
-Requirements: Python 3.9+ with the standard `curses` module and a 256-colour terminal. No pip packages are needed to run CatFlix.
+Requirements: Python 3.9+ with the standard `curses` module and a 256-colour terminal. No pip packages are needed to run MattFlix.
 
 ```sh
 git clone https://github.com/Mattjhagen/CatFlix.git
-cd CatFlix
+cd MattFlix
 chmod +x catflix.py run.sh
 mkdir -p ~/.local/bin
-ln -sfn "$PWD/catflix.py" ~/.local/bin/CatFlix
+ln -sfn "$PWD/catflix.py" ~/.local/bin/MattFlix
 ```
 
-Make sure `~/.local/bin` is on your `PATH`, then run `CatFlix` from any folder. If your Python lives somewhere unusual, put `PYTHON=/path/to/python3` in the environment when using `run.sh`.
+Make sure `~/.local/bin` is on your `PATH`, then run `MattFlix` from any folder. If your Python lives somewhere unusual, put `PYTHON=/path/to/python3` in the environment when using `run.sh`.
 
 ### macOS
 
@@ -990,21 +1000,21 @@ Requirements: Python 3.9+ (from python.org or Homebrew) and Terminal/iTerm2 with
 
 ```sh
 git clone https://github.com/Mattjhagen/CatFlix.git
-cd CatFlix
+cd MattFlix
 chmod +x catflix.py run.sh
 mkdir -p ~/.local/bin
-ln -sfn "$PWD/catflix.py" ~/.local/bin/CatFlix
+ln -sfn "$PWD/catflix.py" ~/.local/bin/MattFlix
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-If `TERM` is unusual, start it explicitly with `TERM=xterm-256color CatFlix`.
+If `TERM` is unusual, start it explicitly with `TERM=xterm-256color MattFlix`.
 
 ## Quick start
 
 ```sh
 ./run.sh                                  # animated logo, then the retro TV channel menu
 python3 catflix.py                        # same, using Python directly
-CatFlix                                   # global command from the symlink above
+MattFlix                                   # global command from the symlink above
 
 python3 catflix.py --channel mice         # CH 01 · Mouse Hunt
 python3 catflix.py --channel fish         # CH 02 · Fish Tank
@@ -1028,9 +1038,9 @@ python3 catflix.py --channel maze         # CH 13 · Mouse Maze
 python3 catflix.py --channel haunted      # CH 14 · Haunted House
 python3 catflix.py --channel dinosaur     # CH 15 · Dinosaur World
 python3 catflix.py --channel duckpond     # CH 16 · Duck Pond
-python3 catflix.py --channel arcade       # CH 17 · CatFlix Arcade
-python3 catflix.py --channel news         # CH 18 · CatFlix News Network
-python3 catflix.py --channel 18           # CH 18 · CatFlix News Network
+python3 catflix.py --channel arcade       # CH 17 · MattFlix Arcade
+python3 catflix.py --channel news         # CH 18 · MattFlix News Network
+python3 catflix.py --channel 18           # CH 18 · MattFlix News Network
 python3 catflix.py --channel news --news-offline   # cache only (no network)
 python3 catflix.py --channel 97           # CH 97 · Daily Briefing Broadcast
 python3 catflix.py --channel dailybrief   # CH 97 · Daily Briefing Broadcast
@@ -1044,7 +1054,7 @@ python3 catflix.py --cat-mode --duration 30
 python3 catflix.py --cat-mode --duration 0   # continuous Cat Mode
 python3 catflix.py --ascii                # ASCII-only graphics
 python3 catflix.py --no-logo --channel space
-python3 catflix.py --channel 38                  # CH 38 · CatFlix Cinema
+python3 catflix.py --channel 38                  # CH 38 · MattFlix Cinema
 CATFLIX_CINEMA_TEST_SOURCE=1 python3 catflix.py --channel 38   # synthetic cinema, no R510
 python3 catflix.py --list-channels
 ```
@@ -1056,7 +1066,7 @@ python3 catflix.py --list-channels
 | Key | Action |
 | --- | --- |
 | `1`–`9` | Tune directly to CH 01–CH 09. `3`–`8` tune immediately; `1`, `2` and `9` wait briefly (about 0.75 s) for a possible second digit, then resolve to CH 01 / CH 02 / CH 09. |
-| `10`–`18`, `19`, `25`, `26`, `97`–`99` | Two-digit channel selection with a short input timeout: `10`–`18` entertainment and news, `19` Fireplace 24/7, `25` Bible Stories TV, `26` The Classics, `97` Daily Briefing, `98` Interactive Daily Dashboard, `99` Customer Information. `17` is Arcade and `18` is CatFlix News Network. |
+| `10`–`18`, `19`, `25`, `26`, `97`–`99` | Two-digit channel selection with a short input timeout: `10`–`18` entertainment and news, `19` Fireplace 24/7, `25` Bible Stories TV, `26` The Classics, `97` Daily Briefing, `98` Interactive Daily Dashboard, `99` Customer Information. `17` is Arcade and `18` is MattFlix News Network. |
 | `0` | Reserved for CH 00. Ignored in standalone mode; in `--vulnwatch` integration mode it returns to the VulnWatch gateway. It never selects shuffle. |
 | `↑` / `↓` | Previous / next channel during playback (guide order, wraps). On CH 98 they move the task highlight instead. |
 | `←` / `→` | Open the channel guide; inside the guide, move the selected half-hour program column |
@@ -1076,7 +1086,7 @@ python3 catflix.py --list-channels
 
 **Classic satellite guide controls:** `↑`/`↓` or `j`/`k` select a channel row (the grid scrolls smoothly), `←`/`→` move the selected program cell across the current and upcoming half-hour columns, `PageUp`/`PageDown`/`Home`/`End` jump through the channel rows, digits jump the highlight (two-digit input supported, including `18` and `97`–`99`), `Enter` watches the selected channel, `Esc` closes the guide and returns to the previously watched channel, `S` toggles shuffle and closes the guide, `Space` pauses/resumes, `H` toggles the HUD, and `Q` quits. The upper-right panel follows the selected channel and half-hour program; the upper-left preview stays clipped; CH 00 is a safe informational preview only. Changing channels in playback shows the classic channel information banner.
 
-**Logitech Spotlight (USB `046d:c53e` or Bluetooth `046d:b503`) controls:** Middle (`KEY_RIGHT`) = previous channel during playback and move selection up in the guide; Bottom (`KEY_LEFT`) = next channel during playback and move selection down in the guide; Top single click = open guide (in playback), select the highlighted channel (in the guide), or select at the startup menu; Top double-click = pause/resume in playback (select in the guide/startup menu). On CH 98, Middle/Bottom move the task highlight up/down. In the integrated VulnWatch display, Top opens the local CatFlix guide. Keyboard arrow mappings are unchanged: Left/Right still open the guide, and Up/Down still step channels (or move the CH 98 highlight). Spotlight events never become VulnWatch admin/patch commands. Long-press is unverified and unsupported.
+**Logitech Spotlight (USB `046d:c53e` or Bluetooth `046d:b503`) controls:** Middle (`KEY_RIGHT`) = previous channel during playback and move selection up in the guide; Bottom (`KEY_LEFT`) = next channel during playback and move selection down in the guide; Top single click = open guide (in playback), select the highlighted channel (in the guide), or select at the startup menu; Top double-click = pause/resume in playback (select in the guide/startup menu). On CH 98, Middle/Bottom move the task highlight up/down. In the integrated VulnWatch display, Top opens the local MattFlix guide. Keyboard arrow mappings are unchanged: Left/Right still open the guide, and Up/Down still step channels (or move the CH 98 highlight). Spotlight events never become VulnWatch admin/patch commands. Long-press is unverified and unsupported.
 
 **Retro TV menu:** `↑`/`↓` or `j`/`k` browse, `←`/`→` also move through the list, `1`–`9` tune directly, two-digit `10`–`18` and `97`–`99` tune directly with the short timeout, `S` selects shuffle, `Enter` watches the selected row, and `Q`/`Esc` quits. Spotlight Middle/Bottom browse up/down and Top selects the highlighted row with the same mapping as playback and the guide.
 
@@ -1093,12 +1103,12 @@ in the guide and tune directly with `97` / `98` / `99`; CH 97 and CH 98 are
 segments: welcome, the three-button Logitech Spotlight remote (each button
 highlights in turn), the program guide, channel changing, pause/shuffle/
 speed modes, a read-only summary of today's tasks, troubleshooting, channel
-previews, a CatFlix News segment, and a clearly-labelled coming-soon segment (Bluetooth pairing,
+previews, a MattFlix News segment, and a clearly-labelled coming-soon segment (Bluetooth pairing,
 remote battery, and QuickLaunch triple-click are not available yet).
 
 **News:** `tasks.json` may carry an optional `news` array (outages,
 deadlines, anything Matty asked Lyra to watch). Headlines scroll in the
-CH 98 ticker (high priority first), appear in a CATFLIX NEWS panel under the
+CH 98 ticker (high priority first), appear in a MATTFLIX NEWS panel under the
 tasks when the screen allows (80x30 included), rotate through a Mr.
 Whiskers lower-third when high priority, and get their own segment on
 CH 99. Expired items hide automatically; absent `news` changes nothing.
@@ -1117,8 +1127,8 @@ Leave with `←`/`→` (guide) or by typing another channel.
 ![CH 99 · Customer Information](assets/gifs/customer-info.gif)
 
 The list lives in a **private** companion repository —
-<https://github.com/Mattjhagen/catflix-tasks.git> — because this CatFlix repo
-is public and tasks are personal. One-time setup on the CatFlix machine:
+<https://github.com/Mattjhagen/catflix-tasks.git> — because this MattFlix repo
+is public and tasks are personal. One-time setup on the MattFlix machine:
 
 ```sh
 git clone git@github.com:Mattjhagen/catflix-tasks.git ~/.local/share/catflix-tasks
@@ -1127,7 +1137,7 @@ cd ~/.local/share/catflix-tasks
 git add tasks.json && git commit -m "Seed tasks" && git push
 ```
 
-Use the SSH clone URL so CatFlix can push check-offs back. Lyra commits a
+Use the SSH clone URL so MattFlix can push check-offs back. Lyra commits a
 fresh `tasks.json` each morning (the Muse GitHub App needs access to the
 `catflix-tasks` repository for that); CH 97/98 reload on open, on `R`, and in
 the background, and push `tasks-state.json` after each check-off — all in the
@@ -1138,7 +1148,7 @@ contract: [TASKS-CHANNEL-SPEC.md](TASKS-CHANNEL-SPEC.md).
 
 ## Cat Mode
 
-`CatFlix --cat-mode` is the unattended mode for real cats:
+`MattFlix --cat-mode` is the unattended mode for real cats:
 
 - No logo, menu, status bar, hints, jokes, or speech captions. The whole terminal is animation.
 - Rotates scenes automatically, even if you name a starting channel.
@@ -1149,13 +1159,13 @@ contract: [TASKS-CHANNEL-SPEC.md](TASKS-CHANNEL-SPEC.md).
 
 ## CH 06 · Cozy Fireplace (v2.4)
 
-![CatFlix — Cozy Fireplace](assets/gifs/cozy-fireplace.gif)
+![MattFlix — Cozy Fireplace](assets/gifs/cozy-fireplace.gif)
 
 Cozy Fireplace is now a year-round cabin hearth: a detailed stone-and-brick fireplace, wooden mantel, layered orange/red/yellow flames, glowing embers, occasional rising sparks, flickering ambient light and shadows, stacked firewood, a comfortable rug, and a sleeping cat with subtle breathing plus occasional ear and tail movement. The window shows peaceful outdoor scenery selected by season: winter snow, spring rain and budding trees, summer evening with an open window, or autumn leaves. The default scene has no Christmas decorations; press `T` (or set `CATFLIX_FIREPLACE_THEME=christmas`) at any time to switch to the optional original festive theme. Press `6` or run `python3 catflix.py --channel fireplace` to open it. No rapid flashing; ASCII and Eco modes are supported.
 
 ## CH 19 · Fireplace 24/7 (v2.4)
 
-![CatFlix — Fireplace 24/7](assets/gifs/fireplace-247.gif)
+![MattFlix — Fireplace 24/7](assets/gifs/fireplace-247.gif)
 
 Fireplace 24/7 is a separate channel that fills the whole 80×30 terminal viewport with the inside of a real burning fireplace: multiple independently animated flame layers, large detailed burning logs, glowing charcoal and embers, ash, occasional rising sparks, slow non-repetitive turbulence, and red/orange/amber/yellow gradients. There are no cats, furniture, windows, Christmas decorations, persistent borders or persistent channel captions. Its tune-in brand appears briefly and fades away. Press `19` or run `python3 catflix.py --channel fireplace247`, `24/7` or `flame`.
 
@@ -1169,7 +1179,7 @@ Both story channels use the shared animated graphic-novel engine: layered ASCII 
 
 ## Ambient Collection and Ambient Mode (v2.4)
 
-The Ambient Collection adds relaxing ambient television for humans while preserving every existing CatFlix feature. All fourteen ambient channels share a dedicated **Ambient** category in the guide and a deterministic scene engine (`ambient.py`) with rain and snow particles, water reflections and ripples, flickering lights, moving clouds and stars, parallax layers, slow sunrise/sunset arcs and seasonal variations. Scene drawing is seeded and time-based, so tests are deterministic and animation stays slow without rapid flashing.
+The Ambient Collection adds relaxing ambient television for humans while preserving every existing MattFlix feature. All fourteen ambient channels share a dedicated **Ambient** category in the guide and a deterministic scene engine (`ambient.py`) with rain and snow particles, water reflections and ripples, flickering lights, moving clouds and stars, parallax layers, slow sunrise/sunset arcs and seasonal variations. Scene drawing is seeded and time-based, so tests are deterministic and animation stays slow without rapid flashing.
 
 - **Channels:** CH 06 Cozy Fireplace, CH 19 Fireplace 24/7, CH 20 Rainy Night, CH 21 The Old Library, CH 22 Midnight Express, CH 23 Mountain Retreat, CH 24 Late Night Cafe, CH 27 Lighthouse, CH 28 Zen Garden, CH 29 Northern Lights, CH 30 Orbital Observatory, CH 31 Back to 2002, CH 32 Quiet Sanctuary and CH 33 Ocean Sunset. New channels use available channel-number gaps without renumbering existing channels.
 - **Guide:** `Left`/`Right` opens the full guide; `A` toggles the dedicated Ambient category and `M` starts Ambient Mode on the selected ambient channel (or the current/first ambient channel). The guide title and status show `AMBIENT GUIDE` and the active rotation interval. `Esc` closes the guide and clears the category filter.
@@ -1179,7 +1189,7 @@ The Ambient Collection adds relaxing ambient television for humans while preserv
 
 ### Mouse Hunt reference screenshot
 
-![CatFlix — Mouse Hunt](assets/catflix-mouse-hunt.png)
+![MattFlix — Mouse Hunt](assets/catflix-mouse-hunt.png)
 
 *Original Mouse Hunt reference screenshot supplied by the project owner. The live channel has since been expanded with the room background shown in the GIF above.*
 
@@ -1247,7 +1257,7 @@ scripts/generate-previews.sh --only capitol-live,earth-from-space,wildlife-live,
 scripts/generate-previews.sh --only bird-watch --duration 3 --fps 10
 ```
 
-Dependencies for the recorder only (CatFlix itself needs none of these):
+Dependencies for the recorder only (MattFlix itself needs none of these):
 
 - Python 3.9+ with Pillow: `python3 -m pip install --user Pillow`
 - `tmux`
@@ -1271,7 +1281,7 @@ The v2.2 guide is designed for the physical Kali console at **80×30** (TERM=lin
 For the best view, use a dark terminal profile with a black background (playback requests terminal black explicitly; only the classic guide paints blue):
 
 ```sh
-TERM=xterm-256color CatFlix
+TERM=xterm-256color MattFlix
 ```
 
 ## Command-line options
@@ -1282,7 +1292,7 @@ TERM=xterm-256color CatFlix
 | `--news-in-shuffle` / `--no-news-in-shuffle` | Include (default) or exclude CH 18 from automatic shuffle (env `CATFLIX_NEWS_IN_SHUFFLE=1|0`). CH 00 is always excluded. |
 | `--ci-in-shuffle` / `--no-ci-in-shuffle` | Include or exclude (default) CH 99 Customer Information Network from automatic shuffle and Cat Mode shuffle (env `CATFLIX_CI_IN_SHUFFLE=1|0`). CH 00 is always excluded. |
 | `--news-offline` | Never fetch news; read the local cache only and show stale/offline labels as appropriate (env `CATFLIX_NEWS_OFFLINE=1`). |
-| `--vulnwatch` | Integration mode: show CH 00 VulnWatch as a read-only broadcast channel; explicit guide Enter/Spotlight select on CH 00 requests interactive mode. CatFlix itself does not connect to R510; use `scripts/vulnwatch-catflix` for SSH. |
+| `--vulnwatch` | Integration mode: show CH 00 VulnWatch as a read-only broadcast channel; explicit guide Enter/Spotlight select on CH 00 requests interactive mode. MattFlix itself does not connect to R510; use `scripts/vulnwatch-catflix` for SSH. |
 | `--vulnwatch-status TEXT` | Optional read-only status text for CH 00 (never invented; supplied by the controller or operator). |
 | `--vulnwatch-status-file PATH` | Optional local JSON/text status file for CH 00. |
 | `--vulnwatch-host HOST` | SSH host alias for read-only CH 00 capture (default `r510`). |
@@ -1305,28 +1315,28 @@ TERM=xterm-256color CatFlix
 | `--ascii` | ASCII-only glyphs |
 | `--laser-color COLOR` | `blue`, `yellow`, `white`, or `red` (default `blue`) |
 | `--no-logo` | Skip the startup logo |
-| `--no-jokes` | Hide “Previously on CatFlix...” banners |
+| `--no-jokes` | Hide “Previously on MattFlix...” banners |
 | `--seed N` | Seed the random generator for repeatable shows |
 | `--list-channels` | Print the channel table and exit |
 | `--version` | Print the version and exit |
 
 ## CH 00 and VulnWatch compatibility
 
-CatFlix runs locally on Kali. VulnWatch runs remotely on the Dell R510 and is displayed on Kali through SSH. This repository keeps those concerns separate:
+MattFlix runs locally on Kali. VulnWatch runs remotely on the Dell R510 and is displayed on Kali through SSH. This repository keeps those concerns separate:
 
-- **CH 00 has two modes.** During normal channel surfing it is a **read-only broadcast**: `CH 00` is the first guide row and participates in manual circular navigation (CH 99 wraps to CH 00), but is never in automatic shuffle. Pressing `0` or `--channel 0` tunes the read-only broadcast; it never forwards keyboard/remote input and never starts a duplicate interactive session. The screen shows real connection/freshness state (`R510 CONNECTED`, `STALE`, `OFFLINE`, `NO LIVE DATA`), strips terminal controls, and never invents monitoring results. R510 outages leave CatFlix responsive and show an honest offline banner.
-- **Interactive VulnWatch** is selected explicitly from the TV guide with Enter or the Spotlight select button. CatFlix exits with `return_to_vulnwatch` and the controller launches/attaches to the existing interactive VulnWatch SSH session; a brief `VULNWATCH INTERACTIVE MODE` indicator is displayed. While SSH owns the terminal, the Kali controller intercepts a **double-press of Spotlight Top** locally and sends `SIGTERM` to its local SSH client only. It never sends Escape or Ctrl+C to R510 and never stops remote VulnWatch, monitoring or the persistent tmux session. CatFlix restores the terminal and opens the guide with CH 00 highlighted; the user can choose another channel or re-enter interactive mode repeatedly.
-- **Read-only feed:** `scripts/vulnwatch-catflix` passes the existing tmux session name to CatFlix; `vulnwatch.py` runs a bounded background `ssh -T -o BatchMode=yes -o ConnectTimeout=4 <host> tmux capture-pane -p -t <session>` only while CH 00 is playing or previewed. `--vulnwatch-status TEXT` and `--vulnwatch-status-file PATH` (JSON/text) are also supported; with no feed configured, CH 00 says so instead of inventing data. There is no verified remote monitoring API in this repository; the capture reads only the existing tmux screen.
+- **CH 00 has two modes.** During normal channel surfing it is a **read-only broadcast**: `CH 00` is the first guide row and participates in manual circular navigation (CH 99 wraps to CH 00), but is never in automatic shuffle. Pressing `0` or `--channel 0` tunes the read-only broadcast; it never forwards keyboard/remote input and never starts a duplicate interactive session. The screen shows real connection/freshness state (`R510 CONNECTED`, `STALE`, `OFFLINE`, `NO LIVE DATA`), strips terminal controls, and never invents monitoring results. R510 outages leave MattFlix responsive and show an honest offline banner.
+- **Interactive VulnWatch** is selected explicitly from the TV guide with Enter or the Spotlight select button. MattFlix exits with `return_to_vulnwatch` and the controller launches/attaches to the existing interactive VulnWatch SSH session; a brief `VULNWATCH INTERACTIVE MODE` indicator is displayed. While SSH owns the terminal, the Kali controller intercepts a **double-press of Spotlight Top** locally and sends `SIGTERM` to its local SSH client only. It never sends Escape or Ctrl+C to R510 and never stops remote VulnWatch, monitoring or the persistent tmux session. MattFlix restores the terminal and opens the guide with CH 00 highlighted; the user can choose another channel or re-enter interactive mode repeatedly.
+- **Read-only feed:** `scripts/vulnwatch-catflix` passes the existing tmux session name to MattFlix; `vulnwatch.py` runs a bounded background `ssh -T -o BatchMode=yes -o ConnectTimeout=4 <host> tmux capture-pane -p -t <session>` only while CH 00 is playing or previewed. `--vulnwatch-status TEXT` and `--vulnwatch-status-file PATH` (JSON/text) are also supported; with no feed configured, CH 00 says so instead of inventing data. There is no verified remote monitoring API in this repository; the capture reads only the existing tmux screen.
 - **Controller and gesture rules:** one foreground interactive SSH child at a time, always `tmux attach-session` (never `new-session`), with fixed validated host/session/binary arguments and normal SSH host-key checking. Single Top clicks wait for the double-click window and are consumed/dropped, Middle/Bottom are dropped, no actions are sent to R510, and existing QuickLaunch triple-click (`quicklaunch.py`) and Bluetooth reconnect/dedupe are unchanged. Spotlight isolation still fails closed with status 2 if the devices cannot be grabbed.
-- Environment overrides: `VULNWATCH_SSH_HOST` (default `r510`), `VULNWATCH_TMUX_SESSION` (default `vulnwatch-tui`, the owner-verified existing session), `VULNWATCH_SSH_BIN` (default `ssh`), `CATFLIX_SCRIPT`, `CATFLIX_STATE_FILE`, `CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS`. If the configured session does not exist, SSH exits and the controller opens local CatFlix in offline entertainment mode with an honest OFFLINE CH 00 status. `--tmux-session ''` keeps the legacy direct `vulnwatch tui` command (no safe tmux detach). No R510 source, services or tmux sessions were changed. `scripts/vulnwatch-catflix --diagnostics` prints SSH/CatFlix/Spotlight diagnostics without connecting.
+- Environment overrides: `VULNWATCH_SSH_HOST` (default `r510`), `VULNWATCH_TMUX_SESSION` (default `vulnwatch-tui`, the owner-verified existing session), `VULNWATCH_SSH_BIN` (default `ssh`), `CATFLIX_SCRIPT`, `CATFLIX_STATE_FILE`, `CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS`. If the configured session does not exist, SSH exits and the controller opens local MattFlix in offline entertainment mode with an honest OFFLINE CH 00 status. `--tmux-session ''` keeps the legacy direct `vulnwatch tui` command (no safe tmux detach). No R510 source, services or tmux sessions were changed. `scripts/vulnwatch-catflix --diagnostics` prints SSH/MattFlix/Spotlight diagnostics without connecting.
 - Standalone entertainment channels and CH 99 have no network or VulnWatch dependency and work offline. CH 18 optionally reads public RSS/Atom feeds only while active or previewed, and `--news-offline` disables all network access. R510 connection details and the final production deployment were not verified from this workspace (R510 SSH required an interactive Tailscale check); the controller and TUI handoff are covered by isolated tests.
-- The nested v2 project at `/home/matt/CatFlix/CatFlix` contains prior VulnWatch integration work and the original Classic Mouse Hunt mode. It is preserved unchanged and is ignored by this repository's Git.
-- Before production installation, `CatFlix` on `PATH` resolves to `~/.local/bin/CatFlix → /home/matt/CatFlix/catflix.py` (the old production checkout). The approved V2.4.1 install script creates a separate pinned checkout at `/home/matt/CatFlix-release` and installs both `catflix` and `CatFlix` into `~/.local/bin`; see [`V2.4.1-RELEASE-ACCEPTANCE.md`](V2.4.1-RELEASE-ACCEPTANCE.md). That installation is not performed automatically and requires owner approval after physical acceptance.
+- The nested v2 project at `/home/matt/CatFlix/MattFlix` contains prior VulnWatch integration work and the original Classic Mouse Hunt mode. It is preserved unchanged and is ignored by this repository's Git.
+- Before production installation, `MattFlix` on `PATH` resolves to `~/.local/bin/MattFlix → /home/matt/CatFlix/catflix.py` (the old production checkout). The approved V2.4.1 install script creates a separate pinned checkout at `/home/matt/CatFlix-release` and installs both `catflix` and `MattFlix` into `~/.local/bin`; see [`V2.4.1-RELEASE-ACCEPTANCE.md`](V2.4.1-RELEASE-ACCEPTANCE.md). That installation is not performed automatically and requires owner approval after physical acceptance.
 
 ## Architecture
 
 ```text
-CatFlix/
+MattFlix/
 ├── catflix.py                   CLI, startup logo, retro TV menu, full-screen v2.2 guide, TV overlay, controls, main loop
 ├── engine.py                    Frame buffer, curses/headless renderers, BaseChannel, extras, Easter eggs, shuffle controller
 ├── vulnwatch.py                 CH 00 background read-only capture/status feed, snapshots, sanitisation, interactive attach helper
@@ -1364,8 +1374,8 @@ CatFlix/
 │   ├── haunted.py               CH 14 · Haunted House
 │   ├── dinosaur.py              CH 15 · Dinosaur World
 │   ├── duckpond.py              CH 16 · Duck Pond
-│   ├── arcade.py                CH 17 · CatFlix Arcade
-│   ├── news.py                  CH 18 · CatFlix News Network (anchors, desk, map, bubbles, ticker, lower third)
+│   ├── arcade.py                CH 17 · MattFlix Arcade
+│   ├── news.py                  CH 18 · MattFlix News Network (anchors, desk, map, bubbles, ticker, lower third)
 │   ├── dailybrief.py            CH 97 · Daily Briefing Broadcast (Mittens, Barometer Bea, four segments, speech bubbles)
 │   ├── tasks.py                 CH 98 · Interactive Daily Dashboard and shared private task/state/weather helpers
 │   └── customer_info.py         CH 99 · Customer Information Network (Mr. Whiskers, Spotlight remote, 10-chapter offline loop, preview)
@@ -1404,7 +1414,7 @@ CatFlix/
 │       └── customer-info-80x30.png
 ├── quicklaunch.py                Lightweight QuickLaunch listener, gesture, safety checks and diagnostics
 ├── scripts/
-│   ├── vulnwatch-catflix        Kali-owned SSH/CatFlix controller with Spotlight Top handoff and diagnostics
+│   ├── vulnwatch-catflix        Kali-owned SSH/MattFlix controller with Spotlight Top handoff and diagnostics
 │   ├── catflix-quicklaunch      QuickLaunch CLI (enable/disable/status/diagnostics/listen)
 │   ├── catflix-quicklaunch.zsh  Optional zsh precmd/preexec/zle -F integration
 │   ├── generate-previews.sh     Rebuild README GIFs from the real app
@@ -1428,7 +1438,7 @@ CatFlix/
 │   ├── test_quicklaunch.py      QuickLaunch gestures, PTY idle/foreground checks, handoff/reconnect, locks, CLI, zsh integration
 │   └── test_vulnwatch_controller.py  SSH/controller handoff, offline and Ctrl+C behavior
 ├── README.md
-├── CATFLIX-HANDOFF-LATEST.md
+├── MATTFLIX-HANDOFF-LATEST.md
 ├── CHATGPT-HANDOFF-LATEST.md    Current v2.2 handoff (branch, checkpoint, architecture, test/perf results, acceptance)
 └── run.sh
 ```
@@ -1440,14 +1450,14 @@ Key design points:
 - `BaseChannel` provides time, an `ExtraLayer` for `B`/`M`/`F` visitors, resize hooks, and update/draw hooks. Each channel overrides the hooks for its own scene. Space Cats and the other new scenes use layered draw passes (background, planets/scenery, foreground objects) and time-based sine motion for smooth movement.
 - `ShowController` owns the current channel, manual switches, shuffle timing, transitions, the optional laser overlay, and Easter eggs. It never imports channels at module load time, so channels can import `engine` safely.
 - `Viewport` is the single bounds helper for logo, menu, guide, HUD, and channels; `FramePacer` provides monotonic scheduling, sleep, dropped-frame accounting, and maximum frame-gap stats. `CursesRenderer.sync_size` treats kernel TIOCGWINSZ as authoritative and resets its cell caches on resize.
-- `CatFlixApp` handles keys, arrow navigation, pause/speed, performance profile cycling, Cat Mode restrictions, toast messages, session duration, `FramePacer` scheduling, diagnostics counters, persisted guide/channel state, and terminal resizes. `--vulnwatch` mode makes CH 00 a read-only broadcast; only explicit guide Enter/Spotlight select on CH 00 returns the interactive request status (43). `Esc`/`q` quit cleanly. It also drains Spotlight actions from `spotlight.py` and suppresses duplicate terminal arrows when a grab is unavailable.
+- `MattFlixApp` handles keys, arrow navigation, pause/speed, performance profile cycling, Cat Mode restrictions, toast messages, session duration, `FramePacer` scheduling, diagnostics counters, persisted guide/channel state, and terminal resizes. `--vulnwatch` mode makes CH 00 a read-only broadcast; only explicit guide Enter/Spotlight select on CH 00 returns the interactive request status (43). `Esc`/`q` quit cleanly. It also drains Spotlight actions from `spotlight.py` and suppresses duplicate terminal arrows when a grab is unavailable.
 - `spotlight.py` uses only the Python standard library (`/sys` discovery, `fcntl.ioctl` grab, `select` reader thread, `struct` input_event parsing, `stat`/`fstat` node identity). It validates bus/vendor/product/identity/capabilities, prefers Bluetooth `046d:b503` over USB `046d:c53e`, uses one transport/role at a time, recovers from Bluetooth sleep/disconnect and recreated nodes (including same event number), and reports transport/connection state. It never runs as root, never opens `046d:c534` or unrelated devices, and never writes to evdev or VulnWatch stdin. Optional `roles`, `press_observer` and `emit_actions` hooks let QuickLaunch observe pointer Top presses without emitting duplicate actions.
-- `quicklaunch.py` and `scripts/catflix-quicklaunch.zsh` keep launch logic in the user's shell: only the pointer role is grabbed while zsh is idle; the grab is released before `LAUNCH` is written to an internal pipe; the shell runs CatFlix directly in the foreground. The listener lock, state file, environment/TTY/foreground checks, existing-instance scan and monotonic triple-click gesture are all standard-library Python; no terminal command injection, privileged daemon or system change is used.
+- `quicklaunch.py` and `scripts/catflix-quicklaunch.zsh` keep launch logic in the user's shell: only the pointer role is grabbed while zsh is idle; the grab is released before `LAUNCH` is written to an internal pipe; the shell runs MattFlix directly in the foreground. The listener lock, state file, environment/TTY/foreground checks, existing-instance scan and monotonic triple-click gesture are all standard-library Python; no terminal command injection, privileged daemon or system change is used.
 - `schedule.py` uses only the Python standard library. `half_hour_slots()` aligns the current column to the local half-hour boundary; `PlaceholderScheduleProvider`-style deterministic placeholders are labelled `actual=False`; the `ScheduleProvider.programs_for(items, slot_starts, now_ts)` interface accepts `Program` objects or dicts and marks only explicit `actual=True` entries as real scheduled programming. Missing/failing provider entries fall back to placeholders. `placeholder_program` results are cached, and the default half-hour grid is cached per channel set/column count.
 - `channels/customer_info.py` keeps CH 99 data-driven: `SEGMENTS` is a tuple of `InstructionSegment` entries (12 s welcome, 48 s Spotlight, eight 30 s chapters = 300 s). `segment_at()` and `beat_at()` are pure time helpers; `CustomerInformationChannel` draws the full (80×30 or larger), compact (40×12/80×24) or tiny layout entirely with the navy/gold guide palette. `draw_info_preview()` clips the guide/menu preview to its inner viewport. The 3-button remote highlights the active button with `SELECT_BAR`, and `promo_channels()` reads the live registry. No network or AI code is imported.
-- `draw_guide()` renders the classic satellite guide: navy `Frame`, gold selected program and channel cells (`SELECT_BAR`), half-hour columns from `_guide_grid_layout()`, channel number/station ID cells, selected-program title/description/duration/status lines, clipped preview, and responsive row height (one line at 80×30, two/three lines on larger terminals). `draw_channel_banner()` and `CatFlixApp._tune()` provide the four-second classic channel-change banner; the app preserves `Tuned to ...` toast state and Cat Mode text suppression.
+- `draw_guide()` renders the classic satellite guide: navy `Frame`, gold selected program and channel cells (`SELECT_BAR`), half-hour columns from `_guide_grid_layout()`, channel number/station ID cells, selected-program title/description/duration/status lines, clipped preview, and responsive row height (one line at 80×30, two/three lines on larger terminals). `draw_channel_banner()` and `MattFlixApp._tune()` provide the four-second classic channel-change banner; the app preserves `Tuned to ...` toast state and Cat Mode text suppression.
 - `battery.py` uses only the Python standard library and read-only BlueZ D-Bus tools (`busctl --system` + `gdbus monitor --system --dest org.bluez`). A background thread reads one initial snapshot, refreshes only on relevant BlueZ property/interface signals, and restarts the monitor with bounded exponential backoff (no polling loop). `BatteryStateMachine` emits deduplicated events; explicit charging requires `Charging = true` or a charging `Status`, never a percentage increase. The app drains events non-blockingly, overlays queued 5-second cards, and draws the guide indicator; Cat Mode skips the monitor and suppresses notifications.
-- v2.2 `CatFlixApp` owns news activation: `NewsService.activate()` runs only when CH 18 is playing/pending or the guide preview selects CH 18, and `deactivate()`/`stop()` runs otherwise. `NewsChannel` only reads immutable snapshots, draws deterministic dialogue templates, and never performs blocking I/O inside update/draw. The guide renders previews into an inner `Frame` and clips every cell; CH 00 uses a static safe information preview.
+- v2.2 `MattFlixApp` owns news activation: `NewsService.activate()` runs only when CH 18 is playing/pending or the guide preview selects CH 18, and `deactivate()`/`stop()` runs otherwise. `NewsChannel` only reads immutable snapshots, draws deterministic dialogue templates, and never performs blocking I/O inside update/draw. The guide renders previews into an inner `Frame` and clips every cell; CH 00 uses a static safe information preview.
 
 ## Tests and checks
 
@@ -1460,7 +1470,7 @@ python3 -m unittest discover -v
 The 233 tests cover:
 
 - frame clipping, copying, boxes, fills, and strict ASCII-only output;
-- shuffle intervals (30–90 s), no immediate repeats, random ordering, transition wipes, “Previously on CatFlix...” visibility rules, and shuffle exclusion of CH 00, CH 99 by default and the non-numbered shuffle mode;
+- shuffle intervals (30–90 s), no immediate repeats, random ordering, transition wipes, “Previously on MattFlix...” visibility rules, and shuffle exclusion of CH 00, CH 99 by default and the non-numbered shuffle mode;
 - the nineteen numbered channels in order (CH 01–CH 18 plus CH 99), the eight v2.0 channels and CH 18/news and CH 99 aliases, and `0` rejected as a reserved channel number;
 - every channel at sizes from 6×4 to 160×50, in Unicode and ASCII, including live resizes and spawning caps;
 - channel-specific behaviour: mice hiding/twitching, birds landing/dropping feathers with trees and nests, fish/bubbles/plants/coral/schools/big fish/crab, all bug types plus garden flowers/fireflies, Space Cats starfields/planets/astronaut cats/UFO abduction, laser motion/pauses/colours, Cozy Fireplace flames/ornaments/embers/sparks/snow/ZZZ/floor mice/Santa mouse/sleigh in the optional Christmas theme, Fireplace 24/7 flames/logs/embers/sparks/brand fade, Santa mouse in winter, and every Cat City state and encounter;
@@ -1501,12 +1511,12 @@ bash -n run.sh scripts/generate-previews.sh
 Contributions are welcome — especially new channels, visual polish, and cat-friendly improvements.
 
 1. Fork the repo and create a branch.
-2. Keep CatFlix's runtime **standard-library only**. Entertainment channels must stay offline; any network feature must be optional, asynchronous, safely sanitised and cached like CH 18 news.
+2. Keep MattFlix's runtime **standard-library only**. Entertainment channels must stay offline; any network feature must be optional, asynchronous, safely sanitised and cached like CH 18 news.
 3. To add a channel, create `channels/<name>.py` with a class deriving from `BaseChannel` (use `create()` at the bottom), register it in `channels/__init__.py`, and add it to `CHANNELS`. Add the channel to `SHUFFLE_KEYS` only if it should join automatic shuffle by default (CH 99 Customer Information is intentionally excluded by default). Keep CH 00 reserved for VulnWatch and keep shuffle as a non-numbered mode.
 4. Preserve the golden TV overlay labels, Cat Mode text suppression, ASCII fallback, small-terminal guards, and terminal restoration.
 5. Add or update tests in `tests/` and run `python3 -m unittest discover`.
 6. If you change visuals, regenerate affected previews with `scripts/generate-previews.sh --only <name>` and commit the updated GIFs. Do not simplify documentation animations or hand-draw replacement GIFs.
-7. Avoid committing caches, virtual environments, or the `CatFlix.zip` archive.
+7. Avoid committing caches, virtual environments, or the `MattFlix.zip` archive.
 
 ## License
 
@@ -1515,13 +1525,13 @@ No license file is currently included in this repository. Contact the project ow
 ## Notes
 
 - Entertainment channels do not open sockets or call APIs. CH 18 optionally fetches public RSS/Atom feeds only while it is active or previewed, caches results atomically at `~/.config/catflix/news_cache.json` (override with `CATFLIX_NEWS_CACHE`), and can be forced offline with `--news-offline` or `CATFLIX_NEWS_OFFLINE=1`. No API keys or credentials are used or stored. The CLI also writes a tiny state file at `~/.config/catflix/state.json` (last watched channel and last guide selection; override with `CATFLIX_STATE_FILE`); it contains no credentials. `--vulnwatch` adds the read-only CH 00 broadcast and explicit guide request path but never connects to R510; `scripts/vulnwatch-catflix` owns SSH.
-- CH 99 Customer Information Network is fully offline and has no AI or network dependency. Its content is data-driven in `channels/customer_info.py` (`SEGMENTS` / `InstructionSegment`) and is designed to be extended as CatFlix evolves. Planner/roadmap content is clearly marked **PLANNED ONLY - NOT AVAILABLE YET** and never claims unfinished features are available. CH 99 is excluded from automatic shuffle by default; use `--ci-in-shuffle` or `CATFLIX_CI_IN_SHUFFLE=1` to include it. CH 99 guide previews render in-process and are clipped to the preview box; the selected channel uses the `INFO` station ID. No R510, display, console viewport or system service was modified for CH 99.
-- `CatFlix --diagnostics` is safe to run from the physical Kali console, SSH, or tmux. It reports TTY sizes and Spotlight interfaces without printing credentials or unrelated environment values. Spotlight input reads `/dev/input/event*` for USB `046d:c53e` or Bluetooth `046d:b503` only (Bluetooth preferred, validated by bus/vendor/product/identity/capabilities); it does not run as root, does not modify devices, and releases exclusive grabs on exit. No udev rule or system permission change was made; if permissions are missing on another account, ask before installing the narrow rule shown above.
-- QuickLaunch is optional and disabled unless `~/.config/catflix/quicklaunch.enabled` exists (`scripts/catflix-quicklaunch enable`). It is tied to the physical `tty4` zsh prompt and does not modify `~/.zshrc` automatically; add `source /home/matt/CatFlix/scripts/catflix-quicklaunch.zsh` only after approval. It never launches from SSH, tmux, Freebuff, VulnWatch, a busy terminal or while another CatFlix instance is running, and never injects terminal commands. Its listener releases the Spotlight pointer grab before CatFlix starts and restarts only after CatFlix exits.
+- CH 99 Customer Information Network is fully offline and has no AI or network dependency. Its content is data-driven in `channels/customer_info.py` (`SEGMENTS` / `InstructionSegment`) and is designed to be extended as MattFlix evolves. Planner/roadmap content is clearly marked **PLANNED ONLY - NOT AVAILABLE YET** and never claims unfinished features are available. CH 99 is excluded from automatic shuffle by default; use `--ci-in-shuffle` or `CATFLIX_CI_IN_SHUFFLE=1` to include it. CH 99 guide previews render in-process and are clipped to the preview box; the selected channel uses the `INFO` station ID. No R510, display, console viewport or system service was modified for CH 99.
+- `MattFlix --diagnostics` is safe to run from the physical Kali console, SSH, or tmux. It reports TTY sizes and Spotlight interfaces without printing credentials or unrelated environment values. Spotlight input reads `/dev/input/event*` for USB `046d:c53e` or Bluetooth `046d:b503` only (Bluetooth preferred, validated by bus/vendor/product/identity/capabilities); it does not run as root, does not modify devices, and releases exclusive grabs on exit. No udev rule or system permission change was made; if permissions are missing on another account, ask before installing the narrow rule shown above.
+- QuickLaunch is optional and disabled unless `~/.config/catflix/quicklaunch.enabled` exists (`scripts/catflix-quicklaunch enable`). It is tied to the physical `tty4` zsh prompt and does not modify `~/.zshrc` automatically; add `source /home/matt/CatFlix/scripts/catflix-quicklaunch.zsh` only after approval. It never launches from SSH, tmux, Freebuff, VulnWatch, a busy terminal or while another MattFlix instance is running, and never injects terminal commands. Its listener releases the Spotlight pointer grab before MattFlix starts and restarts only after MattFlix exits.
 - Spotlight battery status is read-only over BlueZ D-Bus (`org.bluez.Battery1` / `org.bluez.Device1`), event-driven via `gdbus monitor`, and requires no root, pairing changes, udev rules or extra packages. Charging is shown only when explicitly exposed; current hardware does not expose it, so the guide and diagnostics show charging as unknown. Cat Mode and `--no-spotlight` skip monitoring. The battery monitor uses bounded subprocess timeouts and a background thread and does not change Eco mode, remote controls, QuickLaunch, Bluetooth settings or R510 services.
-- The classic satellite guide defaults to clearly marked placeholder programming; no real broadcast schedule is claimed. Actual scheduled programs can be supplied later through `schedule.ScheduleProvider` (`actual=True`) or `CatFlixApp(..., schedule_provider=...)`. The guide and channel banner use existing terminal palette styles and ASCII fallbacks, preserve Eco mode, and do not modify display/framebuffer/kernel console settings or R510 production services.
-- `TERM` must be set to a terminal type curses knows, such as `xterm-256color`. If curses cannot start, CatFlix prints a short hint instead of a traceback.
-- If you run CatFlix from a script, it needs an interactive terminal; when stdin or stdout is not a TTY it exits with status 2 and a message.
+- The classic satellite guide defaults to clearly marked placeholder programming; no real broadcast schedule is claimed. Actual scheduled programs can be supplied later through `schedule.ScheduleProvider` (`actual=True`) or `MattFlixApp(..., schedule_provider=...)`. The guide and channel banner use existing terminal palette styles and ASCII fallbacks, preserve Eco mode, and do not modify display/framebuffer/kernel console settings or R510 production services.
+- `TERM` must be set to a terminal type curses knows, such as `xterm-256color`. If curses cannot start, MattFlix prints a short hint instead of a traceback.
+- If you run MattFlix from a script, it needs an interactive terminal; when stdin or stdout is not a TTY it exits with status 2 and a message.
 - The screen is restored with `curses.wrapper` on normal exit and `Ctrl+C`, including alternate-screen exit and cursor visibility.
 
 ## Personal media library catalog (Midnight Milestone 4)
@@ -1539,7 +1549,7 @@ CH 38 now uses a private incremental SQLite catalog at `~/.config/catflix/cinema
 
 The CH 38 detail page adds optional TMDB metadata and artwork while keeping local-only and offline use honest.
 
-![Fictional CatFlix Midnight movie detail page at 80x30](assets/midnight/media-detail-80x30.png)
+![Fictional MattFlix Midnight movie detail page at 80x30](assets/midnight/media-detail-80x30.png)
 
 *Live capture from the real `catflix.py` using only the fictional synthetic Cinema library and the generated sample poster. No real movie data, poster or frame is used.*
 
@@ -1547,7 +1557,7 @@ The CH 38 detail page adds optional TMDB metadata and artwork while keeping loca
 
 Create a private configuration file at `~/.config/catflix/tmdb.json` (mode `0600`) using `metadata.example.json` as the template, or set `CATFLIX_TMDB_API_KEY` / `CATFLIX_TMDB_READ_ACCESS_TOKEN` in the environment. Use your own TMDB API credential; never commit it or paste it into public logs or GitHub. Credentials are redacted and are not stored in the metadata cache, match file or Git.
 
-Metadata, match corrections and artwork are cached privately: `~/.cache/catflix/metadata` (directory `0700`, files `0600`) and `~/.config/catflix/cinema/metadata_matches.json` (`0600`). The cache honors a TTL and can serve previously cached data offline. When no credential is configured, and for synthetic test titles, CatFlix makes no network request: real local titles show their local library details plus a clear TMDB-key message; synthetic titles use clearly labelled fictional sample metadata and the generated original sample artwork.
+Metadata, match corrections and artwork are cached privately: `~/.cache/catflix/metadata` (directory `0700`, files `0600`) and `~/.config/catflix/cinema/metadata_matches.json` (`0600`). The cache honors a TTL and can serve previously cached data offline. When no credential is configured, and for synthetic test titles, MattFlix makes no network request: real local titles show their local library details plus a clear TMDB-key message; synthetic titles use clearly labelled fictional sample metadata and the generated original sample artwork.
 
 ### Detail page and controls
 
@@ -1557,7 +1567,7 @@ Open the CH 38 browser with `O`, then press `D` or `I` on a movie or episode. Th
 - `Enter` watch now / resume, `R` resume, `B` play from beginning (uses the selected playback mode: ASCII Theater, Fullscreen VLC or Fullscreen Chromium), `T` trailer, `V` graphical artwork viewer, `F` favorite, `P` player selection, `S` subtitles, `M` manual metadata match, `Esc` back.
 - For television: `Left`/`Right` changes season; `Up`/`Down` selects an episode; the season description and selected episode description appear with the list.
 - `M` opens a TMDB search prefilled with the local title. Type or edit the query, press `Enter`, choose a result with `Up`/`Down` and save with `Enter`. Ambiguous titles are never guessed automatically; the manual match is saved privately and reused later.
-- Official trailers open only their official viewing page (YouTube) in fullscreen Chromium. CatFlix does not download, rehost or embed unofficial copies. When Chromium or a graphical display is unavailable, the page shows the reason and the official page URL instead of failing.
+- Official trailers open only their official viewing page (YouTube) in fullscreen Chromium. MattFlix does not download, rehost or embed unofficial copies. When Chromium or a graphical display is unavailable, the page shows the reason and the official page URL instead of failing.
 - `V` opens cached private poster artwork fullscreen in Chromium when available; otherwise the terminal preview remains visible and a clear message says why the viewer is unavailable.
 
 ### Sample artwork and captures
@@ -1571,7 +1581,7 @@ Open the CH 38 browser with `O`, then press `D` or `I` on a movie or episode. Th
 
 The optional YouTube app is available from Home. It is guest-first, works offline, and opens videos only through official YouTube pages in the existing fullscreen Chromium kiosk profile.
 
-![Fictional CatFlix Midnight YouTube app at 80x30](assets/midnight/youtube-80x30.png)
+![Fictional MattFlix Midnight YouTube app at 80x30](assets/midnight/youtube-80x30.png)
 
 *Live capture from the real `catflix.py` using `CATFLIX_YOUTUBE_TEST_FIXTURE=1` and fictional sample channels, titles and thumbnails. No real Google account, network data or YouTube content is shown.*
 
@@ -1579,16 +1589,16 @@ The optional YouTube app is available from Home. It is guest-first, works offlin
 
 Guest mode needs no Google account, API key or network connection. It provides the official URL handler, official provider channel links, official search handoff and private local bookmarks. With no API key, pressing Enter on an official search item opens YouTube's own results page in Chromium; nothing is scraped or proxied.
 
-For in-app public search, channels, live broadcasts, playlists and video details, create a private `~/.config/catflix/youtube.json` (mode `0600`) from `youtube.example.json`, or set `CATFLIX_YOUTUBE_API_KEY` / `CATFLIX_YOUTUBE_CLIENT_ID` / `CATFLIX_YOUTUBE_CLIENT_SECRET`. An API key is sufficient for public data. Subscriptions, account playlists and Watch Later require the optional official Google browser sign-in (press `A` in the app). CatFlix uses Google's official OAuth PKCE flow with a localhost callback and the minimum read-only scope `https://www.googleapis.com/auth/youtube.readonly`. It never asks for or stores a Google password, never reads Chromium cookies or session storage, and never sends credentials to any non-Google endpoint. Pressing `O` removes only CatFlix's private local token file; browser cookies are untouched. Tokens and bookmarks live privately under `~/.config/catflix/youtube/` (0700 directory, 0600 files) and are never committed or logged.
+For in-app public search, channels, live broadcasts, playlists and video details, create a private `~/.config/catflix/youtube.json` (mode `0600`) from `youtube.example.json`, or set `CATFLIX_YOUTUBE_API_KEY` / `CATFLIX_YOUTUBE_CLIENT_ID` / `CATFLIX_YOUTUBE_CLIENT_SECRET`. An API key is sufficient for public data. Subscriptions, account playlists and Watch Later require the optional official Google browser sign-in (press `A` in the app). MattFlix uses Google's official OAuth PKCE flow with a localhost callback and the minimum read-only scope `https://www.googleapis.com/auth/youtube.readonly`. It never asks for or stores a Google password, never reads Chromium cookies or session storage, and never sends credentials to any non-Google endpoint. Pressing `O` removes only MattFlix's private local token file; browser cookies are untouched. Tokens and bookmarks live privately under `~/.config/catflix/youtube/` (0700 directory, 0600 files) and are never committed or logged.
 
 ### Controls and features
 
 - `1`–`7` or `Tab`/`[`/`]` switch tabs: SEARCH, LIVE, CHANNELS, SUBSCRIPTIONS, PLAYLISTS, WATCH LATER, BOOKMARKS.
-- `↑`/`↓` select, `Enter` open the selected official page fullscreen in Chromium, `/` type a search query, `D` view video details, `B` toggle a private local bookmark, `R` refresh the current tab, `A` start official Google sign-in, `O` sign out, `Esc`/`Q` return to CatFlix.
-- Spotlight remote: next/back moves the selection, pointer single opens the item, pointer double closes the app and returns to CatFlix.
+- `↑`/`↓` select, `Enter` open the selected official page fullscreen in Chromium, `/` type a search query, `D` view video details, `B` toggle a private local bookmark, `R` refresh the current tab, `A` start official Google sign-in, `O` sign out, `Esc`/`Q` return to MattFlix.
+- Spotlight remote: next/back moves the selection, pointer single opens the item, pointer double closes the app and returns to MattFlix.
 - CHANNELS with no query lists official provider pages (Flightradar24 streams, NASA, PBS NewsHour, Associated Press, Nebraska Public Media). These are ordinary channel pages, not guaranteed continuous streams.
 - On CH 47 Aviation Live, `Y` opens the official Flightradar24 streams page through the shared handler. On CH 18 News, `Y` opens a validated official YouTube link found in the current news snapshot, or an official YouTube search page for the headline. Movie trailers from the TMDB detail page use the same official handler.
-- Missing Chromium or a graphical display gives a clear message with the official page URL; the app stays open and CatFlix remains usable. Playback preserves normal YouTube controls, ads and provider restrictions. There are no mirrors, proxies, manifest extraction, downloads, ad skipping or watch-history/recommendation claims.
+- Missing Chromium or a graphical display gives a clear message with the official page URL; the app stays open and MattFlix remains usable. Playback preserves normal YouTube controls, ads and provider restrictions. There are no mirrors, proxies, manifest extraction, downloads, ad skipping or watch-history/recommendation claims.
 
 ### Not validated here
 

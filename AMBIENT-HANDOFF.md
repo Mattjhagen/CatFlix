@@ -1,4 +1,4 @@
-# CatFlix Ambient Collection Handoff (v2.4)
+# MattFlix Ambient Collection Handoff (v2.4)
 
 Branch: `feature/catflix-v2.4-storytelling` in `/home/matt/CatFlix-consolidation`.
 No merge to `main`, no deployment, no physical console, R510 or production launcher changes.

@@ -1,6 +1,6 @@
 """CH 00 VulnWatch read-only broadcast feed and safe interactive helpers.
 
-CatFlix runs on Kali.  VulnWatch runs on the remote R510.  This module never
+MattFlix runs on Kali.  VulnWatch runs on the remote R510.  This module never
 starts monitoring, never forwards keyboard or Spotlight input to R510, and
 never invents monitoring results.
 
@@ -166,7 +166,7 @@ class VulnWatchSnapshot:
         if self.state == "unconfigured":
             return "No read-only VulnWatch feed is configured for CH 00."
         if self.state == "offline":
-            return "VulnWatch is unavailable. CatFlix continues without R510."
+            return "VulnWatch is unavailable. MattFlix continues without R510."
         if self.state == "stale":
             return "Showing the last available VulnWatch status (stale)."
         return self.lines[0] if self.lines else "VulnWatch status available."
@@ -417,7 +417,7 @@ class ReadOnlyVulnWatchFeed:
         while not self._stop.is_set():
             try:
                 self.refresh_once()
-            except Exception as exc:  # never let a broken feed stop CatFlix
+            except Exception as exc:  # never let a broken feed stop MattFlix
                 with self._lock:
                     self._snapshot = self._failure_snapshot(f"read-only feed error: {exc}")
             self._stop.wait(self.probe_interval)
@@ -441,7 +441,7 @@ class ReadOnlyVulnWatchFeed:
             )
         return VulnWatchSnapshot(
             state="offline",
-            summary="VulnWatch is unavailable. CatFlix continues without R510.",
+            summary="VulnWatch is unavailable. MattFlix continues without R510.",
             source="remote tmux capture" if self.capture_enabled else "none",
             host=self.host,
             connected=False,

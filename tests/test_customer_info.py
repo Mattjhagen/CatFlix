@@ -64,7 +64,7 @@ def make_app(w: int = 80, h: int = 30, start: str = "mice", **kwargs):
     screen = FakeScreen(w, h)
     renderer = HeadlessRenderer(w, h)
     seed = kwargs.pop("seed", 2)
-    app = catflix.CatFlixApp(
+    app = catflix.MattFlixApp(
         renderer, screen, cat_mode=False, mode="single", start_channel=start,
         duration_seconds=None, fps=12, seed=seed, **kwargs,
     )
@@ -260,7 +260,7 @@ class CustomerInfoLoopContentTests(unittest.TestCase):
             "Mouse Hunt", "Fish Tank", "Bird Watch", "Bug Invasion", "Space Cats",
             "Cozy Fireplace", "Laser Chase", "Winter Wonderland", "Cat City",
             "Rainforest", "Deep Sea", "Farm Life", "Mouse Maze", "Haunted House",
-            "Dinosaur World", "Duck Pond", "CatFlix Arcade", "CatFlix News Network",
+            "Dinosaur World", "Duck Pond", "MattFlix Arcade", "MattFlix News Network",
         )}
         self.assertTrue(normal.issubset(implemented), implemented - normal)
         for name in normal:
@@ -344,7 +344,7 @@ class CustomerInfoRenderingTests(unittest.TestCase):
         self.assertEqual(lines[0].strip(), "", "HUD top row must stay clear for the app overlay")
         self.assertEqual(lines[-1].strip(), "", "HUD bottom row must stay clear for the app overlay")
         for expected in (
-            "CH 99", "CATFLIX CUSTOMER INFORMATION NETWORK", "WELCOME TO CATFLIX",
+            "CH 99", "MATTFLIX CUSTOMER INFORMATION NETWORK", "WELCOME TO MATTFLIX",
             "MR. WHISKERS", "CUSTOMER SERVICE HOST", "SPOTLIGHT", "TOP", "MIDDLE", "BOTTOM",
             "ANNOUNCEMENTS", "OFFLINE INSTRUCTIONAL LOOP", "LOOP 00:03/05:00",
             "NEXT: SPOTLIGHT REMOTE CONTROLS",
@@ -366,7 +366,7 @@ class CustomerInfoRenderingTests(unittest.TestCase):
         title_text = title_frame.to_text()
         self.assertIn("SEGMENT 01 OF 10", title_text)
         self.assertIn("OFFLINE INSTRUCTIONAL TELEVISION", title_text)
-        self.assertIn("WELCOME TO CATFLIX", title_text)
+        self.assertIn("WELCOME TO MATTFLIX", title_text)
 
     def test_remote_buttons_highlight_individually_while_explaining(self) -> None:
         remote_start = segment_start("spotlight")
@@ -410,7 +410,7 @@ class CustomerInfoRenderingTests(unittest.TestCase):
         welcome_start = segment_start("welcome")
         first = render_channel(welcome_start + 2.0, 80, 30).to_text()
         second = render_channel(welcome_start + 8.0, 80, 30).to_text()
-        self.assertIn("Welcome to CatFlix. CH 01-18", first)
+        self.assertIn("Welcome to MattFlix. CH 01-18", first)
         self.assertIn("Eco 12 FPS is the default", second)
         for line in first.splitlines():
             self.assertLessEqual(len(line), 80)
@@ -426,7 +426,7 @@ class CustomerInfoRenderingTests(unittest.TestCase):
 
     def test_all_chapters_show_their_content_and_promos_roadmap_are_honest(self) -> None:
         checks = {
-            "welcome": ("WELCOME TO CATFLIX", "CH 01-18", "VulnWatch", "Eco 12 FPS"),
+            "welcome": ("WELCOME TO MATTFLIX", "CH 01-18", "VulnWatch", "Eco 12 FPS"),
             "spotlight": (
                 "SPOTLIGHT REMOTE CONTROLS", "TOP single click", "MIDDLE", "BOTTOM",
                 "KEY_RIGHT", "KEY_LEFT", "previous channel", "next channel",
@@ -438,8 +438,8 @@ class CustomerInfoRenderingTests(unittest.TestCase):
             "battery": ("BLUETOOTH & REMOTE BATTERY", "Bluetooth settings", "BlueZ D-Bus", "charging", "--diagnostics"),
             "quicklaunch": ("QUICKLAUNCH TRIPLE-CLICK", "disabled by default", "1000 ms", "tty4", "Eco mode"),
             "troubleshooting": ("TROUBLESHOOTING COMMON PROBLEMS", "TERM=xterm-256color", "--diagnostics", "--news-offline", "--ascii"),
-            "promos": ("CATFLIX CHANNEL PREVIEWS", "PROMO PREVIEW", "MOUSE HUNT", "CH 01"),
-            "upcoming": ("UPCOMING CATFLIX FEATURES", "PLANNED - NOT AVAILABLE YET", "STUDIO AI", "ROADMAP ONLY"),
+            "promos": ("MATTFLIX CHANNEL PREVIEWS", "PROMO PREVIEW", "MOUSE HUNT", "CH 01"),
+            "upcoming": ("UPCOMING MATTFLIX FEATURES", "PLANNED - NOT AVAILABLE YET", "STUDIO AI", "ROADMAP ONLY"),
         }
         for seg in SEGMENTS:
             start = segment_start(seg.id)
@@ -470,7 +470,7 @@ class CustomerInfoRenderingTests(unittest.TestCase):
             roadmap_text = render_channel(roadmap_start + 3.0 + i * 10.0, 80, 30).to_text()
             self.assertIn("PLANNED - NOT AVAILABLE YET", roadmap_text)
             self.assertIn("ROADMAP ONLY - NOT IN THIS BUILD", roadmap_text)
-            self.assertIn("UPCOMING CATFLIX FEATURES", roadmap_text)
+            self.assertIn("UPCOMING MATTFLIX FEATURES", roadmap_text)
 
     def test_responsive_sizes_ascii_animation_and_preview_clipping(self) -> None:
         sizes = (
@@ -504,7 +504,7 @@ class CustomerInfoRenderingTests(unittest.TestCase):
                         self.assertIn("[BOTTOM]", text)
                     if (w, h) == (70, 26):
                         text = a.to_text()
-                        self.assertIn("CATFLIX CUSTOMER INFORMATION NETWORK", text)
+                        self.assertIn("MATTFLIX CUSTOMER INFORMATION NETWORK", text)
                         self.assertIn("TOP", text)
         # Guide previews are animated and strictly clipped to the inner viewport.
         for pw, ph in ((16, 4), (24, 6), (40, 9)):
@@ -695,7 +695,7 @@ class CustomerInfoAppTests(unittest.TestCase):
         # Cat Mode respects the default shuffle exclusion too.
         screen = FakeScreen(80, 30)
         renderer = HeadlessRenderer(80, 30)
-        cat_app = catflix.CatFlixApp(
+        cat_app = catflix.MattFlixApp(
             renderer, screen, cat_mode=True, mode="shuffle", start_channel=None,
             duration_seconds=60.0, fps=12, seed=5,
         )

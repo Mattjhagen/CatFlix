@@ -1,4 +1,4 @@
-"""Behaviour and rendering tests for the CatFlix scene channels."""
+"""Behaviour and rendering tests for the MattFlix scene channels."""
 
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ class ChannelRegistryTests(unittest.TestCase):
         self.assertEqual(normalize_channel("17"), "arcade")
         self.assertEqual(create_channel("fish", 80, 24).name, "Fish Tank")
         self.assertEqual(create_channel("10", 80, 24).name, "Rainforest")
-        self.assertEqual(create_channel("arcade", 80, 24).name, "CatFlix Arcade")
+        self.assertEqual(create_channel("arcade", 80, 24).name, "MattFlix Arcade")
 
 
 class ChannelRenderingTests(unittest.TestCase):

@@ -90,7 +90,7 @@ def capture_gif(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Capture live CatFlix Midnight screenshots and GIFs.")
+    parser = argparse.ArgumentParser(description="Capture live MattFlix Midnight screenshots and GIFs.")
     parser.add_argument("--png-out", default=str(DEFAULT_PNG))
     parser.add_argument("--gif-out", default=str(DEFAULT_GIF))
     args = parser.parse_args(argv)

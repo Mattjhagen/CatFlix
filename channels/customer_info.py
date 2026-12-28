@@ -1,6 +1,6 @@
 """CH 99: Customer Information Network - an offline instructional TV loop.
 
-Mr. Whiskers, a feline customer-service host, explains CatFlix in ten chapters
+Mr. Whiskers, a feline customer-service host, explains MattFlix in ten chapters
 over an approximately five-minute looping broadcast.  Every instruction is
 generated from implemented features and verified configuration, never from a
 network request or an AI model.  Planned features are clearly labelled
@@ -8,7 +8,7 @@ network request or an AI model.  Planned features are clearly labelled
 
 The broadcast is data-driven: edit :data:`SEGMENTS` (or pass a custom sequence
 to :class:`CustomerInformationChannel`) to add, reorder or shorten chapters as
-CatFlix evolves.  Durations, captions, highlighted Spotlight buttons, progress
+MattFlix evolves.  Durations, captions, highlighted Spotlight buttons, progress
 and the next-chapter label all update automatically.
 """
 
@@ -64,11 +64,11 @@ class InstructionSegment:
 SEGMENTS: Tuple[InstructionSegment, ...] = (
     InstructionSegment(
         id="welcome",
-        title="WELCOME TO CATFLIX",
+        title="WELCOME TO MATTFLIX",
         subtitle="OFFLINE HELP CHANNEL",
         duration=12.0,
         captions=(
-            "Welcome to CatFlix. CH 01-18 are entertainment and news. CH 99 is Customer Information. CH 00 VulnWatch is a read-only broadcast while surfing; select it in the guide for interactive mode.",
+            "Welcome to MattFlix. CH 01-18 are entertainment and news. CH 99 is Customer Information. CH 00 VulnWatch is a read-only broadcast while surfing; select it in the guide for interactive mode.",
             "Eco 12 FPS is the default. Entertainment channels work offline. CH 18 news is optional and reads public feeds only while active. CH 34-37 are Live Television: Capitol Live, Earth from Space, Wildlife Live and Omaha Live. Live streams are excluded from automatic shuffle by default.",
         ),
         hint="CH 99: CUSTOMER INFORMATION | OFFLINE | MR. WHISKERS",
@@ -135,7 +135,7 @@ SEGMENTS: Tuple[InstructionSegment, ...] = (
         subtitle="READ-ONLY BLUEZ STATUS | FIVE-SECOND NOTIFICATIONS",
         duration=30.0,
         captions=(
-            "Pair the Spotlight in your operating system Bluetooth settings. CatFlix reads the remote and never changes pairing.",
+            "Pair the Spotlight in your operating system Bluetooth settings. MattFlix reads the remote and never changes pairing.",
             "Battery status is read-only over BlueZ D-Bus. Notifications show upper-right for five seconds. Low is 20% or less; critical is 10% or less.",
             "Charging shows only when BlueZ exposes it. Current hardware does not expose charging, so it shows unknown. Run --diagnostics to see status.",
         ),
@@ -148,8 +148,8 @@ SEGMENTS: Tuple[InstructionSegment, ...] = (
         duration=30.0,
         captions=(
             "QuickLaunch is optional and disabled by default. Enable it with scripts/catflix-quicklaunch enable. It does not edit your shell startup files.",
-            "At an idle tty4 zsh prompt, triple-click TOP within 1000 ms to launch CatFlix in Eco mode. Single, double or slow clicks do not launch.",
-            "Busy terminals, SSH, tmux, Freebuff and running CatFlix instances block launch. Exit CatFlix to return to the shell and listener.",
+            "At an idle tty4 zsh prompt, triple-click TOP within 1000 ms to launch MattFlix in Eco mode. Single, double or slow clicks do not launch.",
+            "Busy terminals, SSH, tmux, Freebuff and running MattFlix instances block launch. Exit MattFlix to return to the shell and listener.",
         ),
         hint="QUICKLAUNCH: ENABLE FIRST | IDLE TTY4 ZSH | TOP x3 WITHIN 1000 MS",
         focus="Top",
@@ -160,7 +160,7 @@ SEGMENTS: Tuple[InstructionSegment, ...] = (
         subtitle="TERMINAL | SPOTLIGHT | NEWS | GUIDE HONESTY",
         duration=30.0,
         captions=(
-            "Wrong colours or glyphs? Set TERM=xterm-256color, or use --ascii on basic consoles. CatFlix needs an interactive terminal.",
+            "Wrong colours or glyphs? Set TERM=xterm-256color, or use --ascii on basic consoles. MattFlix needs an interactive terminal.",
             "No Spotlight input? Check permissions with --diagnostics. Use --no-spotlight to disable it. News offline? Use --news-offline for the cache only.",
             "Guide says placeholder? That is honest: ~ means no real schedule feed yet. Run python3 -m unittest discover to check the build.",
         ),
@@ -168,37 +168,37 @@ SEGMENTS: Tuple[InstructionSegment, ...] = (
     ),
     InstructionSegment(
         id="promos",
-        title="CATFLIX CHANNEL PREVIEWS",
-        subtitle="PROMOTIONAL PREVIEWS OF OTHER CATFLIX CHANNELS",
+        title="MATTFLIX CHANNEL PREVIEWS",
+        subtitle="PROMOTIONAL PREVIEWS OF OTHER MATTFLIX CHANNELS",
         duration=30.0,
         kind="promos",
         captions=(
             "Promotional preview: Mouse Hunt, Fish Tank, Bird Watch and Bug Invasion on CH 01-04. Bright, gentle scenes for curious cats.",
             "Space Cats, Cozy Fireplace, Laser Chase, Winter Wonderland and Cat City on CH 05-09.",
             "Rainforest, Deep Sea, Farm Life and Mouse Maze on CH 10-13.",
-            "Haunted House, Dinosaur World, Duck Pond and CatFlix Arcade on CH 14-17.",
-            "CH 18 CatFlix News Network uses real public feed headlines with fictional cat anchors. It works offline from cache.",
+            "Haunted House, Dinosaur World, Duck Pond and MattFlix Arcade on CH 14-17.",
+            "CH 18 MattFlix News Network uses real public feed headlines with fictional cat anchors. It works offline from cache.",
             "CH 99 is your off-air help channel. Press Enter in the guide to watch any channel shown here.",
         ),
         hint="PROMOS: CH 01-18 ENTERTAINMENT AND NEWS | ENTER IN GUIDE TO WATCH",
     ),
     InstructionSegment(
         id="upcoming",
-        title="UPCOMING CATFLIX FEATURES",
+        title="UPCOMING MATTFLIX FEATURES",
         subtitle="ROADMAP ONLY | NOT AVAILABLE IN THIS BUILD",
         duration=30.0,
         kind="roadmap",
         captions=(
-            "PLANNED ONLY - NOT AVAILABLE YET. CatFlix Studio AI schedule feed: the guide provider API is ready, but no live AI feed exists.",
+            "PLANNED ONLY - NOT AVAILABLE YET. MattFlix Studio AI schedule feed: the guide provider API is ready, but no live AI feed exists.",
             "PLANNED ONLY - NOT AVAILABLE YET. Real scheduled programs will show * only when a real provider marks actual=True. Today shows ~ placeholder.",
-            "PLANNED ONLY - NOT AVAILABLE YET. CH 99 chapters are structured in SEGMENTS so new instructions can be added as CatFlix evolves.",
+            "PLANNED ONLY - NOT AVAILABLE YET. CH 99 chapters are structured in SEGMENTS so new instructions can be added as MattFlix evolves.",
         ),
         hint="ROADMAP: PLANNED ONLY | NOT AVAILABLE YET | NO RELEASE DATE",
     ),
 )
 
 ANNOUNCEMENTS: Tuple[str, ...] = (
-    "WELCOME TO CATFLIX CUSTOMER INFORMATION NETWORK ON CH 99",
+    "WELCOME TO MATTFLIX CUSTOMER INFORMATION NETWORK ON CH 99",
     "PRESS 9 TWICE FOR CH 99 FROM PLAYBACK OR THE GUIDE",
     "SPOTLIGHT: MIDDLE = PREVIOUS CHANNEL / UP; BOTTOM = NEXT CHANNEL / DOWN; TOP OPENS THE GUIDE",
     "TOP DOUBLE-CLICK PAUSES OR RESUMES DURING PLAYBACK",
@@ -216,7 +216,7 @@ TICKER_CYCLE = "   ***   ".join(ANNOUNCEMENTS) + "   ***   "
 
 ROADMAP_ITEMS: Tuple[Tuple[str, str], ...] = (
     (
-        "CATFLIX STUDIO AI SCHEDULE FEED",
+        "MATTFLIX STUDIO AI SCHEDULE FEED",
         "Planned only - not available yet. The guide ScheduleProvider API is ready, but no live AI or external schedule feed exists yet.",
     ),
     (
@@ -437,7 +437,7 @@ def draw_info_preview(
     index, segment, local, _overall = segment_at(t)
     caption, focus = beat_at(segment, local)
     if height == 1:
-        text = "CH 99 CATFLIX CUSTOMER INFO"
+        text = "CH 99 MATTFLIX CUSTOMER INFO"
         offset = int(t * 6) % max(1, len(text) + 2)
         frame.text(x, y, (text + "  " + text)[offset: offset + width], NAVY_GOLD, max_width=width)
         return
@@ -524,7 +524,7 @@ class CustomerInformationChannel(BaseChannel):
         y = 1
         badge_w = 6
         _fill_badge(frame, 1, y, badge_w, "CH 99")
-        title = "CATFLIX CUSTOMER INFORMATION NETWORK"
+        title = "MATTFLIX CUSTOMER INFORMATION NETWORK"
         tx = 1 + badge_w + 1
         right = f"SEG {seg_index + 1:02d}/{total:02d}"
         right_x = max(tx, w - len(right) - 1)
@@ -553,7 +553,7 @@ class CustomerInformationChannel(BaseChannel):
         inner_x = card_x + 2
         inner_w = max(4, card_w - 4)
         blink = "*" if ascii_only else ("★" if int(self.time * 2.0) % 2 == 0 else "☆")
-        header = f"{blink} CATFLIX CUSTOMER INFORMATION {blink}"
+        header = f"{blink} MATTFLIX CUSTOMER INFORMATION {blink}"
         frame.text(_centered_x(frame, header, inner_x, inner_w), card_y + 1, header, NAVY_CYAN, max_width=inner_w)
         line2 = f"CH 99  |  SEGMENT {seg_index + 1:02d} OF {total:02d}"
         frame.text(_centered_x(frame, line2, inner_x, inner_w), card_y + 2, line2, NAVY_GOLD, max_width=inner_w)
@@ -582,7 +582,7 @@ class CustomerInformationChannel(BaseChannel):
     ) -> None:
         channels = promo_channels()
         if not channels or width < 10 or height < 3:
-            frame.text(x, y, "CATFLIX CHANNELS", NAVY_GOLD, max_width=width)
+            frame.text(x, y, "MATTFLIX CHANNELS", NAVY_GOLD, max_width=width)
             return
         index = int(max(0.0, local) / PROMO_SECONDS) % len(channels)
         item = channels[index]
@@ -596,7 +596,7 @@ class CustomerInformationChannel(BaseChannel):
         badge_w = min(len(badge), width)
         frame.fill(_centered_x(frame, badge, x, width), y + 1, badge_w, 1, " ", SELECT_BAR)
         frame.text(_centered_x(frame, badge, x, width), y + 1, badge[:badge_w], SELECT_BAR, max_width=badge_w)
-        name = str(item.get("name") or "CatFlix").upper()
+        name = str(item.get("name") or "MattFlix").upper()
         frame.text(_centered_x(frame, name, x, width), y + 2, name, NAVY_GOLD, max_width=width)
         tagline = _wrap(str(item.get("tagline") or ""), width, max(1, height - 4))
         for i, line in enumerate(tagline):
@@ -836,7 +836,7 @@ class CustomerInformationChannel(BaseChannel):
             # Very short screens: header, title, one visual row, captions,
             # hint, progress, ticker and footer.
             _fill_badge(frame, 1, 1, 5, "CH 99")
-            frame.text(7, 1, "CATFLIX CUSTOMER INFO", NAVY_GOLD, max_width=max(0, w - 14))
+            frame.text(7, 1, "MATTFLIX CUSTOMER INFO", NAVY_GOLD, max_width=max(0, w - 14))
             frame.text(w - 6, 1, f"{index + 1:02d}/{total:02d}", NAVY_CYAN, max_width=5) if w >= 22 else None
             frame.text(1, 2, segment.title.upper(), NAVY_GOLD, max_width=w - 2)
             if w >= 28:
@@ -866,7 +866,7 @@ class CustomerInformationChannel(BaseChannel):
         visual_h = max(1, visual_bottom - visual_top + 1)
 
         _fill_badge(frame, 1, 1, 5, "CH 99")
-        frame.text(7, 1, "CATFLIX CUSTOMER INFO", NAVY_GOLD, max_width=max(0, w - 15))
+        frame.text(7, 1, "MATTFLIX CUSTOMER INFO", NAVY_GOLD, max_width=max(0, w - 15))
         frame.text(w - 5, 1, f"{index + 1:02d}/{total:02d}", NAVY_CYAN, max_width=5)
         frame.text(1, 2, segment.title.upper(), NAVY_GOLD, max_width=w - 2)
         frame.text(1, 3, f"SEG {index + 1:02d} | {segment.subtitle}", NAVY_CYAN, max_width=w - 2)

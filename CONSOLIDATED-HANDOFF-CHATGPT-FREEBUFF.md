@@ -1,4 +1,4 @@
-# CatFlix — Consolidated Handoff for ChatGPT → Freebuff
+# MattFlix — Consolidated Handoff for ChatGPT → Freebuff
 
 Paste everything below the line into ChatGPT. It is the single current
 handoff: what is already built and verified, what is approved-but-not-yet-
@@ -9,7 +9,7 @@ differ. Full contracts: `TASKS-CHANNEL-SPEC.md` (tasks/news/state) and
 
 ---
 
-You are coordinating work on my project CatFlix. Read this entire brief,
+You are coordinating work on my project MattFlix. Read this entire brief,
 then produce the exact instructions I should give Freebuff (my terminal
 coding agent). Do not redesign anything, do not invent features, do not
 drop constraints. Where this brief says something is done, Freebuff
@@ -18,7 +18,7 @@ agreed", Freebuff prepares/verifies only and waits for my go-ahead.
 
 ## The project
 
-CatFlix (github.com/Mattjhagen/CatFlix) is a terminal cat TV: Python 3 +
+MattFlix (github.com/Mattjhagen/CatFlix) is a terminal cat TV: Python 3 +
 curses, standard library only, offline-capable runtime. 17 entertainment
 channels (CH 01–17), CH 00 reserved for a VulnWatch dashboard gateway,
 scrollable animated guide, two-digit channel selection, shuffle mode
@@ -45,9 +45,9 @@ Branch `feature/ch98-ch99-tasks-info`, pushed. 104 tests pass. Not merged.
   git credential helper — never touch/print/commit credentials):
   pull --ff-only on open/hourly/R, background thread + timeout, cached
   list offline; check-offs write tasks-state.json atomically and push
-  best-effort ("CatFlix check-offs"). UI never blocks, never crashes on
+  best-effort ("MattFlix check-offs"). UI never blocks, never crashes on
   git/file errors. Missing/malformed file = friendly Mr. Whiskers screen.
-- CatFlix News: optional `news[]` in tasks.json (id, headline, detail,
+- MattFlix News: optional `news[]` in tasks.json (id, headline, detail,
   source, ts, priority high|normal, expires). Ticker interleaving
   (high first, max 5), news panel at 80x30 (ticker-only on short
   screens), rotating high-priority lower-third, expired items hidden,
@@ -58,7 +58,7 @@ Branch `feature/ch98-ch99-tasks-info`, pushed. 104 tests pass. Not merged.
 ### CH 99 · Customer Information Network (channels/info.py)
 - ~5-minute data-driven segment loop (310s→345s with news): welcome,
   Spotlight remote ASCII with per-button highlight, guide, channel
-  changing, pause/shuffle/speed, today's-tasks summary, CatFlix News,
+  changing, pause/shuffle/speed, today's-tasks summary, MattFlix News,
   troubleshooting, channel previews, coming-soon. Retro title cards,
   lower-thirds, ticker, progress dots. Bluetooth pairing, remote
   battery, QuickLaunch are NOT in the outer codebase and appear only as
@@ -117,7 +117,7 @@ agreed by all parties.
   absent/invalid = silently disabled, full function without it; fallback
   appointments in-memory only (source "caldav", address_verified false
   unless complete address routes successfully), never written back by
-  CatFlix; bounded timeout, cached, offline stale-labelled, never blocks
+  MattFlix; bounded timeout, cached, offline stale-labelled, never blocks
   UI. Warn (ticker sync-note, no contents) if env file is world-readable.
 - Privacy mode: CATFLIX_PRIVACY=1 or machine-local
   ~/.config/catflix/settings.json `"privacy_mode": true`, off by default.
@@ -147,12 +147,12 @@ agreed by all parties.
   ticker hi/lo + precip + alert headlines, CH 99 weather line.
 - Display: CH 98 UP NEXT line + appointment panel (responsive like news),
   ticker NEXT/LEAVE BY/reminder/weather items; CH 99 "Today's Schedule"
-  segment after Today's Tasks, before CatFlix News; loop ~5 min. Full
+  segment after Today's Tasks, before MattFlix News; loop ~5 min. Full
   address on screen only if I opt in AND privacy mode off.
 - Privacy hard rules: calendar data/addresses only in private
   catflix-tasks repo; credentials and departure coordinates machine-local
   only; NEVER commit credentials, private departure coordinates, or
-  personal data to the public CatFlix repo; all public samples fictional.
+  personal data to the public MattFlix repo; all public samples fictional.
 
 ## Freebuff checklist
 
@@ -163,7 +163,7 @@ Phase A (now — verification, no v2 deployment):
 2. Full test suite; report exact counts (expect 104 passing).
 3. Regenerate/restore the two GIFs; visually verify; commit + push branch.
 4. Run CH 98/99 on real console: tasks display, check-off pushes
-   ("CatFlix check-offs" commit locally + on GitHub), news ticker/panel,
+   ("MattFlix check-offs" commit locally + on GitHub), news ticker/panel,
    CH 99 loop, guide, two-digit tuning, shuffle never lands on 98/99/00,
    Spotlight remote mapping reported exactly.
 5. Failure modes: missing tasks.json, malformed JSON, offline cache +

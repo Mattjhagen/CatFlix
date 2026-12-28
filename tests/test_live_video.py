@@ -56,7 +56,7 @@ def wait_until(predicate, timeout: float = 3.0, interval: float = 0.01):
 def make_live_app(start: str = "capitol_live", w: int = 80, h: int = 30):
     screen = FakeScreen(w, h)
     renderer = HeadlessRenderer(w, h)
-    app = catflix.CatFlixApp(
+    app = catflix.MattFlixApp(
         renderer, screen, cat_mode=False, mode="single", start_channel=start,
         duration_seconds=None, fps=12, seed=2,
     )
@@ -112,7 +112,7 @@ class LifecycleAndFallbackTests(unittest.TestCase):
         text = frame.to_text()
         self.assertGreater(frame.nonblank(), 1000)
         self.assertIn("CC SYNTHETIC TEST", text)
-        self.assertIn("SYNTHETIC CATFLIX LIVE TELEVISION TEST PATTERN", text.upper())
+        self.assertIn("SYNTHETIC MATTFLIX LIVE TELEVISION TEST PATTERN", text.upper())
         # Wait for a second frame so the caption clock advances beyond zero.
         self.assertTrue(wait_until(lambda: channel._capture_latest() or channel.video_time > 0.0, 2.0))
         # HUD leaves the bottom rows free for subtitles; frame extends to row 29.
@@ -284,10 +284,10 @@ class LifecycleAndFallbackTests(unittest.TestCase):
             app.render(frame)
             text = frame.to_text()
             # HUD top row is present; bottom row is the caption line, not HUD.
-            self.assertIn("CATFLIX", text)
+            self.assertIn("MATTFLIX", text)
             self.assertNotIn("↑↓ CH", text)
             self.assertIn("CC SYNTHETIC TEST", text)
-            self.assertIn("Synthetic CatFlix live television test pattern.", text)
+            self.assertIn("Synthetic MattFlix live television test pattern.", text)
             ctrl.close()
 
     def test_short_ticker_live_caption_on_channel_banner_and_schedule(self) -> None:

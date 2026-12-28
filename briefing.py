@@ -1,4 +1,4 @@
-"""Shared CatFlix Daily Briefing reader (CH 97 and CH 98).
+"""Shared MattFlix Daily Briefing reader (CH 97 and CH 98).
 
 This module reads the approved private data contract in ``catflix-tasks``:
 optional ``appointments`` in ``tasks.json`` and the separate ``weather.json``.

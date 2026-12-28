@@ -1,4 +1,4 @@
-"""Tests for the CatFlix v2.0 expanded channel lineup and guide.
+"""Tests for the MattFlix v2.0 expanded channel lineup and guide.
 
 Covers the eight new native channels, the scrollable animated guide,
 two-digit channel selection, shuffle exclusion of CH 00, terminal sizes,
@@ -51,7 +51,7 @@ REQUIRED_SIZES = ((40, 12), (80, 24), (120, 40), (160, 50))
 def make_app(w: int = 100, h: int = 30, start: str = "mice", **kwargs):
     screen = FakeScreen(w, h)
     renderer = HeadlessRenderer(w, h)
-    app = catflix.CatFlixApp(
+    app = catflix.MattFlixApp(
         renderer, screen, cat_mode=False, mode="single", start_channel=start,
         duration_seconds=None, fps=30, seed=2, **kwargs,
     )
@@ -66,14 +66,14 @@ class RegistryV2Tests(unittest.TestCase):
             [item["name"] for item in CHANNELS[9:]],
             [
                 "Rainforest", "Deep Sea", "Farm Life", "Mouse Maze",
-                "Haunted House", "Dinosaur World", "Duck Pond", "CatFlix Arcade",
-                "CatFlix News Network",
+                "Haunted House", "Dinosaur World", "Duck Pond", "MattFlix Arcade",
+                "MattFlix News Network",
             ],
         )
         self.assertEqual(SCRIPTED_KEYS, [item["key"] for item in CHANNELS])
         self.assertNotIn("shuffle", SCRIPTED_KEYS)
         self.assertEqual(SHUFFLE_INFO["number"], "")
-        self.assertEqual(channel_info("shuffle")["name"], "CatFlix Shuffle")
+        self.assertEqual(channel_info("shuffle")["name"], "MattFlix Shuffle")
         for number, key in zip(range(10, 18), NEW_KEYS):
             self.assertEqual(normalize_channel(str(number)), key)
             self.assertEqual(create_channel(str(number), 80, 24).id, key)
@@ -119,11 +119,11 @@ class RegistryV2Tests(unittest.TestCase):
 
     def test_list_channels_text_includes_new_lineup_and_reserved_note(self) -> None:
         text = catflix.list_channels_text()
-        for name in ("Rainforest", "Deep Sea", "Farm Life", "Mouse Maze", "Haunted House", "Dinosaur World", "Duck Pond", "CatFlix Arcade", "CatFlix News Network", "Daily Briefing Broadcast", "Interactive Daily Dashboard"):
+        for name in ("Rainforest", "Deep Sea", "Farm Life", "Mouse Maze", "Haunted House", "Dinosaur World", "Duck Pond", "MattFlix Arcade", "MattFlix News Network", "Daily Briefing Broadcast", "Interactive Daily Dashboard"):
             self.assertIn(name, text)
-        self.assertIn("CatFlix Shuffle", text)
+        self.assertIn("MattFlix Shuffle", text)
         self.assertIn("CH 00 is VulnWatch", text)
-        self.assertNotIn(" 10  CatFlix Shuffle", text)
+        self.assertNotIn(" 10  MattFlix Shuffle", text)
 
 
 class NewChannelRenderingTests(unittest.TestCase):
@@ -608,7 +608,7 @@ class GuideAndNavigationTests(unittest.TestCase):
                 "key": f"future{i}",
                 "number": str(i + 1),
                 "name": f"Future Channel {i + 1}",
-                "tagline": "A future CatFlix channel.",
+                "tagline": "A future MattFlix channel.",
             }
             for i in range(99)
         ]
@@ -727,7 +727,7 @@ class GuideAndNavigationTests(unittest.TestCase):
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "fireplace")
 
-        # 18 is now the CatFlix News Network.
+        # 18 is now the MattFlix News Network.
         app.handle_key(ord("1"))
         app.handle_key(ord("8"))
         ctrl.update(0.7)
@@ -819,7 +819,7 @@ class GuideAndNavigationTests(unittest.TestCase):
                 app.render(frame)
                 text = frame.to_text()
                 self.assertGreater(frame.nonblank(), 0)
-                self.assertIn("CATFLIX", text)
+                self.assertIn("MATTFLIX", text)
                 self.assertIn("CH 17", text)
                 app.handle_key(curses.KEY_LEFT)
                 frame.clear()
@@ -879,7 +879,7 @@ class PtyV2Tests(unittest.TestCase):
             [(0.7, b"10"), (1.8, b"q")],
             timeout=12.0, rows=40, cols=120,
         )
-        self.assertFalse(timed_out, "CatFlix did not exit")
+        self.assertFalse(timed_out, "MattFlix did not exit")
         self.assertEqual(rc, 0, out[-500:])
         self.assertNotIn(b"Traceback", out)
         self.assertTrue(_restored(out), "terminal was not restored")

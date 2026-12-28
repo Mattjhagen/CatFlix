@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CatFlix: terminal entertainment for cats.
+"""MattFlix: terminal entertainment for cats.
 
 Run ``python3 catflix.py`` for the animated logo and retro TV channel menu, or
 ``python3 catflix.py --cat-mode`` for an unattended, text-free show.
@@ -71,6 +71,7 @@ from cinema import (
     CombinedScheduleProvider,
 )
 from cinema_browser import CinemaBrowser
+from brand_compat import apply_env_compat, env_value
 from app_settings import (
     AppSettingsStore,
     SETTING_ROWS,
@@ -171,7 +172,9 @@ from sprites import (
     draw_spider,
 )
 
-VERSION = "2.5.0"
+apply_env_compat()
+
+VERSION = "2.6.0"
 DEFAULT_CAT_MODE_MINUTES = 15.0
 SPEED_MIN = 0.25
 SPEED_MAX = 4.0
@@ -435,7 +438,7 @@ def _sync_size(stdscr: Any, renderer: CursesRenderer) -> bool:
 
 
 def _draw_mascot(frame: Frame, cx: int, y: int, t: float) -> None:
-    """A wide-eyed CatFlix mascot that blinks and looks around."""
+    """A wide-eyed MattFlix mascot that blinks and looks around."""
     if y < 0 or y + 3 >= frame.h:
         return
     blink = (t % 2.5) > 2.36
@@ -459,7 +462,7 @@ def _draw_mascot(frame: Frame, cx: int, y: int, t: float) -> None:
 
 
 def draw_logo(frame: Frame, t: float, total: float = 2.6, ascii_only: bool = False) -> None:
-    """Draw one frame of the animated CatFlix startup logo."""
+    """Draw one frame of the animated MattFlix startup logo."""
     frame.clear()
     vp = frame.viewport
     w, h = vp.width, vp.height
@@ -525,7 +528,7 @@ def draw_logo(frame: Frame, t: float, total: float = 2.6, ascii_only: bool = Fal
         if h >= 13:
             frame.text_center(h - 2, prompt if w >= 26 else "any key: skip", SKY, max_width=w)
     elif w >= 16 and h >= 5:
-        title = "C A T F L I X" if w >= 18 else "CATFLIX"
+        title = "C A T F L I X" if w >= 18 else "MATTFLIX"
         shown = max(1, int(min(1.0, t / 0.65) * len(title)))
         frame.text_center(h // 2 - 1, title[:shown], YELLOW)
         if h >= 7:
@@ -537,7 +540,7 @@ def draw_logo(frame: Frame, t: float, total: float = 2.6, ascii_only: bool = Fal
         if h >= 10:
             frame.text_center(h - 2, prompt[: max(0, w - 2)], SKY)
     else:
-        title = "CATFLIX"[: max(1, min(w, 7))]
+        title = "MATTFLIX"[: max(1, min(w, 7))]
         shown = max(1, int(min(1.0, t / 0.5) * len(title)))
         frame.text(max(0, (w - len(title)) // 2), max(0, h // 2), title[:shown], YELLOW, max_width=w)
 
@@ -781,7 +784,7 @@ def _draw_preview(
     elif key == "news":
         snap = news_snapshot or {}
         items = snap.get("items") or []
-        frame.text(px + 1, py, "CATFLIX NEWS NETWORK", YELLOW)
+        frame.text(px + 1, py, "MATTFLIX NEWS NETWORK", YELLOW)
         frame.text(px + 1, py + 1, "WALTER", CYAN)
         frame.text(px + 14, py + 1, "KATIE", CYAN)
         if px + 1 < frame.w:
@@ -793,7 +796,7 @@ def _draw_preview(
             tag = "STALE NEWS: " if snap.get("stale") else "LIVE NEWS: "
             text_line = tag + headline
         else:
-            text_line = str(snap.get("status_text") or "LOADING NEWS") + " — CATFLIX NEWS NETWORK"
+            text_line = str(snap.get("status_text") or "LOADING NEWS") + " — MATTFLIX NEWS NETWORK"
         scroll = int(t * 9) % max(1, len(text_line) + 4)
         line = (text_line + "   " + text_line)[scroll: scroll + 34]
         if not line:
@@ -968,7 +971,7 @@ def _draw_compact_menu(frame: Frame, selected: int, t: float) -> None:
         return
 
     # Very small terminal: keep the menu usable with just the essentials.
-    title = "CATFLIX"[: max(1, w)]
+    title = "MATTFLIX"[: max(1, w)]
     if h >= 1:
         frame.text(max(0, (w - len(title)) // 2), 0, title, YELLOW, max_width=w)
     visible = max(1, h - 1)
@@ -1206,11 +1209,11 @@ def _draw_guide_v21_legacy(
     if w < 52 or h < 10:
         if w >= 30 and h >= 8:
             frame.box(0, 0, w, h, BLUE, double=True)
-            frame.text(2, 1, "▶ CATFLIX", YELLOW, max_width=12)
+            frame.text(2, 1, "▶ MATTFLIX", YELLOW, max_width=12)
             list_top = 3
             footer_h = 3
         else:
-            title = "▶ CATFLIX GUIDE" if w >= 18 else "GUIDE"
+            title = "▶ MATTFLIX GUIDE" if w >= 18 else "GUIDE"
             frame.text(0, 0, title[:w], YELLOW, max_width=w)
             list_top = 1
             footer_h = 1 if h >= 5 else 0
@@ -1247,7 +1250,7 @@ def _draw_guide_v21_legacy(
 
     # Full guide frame with golden brand, channel title, list and preview.
     frame.box(0, 0, w, h, BLUE, double=True)
-    frame.text(2, 1, "▶ CATFLIX", YELLOW, max_width=12)
+    frame.text(2, 1, "▶ MATTFLIX", YELLOW, max_width=12)
     if profile_label and w >= 92:
         frame.text(14, 1, profile_label, SKY, max_width=16)
     if w >= 62:
@@ -1586,7 +1589,7 @@ def _draw_news_preview_inner(inner: Frame, t: float, news_snapshot: Optional[Dic
     snap = news_snapshot or {}
     items = snap.get("items") or []
     blink = int(t * 2.0) % 2 == 0
-    label = "NEWS" if w < 14 else "CATFLIX NEWS"
+    label = "NEWS" if w < 14 else "MATTFLIX NEWS"
     inner.text(0, 0, ("● " if not inner.ascii_only else "O ") + "ON AIR", GUIDE_RED if blink else GUIDE_DIM, max_width=max(0, w // 2))
     if w >= len(label) + 10:
         inner.text(w - len(label), 0, label, GUIDE_GOLD, max_width=len(label))
@@ -1787,7 +1790,7 @@ def draw_guide(
             if w < 10:
                 title = GUIDE_CATEGORY_SHORT[category_key][:w]
         else:
-            title = "▶ CATFLIX" if w >= 10 else "CATFLIX"[:w]
+            title = "▶ MATTFLIX" if w >= 10 else "MATTFLIX"[:w]
         frame.text(0, 0, title, GUIDE_GOLD, max_width=w)
         if w >= 22 and h >= 2:
             frame.text(max(len(title) + 1, w - len(clock)), 0, clock, GUIDE_CYAN, max_width=w)
@@ -1828,8 +1831,8 @@ def draw_guide(
     selected_rows = schedule_rows.get(item["key"]) or [current_program(item, now_ts)]
     selected_program = selected_rows[selected_slot]
 
-    # ---- header: gold CATFLIX brand, guide title, local date/time -------
-    brand = "▶ CATFLIX" if not ascii_only else "> CATFLIX"
+    # ---- header: gold MATTFLIX brand, guide title, local date/time -------
+    brand = "▶ MATTFLIX" if not ascii_only else "> MATTFLIX"
     frame.text(1, 0, brand, GUIDE_GOLD, max_width=max(0, w - 2))
     header_left = 1 + display_width(brand) + 1
     guide_title = GUIDE_CATEGORY_TITLES.get(category_key, "CHANNEL GUIDE")
@@ -2128,7 +2131,7 @@ def draw_hud(
 ) -> None:
     """Draw the golden television chrome.
 
-    Top-left: the golden CatFlix brand.  Top-right: channel number and title.
+    Top-left: the golden MattFlix brand.  Top-right: channel number and title.
     Bottom-left: live status.  Bottom-right: performance/channel mode.  A
     compact telemetry strip and a control hint sit between them when space
     allows.  Diagnostics adds measured FPS and estimated CPU use.
@@ -2152,7 +2155,7 @@ def draw_hud(
 
     # ---- Top row: golden brand (left), telemetry (middle), channel (right).
     frame.hline(0, 0, w - 1, " ", DEFAULT)
-    brand = "▶ CATFLIX"
+    brand = "▶ MATTFLIX"
     x = 1 if w >= 4 else 0
     if w >= len(brand) + 2:
         x = frame.text(x, 0, brand, YELLOW, max_width=w)
@@ -2246,9 +2249,9 @@ def draw_hud(
             hint_x = live_end + 2 + max(0, (available - len(hint)) // 2)
             frame.text(hint_x, bottom, hint, SKY, max_width=max(0, mode_start - hint_x - 2))
 
-    # "Previously on CatFlix..." banner during shuffle transitions.
+    # "Previously on MattFlix..." banner during shuffle transitions.
     if controller.joke_text and controller.joke_timer > 0 and w >= 22 and h >= 7:
-        header = "Previously on CatFlix..."
+        header = "Previously on MattFlix..."
         max_text = max(12, min(62, w - 8))
         joke_lines = textwrap.wrap(controller.joke_text, width=max_text)[:2]
         inner = max([len(header)] + [len(line) for line in joke_lines])
@@ -2426,7 +2429,7 @@ def draw_battery_notification(
 # ---------------------------------------------------------------------------
 
 
-class CatFlixApp:
+class MattFlixApp:
     """The main animation loop and key handling."""
 
     def __init__(
@@ -3084,9 +3087,9 @@ class CatFlixApp:
         if result.status in ("failed", "fallback"):
             self.notify((result.error or "FULLSCREEN PLAYER FAILED") + " - STAYING IN ASCII THEATER", seconds=3.0)
         elif result.status == "stopped":
-            self.notify("RETURNED TO CATFLIX", seconds=2.0)
+            self.notify("RETURNED TO MATTFLIX", seconds=2.0)
         else:
-            self.notify("FULLSCREEN PLAYER CLOSED - RETURNED TO CATFLIX", seconds=2.0)
+            self.notify("FULLSCREEN PLAYER CLOSED - RETURNED TO MATTFLIX", seconds=2.0)
 
     def _monitor_playback_session(self, session: Any, media: PlaybackMedia) -> PlaybackResult:
         """Wait for the player while Spotlight and keyboard can still return."""
@@ -3135,7 +3138,7 @@ class CatFlixApp:
                 for action in actions:
                     kind = str(getattr(action, "kind", "") or "")
                     if kind == "pointer_double":
-                        # Double-press Top returns to CatFlix and restores the
+                        # Double-press Top returns to MattFlix and restores the
                         # previous menu/guide/browser selection.
                         session.stop()
                         return session.result(stopped_by_user=True)
@@ -3412,7 +3415,7 @@ class CatFlixApp:
         if result.status in ("failed", "fallback"):
             self.notify(result.error or "ARTWORK VIEWER FAILED", seconds=3.0)
             return False
-        self.notify("RETURNED TO CATFLIX", seconds=2.0)
+        self.notify("RETURNED TO MATTFLIX", seconds=2.0)
         return True
 
     # -- Milestone 6 optional YouTube app and official URL handler -----------
@@ -3507,11 +3510,11 @@ class CatFlixApp:
                 self.notify(message, seconds=4.0)
             return False
         if context == "trailer":
-            self.notify("TRAILER CLOSED - RETURNED TO CATFLIX", seconds=2.2)
+            self.notify("TRAILER CLOSED - RETURNED TO MATTFLIX", seconds=2.2)
         elif context == "youtube":
-            self._youtube_feedback("RETURNED TO CATFLIX · YOUTUBE", 2.4)
+            self._youtube_feedback("RETURNED TO MATTFLIX · YOUTUBE", 2.4)
         else:
-            self.notify(f"RETURNED TO CATFLIX · {prefix}", seconds=2.4)
+            self.notify(f"RETURNED TO MATTFLIX · {prefix}", seconds=2.4)
         return True
 
     def _open_trailer_url(self, url: str, title: str = "Official Trailer") -> bool:
@@ -3611,7 +3614,7 @@ class CatFlixApp:
                 return True
             self.notify(f"FINISHED: {movie.title}", seconds=2.4)
         elif result.status == "stopped":
-            self.notify(f"RETURNED TO CATFLIX · {movie.title}", seconds=2.4)
+            self.notify(f"RETURNED TO MATTFLIX · {movie.title}", seconds=2.4)
         else:
             self.notify(f"PLAYER CLOSED · {movie.title}", seconds=2.4)
         return True
@@ -3630,7 +3633,7 @@ class CatFlixApp:
             self._tune("cinema")
             target = self.controller.pending or self.controller.current
         if target is None or not hasattr(target, "start_on_demand"):
-            self.notify("CH 38 CATFLIX CINEMA UNAVAILABLE")
+            self.notify("CH 38 MATTFLIX CINEMA UNAVAILABLE")
             return False
         ok = bool(target.start_on_demand(movie_id, from_beginning=from_beginning))
         if ok:
@@ -4167,7 +4170,7 @@ class CatFlixApp:
             if selected_key in CINEMA_ACTIVE_KEYS:
                 self.open_cinema_browser()
             else:
-                self.notify("SELECT CH 38 CATFLIX CINEMA TO BROWSE MOVIES")
+                self.notify("SELECT CH 38 MATTFLIX CINEMA TO BROWSE MOVIES")
             return
         if key == curses.KEY_LEFT:
             self.guide_program_col = max(0, self.guide_program_col - 1)
@@ -4365,7 +4368,7 @@ class CatFlixApp:
             self._handle_up_next_action(action)
             return
         if self.youtube_app is not None and key in (ord("q"), ord("Q")):
-            # Inside the optional YouTube app, Q returns to CatFlix.  Ctrl-C
+            # Inside the optional YouTube app, Q returns to MattFlix.  Ctrl-C
             # still exits the whole process through the global check below.
             result = self.youtube_app.handle_key(key)
             self._handle_youtube_action(result)
@@ -4886,9 +4889,9 @@ def _battery_enabled_for_args(args: argparse.Namespace) -> bool:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="CatFlix",
-        description="CatFlix: terminal entertainment for cats. Eighteen entertainment and news channels, CH 97 Daily Briefing Broadcast, CH 98 Interactive Daily Dashboard, CH 99 Customer Information Network, and shuffle.",
-        epilog="Examples: CatFlix | CatFlix --channel mice | CatFlix --channel 10 | CatFlix --channel news | CatFlix --channel 97 | CatFlix --channel 98 | CatFlix --channel 99 | CatFlix --channel rainforest | CatFlix --cat-mode --duration 30 | CatFlix --cat-mode --duration 0",
+        prog="MattFlix",
+        description="MattFlix: terminal entertainment for cats. Eighteen entertainment and news channels, CH 97 Daily Briefing Broadcast, CH 98 Interactive Daily Dashboard, CH 99 Customer Information Network, and shuffle.",
+        epilog="Examples: MattFlix | MattFlix --channel mice | MattFlix --channel 10 | MattFlix --channel news | MattFlix --channel 97 | MattFlix --channel 98 | MattFlix --channel 99 | MattFlix --channel rainforest | MattFlix --cat-mode --duration 30 | MattFlix --cat-mode --duration 0",
     )
     parser.add_argument("-c", "--channel", metavar="NAME", help="Start channel: mice, fish, birds, bugs, space, fireplace, laser, winter, city, rainforest, deepsea, farm, maze, haunted, dinosaur, duckpond, arcade, news, fireplace247, bible, classics, dailybrief, tasks, customerinfo, or shuffle (or 1-19, 25, 26, 97, 98, 99). S selects shuffle; CH 00 is reserved for VulnWatch.")
     parser.add_argument("--cat-mode", action="store_true", help="Unattended mode: no menus or text, automatic scene rotation, 15 minutes by default.")
@@ -4899,9 +4902,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ascii", action="store_true", help="ASCII-only graphics for basic Linux consoles.")
     parser.add_argument("--laser-color", choices=LASER_COLORS, default="blue", help="Laser dot colour (default: blue).")
     parser.add_argument("--no-logo", action="store_true", help="Skip the animated startup logo.")
-    parser.add_argument("--no-jokes", action="store_true", help="Do not show the 'Previously on CatFlix...' banner.")
+    parser.add_argument("--no-jokes", action="store_true", help="Do not show the 'Previously on MattFlix...' banner.")
     parser.add_argument("--seed", type=int, default=None, help="Random seed for repeatable scenes.")
-    parser.add_argument("--vulnwatch", action="store_true", help="Integration mode: mark CatFlix as launched by the VulnWatch controller. CH 00 is always available as a read-only broadcast.")
+    parser.add_argument("--vulnwatch", action="store_true", help="Integration mode: mark MattFlix as launched by the VulnWatch controller. CH 00 is always available as a read-only broadcast.")
     parser.add_argument("--vulnwatch-status", default="", metavar="TEXT", help="Read-only status text for CH 00 (never invented; supplied by the controller).")
     parser.add_argument("--vulnwatch-status-file", default="", metavar="PATH", help="Read-only local JSON/text status file for CH 00.")
     parser.add_argument("--vulnwatch-host", default=os.environ.get("VULNWATCH_SSH_HOST", "r510"), metavar="HOST", help="SSH host alias used for read-only CH 00 capture (default: r510).")
@@ -4913,7 +4916,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--playback-mode", choices=PLAYBACK_MODES, default=None, help="Preferred playback mode: ascii (default), vlc or chromium. Also CATFLIX_PLAYBACK_MODE.")
     parser.add_argument("--resume-last", action="store_true", help="Start on the last watched channel from the state file, or open the guide if none is saved.")
     parser.add_argument("--hud-diagnostics", action="store_true", help="Show measured FPS and estimated CPU use in the HUD telemetry.")
-    parser.add_argument("--news-in-shuffle", action=argparse.BooleanOptionalAction, default=True, help="Include CH 18 CatFlix News Network in automatic shuffle (default: on). Use --no-news-in-shuffle to keep shuffle to CH 01-CH 17. CH 00 is never included.")
+    parser.add_argument("--news-in-shuffle", action=argparse.BooleanOptionalAction, default=True, help="Include CH 18 MattFlix News Network in automatic shuffle (default: on). Use --no-news-in-shuffle to keep shuffle to CH 01-CH 17. CH 00 is never included.")
     parser.add_argument("--ci-in-shuffle", action=argparse.BooleanOptionalAction, default=False, help="Include CH 99 Customer Information Network in automatic shuffle (default: off; entertainment shuffle uses CH 01-CH 18). CH 00 is never included.")
     parser.add_argument("--ambient-mode", action="store_true", help="Start in Ambient Mode with an uncluttered view and auto-hiding channel branding.")
     parser.add_argument("--ambient-rotate", choices=("15", "30", "60", "never"), default="30", help="Ambient Mode rotation interval in minutes, or never (default: 30).")
@@ -4922,8 +4925,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--spotlight-double-click-ms", type=_spotlight_double_click_type, default=None, metavar="MS", help=f"Spotlight Top double-click window in milliseconds ({SPOTLIGHT_DOUBLE_CLICK_MIN_MS}-{SPOTLIGHT_DOUBLE_CLICK_MAX_MS}; default {DEFAULT_DOUBLE_CLICK_MS}, env CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS).")
     parser.add_argument("--diagnostics", action="store_true", help="Print terminal, TTY, viewport, rendering, performance and Spotlight diagnostics, then exit.")
     parser.add_argument("--list-channels", action="store_true", help="List channels and exit.")
-    parser.add_argument("--version", action="version", version=f"CatFlix {VERSION}")
+    parser.add_argument("--version", action="version", version=f"MattFlix {VERSION}")
     return parser
+
+
+# Backward-compatible class alias for legacy integrations.
+CatFlixApp = MattFlixApp
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
@@ -4968,7 +4975,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 
 def list_channels_text() -> str:
-    lines = ["CatFlix channels:", "", "   #  NAME                 KEY        TAGLINE"]
+    lines = ["MattFlix channels:", "", "   #  NAME                 KEY        TAGLINE"]
     for item in TUNABLE_CHANNELS:
         lines.append(f"  {int(item['number']):02d}  {item['name']:<20} {item['key']:<10} {item['tagline']}")
     lines.append(f"   S  {SHUFFLE_INFO['name']:<20} {'shuffle':<10} {SHUFFLE_INFO['tagline']}")
@@ -4979,8 +4986,8 @@ def list_channels_text() -> str:
     lines.append("  CH 99 is Customer Information Network; it is excluded from automatic shuffle by default (enable with --ci-in-shuffle).")
     lines.append("  CH 34-37 are Live Television (Capitol Live, Earth from Space, Wildlife Live, Omaha Live). FFmpeg is optional; live streams are excluded from automatic shuffle by default.")
     lines.append("  Live captions are labelled CC BROADCASTER, AI CAPTIONS (WHISPER) or CAPTIONS UNAVAILABLE.")
-    lines.append("  CH 38 is CatFlix Cinema: authorized local movies from the private R510 library (read-only SSH, remote FFmpeg preferred, local fallback), deterministic wall-clock schedule, O for on-demand browser; excluded from shuffle.")
-    lines.append("  CH 39-46 are reserved for future CatFlix cinema channels (Action, Comedy, Sci-Fi, Classics, Documentary, Late Night, Series, On Demand) and are not enabled yet.")
+    lines.append("  CH 38 is MattFlix Cinema: authorized local movies from the private R510 library (read-only SSH, remote FFmpeg preferred, local fallback), deterministic wall-clock schedule, O for on-demand browser; excluded from shuffle.")
+    lines.append("  CH 39-46 are reserved for future MattFlix cinema channels (Action, Comedy, Sci-Fi, Classics, Documentary, Late Night, Series, On Demand) and are not enabled yet.")
     lines.append("  CH 47 is Aviation Live: silent authorized AviationWX.org airport camera images converted to ASCII with Pillow (FFmpeg not required); configurable with CATFLIX_AVIATION_FEED_URL or ~/.config/catflix/aviation_feeds.json; excluded from shuffle.")
     lines.append("  Shuffle is a mode, not a numbered channel: automatic shuffle rotates CH 01-CH 18 (CH 18 optional with --no-news-in-shuffle).")
     lines.append("  Home launcher is the default startup screen; choose home, guide or last channel with --startup or the Home Settings app (CATFLIX_STARTUP). G opens Home from playback or the guide; C cycles guide categories.")
@@ -5081,7 +5088,7 @@ def _diagnostics_report(args: argparse.Namespace) -> str:
     tmux = bool(os.environ.get("TMUX"))
     locale_enc = locale.getpreferredencoding(False) or "unknown"
     lines = [
-        f"CatFlix {VERSION} display diagnostics",
+        f"MattFlix {VERSION} display diagnostics",
         f"terminal type (TERM): {os.environ.get('TERM', '(unset)')}",
         f"actual rows/columns: {actual} (os.get_terminal_size)",
         f"kernel TTY dimensions (TIOCGWINSZ): {kernel_text}",
@@ -5121,7 +5128,7 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
     setattr(args, "effective_fps", fps)
     if args.cat_mode:
         start_mode, start_channel, duration = resolve_session(args)
-        app = CatFlixApp(
+        app = MattFlixApp(
             renderer, stdscr, cat_mode=True, mode=start_mode, start_channel=start_channel,
             duration_seconds=duration, fps=fps, jokes=False,
             laser_color=args.laser_color, seed=args.seed, profile=profile,
@@ -5179,7 +5186,7 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
         start_channel = (ambient_channel_keys() or ["fireplace247"])[0]
     minutes = 0.0 if args.duration is None else float(args.duration)
     duration = None if minutes == 0 else minutes * 60.0
-    app = CatFlixApp(
+    app = MattFlixApp(
         renderer, stdscr, cat_mode=False, mode=start_mode, start_channel=start_channel,
         duration_seconds=duration, fps=fps, jokes=not args.no_jokes,
         laser_color=args.laser_color, seed=args.seed,
@@ -5223,7 +5230,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(_diagnostics_report(args))
         return 0
     if not sys.stdin.isatty() or not sys.stdout.isatty():
-        print("CatFlix needs an interactive terminal. Run it directly in a terminal window.", file=sys.stderr)
+        print("MattFlix needs an interactive terminal. Run it directly in a terminal window.", file=sys.stderr)
         return 2
     try:
         locale.setlocale(locale.LC_ALL, "")
@@ -5241,7 +5248,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("Returning to VulnWatch (CH 00).")
         return INTERACTIVE_REQUEST_EXIT_CODE
     elif not args.cat_mode:
-        print("CatFlix signed off. Meow.")
+        print("MattFlix signed off. Meow.")
     return 0
 
 

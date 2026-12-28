@@ -1,6 +1,6 @@
 """Milestone 6: optional official YouTube data, OAuth and local bookmarks.
 
-Guest mode works without any Google credential or API key: CatFlix offers
+Guest mode works without any Google credential or API key: MattFlix offers
 official YouTube search/URL handoff, official provider channel links and
 private local bookmarks.  When the owner supplies a YouTube Data API v3 key,
 public search, channels, playlists and live broadcasts work in the app.  When
@@ -11,7 +11,7 @@ Later where YouTube supports them.
 Safety properties:
 
 * OAuth uses only accounts.google.com / oauth2.googleapis.com and a localhost
-  loopback redirect.  CatFlix never collects a Google password and never reads
+  loopback redirect.  MattFlix never collects a Google password and never reads
   Chromium cookies or session storage.
 * Tokens and bookmarks live in private files (0600) outside Git; token and
   credential objects redact their values from repr/str and errors never include
@@ -335,7 +335,7 @@ class LocalOAuthFlow:
                 captured["state"] = (params.get("state") or [""])[0]
                 captured["code"] = (params.get("code") or [""])[0]
                 captured["error"] = (params.get("error") or [""])[0]
-                body = b"<!doctype html><title>CatFlix</title><p>You can return to CatFlix now.</p>"
+                body = b"<!doctype html><title>MattFlix</title><p>You can return to MattFlix now.</p>"
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
@@ -629,7 +629,7 @@ class YouTubeService:
         return refreshed.usable and self._save_token(refreshed)
 
     def sign_out(self) -> bool:
-        """Remove local CatFlix OAuth tokens.  Browser cookies are never touched."""
+        """Remove local MattFlix OAuth tokens.  Browser cookies are never touched."""
         self._cancel_oauth()
         self._token = None
         self._fixture_signed_in = False
@@ -774,7 +774,7 @@ class YouTubeService:
         fixture_map = {
             "search": [
                 YouTubeItem(kind="video", title="Midnight Test Pattern", url=youtube_watch_url("YTFIXTURE01"),
-                            video_id="YTFIXTURE01", channel="CatFlix Sample Channel",
+                            video_id="YTFIXTURE01", channel="MattFlix Sample Channel",
                             description="Fictional sample video metadata for the Midnight preview. No real video or channel is shown.",
                             published="2026-12-28T00:00:00Z", duration="12:30", views="1,234 views"),
                 YouTubeItem(kind="video", title="Sample Night Train", url=youtube_watch_url("YTFIXTURE02"),
@@ -782,12 +782,12 @@ class YouTubeService:
                             description="Second fictional sample item used only for offline UI previews.",
                             published="2026-12-27T00:00:00Z", duration="08:15", views="987 views"),
                 YouTubeItem(kind="shorts", title="Sample Short: Neon Cat", url=youtube_watch_url("YTFIXTURE03"),
-                            video_id="YTFIXTURE03", channel="CatFlix Sample Channel",
+                            video_id="YTFIXTURE03", channel="MattFlix Sample Channel",
                             description="Fictional sample short.", published="2026-12-26T00:00:00Z"),
             ],
             "live": [
                 YouTubeItem(kind="live", title="Sample Live Broadcast", url=youtube_watch_url("YTFIXTURE10"),
-                            video_id="YTFIXTURE10", channel="CatFlix Sample News",
+                            video_id="YTFIXTURE10", channel="MattFlix Sample News",
                             description="Fictional live-broadcast sample. Not a real stream.", live=True,
                             published="2026-12-28T00:00:00Z"),
                 YouTubeItem(kind="live", title="Sample Airport Stream", url=youtube_watch_url("YTFIXTURE11"),
@@ -795,23 +795,23 @@ class YouTubeService:
                             description="Fictional aviation sample. Check provider for real availability."),
             ],
             "channels": [
-                YouTubeItem(kind="channel", title="CatFlix Sample Channel", url=youtube_channel_url("@CatFlixSample"),
-                            channel="@CatFlixSample", description="Fictional sample channel."),
+                YouTubeItem(kind="channel", title="MattFlix Sample Channel", url=youtube_channel_url("@MattFlixSample"),
+                            channel="@MattFlixSample", description="Fictional sample channel."),
                 YouTubeItem(kind="channel", title="Fixture News Channel", url=youtube_channel_url("@FixtureNews"),
                             channel="@FixtureNews", description="Fictional sample news channel."),
             ],
             "subscriptions": [
-                YouTubeItem(kind="channel", title="CatFlix Sample Channel", url=youtube_channel_url("@CatFlixSample"),
-                            channel="@CatFlixSample", description="Fictional subscription sample."),
+                YouTubeItem(kind="channel", title="MattFlix Sample Channel", url=youtube_channel_url("@MattFlixSample"),
+                            channel="@MattFlixSample", description="Fictional subscription sample."),
             ],
             "playlists": [
                 YouTubeItem(kind="playlist", title="Sample Midnight Playlist", url=youtube_playlist_url("PLFIXTURE123456"),
-                            playlist_id="PLFIXTURE123456", channel="CatFlix Sample Channel",
+                            playlist_id="PLFIXTURE123456", channel="MattFlix Sample Channel",
                             description="Fictional sample playlist."),
             ],
             "watchlater": [
                 YouTubeItem(kind="video", title="Midnight Test Pattern", url=youtube_watch_url("YTFIXTURE01"),
-                            video_id="YTFIXTURE01", channel="CatFlix Sample Channel",
+                            video_id="YTFIXTURE01", channel="MattFlix Sample Channel",
                             description="Fictional sample watch-later item."),
             ],
         }

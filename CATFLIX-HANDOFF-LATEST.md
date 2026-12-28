@@ -1,4 +1,4 @@
-# CatFlix — Development Handoff (Latest)
+# MattFlix — Development Handoff (Latest)
 
 
 ## Addendum — V2.4.1 Spotlight Mapping Correction (2026-12-27)
@@ -19,7 +19,7 @@ physical Logitech Spotlight works. Reverse the earlier mapping as follows:
 - Startup menu supports the same Middle/Bottom navigation and Top selection;
   physical keyboard arrow mappings are unchanged.
 
-CatFlix rediscovers Spotlight devices on normal rescans after controller or
+MattFlix rediscovers Spotlight devices on normal rescans after controller or
 adapter disconnect/reconnect without an application restart and never resets
 or reloads system Bluetooth drivers. The full suite passes **387 tests OK**.
 The historical v2.1 hardware-mapping table below is preserved; the V2.4.1
@@ -29,10 +29,10 @@ mapping above supersedes its Middle/Bottom action columns.
 ## Addendum — V2.4 Final Stabilization (2026-12-26)
 
 CH 00 controller startup and exit are finalized: `scripts/vulnwatch-catflix`
-starts local CatFlix first (`--resume-last`: restores last watched channel, or
-opens the guide if none), never opens SSH at startup, and exits when CatFlix
+starts local MattFlix first (`--resume-last`: restores last watched channel, or
+opens the guide if none), never opens SSH at startup, and exits when MattFlix
 quits.  Interactive VulnWatch attaches only after explicit CH 00 guide
-Enter/Spotlight select (CatFlix exit status 43).  `Esc`/`q` in local CatFlix
+Enter/Spotlight select (MattFlix exit status 43).  `Esc`/`q` in local MattFlix
 never reconnect; double-press Spotlight Top detaches local SSH with SIGTERM,
 preserves remote tmux and reopens the guide on CH 00.  Remote tmux session name
 remains configurable (`--tmux-session` / `VULNWATCH_TMUX_SESSION`) and is never
@@ -52,12 +52,12 @@ Date: 2026-12-24
 Repository: `/home/matt/CatFlix`
 Branch: `feature/catflix-v2.1-eco-viewport` (base: `d4f5e3c`; previous v2.0 PR
 #1 was merged to `origin/main` at `a4baf85` and its remote branch deleted)
-Remote: `origin git@github.com:Mattjhagen/CatFlix.git` (nothing pushed)
-Version: CatFlix 2.1.0
+Remote: `origin git@github.com:Mattjhagen/MattFlix.git` (nothing pushed)
+Version: MattFlix 2.1.0
 VulnWatch branch: `feature/vulnwatch-catflix-terminal-integration`
 (base `7607cc0`, carrying pre-existing uncommitted local changes)
 
-This handoff covers CatFlix v2.1: Eco/Balanced/Smooth profiles, the shared
+This handoff covers MattFlix v2.1: Eco/Balanced/Smooth profiles, the shared
 responsive viewport and physical-display rendering fix, display diagnostics,
 and the Kali-owned VulnWatch SSH terminal handoff. It now also includes the
 Logitech Spotlight hardware input addendum below. The v2.0 history is kept
@@ -72,14 +72,14 @@ session were `/dev/input/event9` (Next/Back) and `/dev/input/event10` (Pointer);
 `event11`/`event12` produced no button events. Those paths are **not** used by
 the implementation.
 
-| Button | Raw event | MSC_SCAN | CatFlix playback | Guide |
+| Button | Raw event | MSC_SCAN | MattFlix playback | Guide |
 | --- | --- | --- | --- | --- |
 | Middle/Next | `EV_KEY KEY_RIGHT` (106), value 1 | `7004f` | Next channel | Selection down |
 | Bottom/Back | `EV_KEY KEY_LEFT` (105), value 1 | `70050` | Previous channel | Selection up |
 | Top/Pointer single click | `EV_KEY BTN_LEFT` (272), value 1 | `90001` | Open channel guide | Select highlighted channel |
 | Top/Pointer double click | Two distinct `BTN_LEFT` press/release pairs | `90001` | Pause/resume | Select highlighted channel |
 
-Integrated VulnWatch display: Top (single or double) opens the local CatFlix
+Integrated VulnWatch display: Top (single or double) opens the local MattFlix
 guide on Kali. Next/Back and other Spotlight events are consumed and dropped;
 they are never forwarded into VulnWatch administrative or patching controls.
 **Long-press Next/Back remains unverified and is not claimed or implemented.**
@@ -101,8 +101,8 @@ Key repeats (`value == 2`) are ignored.
     movement and unrelated keys, and handles EOF/disconnect by closing the old
     fd and re-discovering the new event node after USB reconnect.
   - Exclusive `EVIOCGRAB` is attempted on both Spotlight interfaces while
-    CatFlix or the VulnWatch controller owns the display, then released on
-    stop/exit/Ctrl+C. No root is required. If CatFlix cannot grab (another
+    MattFlix or the VulnWatch controller owns the display, then released on
+    stop/exit/Ctrl+C. No root is required. If MattFlix cannot grab (another
     process holds it), it reads passively and suppresses the matching
     terminal arrow for a short dedupe window; real keyboard Left/Right remain
     active outside that window. The controller does not allow this fallback:
@@ -112,7 +112,7 @@ Key repeats (`value == 2`) are ignored.
     prematurely. Two presses inside the window emit one `pointer_double`.
   - `SpotlightAction` kinds: `next`, `back`, `pointer_single`, `pointer_double`.
 - `catflix.py`:
-  - `CatFlixApp` starts/stops Spotlight around its run loop and drains queued
+  - `MattFlixApp` starts/stops Spotlight around its run loop and drains queued
     actions every frame. Context mapping: playback next/back/guide/pause;
     guide next/back/select. Spotlight actions clear any pending digit buffer.
   - Keyboard Left/Right still open the guide; a duplicate terminal arrow from
@@ -120,17 +120,17 @@ Key repeats (`value == 2`) are ignored.
     `CATFLIX_DISABLE_SPOTLIGHT=1` disable input.
   - New options: `--spotlight-double-click-ms MS` (50–2000, default 350;
     env `CATFLIX_SPOTLIGHT_DOUBLE_CLICK_MS`), `--no-spotlight`.
-  - `CatFlix --diagnostics` appends a Spotlight section: enabled flag, USB IDs,
+  - `MattFlix --diagnostics` appends a Spotlight section: enabled flag, USB IDs,
     double-click window, discovered roles/paths/names/capabilities/readability,
     ignored `046d:c53e` interfaces, and excluded other Logitech interfaces.
 - `scripts/vulnwatch-catflix`:
   - Adds `--spotlight-double-click-ms` and `--diagnostics` (no connection, no
-    grabs, no credentials; prints SSH/CatFlix/Spotlight diagnostics).
+    grabs, no credentials; prints SSH/MattFlix/Spotlight diagnostics).
   - While the remote SSH VulnWatch TUI is foreground, the controller owns a
     grabbed `SpotlightInput`. `_run_ssh_with_spotlight()` drops Next/Back and
     all other Spotlight events. Top interrupts SSH cleanly (SIGINT, then
     terminate/kill fallback), restores terminal attributes via `TerminalGuard`,
-    stops the controller's Spotlight grabs, launches local CatFlix with
+    stops the controller's Spotlight grabs, launches local MattFlix with
     `--open-guide` (which owns its own grabs), then restarts controller grabs
     before reconnecting SSH.
   - Fail-closed: if a `046d:c53e` buttons/pointer interface is present but
@@ -173,7 +173,7 @@ SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="046d", ATTRS{idProduct}=
   streams to cover press/release/repeat/movement filtering, double-click timing,
   grab failure dedupe, permission errors, and disconnect/reconnect from event91
   to event123. Controller tests cover Top handoff with Next/Back dropped, fail
-  closed before/during SSH, spotlight release/regrab around local CatFlix, and
+  closed before/during SSH, spotlight release/regrab around local MattFlix, and
   `--diagnostics`.
 - **Physical button presses were not repeated during this coding session**; the
   table comes from your evtest hardware mapping. Run the physical checks below
@@ -187,11 +187,11 @@ SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="046d", ATTRS{idProduct}=
 
 ```bash
 cd /home/matt/CatFlix
-CatFlix --diagnostics
+MattFlix --diagnostics
 scripts/vulnwatch-catflix --diagnostics
-CatFlix --channel fireplace --no-logo
-CatFlix --spotlight-double-click-ms 300
-CatFlix --no-spotlight
+MattFlix --channel fireplace --no-logo
+MattFlix --spotlight-double-click-ms 300
+MattFlix --no-spotlight
 scripts/vulnwatch-catflix
 ```
 
@@ -199,9 +199,9 @@ scripts/vulnwatch-catflix
 
 `spotlight.py` (new), `catflix.py`, `scripts/vulnwatch-catflix`,
 `tests/test_spotlight.py` (new), `tests/test_cli.py`, `README.md`,
-`/home/matt/VulnWatch/README.md`, `CATFLIX-HANDOFF-LATEST.md`.
+`/home/matt/VulnWatch/README.md`, `MATTFLIX-HANDOFF-LATEST.md`.
 
-## CatFlix v2.1 — Completed work
+## MattFlix v2.1 — Completed work
 
 ### Performance profiles and scheduling
 
@@ -211,7 +211,7 @@ scripts/vulnwatch-catflix
   precedence and shows `CUSTOM N FPS` in the HUD.
 - Interaction: uppercase **`E`** cycles Eco → Balanced → Smooth → Eco. Lowercase
   `e` keeps the existing Easter egg (Nyan Cat / UFO / rubber duck). No key
-  conflict remained after auditing `E`; `C` remains laser colour in CatFlix.
+  conflict remained after auditing `E`; `C` remains laser colour in MattFlix.
 - HUD always shows the performance mode/profile. `--hud-diagnostics` adds
   measured FPS and estimated CPU use. `--diagnostics` prints a one-shot report
   (TERM, actual rows/columns, kernel TIOCGWINSZ, curses rows/columns, renderer
@@ -278,8 +278,8 @@ or other privileged display setting was changed.
 
 ### VulnWatch terminal integration (Kali owns the terminal)
 
-- **Architecture:** VulnWatch stays on the Dell R510; CatFlix stays on Kali.
-  No VulnWatch duplication/migration to Kali and no CatFlix on R510.
+- **Architecture:** VulnWatch stays on the Dell R510; MattFlix stays on Kali.
+  No VulnWatch duplication/migration to Kali and no MattFlix on R510.
 - **Kali controller:** `/home/matt/CatFlix/scripts/vulnwatch-catflix` runs one
   foreground `ssh -t r510 env VULNWATCH_CATFLIX_HANDOFF=signal vulnwatch tui`.
   Host and remote binary are validated against option/shell injection; no
@@ -299,12 +299,12 @@ or other privileged display setting was changed.
   channel. Re-entry preserves last watched channel and guide selection in
   `~/.config/catflix/state.json` (override `CATFLIX_STATE_FILE`).
 - **Offline recovery:** if SSH fails/unavailable, the controller prints a clear
-  message and runs local CatFlix with `R510 OFFLINE - local entertainment only`
-  CH 00 status. After that offline CatFlix exits, the controller exits instead
+  message and runs local MattFlix with `R510 OFFLINE - local entertainment only`
+  CH 00 status. After that offline MattFlix exits, the controller exits instead
   of looping. R510 monitoring is never started/stopped; the controller runs one
-  SSH or CatFlix child at a time, so duplicates cannot accumulate.
-- **VulnWatch TUI changes:** prefers outer `~/CatFlix/catflix.py` (then
-  `CatFlix`/`catflix` on PATH, then nested compatibility checkout), supports
+  SSH or MattFlix child at a time, so duplicates cannot accumulate.
+- **VulnWatch TUI changes:** prefers outer `~/MattFlix/catflix.py` (then
+  `MattFlix`/`catflix` on PATH, then nested compatibility checkout), supports
   17 channels, `--start-channel 0..17|last` (`last` passes `--resume-last`),
   C opens the guide, handoff env returns 42, help mentions handoff mode when
   enabled, and local same-terminal C remains for local development only.
@@ -316,12 +316,12 @@ or other privileged display setting was changed.
   `VULNWATCH_REMOTE_BIN=/opt/vulnwatch/bin/vulnwatch`), verify SSH host-key
   identity, and test the controller from Kali. No R510 service/firewall/SSH/
   root change was made in this session.
-- **Rollback:** stop using `scripts/vulnwatch-catflix` and run `CatFlix` or
+- **Rollback:** stop using `scripts/vulnwatch-catflix` and run `MattFlix` or
   `bin/vulnwatch-tui` directly; revert the feature-branch commits or check out
   the base commits. Remove `~/.config/catflix/state.json` to clear selection.
   Recovery archives are listed below.
 
-### Files changed in v2.1 (CatFlix)
+### Files changed in v2.1 (MattFlix)
 
 - `engine.py` — Viewport, width-aware text/glyph mapping, kernel winsize query,
   FramePacer, Frame.viewport/blit_from, authoritative CursesRenderer.sync_size
@@ -344,12 +344,12 @@ or other privileged display setting was changed.
   `tests_py/test_catflix_shortcut.py`, `README.md` (committed on the separate
   VulnWatch feature branch). Pre-existing untracked console files
   (`deploy/vulnwatch-console.*`, `scripts/*console.sh`,
-  `tests_py/test_console_startup.py`) and nested `/home/matt/CatFlix/CatFlix`
+  `tests_py/test_console_startup.py`) and nested `/home/matt/CatFlix/MattFlix`
   were preserved untouched and not staged.
 
 ### Test results
 
-Baseline before v2.1 edits: CatFlix **88 OK** (26.5 s); VulnWatch **121 OK**
+Baseline before v2.1 edits: MattFlix **88 OK** (26.5 s); VulnWatch **121 OK**
 (1.4 s).
 
 Final verification after v2.1 edits:
@@ -371,7 +371,7 @@ PYTHONPATH=server python3 -m unittest discover -s tests_py -q
 Diagnostics PTY check at TERM=linux, 128×48:
 
 ```text
-CatFlix 2.1.0 display diagnostics
+MattFlix 2.1.0 display diagnostics
 terminal type (TERM): linux
 actual rows/columns: 128x48
 kernel TTY dimensions (TIOCGWINSZ): 128x48
@@ -392,7 +392,7 @@ monitor photograph; physical acceptance remains with the user.
 `scripts/benchmark_profiles.py` ran the real CLI (`--channel fireplace --no-logo
 --mode <profile> --seed 5 --duration 0`) in a 120×40 PTY, sampled
 `/proc/<pid>/stat` + `/proc/<pid>/status` every 250 ms, sent two `h` keys per
-run, and asked CatFlix to exit with `q` so it wrote its own stats JSON
+run, and asked MattFlix to exit with `q` so it wrote its own stats JSON
 (`/tmp/catflix-v21-benchmark.json`):
 
 | Profile | Elapsed | Actual FPS (target) | External CPU (% one core) | Internal CPU | Peak RSS | Dropped / rendered | Max frame gap | Max key→present | Exit |
@@ -412,11 +412,11 @@ From the physical Kali console (tty4 or a local terminal):
 
 ```bash
 cd /home/matt/CatFlix
-CatFlix --diagnostics                         # report TTY/curses/viewport/profile
-CatFlix --channel fireplace --no-logo         # Eco default
-CatFlix --channel maze --no-logo
-CatFlix                                       # logo -> menu -> channel
-CatFlix --mode smooth --hud-diagnostics       # optional live FPS/CPU HUD
+MattFlix --diagnostics                         # report TTY/curses/viewport/profile
+MattFlix --channel fireplace --no-logo         # Eco default
+MattFlix --channel maze --no-logo
+MattFlix                                       # logo -> menu -> channel
+MattFlix --mode smooth --hud-diagnostics       # optional live FPS/CPU HUD
 ```
 
 From macOS over SSH into Kali, or inside tmux, run the same commands (or use
@@ -443,11 +443,11 @@ From macOS over SSH into Kali, or inside tmux, run the same commands (or use
 ## Phase 0 — Safety and repository audit (v2.0 history, preserved)
 
 - Current branch at start and finish: `feature/catflix-v2-expanded-channels`.
-  The branch already existed on commit `7c0b288` ("feat: expand CatFlix to nine
+  The branch already existed on commit `7c0b288` ("feat: expand MattFlix to nine
   animated channels"), with a clean working tree before this work.
 - Latest commit before this work: `7c0b288`; previous commit `c7fc3b9`
-  ("Build CatFlix, a terminal animation app for cats").
-- Remote: `origin git@github.com:Mattjhagen/CatFlix.git` (not pushed).
+  ("Build MattFlix, a terminal animation app for cats").
+- Remote: `origin git@github.com:Mattjhagen/MattFlix.git` (not pushed).
 - No other developer/Freebuff session was modifying the repository. Only the
   current session process had its working directory in `/home/matt/CatFlix`;
   no `.git/*.lock` files were present.
@@ -455,17 +455,17 @@ From macOS over SSH into Kali, or inside tmux, run the same commands (or use
   - **Outer implementation** `/home/matt/CatFlix`: `catflix.py`, `engine.py`,
     `sprites.py`, `channels/`. This is the implementation expanded in this
     task and the one powered by the global command:
-    `~/.local/bin/CatFlix -> /home/matt/CatFlix/catflix.py`.
-  - **Nested v2 implementation** `/home/matt/CatFlix/CatFlix`: package
+    `~/.local/bin/MattFlix -> /home/matt/CatFlix/catflix.py`.
+  - **Nested v2 implementation** `/home/matt/CatFlix/MattFlix`: package
     `catflix/`, its own README/handoff and prior VulnWatch integration plus
     Classic Mouse Hunt mode. It is ignored by the outer repo's `.gitignore`
-    (`/CatFlix/`) and was **not modified**.
+    (`/MattFlix/`) and was **not modified**.
 - Recovery archive outside the repository:
   `/home/matt/CatFlix-Recovery-20261224-095636.tar.gz`
   SHA256: `51bd57b496f6021905ce5df1c5979c822620ba6aa4e030322aefb7a7d50b19dd`
   Verified with `sha256sum -c` → `OK`. Archive contains both the outer
-  implementation and the nested `CatFlix/CatFlix` project (71 nested entries,
-  including its `catflix/__main__.py` and `CATFLIX-HANDOFF-LATEST.md`).
+  implementation and the nested `MattFlix/MattFlix` project (71 nested entries,
+  including its `catflix/__main__.py` and `MATTFLIX-HANDOFF-LATEST.md`).
 - No reset, force-push, branch deletion, rebase, or overwrite of uncommitted
   work was performed. No remote services, SSH configuration, host keys or boot
   services were changed.
@@ -486,14 +486,14 @@ All eight new channels are native terminal renderers using the existing
 | 14 | `haunted` | Haunted House | Moon with halo, stars, mansion with slowly glowing windows, chimney smoke, bats, friendly ghosts, dangling and crawling spiders, spiderwebs, crooked trees, gravestones, pumpkins, drifting fog banks. |
 | 15 | `dinosaur` | Dinosaur World | Five dinosaur species (longneck, stego, T-rex, trike, raptor), gliding pterosaurs, prehistoric ferns/cycads, mountains, clouds, two volcanoes with lava streams, smoke, ash and gentle timed eruptions. |
 | 16 | `duckpond` | Duck Pond | Paddling ducks with trailing ducklings, frogs hopping across lily pads, darting dragonflies, fish below the surface, swaying reeds, flowers, expanding/expiring ripples. |
-| 17 | `arcade` | CatFlix Arcade | Original retro arcade-inspired playfield: pixel cat hero with autopilot seeking collectibles, falling stars/orbs/gems, bouncing hazards with brief stun, swaying invader formation, score/combo/level, particle bursts and popups. |
+| 17 | `arcade` | MattFlix Arcade | Original retro arcade-inspired playfield: pixel cat hero with autopilot seeking collectibles, falling stars/orbs/gems, bouncing hazards with brief stun, swaying invader formation, score/combo/level, particle bursts and popups. |
 
 Existing CH 01–CH 09 visuals and registrations were preserved.
 
 ### Guide, navigation and controls
 
 - Scrollable channel guide with:
-  - golden `▶ CATFLIX` branding, selected `CH XX · Name` title, live/playing marker and channel tagline;
+  - golden `▶ MATTFLIX` branding, selected `CH XX · Name` title, live/playing marker and channel tagline;
   - animated preview for the selected channel;
   - scrolling list that works for 99+ future channels (tested with 99 fake entries);
   - compact full-width scrolling layout for small terminals such as 40×12, split list + preview layout from 52 columns.
@@ -514,7 +514,7 @@ Existing CH 01–CH 09 visuals and registrations were preserved.
 - CH 00 is reserved as `VULNWATCH_INFO` (`key: vulnwatch`, `number: "0"`), is
   absent from standalone guide rows, and appears first in the guide only with
   `--vulnwatch`. Selecting CH 00 (guide Enter or live `0` in integration mode)
-  exits CatFlix with `return_to_vulnwatch = True` so an external caller can
+  exits MattFlix with `return_to_vulnwatch = True` so an external caller can
   resume foreground ownership.
 - `--vulnwatch-status TEXT` is displayed on the CH 00 row only when provided.
   No SSH connection, monitoring process, or remote dashboard is started.
@@ -579,10 +579,10 @@ Recording and docs:
 - `README.md` — complete 17-channel lineup, new GIF gallery, guide/controls,
   CLI options, CH 00/VulnWatch architecture note, updated architecture and
   88-test description.
-- `CATFLIX-HANDOFF-LATEST.md` — this file.
+- `MATTFLIX-HANDOFF-LATEST.md` — this file.
 
 Untouched/preserved:
-- Nested `/home/matt/CatFlix/CatFlix` v2 implementation (including Classic
+- Nested `/home/matt/CatFlix/MattFlix` v2 implementation (including Classic
   Mouse Hunt mode and prior VulnWatch integration) — ignored by outer Git and
   not edited.
 - Existing six GIFs, existing CH 01–CH 09 channel modules, `sprites.py`,
@@ -632,9 +632,9 @@ forest/waterfall, deep-sea creatures, farm barn/tractors, arcade sprites).
 Global command check:
 
 ```text
-CatFlix --version        → CatFlix 2.0.0 (rc 0)
-CatFlix --list-channels  → rc 0, includes CH 01–CH 17 + non-numbered shuffle
-CatFlix --channel 13 --no-logo (real PTY) → rc 0, terminal restored, no traceback
+MattFlix --version        → MattFlix 2.0.0 (rc 0)
+MattFlix --list-channels  → rc 0, includes CH 01–CH 17 + non-numbered shuffle
+MattFlix --channel 13 --no-logo (real PTY) → rc 0, terminal restored, no traceback
 ```
 
 ## Performance measurements
@@ -651,7 +651,7 @@ Measured with real PTY processes (`catflix.py --channel <key> --no-logo
 | Haunted House | 27.30 | 23,588 | 23,588 |
 | Dinosaur World | 29.28 | 23,624 | 23,624 |
 | Duck Pond | 40.66 | 23,496 | 23,496 |
-| CatFlix Arcade | 17.49 | 23,480 | 23,480 |
+| MattFlix Arcade | 17.49 | 23,480 | 23,480 |
 
 Average across new channels: about 31% of one core and 23.6 MB RSS at 30 FPS;
 exit code 0, terminal restored, no traceback for every channel. The automated
@@ -679,7 +679,7 @@ particle/bubble/ripple/ash collections remain capped after long runs.
 ## Git branch and status
 
 - Branch: `feature/catflix-v2-expanded-channels` (no push, no merge to `main`).
-- Base commit: `7c0b288 feat: expand CatFlix to nine animated channels`.
+- Base commit: `7c0b288 feat: expand MattFlix to nine animated channels`.
 - This work is committed on the feature branch after staged-file review for
   secrets, credentials and unrelated content. Working tree is clean after the
   commit; `main` is unchanged.
@@ -690,18 +690,18 @@ particle/bubble/ripple/ash collections remain capped after long runs.
 - Wire the `--vulnwatch` CH 00 gateway exit signal into the actual remote
   VulnWatch SSH display workflow on Kali when approved.
 - Verify production SSH/dashboard integration end to end (not claimed here).
-- Decide whether the nested v2 project (`/home/matt/CatFlix/CatFlix`) should be
+- Decide whether the nested v2 project (`/home/matt/CatFlix/MattFlix`) should be
   retired, merged, or kept as a separate implementation; it was preserved as-is.
 - No remote services, SSH credentials, host verification, or boot services
   were modified.
 
 ## Exact launch instructions
 
-Standalone CatFlix (outer implementation, global command):
+Standalone MattFlix (outer implementation, global command):
 
 ```bash
 cd /home/matt/CatFlix
-CatFlix                              # global symlink -> /home/matt/CatFlix/catflix.py
+MattFlix                              # global symlink -> /home/matt/CatFlix/catflix.py
 python3 catflix.py                   # logo, then retro TV menu
 python3 catflix.py --channel 10      # CH 10 Rainforest
 python3 catflix.py --channel 11      # CH 11 Deep Sea
@@ -710,7 +710,7 @@ python3 catflix.py --channel 13      # CH 13 Mouse Maze
 python3 catflix.py --channel 14      # CH 14 Haunted House
 python3 catflix.py --channel 15      # CH 15 Dinosaur World
 python3 catflix.py --channel 16      # CH 16 Duck Pond
-python3 catflix.py --channel 17      # CH 17 CatFlix Arcade
+python3 catflix.py --channel 17      # CH 17 MattFlix Arcade
 python3 catflix.py --channel rainforest
 python3 catflix.py --channel shuffle # shuffle mode (S)
 python3 catflix.py --vulnwatch       # guide shows reserved CH 00 row (no SSH)
@@ -735,6 +735,6 @@ scripts/generate-previews.sh --only rainforest,deep-sea,farm-life,mouse-maze,hau
 Nested v2 project (preserved, unchanged):
 
 ```bash
-cd /home/matt/CatFlix/CatFlix
+cd /home/matt/CatFlix/MattFlix
 python3 -m catflix
 ```

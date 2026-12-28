@@ -1,4 +1,4 @@
-"""Tests for the CatFlix frame buffer, controller, shuffle, and overlays."""
+"""Tests for the MattFlix frame buffer, controller, shuffle, and overlays."""
 
 from __future__ import annotations
 

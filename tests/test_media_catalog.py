@@ -403,7 +403,7 @@ class MediaCatalogServiceIntegrationTests(unittest.TestCase):
             first, second = ordered[0], ordered[1]
             screen = FakeScreen(80, 30)
             renderer = HeadlessRenderer(80, 30)
-            app = catflix.CatFlixApp(
+            app = catflix.MattFlixApp(
                 renderer, screen, cat_mode=False, mode="single", start_channel="mice",
                 duration_seconds=None, fps=12, seed=2, cinema_service=service,
             )

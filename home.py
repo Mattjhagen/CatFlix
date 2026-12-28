@@ -1,4 +1,4 @@
-"""Midnight Home launcher and startup settings for CatFlix.
+"""Midnight Home launcher and startup settings for MattFlix.
 
 The Home screen is an original entertainment launcher designed for the 80x30
 physical console and adaptive larger terminals.  It shows only real status:
@@ -36,7 +36,7 @@ HOME_APPS: Tuple[Dict[str, str], ...] = (
         "status": "ready",
         "badge": "READY",
         "preview": "current",
-        "description": "Browse every registered channel in the full electronic program guide.",
+        "description": "Browse every registered channel, including the original CatFlix Collection, in the full electronic program guide.",
     },
     {
         "key": "live_tv",
@@ -50,11 +50,11 @@ HOME_APPS: Tuple[Dict[str, str], ...] = (
     {
         "key": "movies",
         "title": "Movies",
-        "subtitle": "CatFlix Cinema",
+        "subtitle": "MattFlix Cinema",
         "status": "ready",
         "badge": "READY",
         "preview": "cinema",
-        "description": "Tune CatFlix Cinema (CH 38). Press O during playback for the on-demand browser.",
+        "description": "Tune MattFlix Cinema (CH 38). Press O during playback for the on-demand browser.",
     },
     {
         "key": "tv_series",
@@ -189,7 +189,7 @@ def draw_home(frame: Any, selected: int, t: float, ctx: Optional[Dict[str, Any]]
 
     if w < 24 or h < 6:
         # Tiny fallback: keep the app list usable.
-        title = "CATFLIX HOME" if w >= 13 else "HOME"
+        title = "MATTFLIX HOME" if w >= 13 else "HOME"
         frame.text(0, 0, _clip(title, w), YELLOW, max_width=w)
         visible = max(1, h - 1)
         start = max(0, min(total - visible, selected - visible // 2))
@@ -221,7 +221,7 @@ def draw_home(frame: Any, selected: int, t: float, ctx: Optional[Dict[str, Any]]
         preview_key = ""
 
     # ---- header -----------------------------------------------------------
-    brand = "▶ CATFLIX" if not ascii_only else "> CATFLIX"
+    brand = "▶ MATTFLIX" if not ascii_only else "> MATTFLIX"
     x = frame.text(1, 0, brand, YELLOW)
     x = frame.text(x + 2, 0, "HOME", CYAN)
     right_limit = w - 1
@@ -232,7 +232,7 @@ def draw_home(frame: Any, selected: int, t: float, ctx: Optional[Dict[str, Any]]
     if battery_text and display_width(battery_text) + 2 <= right_limit - x - 2:
         bx = right_limit - display_width(battery_text)
         frame.text(bx, 0, battery_text, SKY, max_width=display_width(battery_text))
-    date_text = "MIDNIGHT EDITION"
+    date_text = "MATTFLIX MIDNIGHT EDITION · YOUR TELEVISION. YOUR WORLD."
     if network_text:
         date_text = date_text + " · " + network_text
     frame.text(1, 1, _clip(date_text, max(1, w - 2)), SKY, max_width=max(1, w - 2))

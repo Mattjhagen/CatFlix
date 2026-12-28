@@ -1,11 +1,11 @@
-# CatFlix QuickLaunch zsh integration.
+# MattFlix QuickLaunch zsh integration.
 # Source this file from ~/.zshrc only after approval; it never edits shell
 # startup files itself. It listens only on the configured physical TTY
 # (default /dev/tty4), only while zsh is idle at the prompt and QuickLaunch is
 # enabled with `scripts/catflix-quicklaunch enable`.
 #
 # The listener releases the Spotlight device before notifying this shell.
-# CatFlix then runs directly in the foreground; no terminal input is injected.
+# MattFlix then runs directly in the foreground; no terminal input is injected.
 
 if [[ -n ${_CATFLIX_QUICKLAUNCH_LOADED-} ]]; then
     return 0 2>/dev/null || true
@@ -134,7 +134,7 @@ _catflix_quicklaunch_precmd() {
 
 _catflix_quicklaunch_preexec() {
     # Stop and release the Spotlight device before any foreground command,
-    # including CatFlix, VulnWatch, SSH, tmux or Freebuff.
+    # including MattFlix, VulnWatch, SSH, tmux or Freebuff.
     _catflix_quicklaunch_stop
 }
 

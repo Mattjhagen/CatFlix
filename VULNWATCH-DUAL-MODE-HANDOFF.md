@@ -1,4 +1,4 @@
-# CatFlix CH 00 VulnWatch Dual Mode Handoff (v2.4)
+# MattFlix CH 00 VulnWatch Dual Mode Handoff (v2.4)
 
 Branch: `feature/catflix-v2.4-storytelling` in `/home/matt/CatFlix-consolidation`.
 No R510 source, services, security settings or tmux sessions were changed. No
@@ -24,14 +24,14 @@ merge to `main`, no deployment and no production launcher changes.
     - `--vulnwatch-status-file PATH` (JSON or text).
   - Snapshots strip ANSI/control characters, bound line count/width, retain
     last-good data as STALE on later failure, and report OFFLINE with no fake
-    lines if no capture ever succeeded. R510 outages never block CatFlix.
+    lines if no capture ever succeeded. R510 outages never block MattFlix.
 - **Mode 2 — Interactive from the guide (`catflix.py`, `scripts/vulnwatch-catflix`)**
   - Pressing `0` / `--channel 0` or surfing to CH 00 tunes the read-only
     broadcast. Explicit guide Enter or Spotlight select on CH 00 sets
     `return_to_vulnwatch`; the controller prints a brief `VULNWATCH INTERACTIVE
     MODE` indicator and attaches with validated `ssh -t <host> tmux
     attach-session -t <session>` (never `new-session`).
-  - After local detach the controller opens local CatFlix with
+  - After local detach the controller opens local MattFlix with
     `--open-guide --vulnwatch-guide-channel vulnwatch --vulnwatch-interactive-notice 3`,
     so the guide opens on CH 00 with a brief interactive-mode indicator. User
     can select another channel or re-enter interactive mode repeatedly.
@@ -41,7 +41,7 @@ merge to `main`, no deployment and no production launcher changes.
   - `_stop_process` sends `SIGTERM` to the local SSH client only; it never
     sends Escape/Ctrl+C/SIGINT to R510 and never stops the remote tmux
     session/monitoring. `TerminalGuard` restores terminal attributes before
-    launching CatFlix.
+    launching MattFlix.
   - Single Top clicks remain delayed by `ClickDecoder` until the double-click
     window expires, then are consumed/dropped in interactive SSH; Middle/Bottom
     are also dropped and never forwarded. QuickLaunch triple-click
@@ -64,16 +64,16 @@ merge to `main`, no deployment and no production launcher changes.
 
 ## V2.4 final stabilization (2026-12-26)
 
-- **Local-first startup:** the controller launches local CatFlix first with
-  `--no-logo --vulnwatch --resume-last --mode eco`. CatFlix restores the last
+- **Local-first startup:** the controller launches local MattFlix first with
+  `--no-logo --vulnwatch --resume-last --mode eco`. MattFlix restores the last
   watched channel from state; if none is saved, it opens the guide. The
   controller does not SSH to R510 at startup and passes no invented CONNECTED
   status. CH 00 remains read-only while surfing.
 - **Explicit interactive request only:** guide Enter or Spotlight select on
   CH 00 returns exit status 43 to the controller. The controller then grabs
   Spotlight and attaches to the existing tmux session. `Esc` and `q` in local
-  CatFlix quit cleanly with status 0 and do not request interactive mode.
-- **Clean controller exit:** quitting local CatFlix (startup, reopened guide,
+  MattFlix quit cleanly with status 0 and do not request interactive mode.
+- **Clean controller exit:** quitting local MattFlix (startup, reopened guide,
   or offline fallback) exits the controller; it does not reconnect to
   interactive VulnWatch. Re-entry only occurs after another explicit CH 00
   guide selection.
@@ -106,7 +106,7 @@ merge to `main`, no deployment and no production launcher changes.
   **not** document a verified remote tmux session name. `vulnwatch` is a
   configurable assumption (`--tmux-session` / `VULNWATCH_TMUX_SESSION`).
   Confirm the existing R510 tmux session name before deployment. If it is
-  absent, SSH exits and the controller opens local CatFlix offline with an
+  absent, SSH exits and the controller opens local MattFlix offline with an
   honest `R510 ... OFFLINE` CH 00 status (no remote changes are attempted).
 - No verified remote read-only monitoring API exists in this repo; the
   read-only feed is a capture of the existing tmux pane or an explicit
