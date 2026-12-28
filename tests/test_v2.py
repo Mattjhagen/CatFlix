@@ -99,12 +99,13 @@ class RegistryV2Tests(unittest.TestCase):
                                           "rainy_night", "old_library", "midnight_express", "mountain_retreat",
                                           "late_night_cafe", "lighthouse", "zen_garden", "northern_lights",
                                           "orbital_observatory", "back_to_2002", "quiet_sanctuary", "ocean_sunset",
+                                          "capitol_live", "earth_from_space", "wildlife_live", "omaha_live",
                                           "dailybrief", "tasks", "customerinfo"])
         integration = guide_items(True)
         self.assertEqual(integration, guide_items(False))
         self.assertEqual(integration[0]["key"], "vulnwatch")
         self.assertEqual(integration[0]["number"], "0")
-        self.assertEqual(len(integration), len(CHANNELS) + 19)
+        self.assertEqual(len(integration), len(CHANNELS) + 23)
         # Automatic shuffle only rotates numbered entertainment channels.
         for seed in range(25):
             ctrl = ShowController(100, 30, rng=random.Random(seed), mode="shuffle")
@@ -670,11 +671,11 @@ class GuideAndNavigationTests(unittest.TestCase):
         app.handle_key(curses.KEY_LEFT)
         app.handle_key(curses.KEY_END)
         # Guide ends at CH 99, after CH 01-19 and CH 97/98.
-        self.assertEqual(app.guide_selected, len(CHANNELS) + 18)
+        self.assertEqual(app.guide_selected, len(CHANNELS) + 22)
         app.handle_key(curses.KEY_DOWN)
         self.assertEqual(app.guide_selected, 0)
         app.handle_key(curses.KEY_UP)
-        self.assertEqual(app.guide_selected, len(CHANNELS) + 18)
+        self.assertEqual(app.guide_selected, len(CHANNELS) + 22)
         app.handle_key(curses.KEY_HOME)
         self.assertEqual(app.guide_selected, 0)
         frame = renderer.frame
@@ -775,7 +776,7 @@ class GuideAndNavigationTests(unittest.TestCase):
     def test_ch00_vulnwatch_gateway_and_standalone_safety(self) -> None:
         app, ctrl, _renderer, _screen = make_app(vulnwatch=True, vulnwatch_status="ONLINE")
         app.handle_key(curses.KEY_LEFT)
-        self.assertEqual(len(app.guide_items()), len(CHANNELS) + 19)
+        self.assertEqual(len(app.guide_items()), len(CHANNELS) + 23)
         app.handle_key(curses.KEY_HOME)
         self.assertEqual(app.guide_items()[app.guide_selected]["key"], "vulnwatch")
         app.handle_key(10)

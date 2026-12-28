@@ -61,6 +61,10 @@ STATION_IDS: Dict[str, str] = {
     "dailybrief": "BRF",
     "tasks": "TASK",
     "customerinfo": "INFO",
+    "capitol_live": "CAPTL",
+    "earth_from_space": "NASA",
+    "wildlife_live": "WILD",
+    "omaha_live": "OMAH",
     "shuffle": "SHUF",
     "vulnwatch": "VULN",
 }
@@ -114,6 +118,10 @@ _PLACEHOLDER_TITLES: Dict[str, Sequence[str]] = {
         "Channel Previews",
         "Upcoming Features",
     ),
+    "capitol_live": ("Capitol Live", "House Floor Watch", "Senate Floor Watch", "Capitol Update"),
+    "earth_from_space": ("Earth from Space", "ISS Live Watch", "NASA+ Live", "Orbital View"),
+    "wildlife_live": ("Wildlife Live", "Osprey Watch", "Deer Feeder", "Wildlife Camera"),
+    "omaha_live": ("Omaha Live", "KETV Skycam", "Omaha Weather Watch", "Skyline View"),
     "shuffle": ("CatFlix Shuffle", "Random Scene", "Surprise Show", "Next Up"),
     "vulnwatch": ("VulnWatch Gateway", "Safe Preview", "Gateway Info", "Remote Desk"),
 }

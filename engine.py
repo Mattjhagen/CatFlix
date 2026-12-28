@@ -1180,6 +1180,18 @@ class BaseChannel:
         self._draw_scene(frame)
         self.extras.draw(frame)
 
+    def close(self) -> None:
+        """Release external resources (subprocesses, decoders) on switch/exit."""
+        pass
+
+    def suspend(self) -> None:
+        """Pause external work while the guide is open; draw resumes lazily."""
+        pass
+
+    def resume(self) -> None:
+        """Resume work after the guide closes."""
+        pass
+
     def handle_key(self, key: int) -> bool:
         """Optional per-channel key handling.  Return True if consumed.
 
@@ -1359,9 +1371,17 @@ class ShowController:
             return
         tr = self.transition
         channel = self.pending
+        old_channel = self.current
         self.current = channel
         self.pending = None
         self.transition = None
+        if old_channel is not None and old_channel is not channel:
+            closer = getattr(old_channel, "close", None)
+            if callable(closer):
+                try:
+                    closer()
+                except Exception:
+                    pass
         self.mode = tr["new_mode"]
         if self.mode == "single":
             self.last_single_key = channel.id
@@ -1389,6 +1409,14 @@ class ShowController:
             return False
         if self.transition is not None:
             self._complete_transition(announce=False)
+        # Stop live decoding immediately when switching away from a channel.
+        if self.current is not None:
+            suspender = getattr(self.current, "suspend", None)
+            if callable(suspender):
+                try:
+                    suspender()
+                except Exception:
+                    pass
         base = self._last_frame
         if base is None or (base.w, base.h) != (self.w, self.h):
             base = Frame(self.w, self.h, self.ascii_only)
@@ -1591,3 +1619,37 @@ class ShowController:
         for channel in (self.current, self.pending):
             if channel is not None:
                 channel.ui_visible = self.ui_visible
+
+    # -- resource lifecycle -------------------------------------------------
+
+    def suspend(self) -> None:
+        """Stop decoders/transcribers while the guide or another overlay is open."""
+        for channel in (self.current, self.pending):
+            if channel is not None:
+                suspender = getattr(channel, "suspend", None)
+                if callable(suspender):
+                    try:
+                        suspender()
+                    except Exception:
+                        pass
+
+    def resume(self) -> None:
+        for channel in (self.current, self.pending):
+            if channel is not None:
+                resumer = getattr(channel, "resume", None)
+                if callable(resumer):
+                    try:
+                        resumer()
+                    except Exception:
+                        pass
+
+    def close(self) -> None:
+        """Close every channel and its decoder/transcription subprocesses."""
+        for channel in (self.current, self.pending):
+            if channel is not None:
+                closer = getattr(channel, "close", None)
+                if callable(closer):
+                    try:
+                        closer()
+                    except Exception:
+                        pass

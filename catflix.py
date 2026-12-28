@@ -53,6 +53,8 @@ from channels.customer_info import draw_info_preview
 from channels.dailybrief import draw_briefing_preview
 from ambient import AMBIENT_KEYS as ALL_AMBIENT_KEYS, SCENE_DRAWERS as AMBIENT_SCENE_DRAWERS, draw_ambient_preview
 from channels.fireplace247 import draw_fireplace247_preview
+from live_sources import LIVE_CHANNEL_META_BY_KEY
+from live_video import draw_live_preview
 from channels.bible_stories import EPISODES as BIBLE_EPISODES
 from channels.classics import EPISODES as CLASSICS_EPISODES
 from channels import (
@@ -124,7 +126,7 @@ from sprites import (
     draw_spider,
 )
 
-VERSION = "2.4.1"
+VERSION = "2.5.0"
 DEFAULT_CAT_MODE_MINUTES = 15.0
 SPEED_MIN = 0.25
 SPEED_MAX = 4.0
@@ -258,6 +260,10 @@ MODE_LABELS: Dict[str, str] = {
     "back_to_2002": "AMBIENT MODE ENABLED",
     "quiet_sanctuary": "AMBIENT MODE ENABLED",
     "ocean_sunset": "AMBIENT MODE ENABLED",
+    "capitol_live": "LIVE TV MODE ENABLED",
+    "earth_from_space": "LIVE TV MODE ENABLED",
+    "wildlife_live": "LIVE TV MODE ENABLED",
+    "omaha_live": "LIVE TV MODE ENABLED",
     "shuffle": "SHUFFLE MODE ENABLED",
 }
 LIVE_LABELS: Dict[str, str] = {"fireplace": "Cozy Fireplace", "fireplace247": "Fireplace 24/7", "bible": "Bible Stories TV", "classics": "The Classics"}
@@ -493,6 +499,14 @@ def _draw_preview(
     news_snapshot: Optional[Dict[str, Any]] = None,
 ) -> None:
     """A small animated scene preview for the selected channel."""
+    if key in LIVE_CHANNEL_META_BY_KEY:
+        # Lightweight status preview only: never start a decoder or FFmpeg.
+        info = LIVE_CHANNEL_META_BY_KEY[key]
+        draw_live_preview(
+            frame, key, info.get("number", ""), info.get("name", key), info.get("station", "LIVE"),
+            px, py, 27, 5, t, ascii_only=frame.ascii_only, kind="live",
+        )
+        return
     if key == "mice":
         facing = 1 if int(t * 0.65) % 2 == 0 else -1
         draw_mouse(frame, px + 2 + int(round(2 * math.sin(t * 1.8))), py + 1, facing, YELLOW, t * 12.0)
@@ -1015,8 +1029,8 @@ def channel_select_screen(
                         if chosen is not None:
                             return chosen
                 elif digit in "1239":
-                    # 1 may become 10-19; 2 may become 20-26; 3 may become
-                    # 30-33; 9 may become 97-99. All wait briefly, then
+                    # 1 may become 10-18; 2 may become 20-26; 3 may become
+                    # 30-37; 9 may become 97-99. All wait briefly, then
                     # resolve to CH 01, CH 02, CH 03 or CH 09 on timeout.
                     if pending is not None:
                         chosen = choose(pending)
@@ -1399,6 +1413,12 @@ def _draw_guide_preview(
         draw_story_preview(inner, key, 0, 0, inner_w, inner_h, t, ascii_only=ascii_only, episodes=episodes)
     elif key in AMBIENT_SCENE_DRAWERS:
         draw_ambient_preview(inner, key, 0, 0, inner_w, inner_h, t, ascii_only=ascii_only)
+    elif key in LIVE_CHANNEL_META_BY_KEY:
+        info = LIVE_CHANNEL_META_BY_KEY[key]
+        draw_live_preview(
+            inner, key, info.get("number", ""), info.get("name", key), info.get("station", "LIVE"),
+            0, 0, inner_w, inner_h, t, ascii_only=ascii_only, kind="live",
+        )
     else:
         px = max(0, (inner_w - 27) // 2)
         py = max(0, (inner_h - 5) // 2)
@@ -2046,7 +2066,9 @@ def draw_hud(
                 tx = frame.text(tx, 0, text, style, max_width=title_right)
 
     # ---- Bottom row: live status (left), hint (middle), mode (right).
-    if h >= 2:
+    # Live TV reserves the bottom rows for subtitles, so its HUD leaves them
+    # untouched; the stream's caption label and status use that space.
+    if h >= 2 and channel_key not in LIVE_CHANNEL_META_BY_KEY:
         frame.hline(h - 1, 0, w - 1, " ", DEFAULT)
         bottom = h - 1
         # Live status.
@@ -2160,6 +2182,9 @@ def draw_channel_banner(
     bh = 4
     x = max(1, (w - bw) // 2)
     y = max(1, h - bh - 2)
+    if key in LIVE_CHANNEL_META_BY_KEY and h >= bh + 4:
+        # Keep live captions in the bottom rows unobstructed by the banner.
+        y = 2
     frame.fill(x, y, bw, bh, " ", NAVY)
     frame.box(x, y, bw, bh, NAVY_GOLD, double=False)
     badge_w = min(12, max(9, bw // 6))
@@ -2180,11 +2205,16 @@ def draw_channel_banner(
     frame.text(content_x, y + 1, title, NAVY_GOLD, max_width=title_w)
     if show_clock:
         frame.text(content_right - len(clock) + 1, y + 1, clock, NAVY_CYAN, max_width=len(clock))
-    program_line = (
-        f"{program.marker} {program.title.upper()} - {program.kind_label}"
-        f" - {int(program.duration_minutes)} MIN"
-    )
-    line_style = NAVY_CYAN if program.actual else NAVY
+    if key in LIVE_CHANNEL_META_BY_KEY:
+        provider = str(info.get("provider") or "PUBLIC LIVE SOURCE").upper()
+        program_line = f"LIVE TV - {provider}"
+        line_style = NAVY_CYAN
+    else:
+        program_line = (
+            f"{program.marker} {program.title.upper()} - {program.kind_label}"
+            f" - {int(program.duration_minutes)} MIN"
+        )
+        line_style = NAVY_CYAN if program.actual else NAVY
     frame.text(content_x, y + 2, program_line, line_style, max_width=content_w)
 
 
@@ -2538,6 +2568,7 @@ class CatFlixApp:
         self.guide_selected = max(0, min(len(items) - 1, idx))
         self.guide_program_col = 0
         self.guide_open = True
+        self.controller.suspend()
         self._guide_scroll = float(guide_scroll_target(self.renderer.w, self.renderer.h, len(items), self.guide_selected))
         self._digit_buffer = None
 
@@ -2564,6 +2595,7 @@ class CatFlixApp:
         self.guide_from_startup = False
         self.guide_category = None
         self._digit_buffer = None
+        self.controller.resume()
         return True
 
     def cycle_performance(self) -> None:
@@ -2574,6 +2606,9 @@ class CatFlixApp:
         self.notify(f"Performance: {self.profile.upper()} · {new_fps} FPS", seconds=2.0)
 
     def _tune(self, key: str) -> None:
+        # The guide suspends live decoding; resume before tuning (including
+        # selecting the same live channel again).
+        self.controller.resume()
         if key == "shuffle":
             self.controller.enable_shuffle()
             self.notify("Shuffle mode ON")
@@ -3361,6 +3396,8 @@ class CatFlixApp:
                 self._update_metrics()
                 self._pacer.wait()
         finally:
+            # Always stop live decoders, Whisper and resolver workers on exit.
+            self.controller.close()
             self._stop_spotlight()
             self._stop_battery()
             if self.vulnwatch_feed is not None:
@@ -3538,6 +3575,8 @@ def list_channels_text() -> str:
     lines.append("  CH 97 is Daily Briefing Broadcast (tasks, appointments, weather and headlines from the private catflix-tasks repo).")
     lines.append("  CH 98 is Interactive Daily Dashboard; it reads tasks.json and weather.json from the private catflix-tasks repo (~/.local/share/catflix-tasks).")
     lines.append("  CH 99 is Customer Information Network; it is excluded from automatic shuffle by default (enable with --ci-in-shuffle).")
+    lines.append("  CH 34-37 are Live Television (Capitol Live, Earth from Space, Wildlife Live, Omaha Live). FFmpeg is optional; live streams are excluded from automatic shuffle by default.")
+    lines.append("  Live captions are labelled CC BROADCASTER, AI CAPTIONS (WHISPER) or CAPTIONS UNAVAILABLE.")
     lines.append("  Shuffle is a mode, not a numbered channel: automatic shuffle rotates CH 01-CH 18 (CH 18 optional with --no-news-in-shuffle).")
     return "\n".join(lines)
 
