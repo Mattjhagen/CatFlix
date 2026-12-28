@@ -55,6 +55,14 @@ from ambient import AMBIENT_KEYS as ALL_AMBIENT_KEYS, SCENE_DRAWERS as AMBIENT_S
 from channels.fireplace247 import draw_fireplace247_preview
 from live_sources import LIVE_CHANNEL_META_BY_KEY
 from live_video import draw_live_preview
+from cinema import (
+    CINEMA_ACTIVE_KEYS,
+    CINEMA_CHANNEL_META_BY_KEY,
+    CinemaService,
+    CinemaScheduleProvider,
+    CombinedScheduleProvider,
+)
+from cinema_browser import CinemaBrowser
 from channels.bible_stories import EPISODES as BIBLE_EPISODES
 from channels.classics import EPISODES as CLASSICS_EPISODES
 from channels import (
@@ -264,6 +272,7 @@ MODE_LABELS: Dict[str, str] = {
     "earth_from_space": "LIVE TV MODE ENABLED",
     "wildlife_live": "LIVE TV MODE ENABLED",
     "omaha_live": "LIVE TV MODE ENABLED",
+    "cinema": "CINEMA MODE ENABLED",
     "shuffle": "SHUFFLE MODE ENABLED",
 }
 LIVE_LABELS: Dict[str, str] = {"fireplace": "Cozy Fireplace", "fireplace247": "Fireplace 24/7", "bible": "Bible Stories TV", "classics": "The Classics"}
@@ -505,6 +514,13 @@ def _draw_preview(
         draw_live_preview(
             frame, key, info.get("number", ""), info.get("name", key), info.get("station", "LIVE"),
             px, py, 27, 5, t, ascii_only=frame.ascii_only, kind="live",
+        )
+        return
+    if key in CINEMA_ACTIVE_KEYS:
+        info = CINEMA_CHANNEL_META_BY_KEY.get(key, {})
+        draw_live_preview(
+            frame, key, info.get("number", ""), info.get("name", key), info.get("station", "CINE"),
+            px, py, 27, 5, t, ascii_only=frame.ascii_only, kind="cinema",
         )
         return
     if key == "mice":
@@ -1419,6 +1435,12 @@ def _draw_guide_preview(
             inner, key, info.get("number", ""), info.get("name", key), info.get("station", "LIVE"),
             0, 0, inner_w, inner_h, t, ascii_only=ascii_only, kind="live",
         )
+    elif key in CINEMA_ACTIVE_KEYS:
+        info = CINEMA_CHANNEL_META_BY_KEY.get(key, {})
+        draw_live_preview(
+            inner, key, info.get("number", ""), info.get("name", key), info.get("station", "CINE"),
+            0, 0, inner_w, inner_h, t, ascii_only=ascii_only, kind="cinema",
+        )
     else:
         px = max(0, (inner_w - 27) // 2)
         py = max(0, (inner_h - 5) // 2)
@@ -1617,6 +1639,8 @@ def _guide_selected_lines(
     description = sanitize_text(program.description, 220)
     for line in textwrap.wrap(description, width=width)[:3]:
         lines.append((line, GUIDE_CYAN))
+    if key in CINEMA_ACTIVE_KEYS:
+        lines.append(("O: BROWSE ON-DEMAND MOVIE LIBRARY", GUIDE_GOLD))
     return lines
 
 
@@ -1783,7 +1807,12 @@ def draw_guide(
         vulnwatch_snapshot=vulnwatch_snapshot,
     )
     if pw >= 14:
-        tag = "LIVE PREVIEW" if item["key"] != "vulnwatch" else "SAFE PREVIEW"
+        if item["key"] == "vulnwatch":
+            tag = "SAFE PREVIEW"
+        elif item["key"] in CINEMA_ACTIVE_KEYS:
+            tag = "CINEMA PREVIEW"
+        else:
+            tag = "LIVE PREVIEW"
         tag_text = " " + tag + " "
         interior = pw - 2
         if len(tag_text) > interior:
@@ -2068,7 +2097,7 @@ def draw_hud(
     # ---- Bottom row: live status (left), hint (middle), mode (right).
     # Live TV reserves the bottom rows for subtitles, so its HUD leaves them
     # untouched; the stream's caption label and status use that space.
-    if h >= 2 and channel_key not in LIVE_CHANNEL_META_BY_KEY:
+    if h >= 2 and channel_key not in LIVE_CHANNEL_META_BY_KEY and channel_key not in CINEMA_ACTIVE_KEYS:
         frame.hline(h - 1, 0, w - 1, " ", DEFAULT)
         bottom = h - 1
         # Live status.
@@ -2182,8 +2211,8 @@ def draw_channel_banner(
     bh = 4
     x = max(1, (w - bw) // 2)
     y = max(1, h - bh - 2)
-    if key in LIVE_CHANNEL_META_BY_KEY and h >= bh + 4:
-        # Keep live captions in the bottom rows unobstructed by the banner.
+    if (key in LIVE_CHANNEL_META_BY_KEY or key in CINEMA_ACTIVE_KEYS) and h >= bh + 4:
+        # Keep live/cinema captions in the bottom rows unobstructed by the banner.
         y = 2
     frame.fill(x, y, bw, bh, " ", NAVY)
     frame.box(x, y, bw, bh, NAVY_GOLD, double=False)
@@ -2326,6 +2355,7 @@ class CatFlixApp:
         vulnwatch_status_file: str = "",
         guide_channel: Optional[str] = None,
         interactive_notice: float = 0.0,
+        cinema_service: Optional[CinemaService] = None,
     ) -> None:
         self.renderer = renderer
         self.stdscr = stdscr
@@ -2358,6 +2388,7 @@ class CatFlixApp:
             status_text=self.vulnwatch_status,
             status_file=str(vulnwatch_status_file or ""),
         )
+        self.cinema_service = cinema_service or CinemaService()
         self.controller = ShowController(
             renderer.w,
             renderer.h,
@@ -2373,6 +2404,7 @@ class CatFlixApp:
             ci_in_shuffle=self.ci_in_shuffle,
             vulnwatch_feed=self.vulnwatch_feed,
             vulnwatch_status=self.vulnwatch_status,
+            cinema_service=self.cinema_service,
         )
         self.guide_channel = str(guide_channel or "").strip().lower() or None
         self.interactive_notice_timer = max(0.0, float(interactive_notice or 0.0))
@@ -2382,7 +2414,12 @@ class CatFlixApp:
         self.guide_from_key: Optional[str] = None
         self.guide_from_startup = False
         self._guide_scroll: Optional[float] = None
-        self.schedule_provider = schedule_provider
+        cinema_provider = CinemaScheduleProvider(self.cinema_service)
+        if isinstance(schedule_provider, CombinedScheduleProvider) or schedule_provider is None:
+            self.schedule_provider = schedule_provider if schedule_provider is not None else cinema_provider
+        else:
+            self.schedule_provider = CombinedScheduleProvider(schedule_provider, cinema_provider)
+        self.cinema_browser: Optional[CinemaBrowser] = None
         self.guide_category: Optional[str] = None
         self.ambient_mode = bool(ambient_mode)
         self.ambient_rotate_minutes = int(ambient_rotate_minutes) if int(ambient_rotate_minutes) in (15, 30, 60) else 0
@@ -2597,6 +2634,64 @@ class CatFlixApp:
         self._digit_buffer = None
         self.controller.resume()
         return True
+
+    # -- cinema on-demand browser ------------------------------------------
+    def open_cinema_browser(self) -> bool:
+        if self.cat_mode:
+            return False
+        if self.guide_open:
+            self.guide_open = False
+            self.guide_from_startup = False
+            self.guide_category = None
+        self._digit_buffer = None
+        self.controller.suspend()
+        self.cinema_browser = CinemaBrowser(self.cinema_service)
+        self.cinema_browser.open()
+        return True
+
+    def close_cinema_browser(self) -> bool:
+        if self.cinema_browser is None:
+            return False
+        self.cinema_browser.close()
+        self.cinema_browser = None
+        if not self.guide_open:
+            self.controller.resume()
+        return True
+
+    def _handle_cinema_browser_action(self, action: Any) -> None:
+        if not isinstance(action, dict):
+            return
+        name = str(action.get("action") or "")
+        if name == "close":
+            self.close_cinema_browser()
+        elif name == "play":
+            self._play_cinema_movie(
+                str(action.get("movie_id") or ""),
+                from_beginning=bool(action.get("from_beginning", False)),
+            )
+
+    def _play_cinema_movie(self, movie_id: str, *, from_beginning: bool = False) -> bool:
+        if not movie_id or self.cat_mode:
+            return False
+        self.close_cinema_browser()
+        active = self.controller.pending or self.controller.current
+        if active is not None and active.id in CINEMA_ACTIVE_KEYS:
+            target = active
+            self.controller.resume()
+        else:
+            self._tune("cinema")
+            target = self.controller.pending or self.controller.current
+        if target is None or not hasattr(target, "start_on_demand"):
+            self.notify("CH 38 CATFLIX CINEMA UNAVAILABLE")
+            return False
+        ok = bool(target.start_on_demand(movie_id, from_beginning=from_beginning))
+        if ok:
+            movie = self.cinema_service.find_movie(movie_id)
+            title = movie.title if movie is not None else "MOVIE"
+            self.notify(("FROM BEGINNING: " if from_beginning else "PLAYING: ") + title)
+        else:
+            self.notify("MOVIE NOT FOUND IN LOCAL CATALOG")
+        return ok
 
     def cycle_performance(self) -> None:
         self.profile, new_fps = next_performance(self.profile)
@@ -2847,6 +2942,9 @@ class CatFlixApp:
             return
         # CH 98 uses arrows/Enter/Space/R for its task list; other channels
         # decline and fall through to the global bindings below.
+        if key in (ord("o"), ord("O")) and self.controller.channel_key in CINEMA_ACTIVE_KEYS:
+            self.open_cinema_browser()
+            return
         channel = self.controller.pending or self.controller.current
         if channel is not None and channel.handle_key(key):
             return
@@ -2923,6 +3021,15 @@ class CatFlixApp:
 
     def _handle_guide_key(self, key: int) -> None:
         items = self.guide_items()
+        if key in (ord("o"), ord("O")):
+            selected_key = ""
+            if items and 0 <= self.guide_selected < len(items):
+                selected_key = items[self.guide_selected]["key"]
+            if selected_key in CINEMA_ACTIVE_KEYS:
+                self.open_cinema_browser()
+            else:
+                self.notify("SELECT CH 38 CATFLIX CINEMA TO BROWSE MOVIES")
+            return
         if key == curses.KEY_LEFT:
             self.guide_program_col = max(0, self.guide_program_col - 1)
             return
@@ -3038,6 +3145,10 @@ class CatFlixApp:
         """Apply a verified Spotlight button action in the current context."""
         self._digit_buffer = None
         kind = getattr(action, "kind", "")
+        if self.cinema_browser is not None:
+            result = self.cinema_browser.handle_spotlight(str(kind or ""))
+            self._handle_cinema_browser_action(result)
+            return
         if self.guide_open:
             if kind == "next":
                 self._step_guide_selection(1)
@@ -3070,6 +3181,10 @@ class CatFlixApp:
             self.running = False
             return
         if key in (-1, curses.KEY_RESIZE):
+            return
+        if self.cinema_browser is not None:
+            result = self.cinema_browser.handle_key(key)
+            self._handle_cinema_browser_action(result)
             return
         if self._spotlight_suppresses(key):
             return
@@ -3146,6 +3261,14 @@ class CatFlixApp:
         return False
 
     def render(self, frame: Frame) -> None:
+        if self.cinema_browser is not None and not self.cat_mode:
+            self.cinema_browser.render(frame)
+            notification = self.current_battery_notification()
+            if notification is not None and self.ui_visible:
+                draw_battery_notification(
+                    frame, notification, ascii_only=getattr(self.renderer, "ascii_only", False)
+                )
+            return
         if self.guide_open and self.ui_visible and not self.cat_mode:
             vulnwatch_snapshot = self.vulnwatch_feed.snapshot() if self.vulnwatch_feed is not None else None
             draw_guide(
@@ -3323,6 +3446,8 @@ class CatFlixApp:
                     self.news.deactivate()
                 self._update_vulnwatch_feed()
                 self._update_guide_scroll(real_dt)
+                if self.cinema_browser is not None:
+                    self.cinema_browser.tick(real_dt)
 
                 # Drain all pending keys without blocking the animation.
                 key_seen_at: Optional[float] = None
@@ -3577,6 +3702,8 @@ def list_channels_text() -> str:
     lines.append("  CH 99 is Customer Information Network; it is excluded from automatic shuffle by default (enable with --ci-in-shuffle).")
     lines.append("  CH 34-37 are Live Television (Capitol Live, Earth from Space, Wildlife Live, Omaha Live). FFmpeg is optional; live streams are excluded from automatic shuffle by default.")
     lines.append("  Live captions are labelled CC BROADCASTER, AI CAPTIONS (WHISPER) or CAPTIONS UNAVAILABLE.")
+    lines.append("  CH 38 is CatFlix Cinema: authorized local movies from the private R510 library (read-only SSH, remote FFmpeg preferred, local fallback), deterministic wall-clock schedule, O for on-demand browser; excluded from shuffle.")
+    lines.append("  CH 39-46 are reserved for future CatFlix cinema channels (Action, Comedy, Sci-Fi, Classics, Documentary, Late Night, Series, On Demand) and are not enabled yet.")
     lines.append("  Shuffle is a mode, not a numbered channel: automatic shuffle rotates CH 01-CH 18 (CH 18 optional with --no-news-in-shuffle).")
     return "\n".join(lines)
 

@@ -20,6 +20,7 @@ import random
 from typing import Any, Dict, Iterable, List, Optional, Set
 
 from live_sources import LIVE_CHANNEL_META
+from cinema import CINEMA_CHANNELS
 
 CHANNELS: List[Dict[str, str]] = [
     {"key": "mice", "number": "1", "name": "Mouse Hunt", "station": "MICE", "tagline": "Scurrying mice, cheese, twitching whiskers, and very good hiding spots."},
@@ -79,6 +80,9 @@ AMBIENT_CHANNELS: List[Dict[str, str]] = [
 # only while a live channel is being watched.
 LIVE_CHANNELS: List[Dict[str, str]] = [dict(item) for item in LIVE_CHANNEL_META]
 
+# Personal Cinema Network (CH 38 CatFlix Cinema active; CH 39-46 reserved for
+# future genre channels and therefore not tunable yet).
+
 # Shuffle is a non-numbered mode.  It never occupies a channel number and is
 # never part of automatic shuffle itself.
 SHUFFLE_INFO: Dict[str, str] = {
@@ -113,7 +117,7 @@ UTILITY_CHANNELS: List[Dict[str, str]] = [
 # story channels, utility channels, then the non-numbered shuffle mode.
 # Guides can scroll through any number of channels.
 MENU_ITEMS: List[Dict[str, str]] = (
-    CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + LIVE_CHANNELS + UTILITY_CHANNELS + [SHUFFLE_INFO]
+    CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + LIVE_CHANNELS + CINEMA_CHANNELS + UTILITY_CHANNELS + [SHUFFLE_INFO]
 )
 
 # SCRIPTED_KEYS is the shuffle rotation: entertainment/news only, never
@@ -126,8 +130,9 @@ STORY_KEYS: List[str] = [item["key"] for item in STORY_CHANNELS]
 AMBIENT_KEYS: List[str] = [item["key"] for item in AMBIENT_CHANNELS]
 AMBIENT_ALL_KEYS: List[str] = ["fireplace", "fireplace247"] + AMBIENT_KEYS
 LIVE_KEYS: List[str] = [item["key"] for item in LIVE_CHANNELS]
+CINEMA_KEYS: List[str] = [item["key"] for item in CINEMA_CHANNELS]
 # Every registered, directly tunable channel in guide order.
-TUNABLE_CHANNELS: List[Dict[str, str]] = [VULNWATCH_INFO] + CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + LIVE_CHANNELS + UTILITY_CHANNELS
+TUNABLE_CHANNELS: List[Dict[str, str]] = [VULNWATCH_INFO] + CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + LIVE_CHANNELS + CINEMA_CHANNELS + UTILITY_CHANNELS
 TUNABLE_KEYS: List[str] = [item["key"] for item in TUNABLE_CHANNELS]
 VULNWATCH_KEYS: List[str] = ["vulnwatch"]
 ALL_KEYS: List[str] = TUNABLE_KEYS + ["shuffle"]
@@ -174,6 +179,7 @@ _MODULES: Dict[str, str] = {
     "earth_from_space": "channels.live_tv",
     "wildlife_live": "channels.live_tv",
     "omaha_live": "channels.live_tv",
+    "cinema": "channels.cinema",
 }
 
 _ALIASES: Dict[str, str] = {
@@ -237,6 +243,9 @@ _ALIASES: Dict[str, str] = {
     "35": "earth_from_space", "ch35": "earth_from_space", "earth": "earth_from_space", "earth from space": "earth_from_space", "earth_from_space": "earth_from_space", "nasa": "earth_from_space", "iss": "earth_from_space", "space station": "earth_from_space",
     "36": "wildlife_live", "ch36": "wildlife_live", "wildlife": "wildlife_live", "wildlife live": "wildlife_live", "wildlife_live": "wildlife_live", "webcam": "wildlife_live", "osprey": "wildlife_live", "deer feeder": "wildlife_live",
     "37": "omaha_live", "ch37": "omaha_live", "omaha": "omaha_live", "omaha live": "omaha_live", "omaha_live": "omaha_live", "skycam": "omaha_live", "ketv": "omaha_live",
+    "38": "cinema", "ch38": "cinema", "channel38": "cinema", "cinema": "cinema",
+    "catflix cinema": "cinema", "catflix_cinema": "cinema", "catflix-cinema": "cinema",
+    "movies": "cinema", "movie": "cinema", "personal cinema": "cinema",
     "97": "dailybrief", "ch97": "dailybrief", "channel97": "dailybrief",
     "dailybrief": "dailybrief", "daily briefing": "dailybrief", "daily_briefing": "dailybrief",
     "daily-briefing": "dailybrief", "daily briefing broadcast": "dailybrief", "briefing": "dailybrief",
@@ -352,7 +361,7 @@ def guide_items(vulnwatch: bool = False, category: Optional[str] = None) -> List
         # parameter is retained for backwards-compatible callers.
         if is_channel_enabled(VULNWATCH_INFO, disabled):
             items.append(VULNWATCH_INFO)
-    for item in CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + LIVE_CHANNELS + UTILITY_CHANNELS:
+    for item in CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + LIVE_CHANNELS + CINEMA_CHANNELS + UTILITY_CHANNELS:
         if not is_channel_enabled(item, disabled):
             continue
         if category and str(item.get("category", "")) != category:
@@ -385,6 +394,7 @@ def create_channel(
     news_service: Any = None,
     vulnwatch_feed: Any = None,
     vulnwatch_status: str = "",
+    cinema_service: Any = None,
 ) -> Any:
     """Create one of the scripted scene channels (accepts names and aliases)."""
     key = normalize_channel(key) or key
@@ -405,4 +415,9 @@ def create_channel(
         return module.create(key, width, height, ascii_only=ascii_only, rng=rng, ui_visible=ui_visible)
     if key in LIVE_KEYS:
         return module.create(key, width, height, ascii_only=ascii_only, rng=rng, ui_visible=ui_visible)
+    if key in CINEMA_KEYS:
+        return module.create(
+            key, width, height, ascii_only=ascii_only, rng=rng, ui_visible=ui_visible,
+            service=cinema_service,
+        )
     return module.create(width, height, ascii_only=ascii_only, rng=rng, ui_visible=ui_visible)
