@@ -1,7 +1,7 @@
 # CatFlix — Midnight Entertainment OS Development Roadmap
 
 Checkpoint date: 2026-12-27/28
-Roadmap status: **Milestone 0 checkpoint approved; Milestone 1 implemented**
+Roadmap status: **Milestone 0 checkpoint approved; Milestones 1 and 2 implemented**
 Branch: `feature/catflix-v2.5-live-tv`
 Current worktree: `/home/matt/CatFlix-consolidation`
 Current commit at inventory: `88f8dd4` (`feat: add Aviation Live CH 47 and enforce true-black playback backgrounds`)
@@ -100,13 +100,15 @@ Each milestone will be implemented in order, with focused tests and a separate c
 - Added `tests/test_midnight_theme.py` (token/ANSI fallback/style contract) and updated `tests/test_black_background.py` and `tests/test_black_background_pty.py` to require no blue base on every registered channel, menu, guide and transition at 80×30 `TERM=linux`, with amber selection bars retained.
 - Native interactive VulnWatch was not modified. Physical `tty4` deployment remains pending owner approval.
 
-### Milestone 2 — Midnight home and guide
-- Build original premium Home screen with sections: Home, Live TV, Movies, TV Series, YouTube, Aviation, Ambient, Bible and Classics, My Day, Settings.
-- Add featured animated preview, Continue Watching, Recently Watched, Favorites, What's On Now, battery/Bluetooth indicators, network status and current time.
-- Preserve and upgrade full EPG: animated channel preview, current/upcoming shows, half-hour grid, channel categories, progress, smooth navigation and circular channel surfing.
-- Responsive layout optimized for 80×30 physical console; provide optional graphical companion for larger displays designed separately.
-- Add restrained transitions and temporary channel-switching info overlay; do not copy another company's proprietary UI.
-- Acceptance: remote/keyboard navigation to every home section, guide preview/progress/categories, empty/offline/loading states, screen sizes and cursor/Spotlight paths; no regressions to channels/VulnWatch.
+### Milestone 2 — Midnight home and guide (completed)
+- Added `home.py` with the original Home launcher: Watch TV, Live TV, Movies, TV Series, YouTube, Aviation, Ambient, Bible & Classics, My Day and Settings. TV Series and YouTube are marked `SOON` and show an honest unavailable slate; never presented as operational.
+- Home includes a featured animated preview, compact app rail, Continue Watching / Recently Watched / Favorites counts read from Cinema state without forcing catalog scans, What’s On Now, clock, network status and battery indicator. Layouts adapt to 80×30 and larger terminals with ASCII fallbacks.
+- Startup preference: `--startup home|guide|last` (env `CATFLIX_STARTUP`) with `home` default; Home → Settings → Startup screen applies and persists the choice in `state.json`. Explicit `--channel`, `--open-guide`, `--resume-last` and `--ambient-mode` keep their existing behaviour.
+- Upgraded full EPG: category cycling with `C` (All, Live TV, Movies, Story, Utility, Ambient), existing `A` ambient toggle preserved, category titles, current-slot progress bar (`NOW [...] %` / `UPCOMING [...]`), animated preview, progress detail and circular navigation. `G` or `KEY_HOME` opens Home from guide/playback; `Esc` returns to playback.
+- Fixed a Milestone 1 integration defect found during live capture: amber selection bars now emit Obsidian text on Amber (the amber accent had been reused as foreground, making selected rows invisible). `theme.style_foreground_token()` now owns this and `tests/test_midnight_theme.py` covers it.
+- Added `tests/test_home_midnight.py` (model, rendering 80×30/120×40/tiny, ASCII, honest unavailable apps, navigation/Spotlight, activation mapping, shelves, startup persistence/CLI, guide categories/progress/no-blue) and updated the default-startup PTY test. Full suite: **489 tests OK**.
+- Added live Midnight capture script `scripts/capture_midnight_screens.py` and generated `assets/midnight/*.png` plus `assets/gifs/home-midnight.gif` and `assets/gifs/guide-midnight.gif` (80×30 and 120×40, real tmux/PTY captures).
+- Native interactive VulnWatch and R510 were not touched; physical `tty4` deployment remains pending owner approval.
 
 ### Milestone 3 — Shared playback engine
 - Implement three playback modes: ASCII Theater, Fullscreen VLC, Fullscreen Chromium, through one shared playback abstraction with preference settings.

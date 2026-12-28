@@ -83,7 +83,7 @@ __all__ = [
 # The Midnight design system owns all style specifications.  Every style uses
 # Obsidian black as its base background; only the Amber selection bars use a
 # non-black background (black text on Amber).  Blue is never a base background.
-from theme import STYLE_SPECS, style_background, style_token, style_hex  # noqa: E402
+from theme import STYLE_SPECS, style_background, style_foreground_token, style_token, style_hex  # noqa: E402
 
 # Historical guide style names remain for compatibility.  They now paint the
 # same Midnight Obsidian surface as every other screen.
@@ -584,7 +584,7 @@ class CursesRenderer:
             background = style_background(style_id)
             attr = 0
             if self.colors:
-                token = style_token(style_id)
+                token = style_foreground_token(style_id)
                 fg = ansi_color(token, bright=bool(bright), colors=total_colors)
                 bg_token = "amber" if background == curses.COLOR_YELLOW else "obsidian"
                 # ANSI fallback is Obsidian/Amber only; never substitute blue.

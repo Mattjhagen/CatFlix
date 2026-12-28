@@ -51,6 +51,14 @@ from spotlight import (
 )
 from channels.customer_info import draw_info_preview
 from channels.dailybrief import draw_briefing_preview
+from home import (
+    HOME_APPS,
+    HOME_APPS_BY_KEY,
+    STARTUP_LABELS,
+    STARTUP_OPTIONS,
+    draw_home,
+    draw_home_settings,
+)
 from ambient import AMBIENT_KEYS as ALL_AMBIENT_KEYS, SCENE_DRAWERS as AMBIENT_SCENE_DRAWERS, draw_ambient_preview
 from channels.fireplace247 import draw_fireplace247_preview
 from live_sources import LIVE_CHANNEL_META_BY_KEY
@@ -141,6 +149,38 @@ SPEED_MAX = 4.0
 SPEED_STEP = 0.25
 DIGIT_TIMEOUT = 0.75  # seconds to wait for the second digit of CH 10-18 and 97-99
 
+# Home / startup preferences.  The owner can start on the Home launcher, the
+# full program guide, or the last watched channel.
+STARTUP_SCREENS: Tuple[str, ...] = ("home", "guide", "last")
+DEFAULT_STARTUP_SCREEN = "home"
+
+# Program guide categories reachable from Home and the C key.
+GUIDE_CATEGORY_ORDER: Tuple[Optional[str], ...] = (None, "live", "movies", "story", "utility", "ambient")
+GUIDE_CATEGORY_TITLES: Dict[str, str] = {
+    "ambient": "AMBIENT GUIDE",
+    "live": "LIVE TV GUIDE",
+    "movies": "MOVIE GUIDE",
+    "story": "BIBLE & CLASSICS",
+    "utility": "MY DAY",
+    "aviation": "AVIATION GUIDE",
+}
+GUIDE_CATEGORY_SHORT: Dict[str, str] = {
+    "ambient": "AMBIENT",
+    "live": "LIVE TV",
+    "movies": "MOVIES",
+    "story": "STORIES",
+    "utility": "MY DAY",
+    "aviation": "AVIATION",
+}
+GUIDE_CATEGORY_LABELS: Dict[str, str] = {
+    "ambient": "Ambient",
+    "live": "Live TV",
+    "movies": "Movies",
+    "story": "Bible & Classics",
+    "utility": "My Day",
+    "aviation": "Aviation",
+}
+
 # Performance profiles.  Explicit --fps always takes precedence over a profile.
 PERFORMANCE_MODES: Dict[str, int] = {"eco": 12, "balanced": 20, "smooth": 30}
 PERFORMANCE_ORDER: Tuple[str, ...] = ("eco", "balanced", "smooth")
@@ -173,6 +213,9 @@ def load_ui_state() -> Dict[str, str]:
         guide_key = guide_key.strip().lower()
         if guide_key == "vulnwatch" or normalize_channel(guide_key) in TUNABLE_KEYS:
             state["last_guide_key"] = "vulnwatch" if guide_key == "vulnwatch" else (normalize_channel(guide_key) or guide_key)
+    startup = raw.get("startup_screen")
+    if isinstance(startup, str) and startup.strip().lower() in STARTUP_SCREENS:
+        state["startup_screen"] = startup.strip().lower()
     return state
 
 
@@ -186,6 +229,9 @@ def save_ui_state(state: Dict[str, str], path: Optional[str] = None) -> None:
     guide_key = state.get("last_guide_key")
     if guide_key == "vulnwatch" or guide_key in TUNABLE_KEYS:
         clean["last_guide_key"] = guide_key
+    startup = state.get("startup_screen")
+    if isinstance(startup, str) and startup in STARTUP_SCREENS:
+        clean["startup_screen"] = startup
     try:
         parent = os.path.dirname(os.path.abspath(target))
         if parent:
@@ -1562,6 +1608,7 @@ def _guide_selected_lines(
     selected_slot: int = 0,
     vulnwatch_status: str = "",
     vulnwatch_snapshot: Optional[VulnWatchSnapshot] = None,
+    progress_text: str = "",
 ) -> List[Tuple[str, int]]:
     """Return selected-program title, description, duration and status lines."""
     key = item.get("key", "")
@@ -1574,6 +1621,7 @@ def _guide_selected_lines(
     status_line = program_status_text(program, selected_slot)
     status_style = GUIDE_CYAN if program.actual else GUIDE_DIM
     title_style = GUIDE_GOLD if program.actual else GUIDE
+    progress_style = GUIDE_CYAN if selected_slot == 0 else GUIDE_DIM
 
     if key == "vulnwatch":
         snap = vulnwatch_snapshot or ReadOnlyVulnWatchFeed(
@@ -1584,11 +1632,15 @@ def _guide_selected_lines(
         lines.append((sanitize_text(snap.connection_text + " | " + snap.freshness_text, 80), GUIDE))
         lines.append(("READ-ONLY BROADCAST - ENTER FOR INTERACTIVE MODE", GUIDE_GOLD))
         lines.append((status_line, status_style))
+        if progress_text:
+            lines.append((progress_text, progress_style))
         return lines
 
     if key == "customerinfo":
         lines.append((title_line, title_style))
         lines.append((status_line, status_style))
+        if progress_text:
+            lines.append((progress_text, progress_style))
         lines.append(("OFFLINE INSTRUCTIONAL LOOP - 5 MIN", GUIDE_GOLD))
         for line in textwrap.wrap(program.description, width=width)[:2]:
             lines.append((line, GUIDE_CYAN))
@@ -1597,6 +1649,8 @@ def _guide_selected_lines(
     if key == "news":
         lines.append((title_line, title_style))
         lines.append((status_line, status_style))
+        if progress_text:
+            lines.append((progress_text, progress_style))
         snap = news_snapshot or {}
         news_items = snap.get("items") or []
         desc = sanitize_text(program.description, 180)
@@ -1636,6 +1690,8 @@ def _guide_selected_lines(
 
     lines.append((title_line, title_style))
     lines.append((status_line, status_style))
+    if progress_text:
+        lines.append((progress_text, progress_style))
     description = sanitize_text(program.description, 220)
     for line in textwrap.wrap(description, width=width)[:3]:
         lines.append((line, GUIDE_CYAN))
@@ -1675,7 +1731,8 @@ def draw_guide(
     frame.bg_style = GUIDE
     vp = frame.viewport
     w, h = vp.width, vp.height
-    items = guide_items(vulnwatch, category=category_label or None)
+    category_key = str(category_label or "").strip().lower()
+    items = guide_items(vulnwatch, category=category_key or None)
     if not items:
         items = guide_items(vulnwatch)
     if not items:
@@ -1690,7 +1747,12 @@ def draw_guide(
 
     # ---- tiny fallback -------------------------------------------------
     if metrics["tiny"]:
-        title = ("▶ AMBIENT" if category_label == "ambient" else "▶ CATFLIX") if w >= 10 else "CATFLIX"[:w]
+        if category_key and category_key in GUIDE_CATEGORY_SHORT:
+            title = ("▶ " if w >= 10 else "") + GUIDE_CATEGORY_SHORT[category_key]
+            if w < 10:
+                title = GUIDE_CATEGORY_SHORT[category_key][:w]
+        else:
+            title = "▶ CATFLIX" if w >= 10 else "CATFLIX"[:w]
         frame.text(0, 0, title, GUIDE_GOLD, max_width=w)
         if w >= 22 and h >= 2:
             frame.text(max(len(title) + 1, w - len(clock)), 0, clock, GUIDE_CYAN, max_width=w)
@@ -1735,7 +1797,7 @@ def draw_guide(
     brand = "▶ CATFLIX" if not ascii_only else "> CATFLIX"
     frame.text(1, 0, brand, GUIDE_GOLD, max_width=max(0, w - 2))
     header_left = 1 + display_width(brand) + 1
-    guide_title = "AMBIENT GUIDE" if category_label == "ambient" else "CHANNEL GUIDE"
+    guide_title = GUIDE_CATEGORY_TITLES.get(category_key, "CHANNEL GUIDE")
     gx = max(16, (w - len(guide_title)) // 2)
     title_drawn = w >= 50
     if title_drawn:
@@ -1791,8 +1853,9 @@ def draw_guide(
     if ambient_mode and status_x + 14 < w:
         rot = "NEVER" if not ambient_interval else f"{ambient_interval}M"
         status_x = frame.text(status_x + 2, 1, f"AMBIENT {rot}", GUIDE_GOLD, max_width=14)
-    elif category_label == "ambient" and status_x + 10 < w:
-        status_x = frame.text(status_x + 2, 1, "AMBIENT", GUIDE_CYAN, max_width=8)
+    elif category_key and status_x + 10 < w:
+        cat_label = GUIDE_CATEGORY_SHORT.get(category_key, category_key.upper())
+        status_x = frame.text(status_x + 2, 1, cat_label, GUIDE_CYAN, max_width=min(14, w - status_x - 2))
     profile_x = (w - len(profile_label) - 1) if profile_label else (w - 1)
     legend = "~ PLACEHOLDER  * ACTUAL"
     if status_x + 2 + len(legend) < profile_x:
@@ -1839,11 +1902,23 @@ def draw_guide(
             frame.text(ix, iy + hi, text[:iw], style, max_width=iw)
             header_drawn += 1
         if header_drawn < ih:
+            progress_text = ""
+            if slot_starts and selected_slot < len(slot_starts):
+                bar_w = max(4, min(12, iw - 18))
+                if selected_slot == 0:
+                    duration = max(60.0, float(selected_program.duration_minutes) * 60.0)
+                    elapsed = max(0.0, min(1.0, (now_ts - float(slot_starts[selected_slot])) / duration))
+                else:
+                    elapsed = 0.0
+                filled = int(round(elapsed * bar_w))
+                bar = "#" * filled + "-" * (bar_w - filled)
+                progress_text = f"{'NOW' if selected_slot == 0 else 'UPCOMING'} [{bar}] {int(round(elapsed * 100)):3d}%"
             lines = _guide_selected_lines(
                 item, max(4, iw), news_snapshot,
                 program=selected_program, selected_slot=selected_slot,
                 vulnwatch_status=vulnwatch_status,
                 vulnwatch_snapshot=vulnwatch_snapshot,
+                progress_text=progress_text,
             )
             max_lines = ih - header_drawn
             for row_i, (text, style) in enumerate(lines[:max_lines]):
@@ -2129,7 +2204,7 @@ def draw_hud(
 
         # Optional control hint, only when it fits cleanly between the captions.
         available = mode_start - live_end - 4
-        medium_hint = "↑↓ CH  ←→ GUIDE  S SHUF  SPACE  H HUD  Q QUIT"
+        medium_hint = "↑↓ CH  ←→ GUIDE  G HOME  S SHUF  SPACE  H HUD  Q QUIT"
         short_hint = "S SHUF  H HUD  Q QUIT"
         hint = medium_hint if len(medium_hint) <= available else (short_hint if len(short_hint) <= available else "")
         if hint:
@@ -2359,6 +2434,8 @@ class CatFlixApp:
         guide_channel: Optional[str] = None,
         interactive_notice: float = 0.0,
         cinema_service: Optional[CinemaService] = None,
+        open_home: bool = False,
+        startup_screen: str = DEFAULT_STARTUP_SCREEN,
     ) -> None:
         self.renderer = renderer
         self.stdscr = stdscr
@@ -2455,6 +2532,16 @@ class CatFlixApp:
         self.last_channel_key = saved_channel if saved_channel in TUNABLE_KEYS else self.controller.channel_key
         saved_guide = saved.get("last_guide_key")
         self.last_guide_key = saved_guide if (saved_guide == "vulnwatch" or saved_guide in TUNABLE_KEYS) else None
+        saved_startup = saved.get("startup_screen")
+        if startup_screen not in STARTUP_SCREENS:
+            startup_screen = saved_startup if saved_startup in STARTUP_SCREENS else DEFAULT_STARTUP_SCREEN
+        self.startup_screen = startup_screen
+        self.home_open = bool(open_home and not self.cat_mode)
+        self.home_selected = 0
+        self.home_settings_open = False
+        self.home_settings_selected = 0
+        self.home_from_startup = bool(open_home and not self.cat_mode)
+        self._home_shelves_cache: Optional[Dict[str, str]] = None
         self._pacer = FramePacer(self.fps)
         self._measured_fps = 0.0
         self._cpu_percent = 0.0
@@ -2462,7 +2549,13 @@ class CatFlixApp:
         self._cpu_last_cpu = time.process_time()
         self._max_key_latency_ms = 0.0
         self.last_run_stats: Dict[str, Any] = {}
-        if open_guide and not self.cat_mode:
+        if self.home_open:
+            if open_guide:
+                self.home_open = False
+                self.open_guide(initial=True)
+            else:
+                self.controller.suspend()
+        elif open_guide and not self.cat_mode:
             self.open_guide(initial=True)
 
     # -- feedback ------------------------------------------------------------
@@ -2569,7 +2662,228 @@ class CatFlixApp:
             return None
         return max(0.0, self.duration_sec - self.session_elapsed)
 
-    # -- input ---------------------------------------------------------------
+    # -- Midnight Home launcher ----------------------------------------------
+
+    def home_preview_key(self) -> str:
+        app = HOME_APPS[self.home_selected]
+        if app.get("status") == "planned":
+            return ""
+        key = str(app.get("preview") or "")
+        if key == "current":
+            current = self.controller.channel_key
+            if current in TUNABLE_KEYS:
+                return current
+            return self.last_channel_key if self.last_channel_key in TUNABLE_KEYS else "mice"
+        return key if key in TUNABLE_KEYS else ""
+
+    def _home_shelves(self) -> Dict[str, str]:
+        if self._home_shelves_cache is not None:
+            return self._home_shelves_cache
+        result: Dict[str, str] = {
+            "continue": "NOTHING IN PROGRESS",
+            "recent": "NO RECENT WATCHES",
+            "favorites": "NO FAVORITES YET",
+        }
+        state = getattr(self.cinema_service, "state", None)
+        try:
+            progress = getattr(state, "progress", {}) or {}
+            active = [
+                item for item in progress.values()
+                if isinstance(item, dict) and not item.get("finished")
+                and float(item.get("position") or 0.0) >= 5.0
+            ]
+            if active:
+                result["continue"] = f"{len(active)} MOVIE{'S' if len(active) != 1 else ''} IN PROGRESS"
+            recent = getattr(state, "recent", []) or []
+            if recent:
+                result["recent"] = f"{len(recent)} RECENT MOVIE{'S' if len(recent) != 1 else ''}"
+            favorites = getattr(state, "favorites", []) or []
+            if favorites:
+                result["favorites"] = f"{len(favorites)} FAVORITE{'S' if len(favorites) != 1 else ''}"
+        except Exception:
+            pass
+        self._home_shelves_cache = result
+        return result
+
+    def _home_preview_drawer(self, frame: Frame, key: str, x: int, y: int, w: int, h: int, t: float) -> None:
+        snapshot = self.news.snapshot() if key == "news" else None
+        vuln_snapshot = None
+        if key == "vulnwatch" and self.vulnwatch_feed is not None:
+            try:
+                vuln_snapshot = self.vulnwatch_feed.snapshot()
+            except Exception:
+                vuln_snapshot = None
+        _draw_guide_preview(
+            frame, key, x, y, w, h, t, bool(frame.ascii_only),
+            vulnwatch_status=self.vulnwatch_status,
+            news_snapshot=snapshot,
+            vulnwatch_snapshot=vuln_snapshot,
+        )
+
+    def home_context(self, now_ts: float) -> Dict[str, Any]:
+        ascii_only = bool(getattr(self.renderer, "ascii_only", False))
+        preview_key = self.home_preview_key()
+        program_text = "SELECT AN APP"
+        channel_label = ""
+        if preview_key and preview_key in TUNABLE_KEYS:
+            info = channel_info(preview_key)
+            try:
+                program = current_program(info, now_ts)
+                program_text = f"{info['name'].upper()} · {program.marker} {program.title}"
+            except Exception:
+                program_text = info.get("name", preview_key).upper()
+            channel_label = f"CH {int(info['number']):02d} {info['name'].upper()}"
+        try:
+            full_battery, compact_battery, _status = battery_indicator_texts(
+                self.battery_snapshot, ascii_only=ascii_only
+            )
+            battery_text = full_battery
+            if display_width(battery_text) > 18:
+                battery_text = compact_battery
+        except Exception:
+            battery_text = "BAT --"
+        try:
+            news_status = str(self.news.snapshot().get("status") or "")
+        except Exception:
+            news_status = ""
+        network_labels = {
+            "live": "NEWS LIVE",
+            "stale": "NEWS CACHE",
+            "offline": "NEWS OFFLINE",
+            "loading": "NEWS WAIT",
+            "disabled": "NEWS OFF",
+        }
+        network_text = "NETWORK · " + network_labels.get(news_status, "NEWS STANDBY")
+        return {
+            "clock": _guide_clock(now_ts),
+            "battery_text": battery_text,
+            "network_text": network_text,
+            "program_text": program_text,
+            "channel_label": channel_label,
+            "shelves": dict(self._home_shelves()),
+            "preview_key": preview_key,
+            "preview_drawer": self._home_preview_drawer,
+            "current_key": self.controller.channel_key,
+            "startup_screen": self.startup_screen,
+        }
+
+    def open_home(self) -> bool:
+        if self.cat_mode:
+            return False
+        if self.cinema_browser is not None:
+            self.close_cinema_browser()
+        if self.guide_open:
+            self.guide_open = False
+            self.guide_from_startup = False
+            self.guide_category = None
+        self.home_open = True
+        self.home_settings_open = False
+        self._home_shelves_cache = None
+        self._digit_buffer = None
+        self.controller.suspend()
+        return True
+
+    def close_home(self, *, resume: bool = True) -> bool:
+        if not self.home_open and not self.home_settings_open:
+            return False
+        self.home_open = False
+        self.home_settings_open = False
+        if resume and not self.guide_open and not self.cat_mode:
+            self.controller.resume()
+        return True
+
+    def _set_startup_screen(self, screen: str) -> bool:
+        if screen not in STARTUP_SCREENS:
+            return False
+        self.startup_screen = screen
+        self._persist_state()
+        return True
+
+    def _activate_home_item(self) -> None:
+        app = HOME_APPS[self.home_selected]
+        key = app.get("key", "")
+        if app.get("status") == "planned":
+            self.notify(f"{app['title']} is not available yet")
+            return
+        if key == "settings":
+            self.home_settings_open = True
+            self.home_settings_selected = next(
+                (i for i, (opt_key, _l, _d) in enumerate(STARTUP_OPTIONS) if opt_key == self.startup_screen),
+                0,
+            )
+            return
+        self.home_open = False
+        self.home_settings_open = False
+        if key == "watch_tv":
+            self.guide_category = None
+            self.open_guide()
+            return
+        if key == "live_tv":
+            self.guide_category = "live"
+            self.open_guide()
+            return
+        if key == "movies":
+            self._tune("cinema")
+            return
+        if key == "aviation":
+            self._tune("aviation_live")
+            return
+        if key == "ambient":
+            self.guide_category = "ambient"
+            self.open_guide()
+            return
+        if key == "bible_classics":
+            self.guide_category = "story"
+            self.open_guide()
+            return
+        if key == "my_day":
+            self._tune("dailybrief")
+            return
+        self.controller.resume()
+
+    def _handle_home_key(self, key: int) -> None:
+        total = len(HOME_APPS)
+        if key in (curses.KEY_UP, ord("k"), ord("K")):
+            self.home_selected = (self.home_selected - 1) % total
+            return
+        if key in (curses.KEY_DOWN, ord("j"), ord("J")):
+            self.home_selected = (self.home_selected + 1) % total
+            return
+        if key == curses.KEY_PPAGE:
+            self.home_selected = max(0, self.home_selected - 5)
+            return
+        if key == curses.KEY_NPAGE:
+            self.home_selected = min(total - 1, self.home_selected + 5)
+            return
+        if key in (curses.KEY_HOME,):
+            self.home_selected = 0
+            return
+        if key in (curses.KEY_END,):
+            self.home_selected = total - 1
+            return
+        if key in (10, 13, curses.KEY_ENTER, ord(" ")):
+            self._activate_home_item()
+            return
+        if key in (27, ord("g"), ord("G")):
+            self.close_home()
+            return
+
+    def _handle_home_settings_key(self, key: int) -> None:
+        total = len(STARTUP_OPTIONS)
+        if key in (curses.KEY_UP, ord("k"), ord("K")):
+            self.home_settings_selected = (self.home_settings_selected - 1) % total
+            return
+        if key in (curses.KEY_DOWN, ord("j"), ord("J")):
+            self.home_settings_selected = (self.home_settings_selected + 1) % total
+            return
+        if key in (10, 13, curses.KEY_ENTER, ord(" ")):
+            screen = STARTUP_OPTIONS[self.home_settings_selected][0]
+            if self._set_startup_screen(screen):
+                self.notify("Startup screen: " + STARTUP_LABELS.get(screen, screen), seconds=2.0)
+            return
+        if key in (27, curses.KEY_LEFT, ord("g"), ord("G")):
+            self.home_settings_open = False
+            return
 
     # -- guide, digits, and channel selection --------------------------------
 
@@ -2582,7 +2896,11 @@ class CatFlixApp:
         if self.state_path is None:
             return
         save_ui_state(
-            {"last_channel": self.last_channel_key or "mice", "last_guide_key": self.last_guide_key or ""},
+            {
+                "last_channel": self.last_channel_key or "mice",
+                "last_guide_key": self.last_guide_key or "",
+                "startup_screen": self.startup_screen,
+            },
             self.state_path,
         )
 
@@ -2595,6 +2913,8 @@ class CatFlixApp:
     def open_guide(self, initial: bool = False) -> None:
         if self.cat_mode or self.guide_open:
             return
+        self.home_open = False
+        self.home_settings_open = False
         items = self.guide_items()
         if initial:
             target = self.guide_channel or self.last_guide_key or ("vulnwatch" if self.vulnwatch else self.controller.channel_key)
@@ -2642,6 +2962,8 @@ class CatFlixApp:
     def open_cinema_browser(self) -> bool:
         if self.cat_mode:
             return False
+        self.home_open = False
+        self.home_settings_open = False
         if self.guide_open:
             self.guide_open = False
             self.guide_from_startup = False
@@ -2704,8 +3026,10 @@ class CatFlixApp:
         self.notify(f"Performance: {self.profile.upper()} · {new_fps} FPS", seconds=2.0)
 
     def _tune(self, key: str) -> None:
-        # The guide suspends live decoding; resume before tuning (including
-        # selecting the same live channel again).
+        # The guide/Home suspends live decoding; resume before tuning
+        # (including selecting the same live channel again).
+        self.home_open = False
+        self.home_settings_open = False
         self.controller.resume()
         if key == "shuffle":
             self.controller.enable_shuffle()
@@ -2831,6 +3155,26 @@ class CatFlixApp:
         if target == current and not self.controller.in_shuffle:
             return
         self._tune(target)
+
+    def _set_guide_category(self, category: Optional[str]) -> None:
+        if category not in GUIDE_CATEGORY_ORDER:
+            category = None
+        self.guide_category = category
+        items = self.guide_items()
+        current = self.controller.channel_key
+        idx = next((i for i, item in enumerate(items) if item["key"] == current), 0) if items else 0
+        self.guide_selected = max(0, min(len(items) - 1, idx)) if items else 0
+        self._guide_scroll = float(guide_scroll_target(self.renderer.w, self.renderer.h, len(items), self.guide_selected))
+
+    def _cycle_guide_category(self, step: int = 1) -> None:
+        try:
+            idx = GUIDE_CATEGORY_ORDER.index(self.guide_category)
+        except ValueError:
+            idx = 0
+        category = GUIDE_CATEGORY_ORDER[(idx + step) % len(GUIDE_CATEGORY_ORDER)]
+        self._set_guide_category(category)
+        label = GUIDE_CATEGORY_LABELS.get(category or "", "All channels")
+        self.notify(f"Guide category: {label}")
 
     def _step_guide_selection(self, step: int) -> None:
         """Wrap the guide selection across enabled registered channels."""
@@ -2960,6 +3304,9 @@ class CatFlixApp:
         if key in (ord("o"), ord("O")) and self.controller.channel_key in CINEMA_ACTIVE_KEYS:
             self.open_cinema_browser()
             return
+        if key in (curses.KEY_HOME, ord("g"), ord("G")):
+            self.open_home()
+            return
         channel = self.controller.pending or self.controller.current
         if channel is not None and channel.handle_key(key):
             return
@@ -3056,13 +3403,14 @@ class CatFlixApp:
             self._digit_press(chr(key))
             return
         if key in (ord("a"), ord("A")):
-            self.guide_category = None if self.guide_category == "ambient" else "ambient"
-            items = self.guide_items()
-            current = self.controller.channel_key
-            idx = next((i for i, item in enumerate(items) if item["key"] == current), 0)
-            self.guide_selected = max(0, min(len(items) - 1, idx)) if items else 0
-            self._guide_scroll = float(guide_scroll_target(self.renderer.w, self.renderer.h, len(items), self.guide_selected))
+            self._set_guide_category(None if self.guide_category == "ambient" else "ambient")
             self.notify("Ambient guide" if self.guide_category == "ambient" else "All channels")
+            return
+        if key in (ord("c"), ord("C")):
+            self._cycle_guide_category(1)
+            return
+        if key in (ord("g"), ord("G")):
+            self.open_home()
             return
         if key in (ord("m"), ord("M")):
             selected_key = ""
@@ -3164,6 +3512,24 @@ class CatFlixApp:
             result = self.cinema_browser.handle_spotlight(str(kind or ""))
             self._handle_cinema_browser_action(result)
             return
+        if self.home_settings_open:
+            if kind in ("next",):
+                self.home_settings_selected = (self.home_settings_selected + 1) % len(STARTUP_OPTIONS)
+            elif kind in ("back",):
+                self.home_settings_selected = (self.home_settings_selected - 1) % len(STARTUP_OPTIONS)
+            elif kind in ("pointer_single", "pointer_double"):
+                screen = STARTUP_OPTIONS[self.home_settings_selected][0]
+                if self._set_startup_screen(screen):
+                    self.notify("Startup screen: " + STARTUP_LABELS.get(screen, screen), seconds=2.0)
+            return
+        if self.home_open:
+            if kind == "next":
+                self.home_selected = (self.home_selected + 1) % len(HOME_APPS)
+            elif kind == "back":
+                self.home_selected = (self.home_selected - 1) % len(HOME_APPS)
+            elif kind in ("pointer_single", "pointer_double"):
+                self._activate_home_item()
+            return
         if self.guide_open:
             if kind == "next":
                 self._step_guide_selection(1)
@@ -3202,6 +3568,12 @@ class CatFlixApp:
             self._handle_cinema_browser_action(result)
             return
         if self._spotlight_suppresses(key):
+            return
+        if self.home_settings_open:
+            self._handle_home_settings_key(key)
+            return
+        if self.home_open:
+            self._handle_home_key(key)
             return
         if not (ord("0") <= key <= ord("9")):
             self._digit_buffer = None
@@ -3250,6 +3622,8 @@ class CatFlixApp:
         """CH 00 feed refreshes only while CH 00 is playing or previewed."""
         if self.controller.channel_key == "vulnwatch":
             return True
+        if self.home_open and self.home_preview_key() == "vulnwatch":
+            return True
         if self.guide_open:
             items = self.guide_items()
             if 0 <= self.guide_selected < len(items) and items[self.guide_selected]["key"] == "vulnwatch":
@@ -3269,6 +3643,8 @@ class CatFlixApp:
         """News should fetch only while CH18 is playing or previewed."""
         if self.controller.channel_key == "news":
             return True
+        if self.home_open and self.home_preview_key() == "news":
+            return True
         if self.guide_open:
             items = self.guide_items()
             if 0 <= self.guide_selected < len(items) and items[self.guide_selected]["key"] == "news":
@@ -3276,6 +3652,20 @@ class CatFlixApp:
         return False
 
     def render(self, frame: Frame) -> None:
+        if self.home_open and self.ui_visible and not self.cat_mode:
+            draw_home(frame, self.home_selected, time.monotonic(), self.home_context(time.time()))
+            if self.home_settings_open:
+                draw_home_settings(
+                    frame, self.home_settings_selected, self.startup_screen,
+                    time.monotonic(),
+                    ascii_only=getattr(self.renderer, "ascii_only", False),
+                )
+            notification = self.current_battery_notification()
+            if notification is not None:
+                draw_battery_notification(
+                    frame, notification, ascii_only=getattr(self.renderer, "ascii_only", False)
+                )
+            return
         if self.cinema_browser is not None and not self.cat_mode:
             self.cinema_browser.render(frame)
             notification = self.current_battery_notification()
@@ -3655,6 +4045,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vulnwatch-guide-channel", default="", metavar="KEY", help="Start the guide on this channel row (used after detaching interactive VulnWatch).")
     parser.add_argument("--vulnwatch-interactive-notice", type=float, default=0.0, metavar="SECONDS", help="Show a brief interactive-mode indicator for this many seconds when the guide opens.")
     parser.add_argument("--open-guide", action="store_true", help="Start with the channel guide open (used after VulnWatch detach).")
+    parser.add_argument("--startup", choices=STARTUP_SCREENS, default=None, help="Startup screen when no channel is selected: home (default), guide or last channel. Also CATFLIX_STARTUP.")
     parser.add_argument("--resume-last", action="store_true", help="Start on the last watched channel from the state file, or open the guide if none is saved.")
     parser.add_argument("--hud-diagnostics", action="store_true", help="Show measured FPS and estimated CPU use in the HUD telemetry.")
     parser.add_argument("--news-in-shuffle", action=argparse.BooleanOptionalAction, default=True, help="Include CH 18 CatFlix News Network in automatic shuffle (default: on). Use --no-news-in-shuffle to keep shuffle to CH 01-CH 17. CH 00 is never included.")
@@ -3701,6 +4092,9 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     raw_offline = (os.environ.get("CATFLIX_NEWS_OFFLINE") or "").strip().lower()
     if raw_offline in ("1", "true", "yes", "on"):
         args.news_offline = True
+    if getattr(args, "startup", None) is None:
+        raw_startup = (os.environ.get("CATFLIX_STARTUP") or "").strip().lower()
+        args.startup = raw_startup if raw_startup in STARTUP_SCREENS else None
     args.channel_key = key
     return args
 
@@ -3721,6 +4115,7 @@ def list_channels_text() -> str:
     lines.append("  CH 39-46 are reserved for future CatFlix cinema channels (Action, Comedy, Sci-Fi, Classics, Documentary, Late Night, Series, On Demand) and are not enabled yet.")
     lines.append("  CH 47 is Aviation Live: silent authorized AviationWX.org airport camera images converted to ASCII with Pillow (FFmpeg not required); configurable with CATFLIX_AVIATION_FEED_URL or ~/.config/catflix/aviation_feeds.json; excluded from shuffle.")
     lines.append("  Shuffle is a mode, not a numbered channel: automatic shuffle rotates CH 01-CH 18 (CH 18 optional with --no-news-in-shuffle).")
+    lines.append("  Home launcher is the default startup screen; choose home, guide or last channel with --startup or the Home Settings app (CATFLIX_STARTUP). G opens Home from playback or the guide; C cycles guide categories.")
     return "\n".join(lines)
 
 
@@ -3737,6 +4132,21 @@ def resolve_session(args: argparse.Namespace) -> Tuple[str, Optional[str], Optio
     if key == "shuffle":
         return "shuffle", None, duration
     return "single", key, duration
+
+
+def resolve_startup_screen(args: argparse.Namespace, ui_state: Optional[Dict[str, str]] = None) -> str:
+    """Return the chosen startup screen: home, guide or last."""
+    if getattr(args, "open_guide", False):
+        return "guide"
+    if getattr(args, "resume_last", False):
+        return "last"
+    explicit = getattr(args, "startup", None)
+    if explicit in STARTUP_SCREENS:
+        return str(explicit)
+    saved = (ui_state or {}).get("startup_screen")
+    if saved in STARTUP_SCREENS:
+        return str(saved)
+    return DEFAULT_STARTUP_SCREEN
 
 
 def _diagnostics_report(args: argparse.Namespace) -> str:
@@ -3848,6 +4258,7 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
 
     ui_state = load_ui_state()
     guide_startup = bool(getattr(args, "open_guide", False))
+    home_startup = False
     selected_key = key
     if guide_startup:
         selected_key = key or ui_state.get("last_channel") or "mice"
@@ -3858,33 +4269,26 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
         else:
             guide_startup = True
             selected_key = "mice"
+    elif selected_key is None and getattr(args, "ambient_mode", False):
+        last_channel = ui_state.get("last_channel")
+        if last_channel in ALL_AMBIENT_KEYS:
+            selected_key = last_channel
+        else:
+            selected_key = (ambient_channel_keys() or ["fireplace247"])[0]
     elif selected_key is None:
-        menu_spotlight = None
-        if _spotlight_enabled_for_args(args):
-            menu_spotlight = SpotlightInput(
-                double_click_ms=int(getattr(args, "spotlight_double_click_ms", DEFAULT_DOUBLE_CLICK_MS)),
-                ownership_label="catflix",
-            )
-            try:
-                menu_spotlight.start()
-            except Exception:
-                try:
-                    menu_spotlight.stop()
-                except Exception:
-                    pass
-                menu_spotlight = None
-        try:
-            selected_key = channel_select_screen(
-                stdscr, renderer, fps=fps, spotlight=menu_spotlight
-            )
-        finally:
-            if menu_spotlight is not None:
-                try:
-                    menu_spotlight.stop()
-                except Exception:
-                    pass
-        if selected_key is None:
-            return
+        startup = resolve_startup_screen(args, ui_state)
+        last_channel = ui_state.get("last_channel")
+        if startup == "guide":
+            guide_startup = True
+            selected_key = last_channel if last_channel in TUNABLE_KEYS else "mice"
+        elif startup == "last" and last_channel in TUNABLE_KEYS:
+            selected_key = last_channel
+        elif startup == "last":
+            guide_startup = True
+            selected_key = "mice"
+        else:
+            home_startup = True
+            selected_key = last_channel if last_channel in TUNABLE_KEYS else "mice"
     if not args.no_logo and not guide_startup:
         show_startup(stdscr, renderer, fps=fps, duration=2.6)
     if selected_key == "shuffle":
@@ -3908,6 +4312,8 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
         guide_channel=str(getattr(args, "vulnwatch_guide_channel", "") or "") or None,
         interactive_notice=float(getattr(args, "vulnwatch_interactive_notice", 0.0) or 0.0),
         profile=profile, open_guide=guide_startup,
+        open_home=home_startup,
+        startup_screen=ui_state.get("startup_screen", DEFAULT_STARTUP_SCREEN),
         hud_diagnostics=bool(getattr(args, "hud_diagnostics", False)),
         state=ui_state, state_path=state_file(),
         spotlight_enabled=_spotlight_enabled_for_args(args),

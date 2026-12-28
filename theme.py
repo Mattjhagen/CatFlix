@@ -187,6 +187,18 @@ def style_token(style: int) -> str:
     return STYLE_TOKENS.get(style, "ivory")
 
 
+def style_foreground_token(style: int) -> str:
+    """Return the actual foreground token for a style.
+
+    The two amber selection bars invert to Obsidian text on Amber, even though
+    their accent token (used for badges/tests) is amber.
+    """
+    spec = STYLE_SPECS.get(style, ())
+    if len(spec) >= 4 and spec[0] == curses.COLOR_BLACK:
+        return "obsidian"
+    return style_token(style)
+
+
 def style_background_token(style: int) -> str:
     """Return the Midnight background token name for a style."""
     return STYLE_BACKGROUND_TOKENS.get(style, "obsidian")
@@ -194,7 +206,7 @@ def style_background_token(style: int) -> str:
 
 def style_hex(style: int, *, background: bool = False) -> str:
     """Return the Midnight hex colour for a style (foreground by default)."""
-    token = style_background_token(style) if background else style_token(style)
+    token = style_background_token(style) if background else style_foreground_token(style)
     return TOKENS.get(token, OBSIDIAN)
 
 

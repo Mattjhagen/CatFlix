@@ -230,6 +230,25 @@ These GIFs are captured from the real `catflix.py` process at 120×36 using the 
 - Black-background audit: see [`V2.5-BLACK-BACKGROUND-AUDIT.md`](V2.5-BLACK-BACKGROUND-AUDIT.md) for the channel-by-channel acceptance table and the physical `tty4` build verification. All 43 registered playback channels have explicit black backgrounds in `TERM=linux` 80×30 PTY tests; only the nostalgic guide uses blue. The running physical `tty4` process was found on the stale `/home/matt/CatFlix` checkout (`d0e72a5`, v2.2.0), not this branch; no deployment/restart was performed, and physical monitor confirmation remains pending owner approval.
 - Not verified here: physical Kali 80×30 appearance/FPS/CPU/memory with real streams/movies, a real FFmpeg/FFprobe binary on Kali (absent; R510 has FFmpeg 8.0.1/FFprobe per verified infrastructure, not contacted), real Whisper transcription (absent), live House/Senate video during an active session, and a real movie from the owner's R510 library. No SSH command was sent to the R510 and no media path was inspected or indexed from this worktree; **separate owner approval and remote path confirmation are required**. Remote-decode versus local-decode CPU/RAM/network/subtitle-sync/channel-switch benchmarking on the real R510 and physical Kali remains a post-approval check; R510 mount aliases (`/srv/storage/MBMovies`, `/srv/storage/MBMovies/MBDownload`, `/home/matt/MBMovies`) also still need read-only owner inspection before indexing so duplicates/backups are excluded.
 
+## Midnight Entertainment OS — Home and Guide (v2.5 feature branch)
+
+CatFlix now starts on an original true-black **Midnight Home** launcher unless you choose another startup screen.
+
+- **Home:** Watch TV, Live TV, Movies, TV Series, YouTube, Aviation, Ambient, Bible & Classics, My Day and Settings, with a live featured preview, Continue Watching, Recently Watched, Favorites, What's On Now, clock, network status and battery. TV Series and YouTube are marked `SOON` and show an honest unavailable slate until their milestones ship.
+- **Startup:** choose Home, Program guide or Last channel in **Home → Settings → Startup screen**, or use `--startup home|guide|last` / `CATFLIX_STARTUP`. Explicit `--channel`, `--open-guide`, `--resume-last` and `--ambient-mode` keep their existing behaviour.
+- **Guide:** press `C` to cycle All → Live TV → Movies → Story → Utility → Ambient; `A` still toggles Ambient ↔ All. Current-slot progress, animated previews, categories and circular surfing are preserved. `G` or `KEY_HOME` opens Home from playback or the guide, and `Esc` returns to playback. Press `G` on Home to return to playback.
+- **Remote:** Up/Down move selection, Enter selects, Esc backs out, and the existing Spotlight mappings are preserved on Home and Settings.
+
+![Midnight Home at 80x30](assets/midnight/home-midnight-80x30.png)
+
+*Live 80×30 `TERM=xterm-256color` capture of Midnight Home (real `catflix.py` in tmux).*
+
+![Midnight Guide at 80x30](assets/midnight/guide-midnight-80x30.png)
+
+*Live 80×30 Midnight guide with Obsidian background, amber selection, animated preview and current-slot progress.*
+
+Animated previews: [Home](assets/gifs/home-midnight.gif) · [Guide](assets/gifs/guide-midnight.gif). Regenerate with `python3 scripts/capture_midnight_screens.py`.
+
 ## What's new in v2.2 — The Broadcast Update
 
 ### Classic satellite-receiver program guide
@@ -1207,6 +1226,7 @@ TERM=xterm-256color CatFlix
 | `--mode eco|balanced|smooth` | Performance profile: Eco 12 FPS (default), Balanced 20 FPS, Smooth 30 FPS |
 | `--eco` | Shorthand for `--mode eco` |
 | `--fps N` | Explicit target FPS, 1–60; takes precedence over `--mode`/`--eco` |
+| `--startup home|guide|last` | Startup screen when no channel is given (default `home`; env `CATFLIX_STARTUP`). Saved preference is changed in Home → Settings. |
 | `--open-guide` | Start directly in the channel guide (used after interactive detach); skips the startup logo |
 | `--resume-last` | Start on the last watched channel from the state file, or open the guide if none is saved |
 | `--hud-diagnostics` | Show measured FPS and estimated CPU use in the HUD |

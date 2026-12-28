@@ -508,6 +508,70 @@ class BlackBackgroundPtyTests(unittest.TestCase):
                 finally:
                     session.close()
 
+    def test_midnight_home_settings_and_guide_have_black_terminal_backgrounds(self) -> None:
+        command = [
+            sys.executable, os.path.join(ROOT, "catflix.py"),
+            "--startup", "home", "--no-logo", "--mode", "eco",
+        ]
+        session = self._session(None, command=command)
+        try:
+            self.assertTrue(session.wait_for(
+                lambda scr: "CATFLIX" in scr.text() and "Watch TV" in scr.text()
+                and scr.stats()["black"] > 500,
+                timeout=5.0,
+            ), session.screen.text())
+            stats = session.screen.stats()
+            self.assertEqual(stats["blue"], 0)
+            self.assertEqual(stats["default"], 0)
+            self.assertGreater(stats["bgs"].get(3, 0), 0)  # amber selection bar
+
+            # Watch TV (Enter on the first app) opens the full Midnight guide.
+            session.send(b"\r")
+            self.assertTrue(session.wait_for(
+                lambda scr: "CHANNEL GUIDE" in scr.text() and scr.stats()["bgs"].get(3, 0) > 0,
+                timeout=4.0,
+            ), session.screen.text())
+            session.assert_guide_midnight(self, "Home -> full guide")
+            # Esc closes the guide to playback with the preset Midnight background.
+            session.send(b"\x1b")
+            self.assertTrue(session.wait_for(
+                lambda scr: "CHANNEL GUIDE" not in scr.text()
+                and "CATFLIX" in scr.text() and scr.stats()["black"] > 500,
+                timeout=4.0,
+            ), session.screen.text())
+            session.assert_playback_black(self, "Home guide closed to playback")
+
+            # G reopens Home; nine Down steps reach Settings and Enter opens
+            # the startup modal, which must stay Obsidian with an amber row.
+            session.send(b"g")
+            self.assertTrue(session.wait_for(
+                lambda scr: "Watch TV" in scr.text() and scr.stats()["black"] > 500,
+                timeout=4.0,
+            ), session.screen.text())
+            for _ in range(9):
+                session.send(b"\x1b[B")
+                session.pump(0.08)
+            session.send(b"\r")
+            self.assertTrue(session.wait_for(
+                lambda scr: "SETTINGS" in scr.text() and "STARTUP SCREEN" in scr.text()
+                and scr.stats()["black"] > 500,
+                timeout=4.0,
+            ), session.screen.text())
+            stats = session.screen.stats()
+            self.assertEqual(stats["blue"], 0)
+            self.assertEqual(stats["default"], 0)
+            self.assertGreater(stats["bgs"].get(3, 0), 0)
+            self.assertIn("Home screen", session.screen.text())
+            self.assertIn("Last channel", session.screen.text())
+            session.send(b"\x1b")
+            self.assertTrue(session.wait_for(
+                lambda scr: "Watch TV" in scr.text() and "STARTUP SCREEN" not in scr.text()
+                and scr.stats()["black"] > 500,
+                timeout=4.0,
+            ), session.screen.text())
+        finally:
+            session.close()
+
     def test_switching_transitions_wraparound_and_shuffle_are_black(self) -> None:
         session = self._session("mice")
         try:

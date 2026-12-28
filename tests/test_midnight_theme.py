@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import curses
+from unittest import mock
 import os
 import sys
 import unittest
@@ -13,6 +14,7 @@ if ROOT not in sys.path:
 
 import theme
 from engine import (
+    CursesRenderer,
     DEFAULT,
     GUIDE,
     GUIDE_CYAN,
@@ -95,6 +97,25 @@ class MidnightTokenTests(unittest.TestCase):
         self.assertEqual(theme.style_token(GUIDE_GOLD), "amber")
         self.assertEqual(theme.style_token(GUIDE_CYAN), "glacier")
         self.assertEqual(theme.style_token(SELECT_BAR), "amber")
+
+    def test_amber_bars_emit_obsidian_text_on_amber(self) -> None:
+        # Regression: amber token used as foreground produced invisible
+        # amber-on-amber selected rows in the real terminal.
+        self.assertEqual(theme.style_foreground_token(SELECT_BAR), "obsidian")
+        self.assertEqual(theme.style_foreground_token(INFO_HIGHLIGHT), "obsidian")
+        self.assertEqual(theme.style_foreground_token(DEFAULT), "ivory")
+        self.assertEqual(theme.style_hex(SELECT_BAR), theme.OBSIDIAN)
+        renderer = CursesRenderer.__new__(CursesRenderer)
+        renderer.attrs = {i: 0 for i in range(theme.STYLE_COUNT)}
+        with mock.patch.object(curses, "has_colors", return_value=True), \
+             mock.patch.object(curses, "start_color"), \
+             mock.patch.object(curses, "COLORS", 8, create=True), \
+             mock.patch.object(curses, "init_pair") as init_pair:
+            renderer._init_colors(True)
+        pairs = {call.args[0]: call.args[1:] for call in init_pair.call_args_list}
+        for style in (SELECT_BAR, INFO_HIGHLIGHT):
+            self.assertEqual(pairs[style + 1], (curses.COLOR_BLACK, curses.COLOR_YELLOW))
+        self.assertEqual(pairs[DEFAULT + 1], (curses.COLOR_WHITE, curses.COLOR_BLACK))
 
 
 if __name__ == "__main__":

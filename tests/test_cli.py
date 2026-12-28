@@ -657,14 +657,21 @@ class PtyIntegrationTests(unittest.TestCase):
             self.assertNotIn(forbidden, out)
         self.assertTrue(_restored(out), "cursor/alternate screen was not restored")
 
-    def test_default_logo_then_menu_then_escape(self) -> None:
-        # Enter skips the logo, Enter selects the first channel, Esc returns to the shell.
-        rc, out, timed_out = _run_pty(["--fps", "30"], [(0.6, b"\r"), (1.0, b"\r"), (2.0, b"\x1b")], timeout=12.0)
+    def test_default_logo_then_home_guide_then_escape(self) -> None:
+        # Enter skips the logo, Enter opens Watch TV (full guide), Esc closes the
+        # guide to playback, and Q exits cleanly.
+        rc, out, timed_out = _run_pty(
+            ["--fps", "30"],
+            [(0.6, b"\r"), (1.2, b"\r"), (2.2, b"\x1b"), (2.8, b"q")],
+            timeout=12.0,
+        )
         self.assertFalse(timed_out)
         self.assertEqual(rc, 0, out[-500:])
         self.assertNotIn(b"Traceback", out)
         self.assertIn(b"CATFLIX", out)
-        self.assertIn(b"CHANNELS", out)
+        self.assertIn(b"HOME", out)
+        self.assertIn(b"WATCH TV", out)
+        self.assertIn(b"CHANNEL GUIDE", out)
         self.assertTrue(_restored(out))
 
     def test_ascii_laser_mode_runs(self) -> None:

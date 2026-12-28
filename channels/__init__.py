@@ -143,6 +143,18 @@ TUNABLE_KEYS: List[str] = [item["key"] for item in TUNABLE_CHANNELS]
 VULNWATCH_KEYS: List[str] = ["vulnwatch"]
 ALL_KEYS: List[str] = TUNABLE_KEYS + ["shuffle"]
 
+# Home/guide category filters.  "ambient" keeps its data-driven category
+# attribute; these sets power the other guide categories without changing the
+# channel registry order.
+GUIDE_CATEGORY_KEYS: Dict[str, List[str]] = {
+    "ambient": AMBIENT_ALL_KEYS,
+    "live": LIVE_KEYS,
+    "movies": CINEMA_KEYS,
+    "story": STORY_KEYS,
+    "utility": UTILITY_KEYS,
+    "aviation": AVIATION_KEYS,
+}
+
 _MODULES: Dict[str, str] = {
     "vulnwatch": "channels.vulnwatch",
     "mice": "channels.mice",
@@ -365,10 +377,17 @@ def channel_info(key: str) -> Dict[str, str]:
 
 
 def guide_items(vulnwatch: bool = False, category: Optional[str] = None) -> List[Dict[str, str]]:
-    """Return guide rows, optionally filtered to one category (for example ambient)."""
+    """Return guide rows, optionally filtered to one category.
+
+    Supported categories: ambient, live, movies, story, utility and aviation.
+    The category filter only narrows the normal guide order; it never invents
+    channels or changes shuffle eligibility.
+    """
     items: List[Dict[str, str]] = []
     disabled = disabled_channel_keys()
-    if not category:
+    category_key = str(category or "").strip().lower()
+    category_keys = GUIDE_CATEGORY_KEYS.get(category_key)
+    if not category_key:
         # CH 00 is always available as a guide row/read-only channel.  The
         # parameter is retained for backwards-compatible callers.
         if is_channel_enabled(VULNWATCH_INFO, disabled):
@@ -376,8 +395,15 @@ def guide_items(vulnwatch: bool = False, category: Optional[str] = None) -> List
     for item in CHANNELS + EXTRA_CHANNELS + STORY_CHANNELS + AMBIENT_CHANNELS + LIVE_CHANNELS + CINEMA_CHANNELS + AVIATION_CHANNELS + UTILITY_CHANNELS:
         if not is_channel_enabled(item, disabled):
             continue
-        if category and str(item.get("category", "")) != category:
-            continue
+        if category_key:
+            if category_key == "ambient":
+                if str(item.get("category", "")) != "ambient":
+                    continue
+            elif category_keys is not None:
+                if item.get("key") not in category_keys:
+                    continue
+            else:
+                continue
         items.append(item)
     return items
 
