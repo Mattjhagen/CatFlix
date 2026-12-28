@@ -31,6 +31,8 @@ from engine import (
     WHITE,
     YELLOW,
 )
+from app_settings import AppSettingsStore
+from up_next import UpNextController
 from live_video import (
     AsciiFrame,
     AsciiRenderer,
@@ -325,6 +327,8 @@ class CinemaChannel(BaseChannel):
         self._catalog_error = ""
         self._catalog_thread: Optional[threading.Thread] = None
         self._ended_on_demand = False
+        self._up_next = UpNextController()
+        self._return_to_detail_movie_id = ""
         self._last_progress_save = 0.0
         self._progress_lock = threading.Lock()
 
@@ -770,6 +774,8 @@ class CinemaChannel(BaseChannel):
         self._materialize_error = ""
         self._loading = False
         self._ended_on_demand = False
+        self._up_next.hide()
+        self._return_to_detail_movie_id = ""
         with self._subtitle_lock:
             self.caption_manager = self._unavailable_manager("CINEMA READY", "PRESS T TO SELECT TRACK")
         return True
@@ -792,6 +798,7 @@ class CinemaChannel(BaseChannel):
         self._video_started_at = None
         self._pending_start = pos
         self._ended_on_demand = False
+        self._up_next.hide()
         try:
             self.service.record_progress(movie, pos, finished=False, persist=True)
         except Exception:
@@ -817,6 +824,13 @@ class CinemaChannel(BaseChannel):
     def handle_key(self, key: int) -> bool:
         if self._closed or self._suspended:
             return False
+        if self._up_next.visible:
+            action = self._up_next.handle_key(key)
+            if action == "play":
+                self._continue_up_next()
+            elif action == "cancel":
+                self._cancel_up_next()
+            return True
         movie = self._movie
         if key in (ord("t"), ord("T")):
             if movie is None:
@@ -852,6 +866,87 @@ class CinemaChannel(BaseChannel):
             return True
         return False
 
+    # -- continuous playback -------------------------------------------------
+    @staticmethod
+    def _episode_label(movie: Any) -> str:
+        series = str(getattr(movie, "series", "") or "").strip()
+        season = int(getattr(movie, "season", 0) or 0)
+        episode = int(getattr(movie, "episode", 0) or 0)
+        title = str(getattr(movie, "title", "") or "Episode")
+        if series and season and episode:
+            return f"{series} - S{season:02d}E{episode:02d} {title}"
+        return title
+
+    def _schedule_on_demand_end(self) -> None:
+        movie = self._movie
+        if movie is None or self._ended_on_demand:
+            return
+        self._ended_on_demand = True
+        try:
+            self.service.record_progress(
+                movie, movie.effective_duration, finished=True, persist=True,
+            )
+        except Exception:
+            pass
+        try:
+            settings = AppSettingsStore().load()
+        except Exception:
+            settings = None
+        try:
+            next_episode = self.service.next_episode(movie)
+        except Exception:
+            next_episode = None
+        if (
+            settings is not None and settings.autoplay_next
+            and getattr(movie, "media_kind", "") == "episode" and next_episode is not None
+        ):
+            self._up_next.show_episode(
+                next_episode,
+                title=self._episode_label(next_episode),
+                description=f"Next episode of {movie.series}.",
+                countdown=settings.autoplay_countdown,
+                destination="local_ascii",
+            )
+            return
+        self._up_next.hide()
+        if getattr(movie, "media_kind", "") == "episode":
+            self._return_to_detail_movie_id = movie.movie_id
+
+    def _continue_up_next(self) -> None:
+        next_id = self._up_next.next_movie_id
+        pending_series = self._up_next.movie
+        self._up_next.hide()
+        if not next_id or not self.start_on_demand(next_id, from_beginning=True):
+            # Missing episode file: go back to the series gracefully.
+            self._ended_on_demand = True
+            if self._movie is not None and getattr(self._movie, "media_kind", "") == "episode":
+                self._return_to_detail_movie_id = self._movie.movie_id
+            return
+        if pending_series is not None:
+            self._return_to_detail_movie_id = ""
+
+    def _cancel_up_next(self) -> None:
+        movie = self._movie
+        self._up_next.hide()
+        self._ended_on_demand = True
+        if movie is not None and getattr(movie, "media_kind", "") == "episode":
+            self._return_to_detail_movie_id = movie.movie_id
+
+    def handle_up_next_spotlight(self, kind: str) -> bool:
+        if not self._up_next.visible:
+            return False
+        action = self._up_next.handle_spotlight(kind)
+        if action == "play":
+            self._continue_up_next()
+        elif action == "cancel":
+            self._cancel_up_next()
+        return True
+
+    def consume_return_to_detail(self) -> str:
+        movie_id = self._return_to_detail_movie_id
+        self._return_to_detail_movie_id = ""
+        return movie_id
+
     # -- frame intake / properties ------------------------------------------
     def _capture_latest(self) -> None:
         player = self._player
@@ -881,13 +976,11 @@ class CinemaChannel(BaseChannel):
             self._on_demand and self._movie is not None and not self._ended_on_demand
             and self._player is not None and self._player.state == "ended"
         ):
-            self._ended_on_demand = True
-            try:
-                self.service.record_progress(
-                    self._movie, self._movie.effective_duration, finished=True, persist=True,
-                )
-            except Exception:
-                pass
+            self._schedule_on_demand_end()
+        if self._up_next.visible:
+            action = self._up_next.tick(dt)
+            if action == "play":
+                self._continue_up_next()
 
     @property
     def video_time(self) -> float:
@@ -1096,19 +1189,10 @@ class CinemaChannel(BaseChannel):
         movie = self._movie
 
         if self._on_demand and state == "ended" and movie is not None and not self._ended_on_demand:
-            self._ended_on_demand = True
-            try:
-                self.service.record_progress(movie, movie.effective_duration, finished=True, persist=True)
-            except Exception:
-                pass
-            # Autoplay the next episode in season/episode order when available.
-            try:
-                next_episode = self.service.next_episode(movie)
-            except Exception:
-                next_episode = None
-            if next_episode is not None and self.start_on_demand(next_episode.movie_id, from_beginning=True):
-                return
-            self._ended_on_demand = True
+            self._schedule_on_demand_end()
+        if self._up_next.visible:
+            self._up_next.render(frame)
+            return
         if self._ended_on_demand:
             self._draw_ended_slate(frame)
             return

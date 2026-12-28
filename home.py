@@ -397,13 +397,45 @@ def draw_home_settings(
     ascii_only: bool = False,
     playback_mode: str = "ascii",
     availability: Optional[Dict[str, Any]] = None,
+    page: int = 0,
+    app_settings: Any = None,
 ) -> None:
-    """Draw the startup-screen and playback-mode settings modal."""
+    """Draw the startup/playback settings modal or the autoplay settings page."""
     w, h = frame.w, frame.h
     ascii_only = bool(ascii_only or getattr(frame, "ascii_only", False))
     # Clear the screen underneath so the modal stays calm and uncluttered.
     frame.clear()
     frame.bg_style = None
+    if int(page or 0) == 1:
+        from app_settings import SETTING_ROWS, format_setting
+        total = len(SETTING_ROWS)
+        selected = max(0, min(total - 1, int(selected)))
+        pw = min(64, max(26, w - 4))
+        ph = 18
+        px, py = max(0, (w - pw) // 2), max(0, (h - ph) // 2)
+        px, py, pw, ph = min(px, max(0, w - pw)), min(py, max(0, h - ph)), min(pw, w), min(ph, h)
+        frame.fill(px, py, pw, ph, " ", DEFAULT)
+        frame.box(px, py, pw, ph, YELLOW, double=False)
+        title = "SETTINGS - AUTOPLAY & SLEEP" if ascii_only else "SETTINGS · AUTOPLAY & SLEEP"
+        frame.text(px + 2, py + 1, _clip(title, pw - 4), YELLOW, max_width=pw - 4)
+        inner_w = max(8, pw - 4)
+        marker = ">" if ascii_only else "▶"
+        for idx, (field, label, _options) in enumerate(SETTING_ROWS):
+            y = py + 3 + idx
+            if y >= py + ph - 2:
+                break
+            value = format_setting(app_settings, field) if app_settings is not None else "-"
+            line = f"{label}: {value}"
+            if idx == selected:
+                frame.fill(px + 1, y, pw - 2, 1, " ", SELECT_BAR)
+                frame.text(px + 2, y, _clip(f"{marker} {line}", inner_w), SELECT_BAR, max_width=inner_w)
+            else:
+                frame.text(px + 2, y, _clip(f"  {line}", inner_w), WHITE, max_width=inner_w)
+        note = "Markers are used only when owner-verified; timestamps are never guessed."
+        frame.text(px + 2, py + 11, _clip(note, inner_w), SKY, max_width=inner_w)
+        hint = "↑↓ CHOOSE  ENTER CHANGE  TAB PAGE  ESC BACK" if not ascii_only else "^v CHOOSE  ENTER CHANGE  TAB PAGE  ESC BACK"
+        frame.text(px + 2, py + ph - 2, _clip(hint, inner_w), CYAN, max_width=inner_w)
+        return
     total = len(STARTUP_OPTIONS) + len(PLAYBACK_MODES)
     selected = max(0, min(total - 1, int(selected)))
     avail_map = dict(availability or {})
@@ -458,7 +490,7 @@ def draw_home_settings(
     note = "Full Settings hub is planned for Milestone 9."
     if py + 14 < py + ph - 2:
         frame.text(px + 2, py + 14, _clip(note, inner_w), SKY, max_width=inner_w)
-    hint = "↑↓ CHOOSE  ENTER APPLY  ESC BACK" if not ascii_only else "^v CHOOSE  ENTER APPLY  ESC BACK"
+    hint = "↑↓ CHOOSE  ENTER APPLY  TAB AUTOPLAY  ESC BACK" if not ascii_only else "^v CHOOSE  ENTER APPLY  TAB AUTOPLAY  ESC BACK"
     if py + 16 < py + ph - 1:
         frame.text(px + 2, py + 16, _clip(hint, inner_w), CYAN, max_width=inner_w)
 

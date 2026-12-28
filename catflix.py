@@ -71,6 +71,14 @@ from cinema import (
     CombinedScheduleProvider,
 )
 from cinema_browser import CinemaBrowser
+from app_settings import (
+    AppSettingsStore,
+    SETTING_ROWS,
+    cycle_setting,
+    format_setting,
+    verified_skip_markers,
+)
+from up_next import UpNextController
 from media_detail import MediaDetail
 from metadata import MetadataService
 from aviation import AVIATION_YOUTUBE_STREAMS_URL
@@ -2469,6 +2477,7 @@ class CatFlixApp:
         player_socket_dir: Optional[str] = None,
         metadata_service: Any = None,
         youtube_service: Any = None,
+        settings_store: Any = None,
     ) -> None:
         self.renderer = renderer
         self.stdscr = stdscr
@@ -2585,6 +2594,23 @@ class CatFlixApp:
         self.playback_chooser_selected = 0
         self.playback_chooser_context = "live"
         self.last_playback_result: Optional[PlaybackResult] = None
+        self.settings_store = settings_store if settings_store is not None else AppSettingsStore()
+        try:
+            self.app_settings = self.settings_store.load()
+        except Exception:
+            self.app_settings = None
+        if self.app_settings is None:
+            from app_settings import AppSettings
+            self.app_settings = AppSettings()
+        self.up_next = UpNextController()
+        self._up_next_source_movie_id = ""
+        self._still_watching_next_movie: Any = None
+        self._still_watching_source_movie: Any = None
+        self.continuous_watch_seconds = 0.0
+        self.sleep_timer_deadline: Optional[float] = None
+        self.home_settings_page = 0
+        if int(self.app_settings.sleep_timer_minutes or 0) > 0:
+            self.sleep_timer_deadline = time.monotonic() + int(self.app_settings.sleep_timer_minutes) * 60.0
         self.home_open = bool(open_home and not self.cat_mode)
         self.home_selected = 0
         self.home_settings_open = False
@@ -2873,6 +2899,7 @@ class CatFlixApp:
             return
         if key == "settings":
             self.home_settings_open = True
+            self.home_settings_page = 0
             self.home_settings_selected = next(
                 (i for i, (opt_key, _l, _d) in enumerate(STARTUP_OPTIONS) if opt_key == self.startup_screen),
                 0,
@@ -2937,7 +2964,27 @@ class CatFlixApp:
             self.close_home()
             return
 
-    def _apply_home_setting(self, index: int) -> None:
+    def _save_app_settings(self) -> None:
+        try:
+            self.settings_store.save(self.app_settings)
+        except Exception:
+            pass
+
+    def _reset_sleep_timer(self) -> None:
+        minutes = int(getattr(self.app_settings, "sleep_timer_minutes", 0) or 0)
+        self.sleep_timer_deadline = time.monotonic() + minutes * 60.0 if minutes > 0 else None
+
+    def _apply_home_setting(self, index: int, page: Optional[int] = None) -> None:
+        page = self.home_settings_page if page is None else int(page)
+        if page == 1:
+            if 0 <= index < len(SETTING_ROWS):
+                field, label, _opts = SETTING_ROWS[index]
+                cycle_setting(self.app_settings, field)
+                self._save_app_settings()
+                if field == "sleep_timer_minutes":
+                    self._reset_sleep_timer()
+                self.notify(f"{label}: {format_setting(self.app_settings, field)}", seconds=2.0)
+            return
         if 0 <= index < len(STARTUP_OPTIONS):
             screen = STARTUP_OPTIONS[index][0]
             if self._set_startup_screen(screen):
@@ -2949,8 +2996,17 @@ class CatFlixApp:
             if self._set_playback_mode(mode):
                 self.notify("Playback mode: " + PLAYBACK_LABELS[mode], seconds=2.0)
 
+    def _home_settings_total(self) -> int:
+        if self.home_settings_page == 1:
+            return len(SETTING_ROWS)
+        return len(STARTUP_OPTIONS) + len(PLAYBACK_MODES)
+
     def _handle_home_settings_key(self, key: int) -> None:
-        total = len(STARTUP_OPTIONS) + len(PLAYBACK_MODES)
+        total = self._home_settings_total()
+        if key in (9, curses.KEY_BTAB):
+            self.home_settings_page = 1 if self.home_settings_page == 0 else 0
+            self.home_settings_selected = 0
+            return
         if key in (curses.KEY_UP, ord("k"), ord("K")):
             self.home_settings_selected = (self.home_settings_selected - 1) % total
             return
@@ -2961,6 +3017,10 @@ class CatFlixApp:
             self._apply_home_setting(self.home_settings_selected)
             return
         if key in (27, curses.KEY_LEFT, ord("g"), ord("G")):
+            if key in (curses.KEY_LEFT, ord("g"), ord("G")) and self.home_settings_page == 1:
+                self.home_settings_page = 0
+                self.home_settings_selected = 0
+                return
             self.home_settings_open = False
             return
 
@@ -3031,10 +3091,23 @@ class CatFlixApp:
     def _monitor_playback_session(self, session: Any, media: PlaybackMedia) -> PlaybackResult:
         """Wait for the player while Spotlight and keyboard can still return."""
         interval = max(0.001, float(getattr(self, "_playback_poll_interval", 0.05)))
+        skip_at = float(getattr(media, "skip_credits_at", 0.0) or 0.0)
         while True:
             code = session.poll()
             if code is not None:
                 return session.result(stopped_by_user=False)
+            if skip_at > 0.0 and media.kind == "movie":
+                pos_fn = getattr(session, "position", None)
+                try:
+                    position = float(pos_fn()) if callable(pos_fn) else 0.0
+                except Exception:
+                    position = 0.0
+                if position >= skip_at:
+                    session.stop()
+                    return PlaybackResult(
+                        status="completed", mode=getattr(session, "mode", ""),
+                        position=float(media.duration or position), finished=True, error="",
+                    )
             key = -1
             try:
                 key = self.stdscr.getch()
@@ -3451,12 +3524,29 @@ class CatFlixApp:
 
     def _movie_resume_start(self, movie: Any, from_beginning: bool = False) -> float:
         if from_beginning:
-            return 0.0
-        state = self.cinema_service.state
-        saved = state.position(movie.movie_id)
-        if state.is_finished(movie.movie_id) and saved >= movie.effective_duration - 1.0:
-            return 0.0
-        return max(0.0, saved)
+            start = 0.0
+        else:
+            state = self.cinema_service.state
+            saved = state.position(movie.movie_id)
+            if state.is_finished(movie.movie_id) and saved >= movie.effective_duration - 1.0:
+                start = 0.0
+            else:
+                start = max(0.0, saved)
+        try:
+            settings = self.app_settings
+            if settings is not None and settings.skip_intro:
+                markers = verified_skip_markers(
+                    str(getattr(movie, "movie_id", "") or ""), float(getattr(movie, "effective_duration", 0.0) or 0.0),
+                )
+                intro_start = markers.get("intro_start")
+                intro_end = markers.get("intro_end")
+                if intro_end is not None and intro_end > start:
+                    near_start = from_beginning or intro_start is None or intro_start - 2.0 <= start < intro_end
+                    if near_start:
+                        start = intro_end
+        except Exception:
+            pass
+        return max(0.0, start)
 
     def _play_cinema_movie(self, movie_id: str, *, from_beginning: bool = False) -> bool:
         if not movie_id or self.cat_mode:
@@ -3487,9 +3577,17 @@ class CatFlixApp:
             self.notify("MOVIE FILE UNAVAILABLE - USING ASCII THEATER", seconds=2.8)
             return ok
         start = self._movie_resume_start(movie, from_beginning=from_beginning)
+        skip_credits_at = 0.0
+        try:
+            if self.app_settings is not None and self.app_settings.skip_credits:
+                markers = verified_skip_markers(movie.movie_id, float(movie.effective_duration or 0.0))
+                skip_credits_at = float(markers.get("credits_start", 0.0) or 0.0)
+        except Exception:
+            skip_credits_at = 0.0
         media = PlaybackMedia(
             kind="movie", title=movie.title, source=str(path), browser_source=str(path),
             movie_id=movie.movie_id, start_position=start, duration=movie.effective_duration,
+            skip_credits_at=skip_credits_at,
         )
         result = self._run_graphical_playback(media, mode)
         if result.status in ("failed", "fallback"):
@@ -3500,9 +3598,17 @@ class CatFlixApp:
             return ok
         if result.status == "completed":
             next_episode = self.cinema_service.next_episode(movie)
-            if next_episode is not None:
-                self.notify(f"NEXT EPISODE: {next_episode.title}", seconds=2.4)
-                return self._play_cinema_movie(next_episode.movie_id, from_beginning=True)
+            is_episode = str(getattr(movie, "media_kind", "") or "") == "episode"
+            if next_episode is not None and is_episode:
+                if self.app_settings is not None and not self.app_settings.autoplay_next:
+                    self.notify(f"AUTOPLAY OFF - NEXT EPISODE: {next_episode.title}", seconds=2.6)
+                    return True
+                self._start_up_next(movie, next_episode, destination=f"local_{mode}")
+                return True
+            if is_episode:
+                self.notify(f"FINAL EPISODE COMPLETE: {movie.title}", seconds=2.4)
+                self.open_media_detail(movie.movie_id)
+                return True
             self.notify(f"FINISHED: {movie.title}", seconds=2.4)
         elif result.status == "stopped":
             self.notify(f"RETURNED TO CATFLIX · {movie.title}", seconds=2.4)
@@ -3534,6 +3640,138 @@ class CatFlixApp:
         else:
             self.notify("MOVIE NOT FOUND IN LOCAL CATALOG")
         return ok
+
+    # -- continuous playback controller --------------------------------------
+    @staticmethod
+    def _episode_title(movie: Any, record: Any = None) -> str:
+        series = str(getattr(movie, "series", "") or "").strip()
+        season = int(getattr(movie, "season", 0) or 0)
+        episode = int(getattr(movie, "episode", 0) or 0)
+        base = str(getattr(movie, "title", "") or "Episode").strip()
+        if record is not None:
+            try:
+                info = record.episode(season, episode)
+                if info:
+                    base = str(info.get("name") or base).strip()
+            except Exception:
+                pass
+        if series and season and episode:
+            return f"{series} - S{season:02d}E{episode:02d} {base}"
+        return base
+
+    def _start_up_next(self, movie: Any, next_episode: Any, *, destination: str) -> None:
+        hours = int(getattr(self.app_settings, "still_watching_hours", 0) or 0) if self.app_settings is not None else 0
+        if hours > 0 and self.continuous_watch_seconds >= hours * 3600.0:
+            self._still_watching_next_movie = next_episode
+            self._still_watching_source_movie = movie
+            self.up_next.show_still_watching(
+                hours=hours, pending_next_id=next_episode.movie_id, destination=destination,
+            )
+            self.notify("ARE YOU STILL WATCHING?", seconds=2.0)
+            return
+        record = None
+        if self.metadata_service is not None:
+            try:
+                lookup = self.metadata_service.lookup(next_episode)
+                record = getattr(lookup, "record", None)
+            except Exception:
+                record = None
+        description = f"Next episode of {getattr(movie, 'series', '') or next_episode.title}."
+        thumbnail = ""
+        if record is not None:
+            try:
+                info = record.episode(int(next_episode.season), int(next_episode.episode))
+                if info and str(info.get("overview") or "").strip():
+                    description = str(info.get("overview")).strip()
+            except Exception:
+                pass
+            try:
+                thumbnail = self.metadata_service.artwork_path(record, "backdrop") or self.metadata_service.artwork_path(record, "poster")
+            except Exception:
+                thumbnail = ""
+        self._up_next_source_movie_id = str(getattr(movie, "movie_id", "") or "")
+        self.up_next.show_episode(
+            next_episode,
+            title=self._episode_title(next_episode, record),
+            description=description,
+            thumbnail_path=thumbnail,
+            countdown=int(getattr(self.app_settings, "autoplay_countdown", 10) or 10),
+            destination=destination,
+        )
+
+    def _handle_up_next_action(self, action: Any) -> None:
+        if not action:
+            return
+        source_id = str(getattr(self, "_up_next_source_movie_id", "") or "")
+        if action == "continue":
+            pending_id = self.up_next.pending_next_id
+            destination = self.up_next.destination
+            self.up_next.hide()
+            self.continuous_watch_seconds = 0.0
+            next_movie = self.cinema_service.find_movie(pending_id) if pending_id else None
+            if next_movie is None and self._still_watching_next_movie is not None:
+                next_movie = self._still_watching_next_movie
+            source_movie = self.cinema_service.find_movie(source_id) if source_id else None
+            if source_movie is None:
+                source_movie = self._still_watching_source_movie
+            self._still_watching_next_movie = None
+            self._still_watching_source_movie = None
+            if next_movie is not None:
+                self._start_up_next(source_movie or next_movie, next_movie, destination=destination)
+            elif source_id:
+                self.open_media_detail(source_id)
+            return
+        if action == "play":
+            next_id = self.up_next.next_movie_id
+            if not next_id and self.up_next.pending_next_id:
+                next_movie = self.cinema_service.find_movie(self.up_next.pending_next_id)
+                next_id = self.up_next.next_movie_id if next_movie is not None else ""
+            self.up_next.hide()
+            if next_id:
+                if not self._play_cinema_movie(next_id, from_beginning=True):
+                    self.notify("NEXT EPISODE FILE UNAVAILABLE", seconds=2.8)
+                    if source_id:
+                        self.open_media_detail(source_id)
+            elif source_id:
+                self.open_media_detail(source_id)
+            return
+        if action == "cancel":
+            self.up_next.hide()
+            self.continuous_watch_seconds = 0.0
+            if source_id:
+                self.open_media_detail(source_id)
+            return
+
+    def _tick_continuous(self, dt: float) -> None:
+        if self.sleep_timer_deadline is not None and time.monotonic() >= self.sleep_timer_deadline:
+            self.sleep_timer_deadline = None
+            self.paused = True
+            self.up_next.hide()
+            self.notify("SLEEP TIMER EXPIRED - PAUSED", seconds=4.0)
+        if self.up_next.visible:
+            action = self.up_next.tick(dt)
+            if action:
+                self._handle_up_next_action(action)
+            return
+        if self.paused or self.cat_mode:
+            return
+        channel = self.controller.current
+        on_demand = bool(getattr(channel, "on_demand", False))
+        if on_demand or self.media_detail is not None:
+            self.continuous_watch_seconds += max(0.0, float(dt))
+
+    def _consume_channel_continuation(self) -> None:
+        channel = self.controller.current
+        getter = getattr(channel, "consume_return_to_detail", None)
+        if not callable(getter):
+            return
+        try:
+            movie_id = getter()
+        except Exception:
+            movie_id = ""
+        if movie_id and self.media_detail is None:
+            self.open_media_detail(movie_id)
+            self.notify("SERIES DETAIL", seconds=2.4)
 
     def cycle_performance(self) -> None:
         self.profile, new_fps = next_performance(self.profile)
@@ -4047,6 +4285,9 @@ class CatFlixApp:
         """Apply a verified Spotlight button action in the current context."""
         self._digit_buffer = None
         kind = getattr(action, "kind", "")
+        if self.up_next.visible:
+            self._handle_up_next_action(self.up_next.handle_spotlight(str(kind or "")))
+            return
         if self.playback_chooser_open:
             total = len(PLAYBACK_MODES)
             if kind == "next":
@@ -4069,7 +4310,7 @@ class CatFlixApp:
             self._handle_cinema_browser_action(result)
             return
         if self.home_settings_open:
-            total = len(STARTUP_OPTIONS) + len(PLAYBACK_MODES)
+            total = self._home_settings_total()
             if kind in ("next",):
                 self.home_settings_selected = (self.home_settings_selected + 1) % total
             elif kind in ("back",):
@@ -4093,11 +4334,17 @@ class CatFlixApp:
             elif kind in ("pointer_single", "pointer_double"):
                 self._handle_guide_key(10)
             return
+        channel = self.controller.pending or self.controller.current
+        if channel is not None and hasattr(channel, "handle_up_next_spotlight"):
+            try:
+                if channel.handle_up_next_spotlight(kind):
+                    return
+            except Exception:
+                pass
         if kind in ("next", "back"):
             # Interactive dashboards (for example CH 98 tasks) receive the
             # matching up/down key before channel navigation.  Other channels
             # decline and fall through to channel stepping.
-            channel = self.controller.pending or self.controller.current
             if channel is not None:
                 nav_key = curses.KEY_DOWN if kind == "next" else curses.KEY_UP
                 if channel.handle_key(nav_key):
@@ -4113,6 +4360,10 @@ class CatFlixApp:
             self.notify("Paused" if self.paused else "Resumed")
 
     def handle_key(self, key: int) -> None:
+        if self.up_next.visible:
+            action = self.up_next.handle_key(key)
+            self._handle_up_next_action(action)
+            return
         if self.youtube_app is not None and key in (ord("q"), ord("Q")):
             # Inside the optional YouTube app, Q returns to CatFlix.  Ctrl-C
             # still exits the whole process through the global check below.
@@ -4224,6 +4475,9 @@ class CatFlixApp:
         return False
 
     def render(self, frame: Frame) -> None:
+        if self.up_next.visible and self.ui_visible and not self.cat_mode:
+            self.up_next.render(frame)
+            return
         if self.playback_chooser_open and self.ui_visible and not self.cat_mode:
             draw_playback_chooser(
                 frame, self.playback_chooser_selected, self.playback_mode,
@@ -4245,6 +4499,8 @@ class CatFlixApp:
                     ascii_only=getattr(self.renderer, "ascii_only", False),
                     playback_mode=self.playback_mode,
                     availability=self._playback_availability(),
+                    page=self.home_settings_page,
+                    app_settings=self.app_settings,
                 )
             notification = self.current_battery_notification()
             if notification is not None:
@@ -4509,6 +4765,8 @@ class CatFlixApp:
 
                 if not self.paused:
                     self.controller.update(real_dt * self.speed)
+                self._tick_continuous(real_dt)
+                self._consume_channel_continuation()
 
                 if self.toast_timer > 0:
                     self.toast_timer = max(0.0, self.toast_timer - real_dt)

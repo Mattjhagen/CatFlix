@@ -83,6 +83,7 @@ class PlaybackMedia:
     start_position: float = 0.0
     duration: float = 0.0
     source_label: str = ""
+    skip_credits_at: float = 0.0
 
 
 @dataclasses.dataclass(frozen=True)

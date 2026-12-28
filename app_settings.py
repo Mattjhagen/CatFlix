@@ -1,0 +1,262 @@
+"""Persistent private app settings for MattFlix/CatFlix.
+
+The store keeps playback, autoplay, sleep, casting and discover preferences in
+a private JSON file (0600) under the existing compatible CatFlix config folder.
+No credential, media path or viewing history is stored here.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import time
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+AUTOPLAY_COUNTDOWN_OPTIONS = (5, 10, 15, 30)
+STILL_WATCHING_OPTIONS = (0, 2, 4, 6)
+SLEEP_TIMER_OPTIONS = (0, 30, 60, 90, 120)
+
+
+def default_settings_path() -> str:
+    override = os.environ.get("CATFLIX_APP_SETTINGS") or os.environ.get("MATTFLIX_APP_SETTINGS")
+    if override:
+        return override
+    return os.path.join(os.path.expanduser("~"), ".config", "catflix", "app_settings.json")
+
+
+@dataclasses.dataclass
+class AppSettings:
+    autoplay_next: bool = True
+    autoplay_countdown: int = 10
+    still_watching_hours: int = 0
+    sleep_timer_minutes: int = 0
+    skip_intro: bool = True
+    skip_credits: bool = True
+    default_destination: str = "local_ascii"
+    preferred_quality: str = "auto"
+    direct_play: bool = True
+    max_transcodes: int = 1
+    personalized_recommendations: bool = True
+
+    def to_dict(self) -> Dict[str, Any]:
+        return dataclasses.asdict(self)
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> "AppSettings":
+        base = cls()
+        if not isinstance(raw, Mapping):
+            return base
+
+        def _bool(name: str) -> bool:
+            value = raw.get(name, getattr(base, name))
+            return value if isinstance(value, bool) else base_value(value, getattr(base, name))
+
+        def base_value(value: Any, fallback: bool) -> bool:
+            if isinstance(value, (int, float)):
+                return bool(value)
+            text = str(value or "").strip().lower()
+            if text in ("1", "true", "yes", "on"):
+                return True
+            if text in ("0", "false", "no", "off"):
+                return False
+            return fallback
+
+        def _int_choice(name: str, options: Sequence[int]) -> int:
+            try:
+                value = int(raw.get(name, getattr(base, name)))
+            except (TypeError, ValueError):
+                return int(getattr(base, name))
+            return value if value in options else int(getattr(base, name))
+
+        destination = str(raw.get("default_destination") or base.default_destination).strip()[:80]
+        quality = str(raw.get("preferred_quality") or base.preferred_quality).strip().lower()[:20]
+        if quality not in ("auto", "original", "1080p", "720p", "480p"):
+            quality = base.preferred_quality
+        try:
+            max_transcodes = int(raw.get("max_transcodes", base.max_transcodes))
+        except (TypeError, ValueError):
+            max_transcodes = base.max_transcodes
+        return cls(
+            autoplay_next=_bool("autoplay_next"),
+            autoplay_countdown=_int_choice("autoplay_countdown", AUTOPLAY_COUNTDOWN_OPTIONS),
+            still_watching_hours=_int_choice("still_watching_hours", STILL_WATCHING_OPTIONS),
+            sleep_timer_minutes=_int_choice("sleep_timer_minutes", SLEEP_TIMER_OPTIONS),
+            skip_intro=_bool("skip_intro"),
+            skip_credits=_bool("skip_credits"),
+            default_destination=destination or base.default_destination,
+            preferred_quality=quality,
+            direct_play=_bool("direct_play"),
+            max_transcodes=max(0, min(8, max_transcodes)),
+            personalized_recommendations=_bool("personalized_recommendations"),
+        )
+
+
+# (field, label, options / type)
+SETTING_ROWS: Tuple[Tuple[str, str, Any], ...] = (
+    ("autoplay_next", "AUTOPLAY NEXT EPISODE", ("on_off",)),
+    ("autoplay_countdown", "AUTOPLAY COUNTDOWN", AUTOPLAY_COUNTDOWN_OPTIONS),
+    ("still_watching_hours", "ARE YOU STILL WATCHING", STILL_WATCHING_OPTIONS),
+    ("sleep_timer_minutes", "SLEEP TIMER", SLEEP_TIMER_OPTIONS),
+    ("skip_intro", "SKIP INTRO (VERIFIED MARKERS)", ("on_off",)),
+    ("skip_credits", "SKIP CREDITS (VERIFIED MARKERS)", ("on_off",)),
+)
+
+
+def format_setting(settings: AppSettings, field: str) -> str:
+    value = getattr(settings, field, None)
+    if field in ("autoplay_next", "skip_intro", "skip_credits"):
+        return "ON" if value else "OFF"
+    if field == "autoplay_countdown":
+        return f"{int(value)} SECONDS"
+    if field == "still_watching_hours":
+        return "OFF" if not int(value or 0) else f"{int(value)} HOURS"
+    if field == "sleep_timer_minutes":
+        return "OFF" if not int(value or 0) else f"{int(value)} MINUTES"
+    return str(value)
+
+
+def cycle_setting(settings: AppSettings, field: str) -> AppSettings:
+    """Return a copy with one allowed setting advanced to its next value."""
+    current = getattr(settings, field)
+    if field in ("autoplay_next", "skip_intro", "skip_credits"):
+        setattr(settings, field, not bool(current))
+        return settings
+    options_map = {
+        "autoplay_countdown": AUTOPLAY_COUNTDOWN_OPTIONS,
+        "still_watching_hours": STILL_WATCHING_OPTIONS,
+        "sleep_timer_minutes": SLEEP_TIMER_OPTIONS,
+    }
+    options = options_map.get(field)
+    if not options:
+        return settings
+    try:
+        value = int(current)
+    except (TypeError, ValueError):
+        value = options[0]
+    if value not in options:
+        nxt = options[0]
+    else:
+        nxt = options[(options.index(value) + 1) % len(options)]
+    setattr(settings, field, nxt)
+    return settings
+
+
+class AppSettingsStore:
+    """Small atomic private settings store."""
+
+    def __init__(self, path: Optional[str] = None) -> None:
+        self.path = os.path.abspath(path or default_settings_path())
+
+    def load(self) -> AppSettings:
+        try:
+            with open(self.path, "r", encoding="utf-8") as handle:
+                raw = json.load(handle)
+        except (OSError, ValueError, TypeError):
+            return AppSettings()
+        return AppSettings.from_dict(raw if isinstance(raw, Mapping) else {})
+
+    def save(self, settings: AppSettings) -> bool:
+        try:
+            parent = os.path.dirname(self.path)
+            if parent:
+                os.makedirs(parent, mode=0o700, exist_ok=True)
+            tmp = f"{self.path}.tmp.{os.getpid()}"
+            with open(tmp, "w", encoding="utf-8") as handle:
+                json.dump(settings.to_dict(), handle, indent=2, sort_keys=True)
+                handle.write("\n")
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp, self.path)
+            return True
+        except OSError:
+            return False
+
+
+def default_markers_path() -> str:
+    override = os.environ.get("CATFLIX_SKIP_MARKERS") or os.environ.get("MATTFLIX_SKIP_MARKERS")
+    if override:
+        return override
+    return os.path.join(os.path.expanduser("~"), ".config", "catflix", "cinema", "skip_markers.json")
+
+
+def verified_skip_markers(
+    movie_id: str, duration: float, *, path: Optional[str] = None,
+) -> Dict[str, float]:
+    """Return only owner-verified intro/credits markers; never guess values.
+
+    Expected optional private format::
+
+        {"movie-id": {"verified": true, "source": "manual-check",
+                       "intro_start": 0, "intro_end": 62,
+                       "credits_start": 3920, "credits_end": 4020}}
+
+    Entries without ``verified: true`` and a non-empty source are ignored.  A
+    marker is accepted only when its bounds are numeric, ordered and inside
+    the media duration (when a duration is known).
+    """
+    if not movie_id:
+        return {}
+    try:
+        with open(path or default_markers_path(), "r", encoding="utf-8") as handle:
+            raw = json.load(handle)
+    except (OSError, ValueError, TypeError):
+        return {}
+    if not isinstance(raw, Mapping):
+        return {}
+    entry = raw.get(movie_id)
+    if not isinstance(entry, Mapping) or entry.get("verified") is not True:
+        return {}
+    if not str(entry.get("source") or "").strip():
+        return {}
+    try:
+        media_duration = max(0.0, float(duration or 0.0))
+    except (TypeError, ValueError):
+        media_duration = 0.0
+
+    def _num(name: str) -> Optional[float]:
+        value = entry.get(name)
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        if number < 0.0:
+            return None
+        if media_duration > 0.0 and number > media_duration + 0.5:
+            return None
+        return number
+
+    markers: Dict[str, float] = {}
+    intro_start = _num("intro_start")
+    intro_end = _num("intro_end")
+    if intro_start is not None and intro_end is not None and 0.0 <= intro_start < intro_end:
+        markers["intro_start"] = intro_start
+        markers["intro_end"] = intro_end
+    credits_start = _num("credits_start")
+    credits_end = _num("credits_end")
+    if credits_start is not None:
+        end = credits_end if credits_end is not None else media_duration
+        if credits_start < end and (media_duration <= 0.0 or end <= media_duration + 0.5):
+            markers["credits_start"] = credits_start
+            if credits_end is not None:
+                markers["credits_end"] = credits_end
+    return markers
+
+
+__all__ = [
+    "AUTOPLAY_COUNTDOWN_OPTIONS",
+    "AppSettings",
+    "AppSettingsStore",
+    "SETTING_ROWS",
+    "SLEEP_TIMER_OPTIONS",
+    "STILL_WATCHING_OPTIONS",
+    "cycle_setting",
+    "default_markers_path",
+    "default_settings_path",
+    "format_setting",
+    "verified_skip_markers",
+]
