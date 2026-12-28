@@ -68,11 +68,11 @@ HOME_APPS: Tuple[Dict[str, str], ...] = (
     {
         "key": "youtube",
         "title": "YouTube",
-        "subtitle": "Official link playback",
-        "status": "planned",
-        "badge": "SOON",
+        "subtitle": "Optional official app",
+        "status": "ready",
+        "badge": "READY",
         "preview": "",
-        "description": "Not available in this build. Official YouTube playback is planned for a later milestone.",
+        "description": "Open the optional Midnight YouTube browser. Guest mode works without login; fullscreen playback uses official YouTube pages.",
     },
     {
         "key": "aviation",

@@ -234,7 +234,7 @@ These GIFs are captured from the real `catflix.py` process at 120×36 using the 
 
 CatFlix now starts on an original true-black **Midnight Home** launcher unless you choose another startup screen.
 
-- **Home:** Watch TV, Live TV, Movies, TV Series, YouTube, Aviation, Ambient, Bible & Classics, My Day and Settings, with a live featured preview, Continue Watching, Recently Watched, Favorites, What's On Now, clock, network status and battery. TV Series and YouTube are marked `SOON` and show an honest unavailable slate until their milestones ship.
+- **Home:** Watch TV, Live TV, Movies, TV Series, YouTube, Aviation, Ambient, Bible & Classics, My Day and Settings, with a live featured preview, Continue Watching, Recently Watched, Favorites, What's On Now, clock, network status and battery. YouTube is READY (optional official app); TV Series remains marked `SOON` with an honest unavailable slate until its dedicated UI ships.
 - **Startup:** choose Home, Program guide or Last channel in **Home → Settings → Startup screen**, or use `--startup home|guide|last` / `CATFLIX_STARTUP`. Explicit `--channel`, `--open-guide`, `--resume-last` and `--ambient-mode` keep their existing behaviour.
 - **Guide:** press `C` to cycle All → Live TV → Movies → Story → Utility → Ambient; `A` still toggles Ambient ↔ All. Current-slot progress, animated previews, categories and circular surfing are preserved. `G` or `KEY_HOME` opens Home from playback or the guide, and `Esc` returns to playback. Press `G` on Home to return to playback.
 - **Remote:** Up/Down move selection, Enter selects, Esc backs out, and the existing Spotlight mappings are preserved on Home and Settings.
@@ -1566,3 +1566,30 @@ Open the CH 38 browser with `O`, then press `D` or `I` on a movie or episode. Th
 - `scripts/capture_media_detail.py` captures live 80×30 and 120×40 detail screens using the synthetic Cinema test source only.
 - Tests: `python3 -m unittest tests.test_metadata -q` (9 tests; fake TMDB transport, synthetic credentials/artwork, no network or R510 access).
 - **Not validated here:** a real TMDB credential/network call (none is stored in the repository; tests use a fake transport), physical display/Chromium artwork or trailer viewing, and the live R510 folder (SSH stopped at Tailscale's interactive check). The real layout/catalog fixture tests use anonymized data only.
+
+## YouTube app (Midnight Milestone 6)
+
+The optional YouTube app is available from Home. It is guest-first, works offline, and opens videos only through official YouTube pages in the existing fullscreen Chromium kiosk profile.
+
+![Fictional CatFlix Midnight YouTube app at 80x30](assets/midnight/youtube-80x30.png)
+
+*Live capture from the real `catflix.py` using `CATFLIX_YOUTUBE_TEST_FIXTURE=1` and fictional sample channels, titles and thumbnails. No real Google account, network data or YouTube content is shown.*
+
+### Guest mode and official credentials
+
+Guest mode needs no Google account, API key or network connection. It provides the official URL handler, official provider channel links, official search handoff and private local bookmarks. With no API key, pressing Enter on an official search item opens YouTube's own results page in Chromium; nothing is scraped or proxied.
+
+For in-app public search, channels, live broadcasts, playlists and video details, create a private `~/.config/catflix/youtube.json` (mode `0600`) from `youtube.example.json`, or set `CATFLIX_YOUTUBE_API_KEY` / `CATFLIX_YOUTUBE_CLIENT_ID` / `CATFLIX_YOUTUBE_CLIENT_SECRET`. An API key is sufficient for public data. Subscriptions, account playlists and Watch Later require the optional official Google browser sign-in (press `A` in the app). CatFlix uses Google's official OAuth PKCE flow with a localhost callback and the minimum read-only scope `https://www.googleapis.com/auth/youtube.readonly`. It never asks for or stores a Google password, never reads Chromium cookies or session storage, and never sends credentials to any non-Google endpoint. Pressing `O` removes only CatFlix's private local token file; browser cookies are untouched. Tokens and bookmarks live privately under `~/.config/catflix/youtube/` (0700 directory, 0600 files) and are never committed or logged.
+
+### Controls and features
+
+- `1`–`7` or `Tab`/`[`/`]` switch tabs: SEARCH, LIVE, CHANNELS, SUBSCRIPTIONS, PLAYLISTS, WATCH LATER, BOOKMARKS.
+- `↑`/`↓` select, `Enter` open the selected official page fullscreen in Chromium, `/` type a search query, `D` view video details, `B` toggle a private local bookmark, `R` refresh the current tab, `A` start official Google sign-in, `O` sign out, `Esc`/`Q` return to CatFlix.
+- Spotlight remote: next/back moves the selection, pointer single opens the item, pointer double closes the app and returns to CatFlix.
+- CHANNELS with no query lists official provider pages (Flightradar24 streams, NASA, PBS NewsHour, Associated Press, Nebraska Public Media). These are ordinary channel pages, not guaranteed continuous streams.
+- On CH 47 Aviation Live, `Y` opens the official Flightradar24 streams page through the shared handler. On CH 18 News, `Y` opens a validated official YouTube link found in the current news snapshot, or an official YouTube search page for the headline. Movie trailers from the TMDB detail page use the same official handler.
+- Missing Chromium or a graphical display gives a clear message with the official page URL; the app stays open and CatFlix remains usable. Playback preserves normal YouTube controls, ads and provider restrictions. There are no mirrors, proxies, manifest extraction, downloads, ad skipping or watch-history/recommendation claims.
+
+### Not validated here
+
+No real Google OAuth client, YouTube Data API key or physical display was available; all OAuth/API tests use synthetic fixtures. The app was live-captured at 80×30 and 120×40 with fictional fixture data only. See `tests/test_youtube.py` (15 tests) and `scripts/capture_youtube.py`.

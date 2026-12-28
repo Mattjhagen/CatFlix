@@ -635,3 +635,28 @@ def reset_default_service() -> None:
         if _DEFAULT_SERVICE is not None:
             _DEFAULT_SERVICE.stop(timeout=0.2)
         _DEFAULT_SERVICE = None
+
+
+def youtube_links(snapshot: Any, limit: int = 8) -> List[Any]:
+    """Return validated official YouTube targets found in a news snapshot.
+
+    Feed text is untrusted.  Only canonical official YouTube URLs are returned
+    through the shared URL handler; no media is downloaded or proxied.
+    """
+    from youtube_official import extract_youtube_urls
+
+    targets: List[Any] = []
+    seen = set()
+    source = snapshot if isinstance(snapshot, dict) else {}
+    for item in source.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        text = " ".join(str(item.get(field) or "") for field in ("title", "summary", "link"))
+        for target in extract_youtube_urls(text, limit=limit):
+            if target.url in seen:
+                continue
+            seen.add(target.url)
+            targets.append(target)
+            if len(targets) >= max(1, int(limit)):
+                return targets
+    return targets

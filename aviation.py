@@ -444,3 +444,14 @@ class CameraImageDecoder(BaseDecoder):
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=0.5)
         self._ended = True
+
+
+# Official YouTube channel streams page for the shared Chromium URL handler.
+# It is a listing page, not a directly playable or continuously online feed.
+AVIATION_YOUTUBE_STREAMS_URL = "https://www.youtube.com/@Flightradar24DotCom/streams"
+
+
+def aviation_youtube_target():
+    """Return the validated official aviation streams target, if supported."""
+    from youtube_official import parse_youtube_target
+    return parse_youtube_target(AVIATION_YOUTUBE_STREAMS_URL)

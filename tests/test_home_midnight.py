@@ -66,10 +66,10 @@ class HomeModelTests(unittest.TestCase):
             "Aviation", "Ambient", "Bible & Classics", "My Day", "Settings",
         ])
         by_key = {item["key"]: item for item in home.HOME_APPS}
-        for key in ("watch_tv", "live_tv", "movies", "aviation", "ambient", "bible_classics", "my_day"):
+        for key in ("watch_tv", "live_tv", "movies", "youtube", "aviation", "ambient", "bible_classics", "my_day"):
             self.assertEqual(by_key[key]["status"], "ready", key)
-            self.assertTrue(by_key[key]["preview"] or key == "watch_tv")
-        for key in ("tv_series", "youtube"):
+            self.assertTrue(by_key[key]["preview"] or key in ("watch_tv", "youtube"))
+        for key in ("tv_series",):
             self.assertEqual(by_key[key]["status"], "planned", key)
             self.assertEqual(by_key[key]["badge"], "SOON")
             self.assertIn("Not available in this build", by_key[key]["description"])
@@ -109,11 +109,11 @@ class HomeRenderingTests(unittest.TestCase):
     def test_unavailable_apps_are_shown_as_coming_soon_and_do_not_tune(self) -> None:
         app, ctrl, renderer, _screen = make_app(start="mice")
         app.open_home()
-        idx = next(i for i, item in enumerate(home.HOME_APPS) if item["key"] == "youtube")
+        idx = next(i for i, item in enumerate(home.HOME_APPS) if item["key"] == "tv_series")
         app.home_selected = idx
         frame = render(renderer, app)
         text = frame.to_text()
-        self.assertIn("YouTube", text)
+        self.assertIn("TV Series", text)
         self.assertIn("NOT AVAILABLE YET", text)
         self.assertIn("PLANNED - NOT IN THIS BUILD", text)
         before = ctrl.channel_key
@@ -157,6 +157,7 @@ class HomeRenderingTests(unittest.TestCase):
             ("ambient", "guide", AMBIENT_ALL_KEYS),
             ("bible_classics", "guide", STORY_KEYS),
             ("movies", "tune", "cinema"),
+            ("youtube", "youtube", None),
             ("aviation", "tune", "aviation_live"),
             ("my_day", "tune", "dailybrief"),
         ]
@@ -174,6 +175,10 @@ class HomeRenderingTests(unittest.TestCase):
                         self.assertEqual(len(keys), len(TUNABLE_KEYS))
                     else:
                         self.assertEqual(keys, list(expected))
+                elif mode == "youtube":
+                    self.assertIsNotNone(app.youtube_app)
+                    self.assertFalse(app.home_open)
+                    self.assertFalse(app.guide_open)
                 else:
                     ctrl.update(0.7)
                     self.assertFalse(app.home_open)

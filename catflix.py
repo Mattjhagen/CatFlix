@@ -33,7 +33,7 @@ from battery import (
     battery_diagnostics_lines,
     battery_indicator_texts,
 )
-from news import NewsService, format_published, sanitize_text
+from news import NewsService, format_published, sanitize_text, youtube_links as news_youtube_links
 from schedule import (
     Program,
     build_guide_schedule,
@@ -73,6 +73,10 @@ from cinema import (
 from cinema_browser import CinemaBrowser
 from media_detail import MediaDetail
 from metadata import MetadataService
+from aviation import AVIATION_YOUTUBE_STREAMS_URL
+from youtube_app import YouTubeApp
+from youtube_official import parse_youtube_target, youtube_search_url
+from youtube_service import YouTubeService
 from playback import (
     DEFAULT_PLAYBACK_MODE,
     PLAYBACK_DESCRIPTIONS,
@@ -2464,6 +2468,7 @@ class CatFlixApp:
         player_env: Optional[Dict[str, str]] = None,
         player_socket_dir: Optional[str] = None,
         metadata_service: Any = None,
+        youtube_service: Any = None,
     ) -> None:
         self.renderer = renderer
         self.stdscr = stdscr
@@ -2529,6 +2534,8 @@ class CatFlixApp:
             self.schedule_provider = CombinedScheduleProvider(schedule_provider, cinema_provider)
         self.cinema_browser: Optional[CinemaBrowser] = None
         self.media_detail: Optional[MediaDetail] = None
+        self.youtube_app: Optional[YouTubeApp] = None
+        self.youtube_service = youtube_service
         self.metadata_service = metadata_service
         self.guide_category: Optional[str] = None
         self.ambient_mode = bool(ambient_mode)
@@ -2814,6 +2821,8 @@ class CatFlixApp:
             return False
         if self.cinema_browser is not None:
             self.close_cinema_browser()
+        if self.youtube_app is not None:
+            self.close_youtube_app(resume=False)
         if self.guide_open:
             self.guide_open = False
             self.guide_from_startup = False
@@ -2881,6 +2890,9 @@ class CatFlixApp:
             return
         if key == "movies":
             self._tune("cinema")
+            return
+        if key == "youtube":
+            self.open_youtube_app()
             return
         if key == "aviation":
             self._tune("aviation_live")
@@ -3214,6 +3226,8 @@ class CatFlixApp:
     def open_cinema_browser(self) -> bool:
         if self.cat_mode:
             return False
+        if self.youtube_app is not None:
+            self.close_youtube_app(resume=False)
         if self.media_detail is not None:
             self.media_detail.close()
             self.media_detail = None
@@ -3239,7 +3253,7 @@ class CatFlixApp:
             return False
         self.cinema_browser.close()
         self.cinema_browser = None
-        if not self.guide_open:
+        if not self.guide_open and self.youtube_app is None:
             self.controller.resume()
         return True
 
@@ -3284,7 +3298,7 @@ class CatFlixApp:
             return False
         self.media_detail.close()
         self.media_detail = None
-        if self.cinema_browser is None and not self.guide_open and not self.home_open and not self.cat_mode:
+        if self.cinema_browser is None and self.youtube_app is None and not self.guide_open and not self.home_open and not self.cat_mode:
             self.controller.resume()
         return True
 
@@ -3328,28 +3342,112 @@ class CatFlixApp:
         self.notify("RETURNED TO CATFLIX", seconds=2.0)
         return True
 
-    def _open_trailer_url(self, url: str, title: str = "Official Trailer") -> bool:
-        """Open one official trailer page in fullscreen Chromium when possible."""
-        clean = str(url or "").strip()
-        if not clean.lower().startswith(("https://", "http://")):
-            self.notify("NO OFFICIAL TRAILER LINK AVAILABLE")
-            return False
+    # -- Milestone 6 optional YouTube app and official URL handler -----------
+    def open_youtube_app(self) -> bool:
         if self.cat_mode:
             return False
+        if self.cinema_browser is not None:
+            self.close_cinema_browser()
+        if self.media_detail is not None:
+            self.close_media_detail()
+        self.home_open = False
+        self.home_settings_open = False
+        self.playback_chooser_open = False
+        if self.guide_open:
+            self.guide_open = False
+            self.guide_from_startup = False
+            self.guide_category = None
+        self._digit_buffer = None
+        self.controller.suspend()
+        if self.youtube_service is None:
+            self.youtube_service = YouTubeService()
+        self.youtube_app = YouTubeApp(self.youtube_service)
+        self.youtube_app.open()
+        return True
+
+    def close_youtube_app(self, *, resume: bool = True) -> bool:
+        if self.youtube_app is None:
+            return False
+        self.youtube_app.close()
+        self.youtube_app = None
+        if resume and not self.guide_open and not self.home_open and not self.cat_mode:
+            self.controller.resume()
+        return True
+
+    def _youtube_feedback(self, message: str, seconds: float = 4.0) -> None:
+        if self.youtube_app is not None:
+            self.youtube_app._set_message(message, seconds)
+        else:
+            self.notify(message, seconds=seconds)
+
+    def _handle_youtube_action(self, action: Any) -> None:
+        if not isinstance(action, dict):
+            return
+        name = str(action.get("action") or "")
+        if name == "close":
+            self.close_youtube_app()
+        elif name == "open":
+            self._open_official_youtube_url(
+                str(action.get("url") or ""), str(action.get("title") or "YouTube"),
+                context="youtube",
+            )
+
+    def _open_official_youtube_url(self, url: str, title: str = "YouTube", *, context: str = "youtube") -> bool:
+        """Validate and open one official YouTube page through Chromium.
+
+        Shared by the YouTube app, movie trailers, Aviation, News and public
+        broadcast links.  Only official viewing URLs are accepted; no media
+        is extracted, proxied, downloaded or rehosted.
+        """
+        target = parse_youtube_target(str(url or ""))
+        if target is None:
+            self._youtube_feedback("NO OFFICIAL YOUTUBE LINK AVAILABLE", 4.0)
+            return False
+        return self._open_youtube_target(target, title, context=context)
+
+    def _open_youtube_target(self, target: Any, title: str = "YouTube", *, context: str = "youtube") -> bool:
+        if self.cat_mode:
+            return False
+        prefix = {
+            "trailer": "TRAILER", "aviation": "AVIATION YOUTUBE",
+            "news": "NEWS VIDEO", "public": "PUBLIC BROADCAST",
+        }.get(context, "YOUTUBE")
         media = PlaybackMedia(
-            kind="trailer", title=str(title or "Official Trailer"),
-            source=clean, browser_source=clean, source_label="OFFICIAL VIEWING PAGE",
+            kind="youtube" if context == "youtube" else context,
+            title=str(title or "YouTube"), source=target.url, browser_source=target.url,
+            source_label="OFFICIAL YOUTUBE VIEWING PAGE",
         )
         availability = detect_player("chromium", env=self._player_env, socket_dir=self._player_socket_dir)
         if not availability.available:
-            self.notify("TRAILER UNAVAILABLE - " + availability.reason + " - OFFICIAL PAGE: " + clean, seconds=4.0)
+            message = f"{prefix} UNAVAILABLE - {availability.reason} - OFFICIAL PAGE: {target.url}"
+            if context == "youtube":
+                self._youtube_feedback(message, 4.0)
+            else:
+                self.notify(message, seconds=4.0)
             return False
         result = self._run_graphical_playback(media, "chromium")
         if result.status in ("failed", "fallback"):
-            self.notify((result.error or "TRAILER FAILED") + " - OFFICIAL PAGE: " + clean, seconds=4.0)
+            message = (result.error or f"{prefix} FAILED") + " - OFFICIAL PAGE: " + target.url
+            if context == "youtube":
+                self._youtube_feedback(message, 4.0)
+            else:
+                self.notify(message, seconds=4.0)
             return False
-        self.notify("TRAILER CLOSED - RETURNED TO CATFLIX", seconds=2.2)
+        if context == "trailer":
+            self.notify("TRAILER CLOSED - RETURNED TO CATFLIX", seconds=2.2)
+        elif context == "youtube":
+            self._youtube_feedback("RETURNED TO CATFLIX · YOUTUBE", 2.4)
+        else:
+            self.notify(f"RETURNED TO CATFLIX · {prefix}", seconds=2.4)
         return True
+
+    def _open_trailer_url(self, url: str, title: str = "Official Trailer") -> bool:
+        """Open one official YouTube trailer page in fullscreen Chromium."""
+        target = parse_youtube_target(str(url or ""))
+        if target is None or not target.video_id:
+            self.notify("NO OFFICIAL YOUTUBE TRAILER LINK AVAILABLE")
+            return False
+        return self._open_youtube_target(target, str(title or "Official Trailer"), context="trailer")
 
     def _movie_resume_start(self, movie: Any, from_beginning: bool = False) -> float:
         if from_beginning:
@@ -3730,6 +3828,24 @@ class CatFlixApp:
         if key in (ord("p"), ord("P")):
             self.open_playback_chooser("live")
             return
+        if key in (ord("y"), ord("Y")) and not self.cat_mode:
+            if self.controller.channel_key == "aviation_live":
+                self._open_official_youtube_url(
+                    AVIATION_YOUTUBE_STREAMS_URL, "Aviation YouTube Streams", context="aviation",
+                )
+                return
+            if self.controller.channel_key == "news":
+                snapshot = self.news.snapshot()
+                targets = news_youtube_links(snapshot)
+                if targets:
+                    self._open_youtube_target(targets[0], "News Video", context="news")
+                    return
+                items = snapshot.get("items") or []
+                title = sanitize_text(items[0].get("title", ""), 100) if items else "news live"
+                self._open_official_youtube_url(
+                    youtube_search_url(title or "news live"), "News YouTube Search", context="news",
+                )
+                return
         channel = self.controller.pending or self.controller.current
         if channel is not None and channel.handle_key(key):
             return
@@ -3940,6 +4056,10 @@ class CatFlixApp:
             elif kind in ("pointer_single", "pointer_double"):
                 self._apply_playback_chooser()
             return
+        if self.youtube_app is not None:
+            result = self.youtube_app.handle_spotlight(str(kind or ""))
+            self._handle_youtube_action(result)
+            return
         if self.media_detail is not None:
             result = self.media_detail.handle_spotlight(str(kind or ""))
             self._handle_media_detail_action(result)
@@ -3993,6 +4113,12 @@ class CatFlixApp:
             self.notify("Paused" if self.paused else "Resumed")
 
     def handle_key(self, key: int) -> None:
+        if self.youtube_app is not None and key in (ord("q"), ord("Q")):
+            # Inside the optional YouTube app, Q returns to CatFlix.  Ctrl-C
+            # still exits the whole process through the global check below.
+            result = self.youtube_app.handle_key(key)
+            self._handle_youtube_action(result)
+            return
         if key in (ord("q"), ord("Q"), 3):
             self.running = False
             return
@@ -4000,6 +4126,10 @@ class CatFlixApp:
             return
         if self.playback_chooser_open:
             self._handle_playback_chooser_key(key)
+            return
+        if self.youtube_app is not None:
+            result = self.youtube_app.handle_key(key)
+            self._handle_youtube_action(result)
             return
         if self.media_detail is not None:
             result = self.media_detail.handle_key(key)
@@ -4118,6 +4248,14 @@ class CatFlixApp:
                 )
             notification = self.current_battery_notification()
             if notification is not None:
+                draw_battery_notification(
+                    frame, notification, ascii_only=getattr(self.renderer, "ascii_only", False)
+                )
+            return
+        if self.youtube_app is not None and not self.cat_mode:
+            self.youtube_app.render(frame)
+            notification = self.current_battery_notification()
+            if notification is not None and self.ui_visible:
                 draw_battery_notification(
                     frame, notification, ascii_only=getattr(self.renderer, "ascii_only", False)
                 )
@@ -4315,6 +4453,8 @@ class CatFlixApp:
                     self.news.deactivate()
                 self._update_vulnwatch_feed()
                 self._update_guide_scroll(real_dt)
+                if self.youtube_app is not None:
+                    self.youtube_app.tick(real_dt)
                 if self.cinema_browser is not None:
                     self.cinema_browser.tick(real_dt)
                 if self.media_detail is not None:

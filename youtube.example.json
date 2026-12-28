@@ -1,0 +1,5 @@
+{
+  "api_key": "YOUR_YOUTUBE_DATA_API_V3_KEY_HERE",
+  "client_id": "YOUR_GOOGLE_OAUTH_DESKTOP_CLIENT_ID.apps.googleusercontent.com",
+  "client_secret": ""
+}
