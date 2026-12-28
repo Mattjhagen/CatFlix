@@ -1856,7 +1856,7 @@ def draw_guide(
     # ---- header: gold MATTFLIX brand, guide title, local date/time -------
     brand = "▶ MATTFLIX" if not ascii_only else "> MATTFLIX"
     frame.text(1, 0, brand, GUIDE_GOLD, max_width=max(0, w - 2))
-    header_left = 1 + display_width(brand) + 1
+    header_left = 1 + display_width(brand) + (1 if w >= 50 else 0)
     guide_title = GUIDE_CATEGORY_TITLES.get(category_key, "CHANNEL GUIDE")
     gx = max(16, (w - len(guide_title)) // 2)
     title_drawn = w >= 50

@@ -208,6 +208,7 @@ class ChannelAndAppTests(unittest.TestCase):
         feed = ReadOnlyVulnWatchFeed(capture_enabled=False, status_text="ONLINE")
         app, ctrl, _renderer, _screen = make_app(start="mice", vulnwatch_feed=feed)
         app.handle_key(ord("0"))
+        app.handle_key(10)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "vulnwatch")
         self.assertFalse(app.return_to_vulnwatch)

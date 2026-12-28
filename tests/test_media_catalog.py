@@ -421,6 +421,8 @@ class MediaCatalogServiceIntegrationTests(unittest.TestCase):
                 app, "_run_graphical_playback", side_effect=fake_run,
             ):
                 ok = app._play_cinema_movie(first.movie_id, from_beginning=True)
+                self.assertTrue(app.up_next.visible)
+                app._handle_up_next_action("play")
             self.assertTrue(ok)
             self.assertEqual(calls, [first.movie_id, second.movie_id])
 

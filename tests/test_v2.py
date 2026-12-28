@@ -698,14 +698,17 @@ class GuideAndNavigationTests(unittest.TestCase):
         # Two-digit selection: 10 Rainforest, 17 Arcade, 11 Deep Sea.
         app.handle_key(ord("1"))
         app.handle_key(ord("0"))
+        app.handle_key(10)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "rainforest")
         app.handle_key(ord("1"))
         app.handle_key(ord("7"))
+        app.handle_key(10)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "arcade")
         app.handle_key(ord("1"))
         app.handle_key(ord("1"))
+        app.handle_key(10)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "deepsea")
 
@@ -724,17 +727,20 @@ class GuideAndNavigationTests(unittest.TestCase):
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "bugs")
         app.handle_key(ord("6"))
+        app.handle_key(10)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "fireplace")
 
         # 18 is now the MattFlix News Network.
         app.handle_key(ord("1"))
         app.handle_key(ord("8"))
+        app.handle_key(10)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "news")
         # 19 is Fireplace 24/7.
         app.handle_key(ord("1"))
         app.handle_key(ord("9"))
+        app.handle_key(10)
         ctrl.update(0.7)
         self.assertEqual(ctrl.channel_key, "fireplace247")
         # 9 waits briefly for CH 97-99 and resolves to CH 09 on timeout.
@@ -746,6 +752,7 @@ class GuideAndNavigationTests(unittest.TestCase):
 
         # 0 tunes read-only CH 00; it never returns to interactive mode or shuffles.
         app.handle_key(ord("0"))
+        app.handle_key(10)
         ctrl.update(0.7)
         self.assertFalse(ctrl.in_shuffle)
         self.assertEqual(ctrl.channel_key, "vulnwatch")
@@ -768,6 +775,7 @@ class GuideAndNavigationTests(unittest.TestCase):
         app.handle_key(curses.KEY_RIGHT)
         app.handle_key(ord("1"))
         app.handle_key(ord("2"))
+        app.handle_key(10)
         self.assertTrue(app.guide_open)
         self.assertEqual(app.guide_selected, 12)
         app.handle_key(10)
@@ -789,6 +797,7 @@ class GuideAndNavigationTests(unittest.TestCase):
         # Live 0 is read-only; explicit guide Enter is interactive.
         app2, ctrl2, _r2, _s2 = make_app(vulnwatch=True)
         app2.handle_key(ord("0"))
+        app2.handle_key(10)
         ctrl2.update(0.7)
         self.assertEqual(ctrl2.channel_key, "vulnwatch")
         self.assertFalse(app2.return_to_vulnwatch)
@@ -802,6 +811,7 @@ class GuideAndNavigationTests(unittest.TestCase):
 
         app3, ctrl3, _r3, _s3 = make_app()
         app3.handle_key(ord("0"))
+        app3.handle_key(10)
         ctrl3.update(0.7)
         self.assertEqual(ctrl3.channel_key, "vulnwatch")
         self.assertTrue(app3.running)
@@ -876,7 +886,7 @@ class PtyV2Tests(unittest.TestCase):
     def test_two_digit_channel_in_real_pty_and_restore(self) -> None:
         rc, out, timed_out = _run_pty(
             ["--channel", "mice", "--no-logo", "--fps", "20", "--seed", "5"],
-            [(0.7, b"10"), (1.8, b"q")],
+            [(0.7, b"10"), (1.1, b"\r"), (1.8, b"q")],
             timeout=12.0, rows=40, cols=120,
         )
         self.assertFalse(timed_out, "MattFlix did not exit")
