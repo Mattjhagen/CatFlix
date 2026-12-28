@@ -27,13 +27,14 @@ import shutil
 import signal
 import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
 import zlib
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-from live_video import Cue, build_remote_ffmpeg_command, find_ffmpeg, parse_captions, parse_srt
+from live_video import Cue, build_remote_ffmpeg_command, find_ffmpeg, find_whisper_command, parse_captions, parse_srt
 
 # Reserved channel numbers CH 38-46.  Only CH 38 is enabled in the registry
 # until the owner enables genre/series/on-demand channels after validating the
@@ -96,6 +97,7 @@ CINEMA_RESERVED_NUMBERS: Tuple[str, ...] = tuple(item["number"] for item in CINE
 MEDIA_EXTENSIONS: Tuple[str, ...] = (".mp4", ".mkv", ".avi", ".mov", ".webm")
 SUBTITLE_EXTENSIONS: Tuple[str, ...] = (".srt", ".vtt", ".ass", ".ssa")
 DEFAULT_MOVIE_DURATION = 5400.0  # 90 minute fallback when FFprobe has no metadata
+CINEMA_INTERMISSION_SECONDS = 30.0  # original station ident, upcoming-movie intro and intermission
 CINEMA_EPOCH = 1704067200.0  # deterministic wall-clock schedule anchor (2024-01-01 UTC)
 SYNTHETIC_MOVIE_MIN_DURATION = 8.0
 MAX_SIDECAR_BYTES = 2_000_000
@@ -149,6 +151,24 @@ def _atomic_write_json(path: str, data: Any, mode: int = 0o600) -> bool:
         os.replace(tmp, path)
         return True
     except (OSError, TypeError, ValueError):
+        return False
+
+
+def _atomic_write_text(path: str, text: str, mode: int = 0o600) -> bool:
+    try:
+        parent = os.path.dirname(os.path.abspath(path))
+        if parent:
+            os.makedirs(parent, mode=0o700, exist_ok=True)
+        tmp = f"{path}.tmp.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(str(text))
+        try:
+            os.chmod(tmp, mode)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+        return True
+    except OSError:
         return False
 
 
@@ -300,6 +320,22 @@ class MovieSlot:
     offset: float
     index: int
     cycle_seconds: float
+
+    @property
+    def feature_seconds(self) -> float:
+        return max(SYNTHETIC_MOVIE_MIN_DURATION, self.movie.effective_duration)
+
+    @property
+    def feature_end_ts(self) -> float:
+        return self.start_ts + self.feature_seconds
+
+    @property
+    def in_intermission(self) -> bool:
+        return self.offset >= self.feature_seconds
+
+    @property
+    def intermission_offset(self) -> float:
+        return max(0.0, self.offset - self.feature_seconds)
 
     @property
     def remaining(self) -> float:
@@ -1403,8 +1439,11 @@ class CinemaScheduler:
                 filtered.append(movie)
         return sorted(filtered, key=lambda movie: (movie.title.lower(), movie.movie_id))
 
+    def slot_seconds(self, movie: MovieEntry) -> float:
+        return max(SYNTHETIC_MOVIE_MIN_DURATION, movie.effective_duration) + CINEMA_INTERMISSION_SECONDS
+
     def cycle_seconds(self, movies: Sequence[MovieEntry], channel_key: str = "cinema") -> float:
-        return sum(max(SYNTHETIC_MOVIE_MIN_DURATION, m.effective_duration) for m in self.ordered(movies, channel_key))
+        return sum(self.slot_seconds(m) for m in self.ordered(movies, channel_key))
 
     def slot_at(
         self,
@@ -1415,7 +1454,7 @@ class CinemaScheduler:
         ordered = self.ordered(movies, channel_key)
         if not ordered:
             return None
-        durations = [max(SYNTHETIC_MOVIE_MIN_DURATION, m.effective_duration) for m in ordered]
+        durations = [self.slot_seconds(m) for m in ordered]
         cycle = sum(durations)
         elapsed = (float(now_ts) - self.epoch) % cycle
         for index, (movie, duration) in enumerate(zip(ordered, durations)):
@@ -1445,7 +1484,7 @@ class CinemaScheduler:
         if current is None:
             return []
         result: List[MovieSlot] = []
-        durations = [max(SYNTHETIC_MOVIE_MIN_DURATION, m.effective_duration) for m in ordered]
+        durations = [self.slot_seconds(m) for m in ordered]
         cycle = sum(durations)
         cursor_ts = current.end_ts
         index = (current.index + 1) % len(ordered)
@@ -1639,6 +1678,8 @@ class CinemaService:
         self._status = ""
         self._lock = threading.Lock()
         self._refresh_thread: Optional[threading.Thread] = None
+        self.whisper_enabled = _env_truthy("CATFLIX_CINEMA_WHISPER")
+        self.whisper_cmd = find_whisper_command()
 
     # -- catalog -------------------------------------------------------------
     @property
@@ -1769,12 +1810,134 @@ class CinemaService:
             return 0.0
         return max(0.0, min(1.0, float(entry.get("position") or 0.0) / duration))
 
+    # -- optional one-movie local Whisper transcription ----------------------
+    def whisper_transcript_path(self, movie: MovieEntry) -> str:
+        safe_id = re.sub(r"[^A-Za-z0-9_.-]", "_", movie.movie_id)
+        return os.path.join(self.library.state_dir, "transcripts", f"{safe_id}.whisper.srt")
+
+    def whisper_cached_track(self, movie: MovieEntry) -> Optional[SubtitleTrack]:
+        path = self.whisper_transcript_path(movie)
+        if not os.path.isfile(path) or os.path.getsize(path) <= 0:
+            return None
+        return SubtitleTrack(
+            id="whisper:0", kind="whisper",
+            label="AI CAPTIONS (WHISPER) - AUTOMATED TRANSCRIPTION",
+            path=path, language="en", format="whisper",
+        )
+
+    def whisper_supported(self) -> bool:
+        """Local Whisper plus audio extraction (local FFmpeg or R510 FFmpeg)."""
+        command = self.whisper_cmd or find_whisper_command()
+        return bool(command) and (bool(self.library.ffmpeg) or self.library.prefer_remote_decode)
+
+    def transcribe_movie(
+        self,
+        movie: MovieEntry,
+        *,
+        register_proc: Optional[Callable[[subprocess.Popen[Any]], None]] = None,
+        extract_timeout: float = 3600.0,
+        whisper_timeout: float = 7200.0,
+    ) -> str:
+        """Transcribe one explicitly selected movie locally and cache it separately.
+
+        Off by default (``CATFLIX_CINEMA_WHISPER=1``) and never runs for the
+        whole library.  Generated SRT cues are timestamped, cached under private
+        state, and clearly labelled as automated Whisper transcription.  No
+        dialogue is invented: an empty transcript is an error.
+        """
+        if movie.source == "synthetic":
+            raise RuntimeError("Synthetic test movie has no spoken audio")
+        cached_path = self.whisper_transcript_path(movie)
+        if os.path.isfile(cached_path) and os.path.getsize(cached_path) > 0:
+            return cached_path
+        whisper_cmd = self.whisper_cmd or find_whisper_command()
+        if not whisper_cmd:
+            raise RuntimeError("Local Whisper command not found")
+        tmpdir = tempfile.mkdtemp(prefix="catflix-cinema-whisper-")
+        wav_path = os.path.join(tmpdir, "audio.wav")
+        try:
+            remote_audio = movie.source == "ssh" and self.library.prefer_remote_decode
+            if remote_audio:
+                ssh_client = self.library.ssh_client
+                ssh_client.reset()
+                clean_path = self.library.validate_remote_path(movie.path)
+                extract_cmd = build_remote_ffmpeg_command(
+                    ssh_client.ssh_bin, ssh_client.host,
+                    [self.library.remote_ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
+                     "-i", clean_path, "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1"],
+                )
+            else:
+                local_path = self.library.local_path_for(movie)
+                if local_path is None:
+                    local_path = self.library.materialize(movie)
+                ffmpeg = self.library.ffmpeg or find_ffmpeg()
+                if not ffmpeg:
+                    raise RuntimeError("FFmpeg is required for Whisper audio extraction")
+                extract_cmd = [
+                    ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
+                    "-i", local_path, "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", wav_path,
+                ]
+            with open(wav_path, "wb") as out_handle:
+                proc = subprocess.Popen(
+                    extract_cmd, stdin=subprocess.DEVNULL,
+                    stdout=out_handle if remote_audio else subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, start_new_session=True,
+                )
+                if register_proc is not None:
+                    register_proc(proc)
+                try:
+                    proc.wait(timeout=max(5.0, float(extract_timeout)))
+                except subprocess.TimeoutExpired:
+                    SshCinemaClient._kill_proc(proc)
+                    raise RuntimeError("Whisper audio extraction timed out")
+            if proc.returncode != 0 or not os.path.isfile(wav_path) or os.path.getsize(wav_path) <= 0:
+                raise RuntimeError("Whisper audio extraction failed")
+            override_args = (os.environ.get("CATFLIX_WHISPER_ARGS") or "").strip()
+            if override_args:
+                args = shlex.split(override_args)
+            else:
+                args = [wav_path, "--output_format", "srt", "--output_dir", tmpdir]
+            whisper_proc = subprocess.Popen(
+                list(whisper_cmd) + args, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+            )
+            if register_proc is not None:
+                register_proc(whisper_proc)
+            try:
+                whisper_proc.wait(timeout=max(30.0, float(whisper_timeout)))
+            except subprocess.TimeoutExpired:
+                SshCinemaClient._kill_proc(whisper_proc)
+                raise RuntimeError("Local Whisper transcription timed out")
+            if whisper_proc.returncode != 0:
+                raise RuntimeError("Local Whisper transcription failed")
+            srt_files = sorted(
+                name for name in os.listdir(tmpdir) if name.lower().endswith(".srt")
+            )
+            if not srt_files:
+                raise RuntimeError("Local Whisper produced no SRT captions")
+            try:
+                with open(os.path.join(tmpdir, srt_files[0]), "r", encoding="utf-8", errors="replace") as handle:
+                    raw = handle.read()
+            except OSError as exc:
+                raise RuntimeError("Local Whisper transcript unreadable") from exc
+            if not parse_srt(raw, kind="whisper"):
+                raise RuntimeError("Local Whisper produced no timestamped dialogue")
+            if not _atomic_write_text(cached_path, raw):
+                raise RuntimeError("Whisper transcript cache write failed")
+            return cached_path
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
     # -- subtitle selection and loading -------------------------------------
     def subtitle_tracks(self, movie: MovieEntry) -> List[SubtitleTrack]:
-        return list(movie.subtitle_tracks)
+        tracks = list(movie.subtitle_tracks)
+        whisper = self.whisper_cached_track(movie)
+        if whisper is not None and not any(track.id == whisper.id for track in tracks):
+            tracks.append(whisper)
+        return tracks
 
     def subtitle_order(self, movie: MovieEntry) -> List[str]:
-        return ["off"] + [track.id for track in movie.subtitle_tracks]
+        return ["off"] + [track.id for track in self.subtitle_tracks(movie)]
 
     def subtitle_selection(self, movie: MovieEntry) -> str:
         saved = self.state.get_subtitle(movie.movie_id)
@@ -1785,7 +1948,7 @@ class CinemaService:
 
     def subtitle_track(self, movie: MovieEntry, track_id: Optional[str] = None) -> Optional[SubtitleTrack]:
         selected = self.subtitle_selection(movie) if track_id is None else str(track_id)
-        for track in movie.subtitle_tracks:
+        for track in self.subtitle_tracks(movie):
             if track.id == selected:
                 return track
         return None
@@ -1793,7 +1956,7 @@ class CinemaService:
     def subtitle_label(self, movie: MovieEntry, track_id: Optional[str] = None) -> str:
         selected = self.subtitle_selection(movie) if track_id is None else str(track_id)
         if selected == "off":
-            return "OFF" if movie.subtitle_tracks else "UNAVAILABLE"
+            return "OFF" if self.subtitle_tracks(movie) else "UNAVAILABLE"
         track = self.subtitle_track(movie, selected)
         return track.label if track is not None else "UNAVAILABLE"
 
@@ -1824,6 +1987,14 @@ class CinemaService:
             return []
         if track.kind == "synthetic" or movie.source == "synthetic":
             return synthetic_movie_cues(movie)
+        if track.kind == "whisper":
+            transcript_path = track.path or self.whisper_transcript_path(movie)
+            try:
+                with open(transcript_path, "r", encoding="utf-8", errors="replace") as handle:
+                    raw = handle.read(MAX_SIDECAR_BYTES)
+            except OSError as exc:
+                raise RuntimeError(f"Whisper transcript unavailable: {exc}") from exc
+            return parse_srt(raw, kind="whisper")
         if track.kind == "sidecar":
             raw_bytes = self.library.read_subtitle_bytes(movie, track.path or movie.path)
             raw = raw_bytes.decode("utf-8-sig", "replace")
@@ -1918,8 +2089,10 @@ class CinemaScheduleProvider:
                     nxt = upcoming[0]
                     next_text = f" Upcoming: {nxt.movie.title} at {_clock(nxt.start_ts)}."
                 description = (
-                    f"Movie: {movie.title}. Airing {_clock(slot.start_ts)} - {_clock(slot.end_ts)} "
-                    f"({_duration_minutes(slot.end_ts - slot.start_ts)} min).{next_text}"
+                    f"Movie: {movie.title}. Airing {_clock(slot.start_ts)} - {_clock(slot.feature_end_ts)} "
+                    f"({_duration_minutes(slot.feature_end_ts - slot.start_ts)} min). "
+                    "A 30-second original station ident, upcoming-movie introduction and intermission follow."
+                    f"{next_text}"
                 )
                 programs.append(Program(
                     channel_key=key,
@@ -1927,7 +2100,7 @@ class CinemaScheduleProvider:
                     description=description,
                     duration_minutes=_duration_minutes(slot.end_ts - slot.start_ts),
                     actual=True,
-                    status=f"{_clock(slot.start_ts)}-{_clock(slot.end_ts)}",
+                    status=f"{_clock(slot.start_ts)}-{_clock(slot.feature_end_ts)}",
                     source="cinema-schedule",
                 ))
             result[key] = programs

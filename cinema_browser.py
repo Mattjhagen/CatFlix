@@ -10,6 +10,9 @@ an SSH fetch or a video decoder.
 from __future__ import annotations
 
 import curses
+import os
+import signal
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -71,6 +74,9 @@ class CinemaBrowser:
         self.message = ""
         self.message_until = 0.0
         self.t = 0.0
+        self._whisper_thread: Optional[threading.Thread] = None
+        self._whisper_procs: List[Any] = []
+        self._whisper_lock = threading.Lock()
 
     # -- lifecycle -----------------------------------------------------------
     def open(self) -> None:
@@ -93,6 +99,58 @@ class CinemaBrowser:
     def close(self) -> None:
         self.is_open = False
         self.search_editing = False
+        with self._whisper_lock:
+            procs = list(self._whisper_procs)
+            self._whisper_procs.clear()
+        for proc in procs:
+            try:
+                if proc.poll() is None:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            except (OSError, ProcessLookupError, AttributeError):
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+        thread = self._whisper_thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=0.3)
+        self._whisper_thread = None
+
+    def _register_whisper_proc(self, proc: Any) -> None:
+        with self._whisper_lock:
+            self._whisper_procs.append(proc)
+
+    def _run_whisper(self, movie: MovieEntry) -> None:
+        try:
+            self.service.transcribe_movie(movie, register_proc=self._register_whisper_proc)
+            self._set_message("WHISPER TRANSCRIPT READY - S SELECTS IT", 5.0)
+        except Exception as exc:
+            self._set_message(f"WHISPER FAILED: {type(exc).__name__}", 4.0)
+
+    def start_whisper_for_selected(self) -> bool:
+        """Start one explicit local Whisper transcription for the selected movie."""
+        movie = self.selected_movie()
+        if movie is None:
+            self._set_message("NO MOVIE SELECTED")
+            return False
+        if not self.service.whisper_enabled:
+            self._set_message("WHISPER OFF - SET CATFLIX_CINEMA_WHISPER=1", 3.0)
+            return False
+        if not self.service.whisper_supported():
+            self._set_message("LOCAL WHISPER OR FFMPEG NOT FOUND", 3.0)
+            return False
+        if movie.source == "synthetic":
+            self._set_message("SYNTHETIC TEST MOVIE HAS NO SPOKEN AUDIO", 3.0)
+            return False
+        thread = self._whisper_thread
+        if thread is not None and thread.is_alive():
+            self._set_message("WHISPER TRANSCRIPTION ALREADY RUNNING", 2.5)
+            return False
+        self._set_message("TRANSCRIBING ONE MOVIE WITH LOCAL WHISPER...", 4.0)
+        worker = threading.Thread(target=self._run_whisper, args=(movie,), name="catflix-cinema-whisper", daemon=True)
+        self._whisper_thread = worker
+        worker.start()
+        return True
 
     def _set_message(self, text: str, seconds: float = 2.2) -> None:
         self.message = str(text or "")
@@ -244,6 +302,9 @@ class CinemaBrowser:
             chosen = self.service.cycle_subtitle(movie, save=True)
             self._set_message("SUBTITLES: " + self.service.subtitle_label(movie, chosen).upper())
             return None
+        if key in (ord("w"), ord("W")):
+            self.start_whisper_for_selected()
+            return None
         if key in (ord("r"), ord("R")):
             if self.service.library.mode == "ssh":
                 started = self.service.refresh_catalog_async()
@@ -328,10 +389,12 @@ class CinemaBrowser:
             lines.append(("FAVORITE: " + ("YES" if self.service.state.is_favorite(movie.movie_id) else "NO"), ORANGE if self.service.state.is_favorite(movie.movie_id) else DIM))
             track_label = self.service.subtitle_label(movie).upper()
             lines.append((_fit("SUBTITLES: " + track_label, inner_w), WHITE))
-            if movie.subtitle_tracks:
+            if self.service.subtitle_tracks(movie):
                 lines.append((_fit("F/S CYCLES SUBTITLE TRACK", inner_w), DIM))
             else:
                 lines.append(("NO SUBTITLE TRACKS FOUND", DIM))
+            if self.service.whisper_enabled and movie.source != "synthetic":
+                lines.append(("W: LOCAL WHISPER ONE MOVIE", DIM))
             lines.append(("", DEFAULT))
             lines.append(("ENTER: PLAY / RESUME", CYAN))
             lines.append(("B: PLAY FROM BEGINNING", CYAN))

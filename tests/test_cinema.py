@@ -155,6 +155,8 @@ class CinemaEngineTests(unittest.TestCase):
         self.assertIn("color=black", filter_value)
         self.assertEqual(cmd[cmd.index("-f") + 1], "rawvideo")
         self.assertEqual(cmd[cmd.index("-pix_fmt") + 1], "rgb24")
+        # Bounded decode threads keep remote/local decoding polite.
+        self.assertEqual(cmd[cmd.index("-threads") + 1], "2")
         # No -ss when starting from the beginning.
         cmd0 = live_video.build_movie_ffmpeg_command("a.mp4", 80, 30, 10)
         self.assertNotIn("-ss", cmd0)
@@ -577,7 +579,7 @@ class CinemaLibraryStateTests(unittest.TestCase):
             "if cmd.startswith('cat '):\n"
             "    sys.stdout.write(os.environ.get('FAKE_SSH_SIDECAR', ''))\n"
             "    sys.exit(0)\n"
-            "if cmd.startswith('rem-ffmpeg '):\n"
+            "if cmd.startswith('nice -n 10 rem-ffmpeg ') or cmd.startswith('rem-ffmpeg '):\n"
             "    if '-f srt' in cmd:\n"
             "        sys.stdout.write('1\\n00:00:01,000 --> 00:00:02,000\\nRemote embedded\\n')\n"
             "        sys.exit(0)\n"
@@ -658,8 +660,9 @@ class CinemaLibraryStateTests(unittest.TestCase):
                 lines = [json.loads(line) for line in ssh_log.read_text().splitlines()]
                 decode_cmd = next(
                     a[-1] for a in lines
-                    if a[-1].startswith("rem-ffmpeg ") and "-f srt" not in a[-1] and "rawvideo" in a[-1]
+                    if "rem-ffmpeg " in a[-1] and "-f srt" not in a[-1] and "rawvideo" in a[-1]
                 )
+                self.assertIn("nice -n 10 rem-ffmpeg", decode_cmd)
                 tokens = shlex.split(decode_cmd)
                 self.assertEqual(tokens[tokens.index("-i") + 1], remote_media)
                 self.assertIn("-an", tokens)
@@ -669,6 +672,86 @@ class CinemaLibraryStateTests(unittest.TestCase):
                     a[-1].startswith("cat ") and remote_media in a[-1]
                     for a in lines
                 ))
+
+    def test_optional_one_movie_whisper_caches_separately_and_labels_ai(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            media_dir = os.path.join(td, "media")
+            os.makedirs(media_dir)
+            media = Path(media_dir) / "Spoken Film.mp4"
+            media.write_bytes(b"x")
+            fake_ffmpeg = write_exe(
+                str(Path(td) / "fake-ffmpeg"),
+                "#!/usr/bin/env python3\n"
+                "import os, re, sys, time\n"
+                "args = sys.argv\n"
+                "if 'rawvideo' in args:\n"
+                "    vf = args[args.index('-vf') + 1]\n"
+                "    w, h = map(int, re.search(r'scale=(\\d+):(\\d+)', vf).groups())\n"
+                "    frame = bytes([50, 100, 150]) * (w * h)\n"
+                "    while True:\n"
+                "        try: os.write(1, frame)\n"
+                "        except BrokenPipeError: break\n"
+                "        time.sleep(0.1)\n"
+                "else:\n"
+                "    open(args[-1], 'wb').write(b'RIFFfakewav')\n",
+            )
+            whisper_log = Path(td) / "whisper.log"
+            fake_whisper = write_exe(
+                str(Path(td) / "fake-whisper"),
+                "#!/usr/bin/env python3\n"
+                "import os, sys\n"
+                "open(os.environ['FAKE_WHISPER_LOG'], 'a').write('called\\n')\n"
+                "args = sys.argv[1:]\n"
+                "out = args[args.index('--output_dir') + 1]\n"
+                "open(os.path.join(out, 'audio.srt'), 'w').write('1\\n00:00:01,000 --> 00:00:03,000\\nWhisper line\\n')\n",
+            )
+            env = {
+                "CATFLIX_CINEMA_WHISPER": "1",
+                "CATFLIX_WHISPER_CMD": fake_whisper,
+                "CATFLIX_WHISPER_ARGS": "",
+                "FAKE_WHISPER_LOG": str(whisper_log),
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                lib = cinema.CinemaLibrary(
+                    env={}, state_dir=os.path.join(td, "state"), cache_dir=os.path.join(td, "cache"),
+                    local_dir=media_dir, synthetic=False, ffmpeg=fake_ffmpeg,
+                    probe_fn=lambda p: {"duration": 100.0, "subtitles": []},
+                )
+                service = CinemaService(lib)
+                self.assertTrue(service.whisper_enabled)
+                self.assertTrue(service.whisper_supported())
+                movies, _ = service.refresh_catalog()
+                movie = movies[0]
+                self.assertEqual(service.subtitle_tracks(movie), [])
+                transcript = service.transcribe_movie(movie)
+                self.assertTrue(transcript.startswith(os.path.join(td, "state", "transcripts")))
+                self.assertEqual(stat.S_IMODE(os.stat(transcript).st_mode) & 0o077, 0)
+                self.assertIn("00:00:01,000 --> 00:00:03,000", Path(transcript).read_text())
+                tracks = service.subtitle_tracks(movie)
+                self.assertEqual([t.id for t in tracks], ["whisper:0"])
+                self.assertEqual(tracks[0].kind, "whisper")
+                self.assertIn("WHISPER", tracks[0].label.upper())
+                self.assertIn("AUTOMATED", tracks[0].label.upper())
+                self.assertEqual(service.subtitle_selection(movie), "whisper:0")
+                cues = service.load_subtitle_cues(movie, "whisper:0")
+                self.assertEqual([(c.text, c.kind) for c in cues], [("Whisper line", "whisper")])
+                # Cached transcript is reused without launching Whisper again.
+                calls = whisper_log.read_text().count("called")
+                self.assertEqual(service.transcribe_movie(movie), transcript)
+                self.assertEqual(whisper_log.read_text().count("called"), calls)
+                # Synthetic test movies have no spoken audio and fail honestly.
+                with self.assertRaises(RuntimeError):
+                    service.transcribe_movie(cinema.synthetic_movies()[0])
+                # Whisper captions carry the automated AI caption label in playback.
+                channel = CinemaChannel("cinema", 80, 30, service=service, ffmpeg=fake_ffmpeg)
+                self.assertTrue(channel.start_on_demand(movie.movie_id, from_beginning=True))
+                frame = Frame(80, 30)
+                channel.draw(frame)
+                self.assertTrue(wait_until(lambda: bool(channel.caption_manager.ai_cues), 3.0))
+                self.assertEqual(channel.caption_manager.label, "AI CAPTIONS (WHISPER)")
+                self.assertEqual(channel.caption_manager.movie_cues, [])
+                self.assertEqual(channel.caption_manager.ai_cues[0].text, "Whisper line")
+                channel.close()
 
     @staticmethod
     def _fetch_expect_error(client: cinema.SshCinemaClient, remote: str, dest: str, errors: list) -> None:
@@ -690,40 +773,73 @@ class CinemaChannelTests(unittest.TestCase):
     def test_synthetic_broadcast_playback_captions_and_slate(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             service = temp_service(td)
+            base = cinema.CINEMA_EPOCH + 40.0
+            with mock.patch("channels.cinema.time.time", return_value=base):
+                channel = CinemaChannel("cinema", 80, 30, service=service)
+                frame = Frame(80, 30)
+                channel.draw(frame)
+                self.assertTrue(channel._started)
+                self.assertIsNotNone(channel._player)
+                self.assertTrue(wait_until(lambda: channel._player is not None and channel._player.latest_frame is not None, 2.0))
+                channel.update(0.05)
+                frame.clear()
+                channel.draw(frame)
+                text = frame.to_text()
+                self.assertGreater(frame.nonblank(), 1000)
+                self.assertIn("CC MOVIE SUBTITLES", text)
+                self.assertIn("SYNTHETIC TEST FOOTAGE", text)
+                movie = channel.current_movie
+                self.assertIsNotNone(movie)
+                slot = service.slot_at(base)
+                self.assertEqual(movie.movie_id, slot.movie.movie_id)
+                self.assertFalse(channel.on_demand)
+                self.assertGreater(channel.video_position, 0.0)
+                pos = channel.video_time
+                active = channel.caption_manager.active_cue(pos)
+                self.assertIsNotNone(active)
+                self.assertLessEqual(active.start, pos)
+                self.assertLess(active.end, pos + 9.0)
+                # Bottom caption rows are reserved for the movie subtitle label.
+                self.assertIn("CC MOVIE SUBTITLES", frame.row_text(26))
+                self.assertTrue(any(frame.row_text(y).strip() for y in range(26, 30)))
+                # Close stops the in-process decoder.
+                player = channel._player
+                channel.close()
+                self.assertIsNone(channel._player)
+                self.assertEqual(player.state, "closed")
+                self.assertTrue(channel._closed)
+
+    def test_original_station_ident_movie_intro_and_intermission_slates(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            service = temp_service(td)
+            movies = service.movies()
+            slot = service.scheduler.slot_at(cinema.CINEMA_EPOCH + 40.0, movies)
+            self.assertIsNotNone(slot)
+            self.assertAlmostEqual(slot.end_ts - slot.start_ts, slot.feature_seconds + 30.0, places=3)
+            base = slot.start_ts + slot.feature_seconds
             channel = CinemaChannel("cinema", 80, 30, service=service)
             frame = Frame(80, 30)
-            channel.draw(frame)
-            self.assertTrue(channel._started)
-            self.assertIsNotNone(channel._player)
-            self.assertTrue(wait_until(lambda: channel._player is not None and channel._player.latest_frame is not None, 2.0))
-            channel.update(0.05)
-            frame.clear()
-            channel.draw(frame)
-            text = frame.to_text()
-            self.assertGreater(frame.nonblank(), 1000)
-            self.assertIn("CC MOVIE SUBTITLES", text)
-            self.assertIn("SYNTHETIC TEST FOOTAGE", text)
-            movie = channel.current_movie
-            self.assertIsNotNone(movie)
-            slot = service.slot_at(time.time())
-            self.assertEqual(movie.movie_id, slot.movie.movie_id)
-            self.assertFalse(channel.on_demand)
-            self.assertGreater(channel.video_position, 0.0)
-            pos = channel.video_time
-            cues = channel.caption_manager.movie_cues
-            active = channel.caption_manager.active_cue(pos)
-            self.assertIsNotNone(active)
-            self.assertLessEqual(active.start, pos)
-            self.assertLess(active.end, pos + 9.0)
-            # Bottom caption rows are reserved for the movie subtitle label.
-            self.assertIn("CC MOVIE SUBTITLES", frame.row_text(26))
-            self.assertTrue(any(frame.row_text(y).strip() for y in range(26, 30)))
-            # Close stops the in-process decoder.
-            player = channel._player
+            with mock.patch("channels.cinema.time.time", return_value=base + 2.0):
+                channel.draw(frame)
+                text = frame.to_text()
+                self.assertIn("ORIGINAL STATION IDENT", text)
+                self.assertIn("CATFLIX CINEMA", text)
+                self.assertIsNone(channel._player)
+            with mock.patch("channels.cinema.time.time", return_value=base + 9.0):
+                frame.clear()
+                channel.draw(frame)
+                text = frame.to_text()
+                self.assertIn("MOVIE INTRODUCTION", text)
+                self.assertIn("UP NEXT", text)
+                self.assertIsNone(channel._player)
+            with mock.patch("channels.cinema.time.time", return_value=base + 20.0):
+                frame.clear()
+                channel.draw(frame)
+                text = frame.to_text()
+                self.assertIn("INTERMISSION", text)
+                self.assertIn("UP NEXT:", text)
+                self.assertIsNone(channel._player)
             channel.close()
-            self.assertIsNone(channel._player)
-            self.assertEqual(player.state, "closed")
-            self.assertTrue(channel._closed)
 
     def test_ffmpeg_movie_decoder_subprocess_is_terminated_on_close(self) -> None:
         with tempfile.TemporaryDirectory() as td:

@@ -44,6 +44,7 @@ from live_video import (
 )
 from cinema import (
     CINEMA_CHANNEL_META_BY_KEY,
+    CINEMA_INTERMISSION_SECONDS,
     CinemaService,
     MovieEntry,
     MovieSlot,
@@ -167,6 +168,94 @@ def draw_cinema_slate(
         _center_text(frame, footer_y, footer, YELLOW, x=inner_x + 2, width=inner_w - 4)
     else:
         _center_text(frame, footer_y, "O: BROWSE  T: SUBS", YELLOW, x=inner_x + 2, width=inner_w - 4)
+
+
+def draw_cinema_bumper_slate(
+    frame: Frame,
+    info: Dict[str, Any],
+    source_summary: str,
+    t: float,
+    *,
+    phase: str,
+    movie_title: str = "",
+    countdown: float = 0.0,
+    ascii_only: bool = False,
+) -> None:
+    """Draw original CatFlix Cinema continuity: ident, intro or intermission."""
+    w, h = frame.w, frame.h
+    frame.fill(0, 0, w, h, " ", DEFAULT)
+    frame.bg_style = None
+    number = str(info.get("number") or "38").strip()
+    station = _clean_upper(info.get("station") or "CINE")
+    labels = {
+        "ident": ("ORIGINAL STATION IDENT", "CATFLIX CINEMA"),
+        "intro": ("MOVIE INTRODUCTION", "UP NEXT"),
+        "intermission": ("INTERMISSION", "UP NEXT"),
+    }
+    right_tag, headline = labels.get(phase, labels["intermission"])
+    blink = int(float(t) * 2.0) % 2 == 0
+    accent = YELLOW if blink else ORANGE
+    if w < 30 or h < 10:
+        _center_text(frame, 0, f"CH {number} {station}".strip(), YELLOW)
+        _center_text(frame, 1, "CATFLIX CINEMA", CYAN)
+        _center_text(frame, 2, right_tag, accent)
+        if movie_title:
+            _center_text(frame, 3, _clean_upper(movie_title), WHITE)
+        if phase == "intermission":
+            _center_text(frame, 4, f"RESUME IN {_clock(countdown)}", SKY)
+        return
+    inner_x, inner_y = 2, 2
+    inner_w, inner_h = w - 4, h - 4
+    frame.box(inner_x, inner_y, inner_w, inner_h, YELLOW, double=True)
+    frame.text(inner_x + 3, inner_y + 1, f"CH {number} {station}".strip(), CYAN, max_width=max(0, inner_w // 3))
+    _center_text(frame, inner_y + 1, "CATFLIX CINEMA", YELLOW, x=inner_x + 1, width=inner_w - 2)
+    if w >= 58:
+        frame.text(inner_x + inner_w - 3 - len(right_tag), inner_y + 1, right_tag, accent, max_width=len(right_tag) + 2)
+    headline_y = inner_y + 4
+    _center_text(frame, headline_y, headline, accent, x=inner_x + 2, width=inner_w - 4)
+    body_w = max(20, inner_w - 12)
+    body_x = inner_x + max(2, (inner_w - body_w) // 2)
+    y = headline_y + 2
+    if phase == "ident":
+        marquee = " .:-=+*#%@"
+        strip = "".join(marquee[(col + int(float(t) * 8.0)) % len(marquee)] for col in range(min(body_w, 44)))
+        frame.text(body_x, y, strip, YELLOW, max_width=body_w)
+        y += 2
+        for line in ("ORIGINAL CATFLIX CINEMA PRESENTATION", "AUTHORIZED LOCAL MOVIES - CH 38 CINE"):
+            _center_text(frame, y, line, CYAN, x=inner_x + 2, width=inner_w - 4)
+            y += 1
+        y += 1
+        if movie_title:
+            for line in _wrap_lines("MOVIE INTRODUCTION: " + movie_title, body_w, 2):
+                _center_text(frame, y, line, WHITE, x=inner_x + 2, width=inner_w - 4)
+                y += 1
+    elif phase == "intro":
+        _center_text(frame, y, "NOW STARTING", CYAN, x=inner_x + 2, width=inner_w - 4)
+        y += 2
+        if movie_title:
+            for line in _wrap_lines(movie_title, body_w, 2):
+                _center_text(frame, y, line, WHITE, x=inner_x + 2, width=inner_w - 4)
+                y += 1
+        y += 1
+        _center_text(frame, y, "ORIGINAL CONTINUITY - MOVIE INTRODUCTION", DIM, x=inner_x + 2, width=inner_w - 4)
+    else:
+        count_text = _clock(countdown)
+        _center_text(frame, y, count_text, WHITE, x=inner_x + 2, width=inner_w - 4)
+        y += 2
+        if movie_title:
+            for line in _wrap_lines("UP NEXT: " + movie_title, body_w, 2):
+                _center_text(frame, y, line, CYAN, x=inner_x + 2, width=inner_w - 4)
+                y += 1
+        y += 1
+        ramp = " .:-=+*#%@"
+        phase_i = int(float(t) * 5.0)
+        strip = "".join(ramp[(col + phase_i) % len(ramp)] for col in range(min(body_w, 44)))
+        frame.text(body_x, y, strip, DIM, max_width=body_w)
+        y += 1
+        _center_text(frame, y, "CATFLIX CINEMA INTERMISSION", DIM, x=inner_x + 2, width=inner_w - 4)
+    footer = "O: BROWSE  T: SUBTITLES  LEFT/RIGHT: GUIDE"
+    footer_y = inner_y + inner_h - 2
+    _center_text(frame, footer_y, footer, YELLOW, x=inner_x + 2, width=inner_w - 4)
 
 
 class CinemaChannel(BaseChannel):
@@ -579,12 +668,16 @@ class CinemaChannel(BaseChannel):
         track_id = self.service.subtitle_selection(movie)
         self._subtitle_track_id = track_id
         track = self.service.subtitle_track(movie, track_id)
+        all_tracks = self.service.subtitle_tracks(movie)
         with self._subtitle_lock:
             if track is None:
-                if not movie.subtitle_tracks:
+                if not all_tracks:
                     self.caption_manager = self._unavailable_manager("NO MOVIE SUBTITLES", "PRESS T TO SELECT TRACK")
                 else:
                     self.caption_manager = self._unavailable_manager("SUBTITLES OFF", "PRESS T TO SELECT TRACK")
+            elif track.kind == "whisper":
+                # Automated Whisper captions always carry the AI caption label.
+                self.caption_manager = CaptionManager(mode="whisper", last_error="")
             else:
                 # Movie mode shows the CC MOVIE SUBTITLES label immediately;
                 # cues appear as soon as the sidecar/embedded worker finishes.
@@ -594,6 +687,7 @@ class CinemaChannel(BaseChannel):
         generation = self._subtitle_generation
         local_path = start_at_local_path
         worker_manager = self.caption_manager
+        whisper_track = track.kind == "whisper"
 
         def worker() -> None:
             try:
@@ -610,8 +704,12 @@ class CinemaChannel(BaseChannel):
                 if generation != self._subtitle_generation or self._closed:
                     return
                 if cues:
-                    manager = CaptionManager(mode="movie")
-                    manager.set_movie_cues(cues)
+                    if whisper_track:
+                        manager = CaptionManager(mode="whisper")
+                        manager.set_ai_cues(cues)
+                    else:
+                        manager = CaptionManager(mode="movie")
+                        manager.set_movie_cues(cues)
                     manager.last_error = ""
                     self.caption_manager = manager
                 else:
@@ -881,6 +979,35 @@ class CinemaChannel(BaseChannel):
                 self.time, headline="CINEMA LIBRARY UNAVAILABLE", ascii_only=frame.ascii_only,
             )
             return
+
+        # Original continuity block between scheduled movies: station ident,
+        # upcoming-movie introduction and intermission.  No decoder runs here.
+        broadcast_slot = None if self._on_demand else self.service.slot_at(time.time(), self.id)
+        if broadcast_slot is not None and broadcast_slot.in_intermission:
+            if self._started or self._player is not None:
+                self._save_progress(True)
+                self._stop_player()
+                self._stop_subtitle_tasks()
+            self._materialized_path = None
+            self._using_remote_decode = False
+            self._pending_start = None
+            upcoming_slot = self.service.slot_at(broadcast_slot.end_ts + 0.5, self.id)
+            next_title = upcoming_slot.movie.title if upcoming_slot is not None else ""
+            elapsed = broadcast_slot.intermission_offset
+            if elapsed < 7.0:
+                phase = "ident"
+            elif elapsed < 14.0:
+                phase = "intro"
+            else:
+                phase = "intermission"
+            draw_cinema_bumper_slate(
+                frame, self._meta, self.service.source_summary, self.time,
+                phase=phase, movie_title=next_title,
+                countdown=max(0.0, CINEMA_INTERMISSION_SECONDS - elapsed),
+                ascii_only=frame.ascii_only,
+            )
+            return
+
         if not self._started and self._player is None:
             if self._loading:
                 draw_cinema_slate(

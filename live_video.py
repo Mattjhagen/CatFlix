@@ -844,6 +844,7 @@ def build_ffmpeg_command(
     ffmpeg: str = "ffmpeg",
     extra_args: Optional[Sequence[str]] = None,
     user_agent: str = "CatFlix/2.5 (live ASCII television)",
+    threads: Optional[int] = 2,
 ) -> List[str]:
     """Build a bounded rawvideo FFmpeg command for one live stream."""
     w = max(1, int(width))
@@ -866,6 +867,10 @@ def build_ffmpeg_command(
         "-i", str(url),
         "-an", "-sn", "-dn",
         "-vf", f"fps={rate}," + AsciiRenderer.ffmpeg_video_filter(w, ph),
+    ])
+    if threads is not None and int(threads) > 0:
+        cmd.extend(["-threads", str(min(8, int(threads)))])
+    cmd.extend([
         "-f", "rawvideo",
         "-pix_fmt", "rgb24",
         "pipe:1",
@@ -1003,6 +1008,13 @@ class FfmpegDecoder(BaseDecoder):
             ffmpeg=binary, extra_args=extra,
         )
         if self.remote_host:
+            # Keep R510 decoding polite for other server workloads.
+            try:
+                nice_level = int(os.environ.get("CATFLIX_CINEMA_REMOTE_NICE", "10") or 10)
+            except (TypeError, ValueError):
+                nice_level = 10
+            if nice_level > 0:
+                cmd = ["nice", "-n", str(min(19, nice_level))] + cmd
             try:
                 cmd = build_remote_ffmpeg_command(self.remote_ssh_bin, self.remote_host, cmd)
             except ValueError as exc:
