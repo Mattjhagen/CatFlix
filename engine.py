@@ -1240,6 +1240,7 @@ class ShowController:
         ci_in_shuffle: bool = False,
         vulnwatch_feed: Any = None,
         vulnwatch_status: str = "",
+        cinema_service: Any = None,
     ) -> None:
         self.w = max(1, int(width))
         self.h = max(1, int(height))
@@ -1247,6 +1248,7 @@ class ShowController:
         self.news_service = news_service
         self.vulnwatch_feed = vulnwatch_feed
         self.vulnwatch_status = str(vulnwatch_status or "")
+        self.cinema_service = cinema_service
         self.news_in_shuffle = bool(news_in_shuffle)
         self.ci_in_shuffle = bool(ci_in_shuffle)
         self.ascii_only = bool(ascii_only)
@@ -1286,6 +1288,7 @@ class ShowController:
             ui_visible=self.ui_visible, news_service=self.news_service,
             vulnwatch_feed=self.vulnwatch_feed,
             vulnwatch_status=self.vulnwatch_status,
+            cinema_service=self.cinema_service,
         )
         if hasattr(channel, "set_laser_color"):
             channel.set_laser_color(self.laser_color)

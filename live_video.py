@@ -58,10 +58,12 @@ BOUNDED_FRAME_BUFFER = 3
 
 CAPTION_LABEL_BROADCASTER = "CC BROADCASTER"
 CAPTION_LABEL_AI = "AI CAPTIONS (WHISPER)"
+CAPTION_LABEL_MOVIE = "CC MOVIE SUBTITLES"
 CAPTION_LABEL_UNAVAILABLE = "CAPTIONS UNAVAILABLE"
 
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _TAG_RE = re.compile(r"<[^>]+>")
+_ASS_TAG_RE = re.compile(r"\{[^}]*\}")
 
 # Approximate RGB values for the existing CatFlix 16-colour screen palette.
 # The live converter uses these to pick a readable coloured style while
@@ -96,6 +98,16 @@ class ResolvedSource:
     caption_kind: str = "broadcaster"
     synthetic: bool = False
     headers: Tuple[Tuple[str, str], ...] = ()
+    start_seconds: float = 0.0
+    duration: Optional[float] = None
+    synthetic_seed: int = 7
+    synthetic_pattern: str = "bars"
+    # Remote decoding: run FFmpeg on the owner's R510 over read-only SSH and
+    # receive only small RGB frames on stdout.  Empty remote_host means local
+    # decoding.
+    remote_host: str = ""
+    remote_ffmpeg: str = "ffmpeg"
+    remote_ssh: str = "ssh"
 
 
 @dataclasses.dataclass
@@ -193,8 +205,56 @@ def parse_srt(text: str, kind: str = "broadcaster") -> List[Cue]:
     return cues
 
 
+def parse_ass(text: str, kind: str = "movie") -> List[Cue]:
+    """Parse Advanced SubStation Alpha (ASS/SSA) dialogue cues."""
+    cues: List[Cue] = []
+    raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    in_events = False
+    fields: List[str] = []
+    for line in raw.split("\n"):
+        stripped = line.strip()
+        lower = stripped.lower()
+        if lower.startswith("["):
+            in_events = lower == "[events]"
+            fields = []
+            continue
+        if not in_events:
+            continue
+        if lower.startswith("format:"):
+            fields = [part.strip().lower() for part in stripped.split(":", 1)[1].split(",")]
+            continue
+        if not lower.startswith("dialogue:"):
+            continue
+        body = stripped.split(":", 1)[1].lstrip()
+        if fields:
+            parts = body.split(",", len(fields) - 1)
+            if len(parts) < len(fields):
+                continue
+            record = dict(zip(fields, parts))
+        else:
+            parts = body.split(",", 9)
+            if len(parts) < 10:
+                continue
+            record = dict(zip(("layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"), parts))
+        start = _parse_timestamp(record.get("start", ""))
+        end = _parse_timestamp(record.get("end", ""))
+        if start is None or end is None or end < start:
+            continue
+        text_value = record.get("text", "")
+        text_value = _ASS_TAG_RE.sub("", text_value)
+        text_value = re.sub(r"\\[Nn]", " ", text_value).replace("\\h", " ")
+        body_text = _clean_caption_text(text_value)
+        if body_text:
+            cues.append(Cue(start=start, end=end, text=body_text, kind=kind))
+    cues.sort(key=lambda cue: (cue.start, cue.end))
+    return cues
+
+
 def parse_captions(text: str, kind: str = "broadcaster") -> List[Cue]:
     raw = str(text or "")
+    lower = raw.lower()
+    if "[events]" in lower and "dialogue:" in lower:
+        return parse_ass(raw, kind="movie" if kind == "broadcaster" else kind)
     if "WEBVTT" in raw.upper() or re.search(r"\d{2}:\d{2}:\d{2}\.\d{3}\s*-->", raw):
         cues = parse_webvtt(raw, kind=kind)
         if cues or "WEBVTT" in raw.upper():
@@ -216,13 +276,15 @@ def caption_rows_for_height(height: int) -> int:
 class CaptionManager:
     """Caption source state with clear broadcaster / AI / unavailable labels."""
 
-    mode: str = "unavailable"  # broadcaster | whisper | unavailable | synthetic
+    mode: str = "unavailable"  # broadcaster | whisper | unavailable | synthetic | movie
     broadcaster_cues: List[Cue] = dataclasses.field(default_factory=list)
     ai_cues: List[Cue] = dataclasses.field(default_factory=list)
     synthetic_cues: List[Cue] = dataclasses.field(default_factory=list)
+    movie_cues: List[Cue] = dataclasses.field(default_factory=list)
     broadcaster_configured: bool = False
     whisper_available: bool = False
     last_error: str = ""
+    unavailable_lines: Tuple[str, ...] = ("NO BROADCASTER CC", "LOCAL WHISPER OFF")
 
     def set_broadcaster_cues(self, cues: Iterable[Cue]) -> None:
         self.broadcaster_cues = sorted(list(cues), key=lambda cue: (cue.start, cue.end))
@@ -239,6 +301,11 @@ class CaptionManager:
         self.synthetic_cues = sorted(list(cues), key=lambda cue: (cue.start, cue.end))
         if self.synthetic_cues:
             self.mode = "synthetic"
+
+    def set_movie_cues(self, cues: Iterable[Cue]) -> None:
+        self.movie_cues = sorted(list(cues), key=lambda cue: (cue.start, cue.end))
+        if self.movie_cues:
+            self.mode = "movie"
 
     def mark_broadcaster_configured(self, configured: bool = True) -> None:
         self.broadcaster_configured = bool(configured)
@@ -260,6 +327,8 @@ class CaptionManager:
             return CAPTION_LABEL_BROADCASTER
         if self.mode == "whisper":
             return CAPTION_LABEL_AI
+        if self.mode == "movie":
+            return CAPTION_LABEL_MOVIE
         if self.mode == "synthetic":
             return "CC SYNTHETIC TEST"
         return CAPTION_LABEL_UNAVAILABLE
@@ -270,7 +339,7 @@ class CaptionManager:
             return YELLOW
         if self.mode == "whisper":
             return MAGENTA
-        if self.mode == "synthetic":
+        if self.mode in ("synthetic", "movie"):
             return CYAN
         return DIM
 
@@ -282,6 +351,8 @@ class CaptionManager:
             cues = self.ai_cues
         elif self.mode == "synthetic":
             cues = self.synthetic_cues
+        elif self.mode == "movie":
+            cues = self.movie_cues
         else:
             cues = []
         for cue in cues:
@@ -300,7 +371,7 @@ class CaptionManager:
             return [], label, style
         if cue is None:
             if self.mode == "unavailable":
-                return ["NO BROADCASTER CC", "LOCAL WHISPER OFF"] [:max_lines], label, style
+                return list(self.unavailable_lines)[:max_lines], label, style
             return [], label, style
         wrapped = textwrap.wrap(cue.text, width=width, break_long_words=True, break_on_hyphens=False)
         if not wrapped:
@@ -381,6 +452,7 @@ class LiveRenderSettings:
     subtitle_rows: int = 0  # 0 = automatic (4 at 80x30, 3 on medium screens)
     cell_aspect: float = 0.5  # terminal cell width / cell height (~1:2)
     ramp: str = LUMINANCE_RAMP
+    high_contrast: bool = False
 
     @classmethod
     def from_env(cls, env: Optional[Dict[str, str]] = None) -> "LiveRenderSettings":
@@ -398,12 +470,15 @@ class LiveRenderSettings:
             subtitle_rows = 0
         ramp_raw = str(source.get("CATFLIX_LIVE_RAMP", "") or "")
         ramp = ramp_raw if len(ramp_raw) >= 4 and ramp_raw[0] == " " else LUMINANCE_RAMP
+        high_raw = str(source.get("CATFLIX_LIVE_HIGH_CONTRAST", "0")).strip().lower()
+        high_contrast = high_raw in ("1", "true", "yes", "on")
         return cls(
             color=color,
             brightness=_clamp_int("CATFLIX_LIVE_BRIGHTNESS", -100, 100),
             contrast=_clamp_int("CATFLIX_LIVE_CONTRAST", -100, 100),
             subtitle_rows=subtitle_rows,
             ramp=ramp,
+            high_contrast=high_contrast,
         )
 
     @property
@@ -551,9 +626,9 @@ class AsciiRenderer:
 
     def _adjust_rgb(self, r: float, g: float, b: float) -> Tuple[int, int, int]:
         s = self.settings
-        if s.brightness == 0 and s.contrast == 0:
+        if s.brightness == 0 and s.contrast == 0 and not s.high_contrast:
             return (int(max(0, min(255, r))), int(max(0, min(255, g))), int(max(0, min(255, b))))
-        factor = s.contrast_factor
+        factor = max(s.contrast_factor, 1.8) if s.high_contrast else s.contrast_factor
         offset = s.brightness * 2.55
         out: List[int] = []
         for value in (r, g, b):
@@ -798,6 +873,52 @@ def build_ffmpeg_command(
     return cmd
 
 
+def build_movie_ffmpeg_command(
+    path: str,
+    width: int,
+    pixel_height: int,
+    fps: int = 12,
+    *,
+    start_seconds: float = 0.0,
+    ffmpeg: str = "ffmpeg",
+) -> List[str]:
+    """Build a single local movie decode command with audio disabled."""
+    extra: List[str] = []
+    try:
+        offset = max(0.0, float(start_seconds))
+    except (TypeError, ValueError):
+        offset = 0.0
+    if offset > 0.0:
+        extra.extend(["-ss", f"{offset:.3f}"])
+    return build_ffmpeg_command(str(path), width, pixel_height, fps, ffmpeg=ffmpeg, extra_args=extra)
+
+
+def build_remote_ffmpeg_command(
+    ssh_bin: str,
+    host: str,
+    remote_cmd: Sequence[str],
+    *,
+    connect_timeout: int = 8,
+) -> List[str]:
+    """Wrap a read-only remote FFmpeg/FFprobe command for passwordless SSH.
+
+    BatchMode prevents interactive prompts without weakening authentication or
+    host-key checking.  Every remote argument is shell-quoted, so movie paths
+    with spaces or shell metacharacters are passed as one literal argument.
+    """
+    clean_host = str(host or "").strip()
+    if not clean_host or not re.match(r"^[A-Za-z0-9_.@:-]+$", clean_host):
+        raise ValueError("Invalid remote SSH host alias")
+    if not remote_cmd:
+        raise ValueError("Remote command is empty")
+    quoted_command = shlex.join(str(part) for part in remote_cmd)
+    return [
+        str(ssh_bin), "-o", "BatchMode=yes", "-o",
+        f"ConnectTimeout={max(2, int(connect_timeout))}",
+        clean_host, quoted_command,
+    ]
+
+
 class FfmpegDecoder(BaseDecoder):
     """Decode one stream with FFmpeg into a small bounded raw-frame buffer."""
 
@@ -812,12 +933,23 @@ class FfmpegDecoder(BaseDecoder):
         extra_args: Optional[Sequence[str]] = None,
         buffer_size: int = BOUNDED_FRAME_BUFFER,
         headers: Sequence[Tuple[str, str]] = (),
+        start_seconds: float = 0.0,
+        remote_host: str = "",
+        remote_ffmpeg: str = "ffmpeg",
+        remote_ssh_bin: str = "ssh",
     ) -> None:
         self.url = str(url)
+        try:
+            self.start_seconds = max(0.0, float(start_seconds))
+        except (TypeError, ValueError):
+            self.start_seconds = 0.0
         self.width = max(1, int(width))
         self.height = max(2, int(pixel_height))
         self.fps = max(MIN_LIVE_FPS, min(MAX_LIVE_FPS, int(fps)))
-        self.ffmpeg = ffmpeg or find_ffmpeg()
+        self.remote_host = str(remote_host or "").strip()
+        self.remote_ffmpeg = str(remote_ffmpeg or "ffmpeg").strip() or "ffmpeg"
+        self.remote_ssh_bin = str(remote_ssh_bin or "ssh").strip() or "ssh"
+        self.ffmpeg = ffmpeg or (None if self.remote_host else find_ffmpeg())
         self.extra_args = list(extra_args or [])
         self.headers = list(headers)
         self.frame_bytes = self.width * self.height * 3
@@ -860,13 +992,24 @@ class FfmpegDecoder(BaseDecoder):
         return self._error
 
     def start(self) -> None:
-        if not self.ffmpeg:
+        if not self.ffmpeg and not self.remote_host:
             raise DecoderError("FFmpeg is not installed")
+        extra = list(self.extra_args)
+        if self.start_seconds > 0.0 and "-ss" not in extra:
+            extra = ["-ss", f"{self.start_seconds:.3f}"] + extra
+        binary = self.remote_ffmpeg if self.remote_host else str(self.ffmpeg)
         cmd = build_ffmpeg_command(
             self.url, self.width, self.height, self.fps,
-            ffmpeg=self.ffmpeg, extra_args=self.extra_args,
+            ffmpeg=binary, extra_args=extra,
         )
-        if self.headers:
+        if self.remote_host:
+            try:
+                cmd = build_remote_ffmpeg_command(self.remote_ssh_bin, self.remote_host, cmd)
+            except ValueError as exc:
+                self._error = str(exc)
+                self._ended = True
+                raise DecoderError(str(exc)) from exc
+        if self.headers and not self.remote_host:
             # Insert headers before -i (after all input options already added).
             try:
                 idx = cmd.index("-i")
@@ -1007,6 +1150,7 @@ class SyntheticDecoder(BaseDecoder):
         pattern: str = "bars",
         finite_frames: int = 0,
         duration: Optional[float] = None,
+        start_seconds: float = 0.0,
     ) -> None:
         self.width = max(1, int(width))
         self.height = max(2, int(pixel_height))
@@ -1014,6 +1158,10 @@ class SyntheticDecoder(BaseDecoder):
         self.source = SyntheticVideoSource(self.width, self.height, seed=seed, pattern=pattern)
         self.finite_frames = max(0, int(finite_frames))
         self.duration = duration
+        try:
+            self.start_seconds = max(0.0, float(start_seconds))
+        except (TypeError, ValueError):
+            self.start_seconds = 0.0
         self.sequence = 0
         self._started = 0.0
         self._next = 0.0
@@ -1031,11 +1179,11 @@ class SyntheticDecoder(BaseDecoder):
         if self._stopped or self.ended:
             return None
         now = time.monotonic()
-        if self.duration is not None and now - self._started >= self.duration:
+        elapsed = self.start_seconds + max(0.0, now - self._started)
+        if self.duration is not None and elapsed >= self.duration:
             return None
         if now < self._next:
             return None
-        elapsed = now - self._started
         self.sequence += 1
         raw = self.source.frame_at(elapsed)
         self._latest = DecodedFrame(now, raw, self.width, self.height, self.sequence)
@@ -1050,8 +1198,10 @@ class SyntheticDecoder(BaseDecoder):
     def ended(self) -> bool:
         if self._stopped:
             return True
-        if self.duration is not None and self._started and time.monotonic() - self._started >= self.duration:
-            return True
+        if self.duration is not None and self._started:
+            elapsed = self.start_seconds + max(0.0, time.monotonic() - self._started)
+            if elapsed >= self.duration:
+                return True
         return False
 
     @property
@@ -1137,6 +1287,8 @@ class LiveVideoPlayer:
         offline_retry: float = 12.0,
         settings: Optional[LiveRenderSettings] = None,
         synthetic: bool = False,
+        single_shot: bool = False,
+        allow_remote_decode: bool = False,
     ) -> None:
         self.key = key
         self.resolver = resolver
@@ -1150,6 +1302,8 @@ class LiveVideoPlayer:
         self.offline_retry = max(0.01, float(offline_retry))
         self.settings = settings or LiveRenderSettings()
         self.synthetic = bool(synthetic)
+        self.single_shot = bool(single_shot)
+        self.allow_remote_decode = bool(allow_remote_decode)
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._worker: Optional[threading.Thread] = None
@@ -1205,7 +1359,7 @@ class LiveVideoPlayer:
         if self._worker is not None and self._worker.is_alive():
             return
         self._stop.clear()
-        if not self.synthetic and not self.ffmpeg:
+        if not self.synthetic and not self.ffmpeg and not self.allow_remote_decode:
             self._set_state("ffmpeg_missing", "FFMPEG NOT INSTALLED")
             self._offline_reason = "FFmpeg is required for live video. Install FFmpeg, then tune again."
             return
@@ -1234,13 +1388,27 @@ class LiveVideoPlayer:
         if self.decoder_factory is not None:
             return self.decoder_factory(source, self.width, self.pixel_height, self.fps)
         if source.synthetic or str(source.url).startswith("synthetic://"):
+            seed = source.synthetic_seed
+            if seed == 7 and self.key == "wildlife_live":
+                seed = 17
             return SyntheticDecoder(
                 self.width, self.pixel_height, fps=self.fps,
-                seed=7 if self.key != "wildlife_live" else 17,
+                seed=seed, pattern=source.synthetic_pattern,
+                start_seconds=source.start_seconds, duration=source.duration,
+            )
+        if source.remote_host:
+            return FfmpegDecoder(
+                source.url, self.width, self.pixel_height, fps=self.fps,
+                ffmpeg=None, headers=source.headers,
+                start_seconds=source.start_seconds,
+                remote_host=source.remote_host,
+                remote_ffmpeg=source.remote_ffmpeg,
+                remote_ssh_bin=source.remote_ssh,
             )
         return FfmpegDecoder(
             source.url, self.width, self.pixel_height, fps=self.fps,
             ffmpeg=self.ffmpeg, headers=source.headers,
+            start_seconds=source.start_seconds,
         )
 
     def _resolve(self) -> SourceResolution:
@@ -1268,6 +1436,8 @@ class LiveVideoPlayer:
                 self._set_state("offline", reason)
                 with self._lock:
                     self._offline_reason = reason
+                if self.single_shot:
+                    break
                 if self._stop.wait(self.offline_retry):
                     break
                 continue
@@ -1319,6 +1489,15 @@ class LiveVideoPlayer:
                     pass
                 if self._stop.is_set():
                     break
+                if self.single_shot:
+                    if produced:
+                        self._set_state("ended", "ENDED")
+                    else:
+                        reason = f"PLAYBACK FAILED: {source.label or 'MOVIE FILE'}"
+                        self._set_state("offline", reason)
+                        with self._lock:
+                            self._offline_reason = reason
+                    break
                 if not produced:
                     # Candidate failed before producing a frame: rotate to the
                     # next source, then after all fail retry resolution later.
@@ -1344,7 +1523,7 @@ class LiveVideoPlayer:
                 if index == 0:
                     # Loop on the same resolution entry.
                     continue
-            if self._stop.is_set():
+            if self._stop.is_set() or self.single_shot:
                 break
             if not resolution.sources:
                 continue
@@ -1570,7 +1749,8 @@ def draw_live_preview(
         label = f"CH {int(number):02d} {station}" if w >= 16 else f"CH {int(number):02d}"
         frame.text(x, y, label[:w], YELLOW, max_width=w)
         if w >= len(label) + 8:
-            frame.text(x + w - 8, y, "LIVE" if blink else "TV", CYAN, max_width=8)
+            badge = ("CINE" if blink else "TV") if kind == "cinema" else ("LIVE" if blink else "TV")
+            frame.text(x + w - 8, y, badge, CYAN, max_width=8)
     if h >= 3:
         # Small stylised terminal television with rolling scanline.
         bw = min(w, max(8, w - 4))
@@ -1595,6 +1775,8 @@ def draw_live_preview(
         frame.text(bx, top + max(0, h - 2), "+" + "-" * inner + "+", CYAN, max_width=bw)
     if h >= 2:
         note = "OFFLINE SLATE / STREAM STATUS"
-        if kind:
+        if kind == "cinema":
+            note = "CINEMA LIBRARY STATUS - NO DECODER"
+        elif kind:
             note = "HLS / DIRECT STATUS PREVIEW"
         frame.text(x, y + h - 1, note[:w], DIM, max_width=w)
