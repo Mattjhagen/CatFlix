@@ -276,19 +276,24 @@ MattFlix now starts on an original true-black **Midnight Home** launcher unless 
 
 Animated previews: [Home](assets/gifs/home-midnight.gif) · [Guide](assets/gifs/guide-midnight.gif). Regenerate with `python3 scripts/capture_midnight_screens.py`.
 
-## Shared playback engine — ASCII Theater, Fullscreen VLC and Fullscreen Chromium
+## Shared playback engine — Native fullscreen (mpv), VLC, Chromium and experimental ASCII
 
-MattFlix keeps its physical 80×30 terminal as the primary interface. Movies and authorized live broadcasts can use one shared playback preference with three modes:
+MattFlix keeps its physical 80×30 terminal as the primary interface, while video-backed channels play real fullscreen video on the physical monitor by default:
 
-1. **ASCII Theater** (default) — the built-in terminal engine; no display or extra player is needed.
-2. **Fullscreen VLC** — fullscreen VLC on an existing graphical display, paused/seeked through the VLC rc interface.
-3. **Fullscreen Chromium** — fullscreen Chromium kiosk with a private profile (`~/.cache/catflix/chromium-player`) and `--app=<uri>`.
+1. **Native mpv** (default) — borderless fullscreen video on the physical display (`CATFLIX_PLAYER_DISPLAY=:0`), black background, aspect-preserving, libass subtitles, OSD channel/program overlays. Tuning a video-backed channel starts playback automatically. A persistent idle mpv IPC host is reused for channel changes so decoding does not overlap.
+2. **Fullscreen VLC** — alternative fullscreen VLC, paused/seeked through the VLC rc interface.
+3. **Fullscreen Chromium** — kiosk with a private profile (`~/.cache/catflix/chromium-player`) and `--app=<uri>`, used for official browser viewing pages and YouTube.
+4. **ASCII Video (Experimental)** — optional terminal conversion only. It is never selected automatically, and native playback never silently falls back to ASCII video. Original ASCII animated channels remain unchanged in both modes.
 
-**Choose a mode:** press `P` during playback or in the CH 38 movie browser to open the Midnight playback chooser (`↑/↓` or Spotlight Next/Back, Enter/Top to apply, Esc to cancel), or set it in **Home → Settings → Playback mode**. The preference is saved in `state.json` for movies and live broadcasts. CLI: `--playback-mode ascii|vlc|chromium`; environment: `CATFLIX_PLAYBACK_MODE`.
+**Choose a mode:** press `P` during playback or in the CH 38 movie browser to open the playback chooser (`↑/↓` or Spotlight Next/Back, Enter/Top to apply, Esc to cancel), or set it in **Home → Settings → Playback mode**. CLI: `--playback-mode mpv|vlc|chromium|ascii`; environment: `CATFLIX_PLAYBACK_MODE`. Tuning a live, CH 38 or virtual linear channel in a native mode starts the persistent fullscreen player automatically; if no authorized source or an unavailable player is detected, MattFlix reports the reason and does not start a terminal video decoder.
 
-**What happens:** before launch, MattFlix verifies a non-root user, the selected player executable and an existing graphical display socket. It suspends the controller and terminal, runs the player, and restores the terminal plus the previous menu/browser/guide selection on return. Double-press Spotlight Top returns to MattFlix. While VLC is active, Spotlight Top pauses/resumes and Next/Back seek ±10 s; keyboard Space, Left/Right, `q`/Esc also work. Chromium supports return and `q`/Esc only; pause/seek are not claimed there. Movie positions are tracked and saved to private Cinema state; VLC resumes with `--start-time`, Chromium with `#t=`. Player processes run in their own process group and are stopped, escalated if needed and reaped so none are orphaned.
+**Native controls:** during mpv playback use numeric channel tuning, circular channel up/down, Last Channel (`Z`), Guide (`F`/`F1`), Home (`G`/Home), play/pause (Space), volume (`+`/`-`), mute (`M`), rewind/fast-forward (Left/Right or `,`/`.`), subtitles (`T`), Start Over (`R`), Go Live (`V`) and Exit (`Q`/Esc). Spotlight Top pause/select, Middle up/down, Next/Back seek and Bottom actions map to the same actions; Cardputer/Bluetooth remotes use F1–F12 mappings. Only the watched channel is active; mpv is stopped and reaped on exit.
 
-**Honest fallback:** if no graphical session, player or display socket exists, the mode is unavailable, the movie is synthetic, the file is missing, or the player fails/exits unexpectedly, MattFlix reports the real reason and continues in ASCII Theater. Synthetic live test sources also stay in ASCII Theater. External live playback is limited to the verified public channels **CH 34–37**. **CH 47 remains Aviation Live** and is never overwritten; future local television channels must use currently unused numbers.
+**Scheduled and on-demand playback:** virtual linear channels CH 40–46 and 48–52, and CH 38, calculate the elapsed position in the scheduled program and begin at the live position, continue automatically to the next slot, and support Start Over/Go Live. On-demand R510 movies and episodes stream through a read-only SSHFS mount (`~/.cache/catflix/sshfs`) instead of copying the whole file to Kali; posters, descriptions, history, resume, episode/season selection, autoplay next episode, favorites, subtitles and casting are preserved. Local/synthetic test movies without a native file are reported honestly and require the explicit experimental ASCII mode.
+
+**Performance and display safety:** hardware decoding uses `--hwdec=auto-safe` only when an accessible DRM render node (`/dev/dri/renderD*`) is detected; otherwise software decode is used. MattFlix verifies a non-root user, the player executable and an existing display socket before launch. The configured production wrapper uses the physical X11 session `:0` (not XRDP `:10`) plus the physical VT handoff helper, preserving tty4, XRDP, SSH and display security. Player processes run in their own process group and are stopped, escalated if needed and reaped so none are orphaned.
+
+**No silent fallback:** if the player or display is unavailable, a movie file is missing, or a source is synthetic, MattFlix reports the real reason and does not convert real video to ASCII behind your back. Choose **ASCII Video (Experimental)** explicitly with `P` or `--playback-mode ascii` for test footage. External live playback is limited to the verified public channels **CH 34–37**. **CH 47 remains Aviation Live** and is never overwritten; future local television channels must use currently unused numbers.
 
 ### Owner-approved graphical setup (not applied by this code)
 
@@ -334,15 +339,15 @@ MattFlix never starts an X server, changes display-manager/Xorg/boot configurati
    vlc --version
    ```
 
-   Do not run VLC/Chromium or MattFlix with `sudo`. If you do not approve this change, use Fullscreen Chromium or ASCII Theater.
+   Do not run VLC/Chromium/mpv or MattFlix with `sudo`. If you do not approve this change, use Fullscreen Chromium or the explicit experimental ASCII Video mode.
 
-5. **Optional environment overrides:** `CATFLIX_PLAYER_DISPLAY` selects a display without changing `DISPLAY`; `CATFLIX_VLC_BIN` and `CATFLIX_CHROMIUM_BIN` select alternate executables; `CATFLIX_CHROMIUM_PROFILE_DIR` overrides the private Chromium profile; `CATFLIX_X11_SOCKET_DIR` overrides the local X socket directory check (for example in isolated tests).
+5. **Optional environment overrides:** `CATFLIX_PLAYER_DISPLAY` selects a display without changing `DISPLAY`; `CATFLIX_MPV_BIN`, `CATFLIX_VLC_BIN` and `CATFLIX_CHROMIUM_BIN` select alternate executables (the production wrapper uses the physical VT helpers under `~/.local/libexec/catflix-vt/`); `CATFLIX_CHROMIUM_PROFILE_DIR` overrides the private Chromium profile; `CATFLIX_MPV_IPC_DIR` overrides the mpv IPC directory; `CATFLIX_SSHFS_BIN` and `CATFLIX_SSHFS_MOUNT_DIR` override read-only SSHFS paths; `CATFLIX_DRI_DIR` overrides DRM render-node detection; `CATFLIX_X11_SOCKET_DIR` overrides the local X socket directory check (for example in isolated tests).
 
 ![Playback mode chooser at 80x30](assets/midnight/playback-chooser-80x30.png)
 
 *Live 80×30 capture of the Midnight playback chooser with real availability detection (no display exported in this worktree shell).*
 
-Validation on this worktree: `tests/test_playback.py` covers availability/root/display detection, command construction, process-group cleanup, terminal suspend/restore, chooser/settings, resume, Spotlight return, failures and fallback; real Chromium kiosk was launched in an isolated Xvfb with synthetic HTML, stayed alive, stopped cleanly with no orphan. Real VLC, physical display/Spotlight and real movie/live playback on an owner-approved session remain pending checks.
+Validation on this worktree: `tests/test_playback.py` covers availability/root/display detection, command construction, process-group cleanup, terminal suspend/restore, chooser/settings, resume, Spotlight return and explicit failure handling without ASCII fallback; `tests/test_native_playback.py` covers mpv/VLC/Chromium/ASCII modes, hardware-decode detection, persistent mpv IPC with real synthetic media (including pause/seek/volume/mute/subtitles/failure/cleanup), automatic tuning, remote channel changes, scheduled positioning, auto-continue, Start Over/Go Live, intermission decoder-free state, live reconnect, on-demand autoplay next episode, read-only SSHFS streaming and subtitles. A synthetic movie with audio and subtitles was played fullscreen through the real app/mpv on an isolated Xvfb display; screenshot: `assets/validation-v2.6/native-movie-fullscreen.png`. Physical-monitor, live authorized stream, Spotlight hardware and XRDP coexistence checks still require the owner's physical session.
 
 ## What's new in v2.2 — The Broadcast Update
 
@@ -1323,7 +1328,7 @@ TERM=xterm-256color MattFlix
 | `--eco` | Shorthand for `--mode eco` |
 | `--fps N` | Explicit target FPS, 1–60; takes precedence over `--mode`/`--eco` |
 | `--startup home|guide|last` | Startup screen when no channel is given (default `home`; env `CATFLIX_STARTUP`). Saved preference is changed in Home → Settings. |
-| `--playback-mode ascii|vlc|chromium` | Preferred playback mode for movies and authorized live TV (default `ascii`; env `CATFLIX_PLAYBACK_MODE`). Saved preference is changed in Home → Settings or the `P` chooser; falls back to ASCII Theater when unavailable. |
+| `--playback-mode mpv|vlc|chromium|ascii` | Preferred playback mode for movies, live TV and virtual channels (default `mpv` native fullscreen; env `CATFLIX_PLAYBACK_MODE`). Saved preference is changed in Home → Settings or the `P` chooser; native modes never fall back silently to ASCII video. |
 | `--open-guide` | Start directly in the channel guide (used after interactive detach); skips the startup logo |
 | `--resume-last` | Start on the last watched channel from the state file, or open the guide if none is saved |
 | `--hud-diagnostics` | Show measured FPS and estimated CPU use in the HUD |
@@ -1590,7 +1595,7 @@ TMDB candidates are scored against the normalized title, alternative/original ti
 Open the CH 38 browser with `O`, then press `D` or `I` on a movie or episode. The true-black Midnight detail page shows:
 
 - ANSI poster preview (true-colour half-block renderer in `artwork.py`; the curses page uses the centralized Midnight palette with an ASCII fallback), title, synopsis, release year, runtime, rating, genres, director and cast.
-- `Enter` watch now / resume, `R` resume, `B` play from beginning (uses the selected playback mode: ASCII Theater, Fullscreen VLC or Fullscreen Chromium), `T` trailer, `V` graphical artwork viewer, `F` favorite, `P` player selection, `S` subtitles, `M` manual metadata match, `Esc` back.
+   - `Enter` watch now / resume, `R` resume, `B` play from beginning (uses the selected playback mode: native mpv, Fullscreen VLC, Fullscreen Chromium or experimental ASCII Video), `T` trailer, `V` graphical artwork viewer, `F` favorite, `P` player selection, `S` subtitles, `M` manual metadata match, `Esc` back.
 - For television: `Left`/`Right` changes season; `Up`/`Down` selects an episode; the season description and selected episode description appear with the list.
 - `M` opens a TMDB search prefilled with the local title. Type or edit the query, press `Enter`, choose a result with `Up`/`Down` and save with `Enter`. Ambiguous titles are never guessed automatically; the manual match is saved privately and reused later.
 - Official trailers open only their official viewing page (YouTube) in fullscreen Chromium. MattFlix does not download, rehost or embed unofficial copies. When Chromium or a graphical display is unavailable, the page shows the reason and the official page URL instead of failing.
