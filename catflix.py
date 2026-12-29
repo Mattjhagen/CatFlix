@@ -95,7 +95,7 @@ from media_detail import MediaDetail
 from metadata import MetadataService
 from aviation import AVIATION_YOUTUBE_STREAMS_URL
 from youtube_app import YouTubeApp, draw_config_input
-from youtube_official import parse_youtube_target, youtube_search_url
+from youtube_official import parse_youtube_target, youtube_search_url, resolve_youtube_playback_url
 from youtube_service import YouTubeService
 from playback import (
     DEFAULT_PLAYBACK_MODE,
@@ -4435,10 +4435,20 @@ class MattFlixApp:
             "trailer": "TRAILER", "aviation": "AVIATION YOUTUBE",
             "news": "NEWS VIDEO", "public": "PUBLIC BROADCAST",
         }.get(context, "YOUTUBE")
+        provider = "official-youtube"
+        try:
+            provider = str(getattr(self.app_settings, "youtube_playback_provider", provider) or provider)
+        except Exception:
+            pass
+        resolved = resolve_youtube_playback_url(target, provider)
+        if not resolved:
+            resolved = getattr(target, "url", "") or ""
+            provider = "official-youtube"
+        source_label = "OFFICIAL YOUTUBE VIEWING PAGE" if provider == "official-youtube" else "YOUT-UBE PLAYBACK PROVIDER"
         media = PlaybackMedia(
             kind="youtube" if context == "youtube" else context,
-            title=str(title or "YouTube"), source=target.url, browser_source=target.url,
-            source_label="OFFICIAL YOUTUBE VIEWING PAGE",
+            title=str(title or "YouTube"), source=resolved, browser_source=resolved,
+            source_label=source_label,
         )
         availability = detect_player("chromium", env=self._player_env, socket_dir=self._player_socket_dir)
         if not availability.available:
@@ -4449,6 +4459,20 @@ class MattFlixApp:
                 self.notify(message, seconds=4.0)
             return False
         result = self._run_graphical_playback(media, "chromium")
+        if result.status in ("failed", "fallback") and provider != "official-youtube":
+            fallback_url = getattr(target, "url", "") or ""
+            if fallback_url and fallback_url != resolved:
+                fallback_media = PlaybackMedia(
+                    kind=media.kind, title=media.title, source=fallback_url, browser_source=fallback_url,
+                    source_label="OFFICIAL YOUTUBE VIEWING PAGE (FALLBACK)",
+                )
+                result = self._run_graphical_playback(fallback_media, "chromium")
+                if result.status in ("completed", "exited", "stopped"):
+                    if context == "youtube":
+                        self._youtube_feedback("RETURNED TO MATTFLIX · YOUTUBE", 2.4)
+                    else:
+                        self.notify(f"RETURNED TO MATTFLIX · {prefix}", seconds=2.4)
+                    return True
         if result.status in ("failed", "fallback"):
             message = (result.error or f"{prefix} FAILED") + " - OFFICIAL PAGE: " + target.url
             if context == "youtube":

@@ -368,3 +368,81 @@ __all__ = [
     "youtube_shorts_url",
     "youtube_watch_url",
 ]
+
+
+YOUT_UBE_REDIRECT_BASE = "https://www.yout-ube.com"
+YOUT_UBE_PLAYER_BASE = "https://yout-ube.mattjhagen.xyz/player.html"
+
+YOUTUBE_PLAYBACK_PROVIDERS = ("yout-ube-redirect", "yout-ube-queue-player", "official-youtube")
+
+
+def _safe_youtube_id(value: Any) -> str:
+    clean = str(value or "").strip()
+    return clean if YOUTUBE_VIDEO_ID_RE.match(clean) else ""
+
+
+def _safe_playlist_id(value: Any) -> str:
+    clean = str(value or "").strip()
+    return clean if YOUTUBE_PLAYLIST_ID_RE.match(clean) else ""
+
+
+def yout_ube_redirect_url(target: Any) -> str:
+    """Convert a validated YouTube target using the yout-ube redirect rules."""
+    if not isinstance(target, YouTubeTarget):
+        return ""
+    vid = _safe_youtube_id(getattr(target, "video_id", ""))
+    pid = _safe_playlist_id(getattr(target, "playlist_id", ""))
+    kind = str(getattr(target, "kind", "") or "").lower()
+    if kind == "playlist" and pid and not vid:
+        params = urllib.parse.urlencode({"list": pid})
+        return f"{YOUT_UBE_REDIRECT_BASE}/embed/videoseries?{params}"
+    if kind == "shorts" and vid:
+        return f"{YOUT_UBE_REDIRECT_BASE}/shorts/{vid}"
+    if kind == "live" and vid:
+        return f"{YOUT_UBE_REDIRECT_BASE}/live/{vid}"
+    if kind == "embed" and vid:
+        return f"{YOUT_UBE_REDIRECT_BASE}/embed/{vid}"
+    if vid:
+        params = {"v": vid}
+        if pid:
+            params["list"] = pid
+        return f"{YOUT_UBE_REDIRECT_BASE}/watch?{urllib.parse.urlencode(params)}"
+    if pid:
+        params = urllib.parse.urlencode({"list": pid})
+        return f"{YOUT_UBE_REDIRECT_BASE}/embed/videoseries?{params}"
+    return ""
+
+
+def yout_ube_player_url(target: Any) -> str:
+    """Build the hosted yout-ube queue-player URL for a validated target."""
+    if not isinstance(target, YouTubeTarget):
+        return ""
+    vid = _safe_youtube_id(getattr(target, "video_id", ""))
+    pid = _safe_playlist_id(getattr(target, "playlist_id", ""))
+    params = {"autoplay": "1", "iv_load_policy": "3"}
+    if pid and not vid:
+        params["list"] = pid
+        return f"{YOUT_UBE_PLAYER_BASE}?{urllib.parse.urlencode(params)}"
+    if not vid:
+        return ""
+    params["v"] = vid
+    if pid:
+        params["list"] = pid
+        params["loop"] = "1"
+    else:
+        params["loop"] = "0"
+    return f"{YOUT_UBE_PLAYER_BASE}?{urllib.parse.urlencode(params)}"
+
+
+def resolve_youtube_playback_url(target: Any, provider: str = "yout-ube-redirect") -> str:
+    """Return the URL MattFlix should open for a YouTube target."""
+    provider = str(provider or "").strip().lower()
+    if provider in ("yout-ube-redirect", "redirect"):
+        url = yout_ube_redirect_url(target)
+        return url or (getattr(target, "url", "") if isinstance(target, YouTubeTarget) else "")
+    if provider in ("yout-ube-queue-player", "queue-player", "player"):
+        url = yout_ube_player_url(target)
+        return url or (getattr(target, "url", "") if isinstance(target, YouTubeTarget) else "")
+    if isinstance(target, YouTubeTarget):
+        return str(getattr(target, "url", "") or "")
+    return ""

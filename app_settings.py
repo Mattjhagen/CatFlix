@@ -38,6 +38,7 @@ class AppSettings:
     direct_play: bool = True
     max_transcodes: int = 1
     personalized_recommendations: bool = True
+    youtube_playback_provider: str = "yout-ube-redirect"
 
     def to_dict(self) -> Dict[str, Any]:
         return dataclasses.asdict(self)
@@ -73,6 +74,9 @@ class AppSettings:
         quality = str(raw.get("preferred_quality") or base.preferred_quality).strip().lower()[:20]
         if quality not in ("auto", "original", "1080p", "720p", "480p"):
             quality = base.preferred_quality
+        provider = str(raw.get("youtube_playback_provider") or base.youtube_playback_provider).strip().lower()[:40]
+        if provider not in ("yout-ube-redirect", "yout-ube-queue-player", "official-youtube"):
+            provider = base.youtube_playback_provider
         try:
             max_transcodes = int(raw.get("max_transcodes", base.max_transcodes))
         except (TypeError, ValueError):
@@ -89,8 +93,11 @@ class AppSettings:
             direct_play=_bool("direct_play"),
             max_transcodes=max(0, min(8, max_transcodes)),
             personalized_recommendations=_bool("personalized_recommendations"),
+            youtube_playback_provider=provider,
         )
 
+
+YOUTUBE_PROVIDER_OPTIONS = ("yout-ube-redirect", "yout-ube-queue-player", "official-youtube")
 
 # (field, label, options / type)
 SETTING_ROWS: Tuple[Tuple[str, str, Any], ...] = (
@@ -100,6 +107,7 @@ SETTING_ROWS: Tuple[Tuple[str, str, Any], ...] = (
     ("sleep_timer_minutes", "SLEEP TIMER", SLEEP_TIMER_OPTIONS),
     ("skip_intro", "SKIP INTRO (VERIFIED MARKERS)", ("on_off",)),
     ("skip_credits", "SKIP CREDITS (VERIFIED MARKERS)", ("on_off",)),
+    ("youtube_playback_provider", "YOUTUBE PLAYBACK PROVIDER", YOUTUBE_PROVIDER_OPTIONS),
 )
 
 
@@ -113,6 +121,13 @@ def format_setting(settings: AppSettings, field: str) -> str:
         return "OFF" if not int(value or 0) else f"{int(value)} HOURS"
     if field == "sleep_timer_minutes":
         return "OFF" if not int(value or 0) else f"{int(value)} MINUTES"
+    if field == "youtube_playback_provider":
+        labels = {
+            "yout-ube-redirect": "YOUT-UBE REDIRECT",
+            "yout-ube-queue-player": "YOUT-UBE QUEUE PLAYER",
+            "official-youtube": "OFFICIAL YOUTUBE",
+        }
+        return labels.get(str(value), str(value).upper())
     return str(value)
 
 
@@ -126,6 +141,7 @@ def cycle_setting(settings: AppSettings, field: str) -> AppSettings:
         "autoplay_countdown": AUTOPLAY_COUNTDOWN_OPTIONS,
         "still_watching_hours": STILL_WATCHING_OPTIONS,
         "sleep_timer_minutes": SLEEP_TIMER_OPTIONS,
+        "youtube_playback_provider": YOUTUBE_PROVIDER_OPTIONS,
     }
     options = options_map.get(field)
     if not options:
