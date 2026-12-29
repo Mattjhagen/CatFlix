@@ -1,15 +1,22 @@
-"""Tests for cold-boot recovery preparation, single-instance lock and helpers."""
+"""Tests for dedicated tty4 session preparation, single-instance lock and helpers."""
 
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import getpass
 import io
+import json
 import os
+import pty
+import select
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import termios
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,11 +25,15 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import catflix  # noqa: E402
+import quicklaunch  # noqa: E402
 
 INSTALLER = ROOT / "scripts" / "install-coldboot-recovery.sh"
-COLD_BOOT_ZSH = ROOT / "scripts" / "catflix-coldboot.zsh"
+SESSION = ROOT / "scripts" / "catflix-tty4-session"
 RECONNECT = ROOT / "scripts" / "catflix-spotlight-reconnect"
 REBOOT_CHECK = ROOT / "scripts" / "verify-reboot-acceptance.sh"
+
+LEGACY_MARK = "# >>> MattFlix cold-boot recovery (V2.5 tty4 only) >>>"
+LEGACY_END = "# <<< MattFlix cold-boot recovery (V2.5 tty4 only) <<<"
 
 
 class SingleInstanceTests(unittest.TestCase):
@@ -93,29 +104,50 @@ class ColdBootInstallerTests(unittest.TestCase):
             original = zshrc.read_text(encoding="utf-8")
             proc = self._run(env, "--dry-run")
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            self.assertIn("getty@tty4.service.d/10-mattflix-autologin.conf", proc.stdout)
+            self.assertIn("mattflix-tty4.service", proc.stdout)
             self.assertIn("mattflix-console-vt.service", proc.stdout)
+            self.assertNotIn("getty@tty4.service.d/10-mattflix-autologin.conf: install", proc.stdout)
             self.assertEqual(zshrc.read_text(encoding="utf-8"), original)
+            self.assertFalse((systemd_dir / "mattflix-tty4.service").exists())
             self.assertFalse((systemd_dir / "mattflix-console-vt.service").exists())
             self.assertFalse((home / ".config/catflix/coldboot.enabled").exists())
             self.assertFalse(log.exists())
 
-    def test_apply_is_idempotent_and_rollback_only_removes_our_changes(self) -> None:
+    def test_apply_installs_dedicated_session_no_autologin_and_rollback_is_clean(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             env, home, systemd_dir, zshrc, log = self._make_env(base)
+            # Simulate leftovers from the earlier autologin meeting plan.
+            legacy_getty = systemd_dir / "getty@tty4.service.d/10-mattflix-autologin.conf"
+            legacy_getty.parent.mkdir()
+            legacy_getty.write_text("ExecStart=-/usr/sbin/agetty --autologin matt - ${TERM}\n", encoding="utf-8")
+            with zshrc.open("a", encoding="utf-8") as handle:
+                handle.write(f"\n{LEGACY_MARK}\nlegacy helper\n{LEGACY_END}\n")
             user = getpass.getuser()
             proc = self._run(env, "--apply")
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            getty = systemd_dir / "getty@tty4.service.d/10-mattflix-autologin.conf"
-            self.assertTrue(getty.is_file())
-            getty_text = getty.read_text(encoding="utf-8")
-            self.assertIn(f"--autologin {user}", getty_text)
-            self.assertNotIn("--autologin root", getty_text)
-            self.assertTrue((systemd_dir / "mattflix-console-vt.service").is_file())
-            helper = home / ".local/libexec/catflix-boot/catflix-coldboot.zsh"
+
+            unit = systemd_dir / "mattflix-tty4.service"
+            vt_unit = systemd_dir / "mattflix-console-vt.service"
+            self.assertTrue(unit.is_file())
+            self.assertTrue(vt_unit.is_file())
+            unit_text = unit.read_text(encoding="utf-8")
+            self.assertIn(f"User={user}", unit_text)
+            self.assertIn("PAMName=login", unit_text)
+            self.assertIn("TTYPath=/dev/tty4", unit_text)
+            self.assertIn("StandardInput=tty", unit_text)
+            self.assertIn("TTYRows=30", unit_text)
+            self.assertIn("TTYColumns=80", unit_text)
+            self.assertNotIn("--autologin", unit_text)
+            self.assertNotIn("ExecStart=-/usr/sbin/agetty", unit_text)
+            self.assertFalse(legacy_getty.exists())
+            vt_text = vt_unit.read_text(encoding="utf-8")
+            self.assertIn("Wants=mattflix-tty4.service", vt_text)
+            self.assertNotIn("Wants=getty@tty4.service", vt_text)
+
+            helper = home / ".local/libexec/catflix-boot/catflix-tty4-session"
             reconnect = home / ".local/libexec/catflix-boot/catflix-spotlight-reconnect"
-            self.assertTrue(helper.is_file())
+            self.assertTrue(helper.is_file() and os.access(helper, os.X_OK))
             self.assertTrue(reconnect.is_file() and os.access(reconnect, os.X_OK))
             self.assertTrue((home / ".config/systemd/user/mattflix-spotlight-reconnect.service").is_file())
             self.assertTrue((home / ".config/systemd/user/mattflix-spotlight-reconnect.timer").is_file())
@@ -124,29 +156,29 @@ class ColdBootInstallerTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(state.stat().st_mode), 0o600)
             text = zshrc.read_text(encoding="utf-8")
             self.assertIn("export KEEP=1", text)
-            self.assertEqual(text.count(">>> MattFlix cold-boot recovery"), 1)
-            self.assertEqual(text.count("<<< MattFlix cold-boot recovery"), 1)
+            self.assertNotIn(LEGACY_MARK, text)
+            self.assertNotIn("legacy helper", text)
             syntax = subprocess.run(["zsh", "-n", str(zshrc)], capture_output=True, text=True, timeout=10)
-            self.assertEqual(syntax.returncode, 0, syntax.stderr)
-            syntax = subprocess.run(["zsh", "-n", str(COLD_BOOT_ZSH)], capture_output=True, text=True, timeout=10)
             self.assertEqual(syntax.returncode, 0, syntax.stderr)
             log_text = log.read_text(encoding="utf-8")
             self.assertIn("daemon-reload", log_text)
-            self.assertIn("enable getty@tty4.service mattflix-console-vt.service", log_text)
+            self.assertIn("disable getty@tty4.service", log_text)
+            self.assertIn("enable mattflix-tty4.service mattflix-console-vt.service", log_text)
             self.assertIn("--user enable --now mattflix-spotlight-reconnect.timer", log_text)
+            self.assertNotIn("enable getty@tty4.service", log_text)
             backup_dir = (base / "backups/coldboot-latest").read_text().strip()
             self.assertTrue((Path(backup_dir) / "zshrc.before").is_file())
 
+            # Idempotent second apply, then rollback preserves unrelated zsh content.
             proc = self._run(env, "--apply")
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            self.assertEqual(zshrc.read_text(encoding="utf-8").count(">>> MattFlix cold-boot recovery"), 1)
-
             with zshrc.open("a", encoding="utf-8") as handle:
                 handle.write("export AFTER_ROLLBACK=1\n")
             proc = self._run(env, "--rollback")
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            self.assertFalse(getty.exists())
-            self.assertFalse((systemd_dir / "mattflix-console-vt.service").exists())
+            self.assertFalse(legacy_getty.exists())
+            self.assertFalse(unit.exists())
+            self.assertFalse(vt_unit.exists())
             self.assertFalse(helper.exists())
             self.assertFalse(reconnect.exists())
             self.assertFalse(state.exists())
@@ -155,12 +187,219 @@ class ColdBootInstallerTests(unittest.TestCase):
             text = zshrc.read_text(encoding="utf-8")
             self.assertIn("export KEEP=1", text)
             self.assertIn("export AFTER_ROLLBACK=1", text)
-            self.assertNotIn(">>> MattFlix cold-boot recovery", text)
-            self.assertNotIn("<<< MattFlix cold-boot recovery", text)
+            self.assertNotIn(LEGACY_MARK, text)
             log_text = log.read_text(encoding="utf-8")
-            self.assertIn("disable mattflix-console-vt.service getty@tty4.service", log_text)
+            self.assertIn("disable --now mattflix-tty4.service mattflix-console-vt.service", log_text)
             self.assertIn("--user disable --now mattflix-spotlight-reconnect.timer", log_text)
-            self.assertTrue((Path(backup_dir) / "zshrc.before").is_file())
+
+
+
+class Tty4SessionTests(unittest.TestCase):
+    def _fake_launcher(self, path: Path) -> None:
+        path.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys, time\n"
+            "with open(os.environ['FAKE_SESSION_LOG'], 'a', encoding='utf-8') as h:\n"
+            "    h.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            "print('FAKE_APP_START ' + ' '.join(sys.argv[1:]), flush=True)\n"
+            "time.sleep(float(os.environ.get('FAKE_APP_SLEEP', '0.05')))\n",
+            encoding="utf-8",
+        )
+        path.chmod(0o755)
+
+    def _fake_quicklaunch(self, path: Path) -> None:
+        path.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, sys, time\n"
+            "marker = os.environ['FAKE_QL_MARKER']\n"
+            "if not os.path.exists(marker):\n"
+            "    open(marker, 'w', encoding='utf-8').write('1')\n"
+            "    time.sleep(float(os.environ.get('FAKE_QL_DELAY', '0.1')))\n"
+            "    print('LAUNCH', flush=True)\n"
+            "    time.sleep(0.5)\n"
+            "else:\n"
+            "    time.sleep(30)\n",
+            encoding="utf-8",
+        )
+        path.chmod(0o755)
+
+    def _pty_run(self, env: dict, *, send_enter: bool = False, timeout: float = 8.0):
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, b"\x1e\x00\x50\x00\x00\x00\x00\x00")
+        tty_name = os.ttyname(slave)
+        env = dict(env)
+        env["CATFLIX_SESSION_TTY"] = tty_name
+
+        def preexec() -> None:
+            os.setsid()
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+        proc = subprocess.Popen(
+            [sys.executable, str(SESSION)],
+            stdin=slave, stdout=slave, stderr=slave,
+            env=env, preexec_fn=preexec, close_fds=True,
+        )
+        os.close(slave)
+        output = ""
+        entered = 0
+        deadline = time.monotonic() + timeout
+        try:
+            while time.monotonic() < deadline:
+                ready, _, _ = select.select([master], [], [], 0.05)
+                if ready:
+                    try:
+                        chunk = os.read(master, 65536)
+                    except OSError:
+                        chunk = b""
+                    if chunk:
+                        output += chunk.decode("utf-8", "replace")
+                if send_enter and output.count("MattFlix is closed.") > entered:
+                    entered = output.count("MattFlix is closed.")
+                    if entered == 1:
+                        os.write(master, b"\r")
+                if proc.poll() is not None:
+                    break
+                if send_enter and entered >= 2:
+                    # Second idle screen reached; stop the service cleanly.
+                    proc.send_signal(signal.SIGTERM)
+                    send_enter = False
+            if proc.poll() is None:
+                proc.send_signal(signal.SIGTERM)
+            try:
+                rc = proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                rc = proc.wait(timeout=2)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=2)
+            try:
+                os.close(master)
+            except OSError:
+                pass
+        return rc, output, tty_name
+
+    def test_allowed_reason_blocks_root_missing_state_and_forbidden_env(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"HOME": tmp, "PATH": os.environ.get("PATH", ""), "CATFLIX_COLDBOOT_STATE_FILE": str(Path(tmp) / "missing")}
+            import importlib.machinery
+            import importlib.util
+
+            loader = importlib.machinery.SourceFileLoader("catflix_tty4_session", str(SESSION))
+            spec = importlib.util.spec_from_loader(loader.name, loader)
+            assert spec is not None
+            module = importlib.util.module_from_spec(spec)
+            loader.exec_module(module)
+            self.assertIn("missing", module.allowed_reason("/dev/tty4", env))
+            state = Path(tmp) / "enabled"
+            state.write_text("enabled\n", encoding="utf-8")
+            env["CATFLIX_COLDBOOT_STATE_FILE"] = str(state)
+            self.assertIn("SSH_CONNECTION", module.allowed_reason("/dev/tty4", {**env, "SSH_CONNECTION": "x"}))
+            self.assertEqual(module.allowed_reason("/dev/tty4", env), "")
+            with mock.patch.object(os, "geteuid", return_value=0):
+                self.assertIn("root", module.allowed_reason("/dev/tty4", env))
+
+    def test_pty_starts_app_once_then_idle_enter_restarts_without_shell(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            launcher = base / "mattflix"
+            self._fake_launcher(launcher)
+            log = base / "launches.jsonl"
+            state = base / "coldboot.enabled"
+            state.write_text("enabled\n", encoding="utf-8")
+            env = {
+                "HOME": tmp,
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "TERM": "linux",
+                "LANG": "C.UTF-8",
+                "CATFLIX_COLDBOOT_STATE_FILE": str(state),
+                "CATFLIX_SESSION_LAUNCHER": str(launcher),
+                "CATFLIX_SESSION_QUICKLAUNCH_CLI": str(base / "no-quicklaunch"),
+                "FAKE_SESSION_LOG": str(log),
+                "XDG_RUNTIME_DIR": tmp,
+            }
+            rc, output, tty_name = self._pty_run(env, send_enter=True)
+            self.assertEqual(rc, 0, output)
+            lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(lines, [[], []])
+            self.assertGreaterEqual(output.count("MattFlix is closed."), 2)
+            self.assertIn("authenticated login console", output)
+            self.assertIn("FAKE_APP_START", output)
+            self.assertNotIn("zsh", output.lower())
+
+    def test_quicklaunch_launch_uses_eco_and_wrapper_is_idle_owner(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            launcher = base / "mattflix"
+            self._fake_launcher(launcher)
+            ql = base / "catflix-quicklaunch"
+            self._fake_quicklaunch(ql)
+            log = base / "launches.jsonl"
+            state = base / "coldboot.enabled"
+            state.write_text("enabled\n", encoding="utf-8")
+            env = {
+                "HOME": tmp,
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "TERM": "linux",
+                "LANG": "C.UTF-8",
+                "CATFLIX_COLDBOOT_STATE_FILE": str(state),
+                "CATFLIX_SESSION_LAUNCHER": str(launcher),
+                "CATFLIX_SESSION_QUICKLAUNCH_CLI": str(ql),
+                "FAKE_SESSION_LOG": str(log),
+                "FAKE_QL_MARKER": str(base / "ql.marker"),
+                "FAKE_QL_DELAY": "0.1",
+                "XDG_RUNTIME_DIR": tmp,
+            }
+            # Start manually to inspect the wrapper as QuickLaunch owner while idle.
+            master, slave = pty.openpty()
+            tty_name = os.ttyname(slave)
+            env["CATFLIX_SESSION_TTY"] = tty_name
+
+            def preexec() -> None:
+                os.setsid()
+                fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+            proc = subprocess.Popen(
+                [sys.executable, str(SESSION)], stdin=slave, stdout=slave, stderr=slave,
+                env=env, preexec_fn=preexec, close_fds=True,
+            )
+            os.close(slave)
+            output = ""
+            deadline = time.monotonic() + 8
+            try:
+                while time.monotonic() < deadline and output.count("MattFlix is closed.") < 1:
+                    ready, _, _ = select.select([master], [], [], 0.05)
+                    if ready:
+                        try:
+                            output += os.read(master, 65536).decode("utf-8", "replace")
+                        except OSError:
+                            pass
+                # While idle the wrapper itself satisfies QuickLaunch's owner check.
+                idle, reason = quicklaunch.shell_is_idle(tty_name, proc.pid)
+                self.assertTrue(idle, reason)
+                while time.monotonic() < deadline:
+                    ready, _, _ = select.select([master], [], [], 0.05)
+                    if ready:
+                        try:
+                            output += os.read(master, 65536).decode("utf-8", "replace")
+                        except OSError:
+                            pass
+                    if log.exists() and len(log.read_text(encoding="utf-8").splitlines()) >= 2:
+                        break
+                proc.send_signal(signal.SIGTERM)
+                rc = proc.wait(timeout=4)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=2)
+                try:
+                    os.close(master)
+                except OSError:
+                    pass
+            self.assertEqual(rc, 0, output)
+            lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(lines, [[], ["--eco"]])
 
 
 class SpotlightReconnectTests(unittest.TestCase):
@@ -264,7 +503,10 @@ class ScriptSyntaxTests(unittest.TestCase):
             capture_output=True, text=True,
         )
         self.assertEqual(rc.returncode, 0, rc.stderr)
-        rc = subprocess.run(["zsh", "-n", str(COLD_BOOT_ZSH)], capture_output=True, text=True)
+        rc = subprocess.run(
+            [sys.executable, "-m", "py_compile", str(SESSION)],
+            capture_output=True, text=True,
+        )
         self.assertEqual(rc.returncode, 0, rc.stderr)
 
 

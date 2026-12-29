@@ -1,0 +1,46 @@
+# MattFlix dedicated physical tty4 session.
+# Installed by scripts/install-coldboot-recovery.sh after explicit approval.
+# Runs as the normal MattFlix user, never as root, and opens no login shell.
+# PAMName=login with TTYPath=/dev/tty4 registers a logind TTY session so the
+# existing player-VT wrapper can switch to the physical display and back.
+[Unit]
+Description=MattFlix dedicated tty4 session (no login shell)
+Documentation=file://@TARGET_HOME@/CatFlix-consolidation/V2.5-DEDICATED-SESSION-SECURITY.md
+After=systemd-user-sessions.service display-manager.service
+Conflicts=getty@tty4.service
+ConditionPathExists=/dev/tty0
+ConditionPathExists=@TARGET_HOME@/.config/catflix/coldboot.enabled
+ConditionPathExists=@TARGET_HOME@/.local/libexec/catflix-boot/catflix-tty4-session
+
+[Service]
+Type=simple
+User=@TARGET_USER@
+WorkingDirectory=@TARGET_HOME@/CatFlix-release-v2.5
+Environment=HOME=@TARGET_HOME@
+Environment=USER=@TARGET_USER@
+Environment=LOGNAME=@TARGET_USER@
+Environment=TERM=linux
+Environment=XDG_SESSION_TYPE=tty
+Environment=XDG_RUNTIME_DIR=/run/user/@TARGET_UID@
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/@TARGET_UID@/bus
+Environment=CATFLIX_SESSION_RELEASE_ROOT=@TARGET_HOME@/CatFlix-release-v2.5
+PAMName=login
+UtmpIdentifier=tty4
+UtmpMode=user
+SupplementaryGroups=audio video bluetooth tty
+StandardInput=tty
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty4
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=no
+TTYRows=30
+TTYColumns=80
+ExecStart=@TARGET_HOME@/.local/libexec/catflix-boot/catflix-tty4-session
+Restart=no
+TimeoutStopSec=20
+KillMode=control-group
+
+[Install]
+WantedBy=graphical.target

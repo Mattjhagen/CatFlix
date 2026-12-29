@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Read-only post-reboot acceptance check for the prepared MattFlix cold-boot setup.
-# Run as the normal MattFlix user from SSH or the tty4 shell. No sudo, no writes.
+# Read-only post-reboot acceptance check for the dedicated MattFlix tty4 session.
+# Run as the normal MattFlix user from SSH. No sudo, no writes.
 set -u
 
 TARGET_TTY="${CATFLIX_BOOT_TTY:-/dev/tty4}"
@@ -18,10 +18,10 @@ echo "=== MattFlix post-reboot acceptance check ==="
 echo "user=$USER_NAME tty=$TARGET_TTY release=$RELEASE_ROOT"
 
 active_vt="$(cat /sys/class/tty/tty0/active 2>/dev/null || true)"
-if [[ "$active_vt" == "tty4" ]]; then
-    ok "physical console active VT is tty4"
+if [[ "$active_vt" == "$(basename "$TARGET_TTY")" ]]; then
+    ok "physical console active VT is $active_vt"
 else
-    bad "physical console active VT is '${active_vt:-unknown}' (expected tty4)"
+    bad "physical console active VT is '${active_vt:-unknown}' (expected $(basename "$TARGET_TTY"))"
 fi
 
 geometry="$(stty -F "$TARGET_TTY" -a 2>/dev/null | head -1 || true)"
@@ -31,11 +31,11 @@ else
     bad "tty4 geometry check: ${geometry:-unavailable}"
 fi
 
-root_apps="$(ps -eo user=,args= | awk '$1 == "root" && ($0 ~ /catflix\.py/ || $0 ~ /vulnwatch-catflix/) {print $0}')"
+root_apps="$(ps -eo user=,args= | awk '$1 == "root" && ($0 ~ /catflix\.py/ || $0 ~ /vulnwatch-catflix/ || $0 ~ /catflix-tty4-session/) {print $0}')"
 if [[ -z "$root_apps" ]]; then
-    ok "no MattFlix/VulnWatch process is running as root"
+    ok "no MattFlix session/controller/app process is running as root"
 else
-    bad "MattFlix/VulnWatch runs as root: $root_apps"
+    bad "MattFlix runs as root: $root_apps"
 fi
 
 catflix_count="$(ps -eo user=,args= | awk -v u="$USER_NAME" '$1 == u && $0 ~ /\/catflix\.py( |$)/ {print $0}' | grep -c . || true)"
@@ -45,17 +45,37 @@ else
     bad "duplicate MattFlix instances detected (count=$catflix_count)"
 fi
 
-tty4_apps="$(ps -eo user=,tty=,args= | awk -v u="$USER_NAME" -v t="$(basename "$TARGET_TTY")" '$1 == u && $2 == t && ($0 ~ /catflix\.py/ || $0 ~ /vulnwatch-catflix/) {print $0}')"
+tty_short="$(basename "$TARGET_TTY")"
+tty4_session="$(ps -eo user=,tty=,args= | awk -v u="$USER_NAME" -v t="$tty_short" '$1 == u && $2 == t && $0 ~ /catflix-tty4-session/ {print $0}')"
+if [[ -n "$tty4_session" ]]; then
+    ok "dedicated MattFlix tty4 session is running as $USER_NAME (no getty login shell)"
+else
+    bad "dedicated MattFlix tty4 session is not running on tty4"
+fi
+
+tty4_shell="$(ps -eo user=,tty=,args= | awk -v u="$USER_NAME" -v t="$tty_short" '
+    $1 == u && $2 == t {
+        exe = $3
+        sub(/^.*\//, "", exe)
+        if (exe ~ /^-?(zsh|bash|sh|fish|dash)$/) print $0
+    }')"
+if [[ -z "$tty4_shell" ]]; then
+    ok "no interactive login shell is running on tty4"
+else
+    bad "unrestricted login shell found on tty4: $tty4_shell"
+fi
+
+tty4_apps="$(ps -eo user=,tty=,args= | awk -v u="$USER_NAME" -v t="$tty_short" '$1 == u && $2 == t && ($0 ~ /catflix\.py/ || $0 ~ /vulnwatch-catflix/) {print $0}')"
 if [[ -n "$tty4_apps" ]]; then
     ok "MattFlix/VulnWatch is running as $USER_NAME on tty4"
 else
-    bad "MattFlix/VulnWatch is not running as $USER_NAME on tty4"
+    warn "MattFlix is not currently running on tty4; idle session screen or QuickLaunch listener expected"
 fi
 
 quicklaunch_lock="/run/user/$(id -u)/catflix-quicklaunch.lock"
 listener="$(pgrep -u "$(id -u)" -af 'catflix-quicklaunch.*listen.*--tty /dev/tty4' 2>/dev/null || true)"
 if [[ -n "$tty4_apps" ]]; then
-    ok "tty4 is showing MattFlix; QuickLaunch listener can resume after q (currently ${listener:-not running})"
+    ok "tty4 is showing MattFlix; QuickLaunch listener can resume after exit (currently ${listener:-not running})"
 elif [[ -n "$listener" ]]; then
     ok "QuickLaunch listener is active on tty4"
 else
@@ -63,28 +83,28 @@ else
 fi
 
 if [[ -f /home/matt/.config/catflix/quicklaunch.enabled ]]; then
-    ok "QuickLaunch enable state file exists (0600 expected)"
+    ok "QuickLaunch enable state file exists"
 else
     bad "QuickLaunch enable state file is missing"
 fi
 
 if grep -q 'catflix-quicklaunch.zsh' /home/matt/.zshrc 2>/dev/null; then
-    ok "QuickLaunch shell integration is present in ~/.zshrc"
+    ok "QuickLaunch shell integration is preserved in ~/.zshrc for manual sessions"
 else
     bad "QuickLaunch shell integration is missing from ~/.zshrc"
 fi
 
 if grep -q 'MattFlix cold-boot recovery' /home/matt/.zshrc 2>/dev/null; then
-    ok "cold-boot recovery block is present in ~/.zshrc"
+    bad "legacy tty4 login-shell cold-boot block is still present in ~/.zshrc"
 else
-    bad "cold-boot recovery block is missing from ~/.zshrc"
+    ok "no legacy tty4 login-shell cold-boot block in ~/.zshrc"
 fi
 
 for path in \
-    /etc/systemd/system/getty@tty4.service.d/10-mattflix-autologin.conf \
+    /etc/systemd/system/mattflix-tty4.service \
     /etc/systemd/system/mattflix-console-vt.service \
     /home/matt/.config/catflix/coldboot.enabled \
-    /home/matt/.local/libexec/catflix-boot/catflix-coldboot.zsh \
+    /home/matt/.local/libexec/catflix-boot/catflix-tty4-session \
     /home/matt/.local/libexec/catflix-boot/catflix-spotlight-reconnect; do
     if [[ -e "$path" ]]; then
         ok "present: $path"
@@ -93,15 +113,55 @@ for path in \
     fi
 done
 
-if systemctl is-enabled getty@tty4.service >/dev/null 2>&1; then
-    ok "getty@tty4.service is enabled"
+if [[ -e /etc/systemd/system/getty@tty4.service.d/10-mattflix-autologin.conf ]]; then
+    bad "tty4 getty autologin drop-in exists (unrestricted autologin is not allowed)"
 else
-    bad "getty@tty4.service is not enabled"
+    ok "no tty4 getty autologin drop-in exists"
+fi
+
+if systemctl is-enabled mattflix-tty4.service >/dev/null 2>&1; then
+    ok "mattflix-tty4.service is enabled"
+else
+    bad "mattflix-tty4.service is not enabled"
 fi
 if systemctl is-enabled mattflix-console-vt.service >/dev/null 2>&1; then
     ok "mattflix-console-vt.service is enabled"
 else
     bad "mattflix-console-vt.service is not enabled"
+fi
+if systemctl is-active --quiet mattflix-tty4.service 2>/dev/null; then
+    ok "mattflix-tty4.service is active"
+else
+    bad "mattflix-tty4.service is not active"
+fi
+if systemctl is-enabled getty@tty4.service >/dev/null 2>&1; then
+    bad "getty@tty4.service is enabled (must remain disabled for the dedicated session)"
+else
+    ok "getty@tty4.service remains disabled"
+fi
+service_user="$(systemctl show -p User --value mattflix-tty4.service 2>/dev/null || true)"
+if [[ "$service_user" == "$USER_NAME" ]]; then
+    ok "mattflix-tty4.service runs as $USER_NAME (not root)"
+else
+    bad "mattflix-tty4.service User is '${service_user:-unknown}' (expected $USER_NAME)"
+fi
+
+session_ok=0
+while read -r sid; do
+    [[ -n "$sid" ]] || continue
+    s_tty="$(loginctl show-session "$sid" -p TTY --value 2>/dev/null || true)"
+    s_seat="$(loginctl show-session "$sid" -p Seat --value 2>/dev/null || true)"
+    s_remote="$(loginctl show-session "$sid" -p Remote --value 2>/dev/null || true)"
+    s_vt="$(loginctl show-session "$sid" -p VTNr --value 2>/dev/null || true)"
+    if [[ "$s_tty" == "$tty_short" && "$s_seat" == "seat0" && "$s_remote" == "no" && "$s_vt" == "4" ]]; then
+        session_ok=1
+        break
+    fi
+done < <(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}')
+if [[ "$session_ok" -eq 1 ]]; then
+    ok "logind tty4 session exists on seat0 VT4 (fullscreen player VT return supported)"
+else
+    bad "no local logind tty4 session on seat0 VT4 (player VT return would fail)"
 fi
 
 user_systemctl=(systemctl)

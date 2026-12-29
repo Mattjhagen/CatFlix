@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Prepare or install the optional MattFlix cold-boot recovery configuration.
+# Prepare or install the optional dedicated MattFlix tty4 cold-boot session.
 #
 # Default is a dry-run plan only. Nothing is changed without --apply.
 # Run as the normal MattFlix user, never as root; sudo is used only for the
-# small system-level unit files. --rollback removes only the files and units
-# created by this installer and preserves all other services and consoles.
+# small system-level unit files. The session runs MattFlix directly as the
+# normal user without getty autologin or an unrestricted login shell.
+# --rollback removes only the files and units created by this installer and
+# preserves all other services, consoles, SSH, XRDP, LightDM and Bluetooth.
 set -euo pipefail
 
 SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,8 +20,8 @@ USER_UNIT_DIR="${CATFLIX_USER_UNIT_DIR:-$HOME_DIR/.config/systemd/user}"
 BACKUP_ROOT="${CATFLIX_BACKUP_ROOT:-$HOME_DIR/.local/share/catflix-deployment-backups}"
 SYSTEMCTL="${CATFLIX_SYSTEMCTL:-systemctl}"
 SUDO="${CATFLIX_SUDO:-sudo}"
-START_MARK="# >>> MattFlix cold-boot recovery (V2.5 tty4 only) >>>"
-END_MARK="# <<< MattFlix cold-boot recovery (V2.5 tty4 only) <<<"
+LEGACY_START_MARK="# >>> MattFlix cold-boot recovery (V2.5 tty4 only) >>>"
+LEGACY_END_MARK="# <<< MattFlix cold-boot recovery (V2.5 tty4 only) <<<"
 MODE="apply"
 DRY_RUN=1
 
@@ -28,13 +30,18 @@ usage() {
 Usage: scripts/install-coldboot-recovery.sh [options]
 
   --dry-run    Print the planned changes without changing any file (default)
-  --apply      Back up, install files and enable the boot configuration
+  --apply      Back up and install the dedicated tty4 session and user timer
   --rollback   Remove only the files/units created by this installer
   -h, --help   Show this help
 
+The installer does not enable tty4 autologin and installs no login shell.
+systemd starts mattflix-tty4.service as the normal MattFlix user with
+PAMName=login on /dev/tty4. The user session runs MattFlix directly, keeps
+QuickLaunch/Spotlight and the Bluetooth reconnect timer, and shows a minimal
+idle screen after MattFlix exits. No shell is exposed.
+
 The installer never stops tty4 or changes tty1/tty2/tty3/tty5/tty6,
-LightDM, XRDP, SSH, Bluetooth configuration or R510. MattFlix runs as the
-normal user from getty@tty4 autologin, never as root. Changes take effect on
+LightDM, XRDP, SSH, Bluetooth configuration or R510. Changes take effect on
 the next cold boot; the current tty4 session is preserved.
 EOF
 }
@@ -55,6 +62,10 @@ if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
 fi
 if [[ -z $TARGET_USER || $TARGET_USER == "root" ]]; then
     echo "Refusing to configure root as the MattFlix user." >&2
+    exit 1
+fi
+if ! TARGET_UID="$(id -u "$TARGET_USER" 2>/dev/null)" || [[ ! $TARGET_UID =~ ^[0-9]+$ || $TARGET_UID -eq 0 ]]; then
+    echo "Cannot resolve a non-root UID for $TARGET_USER." >&2
     exit 1
 fi
 
@@ -90,16 +101,25 @@ run_systemctl_user() {
     "$SYSTEMCTL" --user "$@"
 }
 
+render_system_template() {
+    local src="$1" dst="$2"
+    sed \
+        -e "s|@TARGET_USER@|$TARGET_USER|g" \
+        -e "s|@TARGET_HOME@|$HOME_DIR|g" \
+        -e "s|@TARGET_UID@|$TARGET_UID|g" \
+        "$src" > "$dst"
+}
+
 install_system_file() {
-    local src="$1" dst="$2" substitution="${3:-}"
+    local src="$1" dst="$2" template="${3:-1}"
     log "install system file: $dst"
     if [[ $DRY_RUN -eq 1 ]]; then
         return 0
     fi
     local tmp
     tmp="$(mktemp)"
-    if [[ -n $substitution ]]; then
-        sed "s/@TARGET_USER@/$substitution/g" "$src" > "$tmp"
+    if [[ $template -eq 1 ]]; then
+        render_system_template "$src" "$tmp"
     else
         cp "$src" "$tmp"
     fi
@@ -143,11 +163,30 @@ remove_system_dir_if_empty() {
 
 strip_zshrc_block() {
     local src="$1" dst="$2"
-    awk -v start="$START_MARK" -v end="$END_MARK" '
+    awk -v start="$LEGACY_START_MARK" -v end="$LEGACY_END_MARK" '
         $0 == start {skip=1; next}
         $0 == end {skip=0; next}
         !skip {print}
     ' "$src" > "$dst"
+}
+
+has_legacy_zshrc_block() {
+    [[ -f $1 ]] && grep -Fq -- "$LEGACY_START_MARK" "$1"
+}
+
+strip_legacy_zshrc_block() {
+    local file="$1"
+    has_legacy_zshrc_block "$file" || return 0
+    local tmp
+    tmp="$(mktemp)"
+    strip_zshrc_block "$file" "$tmp"
+    log "remove legacy tty4 login-shell cold-boot block: $file"
+    if [[ $DRY_RUN -eq 0 ]]; then
+        cat "$tmp" > "$file"
+    else
+        log "[dry-run] strip legacy cold-boot block from: $file"
+    fi
+    rm -f "$tmp"
 }
 
 install_user_file() {
@@ -168,61 +207,38 @@ remove_user_file() {
     rm -f "$path"
 }
 
-write_zshrc_block() {
-    local file="$1"
-    local tmp
-    tmp="$(mktemp)"
-    if [[ -f $file ]]; then
-        strip_zshrc_block "$file" "$tmp"
-    else
-        : > "$tmp"
-    fi
-    cat >> "$tmp" <<EOF
-
-$START_MARK
-if [[ -r "$USER_HELPER_DIR/catflix-coldboot.zsh" ]]; then
-    source "$USER_HELPER_DIR/catflix-coldboot.zsh"
-    _catflix_coldboot_resume || true
-fi
-$END_MARK
-EOF
-    log "update zshrc block: $file"
-    if [[ $DRY_RUN -eq 0 ]]; then
-        cat "$tmp" > "$file"
-    fi
-    rm -f "$tmp"
-}
-
-GETTY_SRC="$SCRIPT_ROOT/deploy/cold-boot/getty@tty4.service.d/10-mattflix-autologin.conf"
+SESSION_SRC="$SCRIPT_ROOT/scripts/catflix-tty4-session"
+TTY4_SRC="$SCRIPT_ROOT/deploy/cold-boot/mattflix-tty4.service"
 VT_SRC="$SCRIPT_ROOT/deploy/cold-boot/mattflix-console-vt.service"
 RECONNECT_SRC_SERVICE="$SCRIPT_ROOT/deploy/cold-boot/mattflix-spotlight-reconnect.service"
 RECONNECT_SRC_TIMER="$SCRIPT_ROOT/deploy/cold-boot/mattflix-spotlight-reconnect.timer"
-COLD_BOOT_SRC="$SCRIPT_ROOT/scripts/catflix-coldboot.zsh"
 RECONNECT_SRC="$SCRIPT_ROOT/scripts/catflix-spotlight-reconnect"
 
-for required in "$GETTY_SRC" "$VT_SRC" "$RECONNECT_SRC_SERVICE" "$RECONNECT_SRC_TIMER" "$COLD_BOOT_SRC" "$RECONNECT_SRC"; do
+for required in "$SESSION_SRC" "$TTY4_SRC" "$VT_SRC" "$RECONNECT_SRC_SERVICE" "$RECONNECT_SRC_TIMER" "$RECONNECT_SRC"; do
     if [[ ! -f $required ]]; then
         echo "Missing cold-boot source file: $required" >&2
         exit 1
     fi
 done
 
-GETTY_DST="$SYSTEMD_DIR/getty@tty4.service.d/10-mattflix-autologin.conf"
+TTY4_DST="$SYSTEMD_DIR/mattflix-tty4.service"
 VT_DST="$SYSTEMD_DIR/mattflix-console-vt.service"
+LEGACY_GETTY_DST="$SYSTEMD_DIR/getty@tty4.service.d/10-mattflix-autologin.conf"
 RECONNECT_SERVICE_DST="$USER_UNIT_DIR/mattflix-spotlight-reconnect.service"
 RECONNECT_TIMER_DST="$USER_UNIT_DIR/mattflix-spotlight-reconnect.timer"
 STATE_FILE="$USER_CONFIG_DIR/coldboot.enabled"
 
 if [[ $MODE == "apply" ]]; then
-    log "MattFlix cold-boot recovery plan"
-    log "  user: $TARGET_USER (MattFlix will never run as root)"
+    log "MattFlix dedicated tty4 session plan"
+    log "  user: $TARGET_USER (UID $TARGET_UID; MattFlix will never run as root)"
     log "  release: $SCRIPT_ROOT"
     log "  system unit directory: $SYSTEMD_DIR"
-    log "  zsh startup file: $ZSHRC"
+    log "  session: mattflix-tty4.service (PAMName=login, TTYPath=/dev/tty4, no getty autologin, no login shell)"
+    log "  zsh startup file: $ZSHRC (unchanged; only legacy cold-boot block, if any, is removed)"
     if [[ $DRY_RUN -eq 0 ]]; then
         timestamp="$(date +%Y%m%d-%H%M%S)"
         backup_dir="$BACKUP_ROOT/coldboot-$timestamp"
-        mkdir -p "$backup_dir"
+        install -d -m 0700 "$backup_dir"
         if [[ -f $ZSHRC ]]; then
             cp -p "$ZSHRC" "$backup_dir/zshrc.before"
         fi
@@ -234,9 +250,13 @@ if [[ $MODE == "apply" ]]; then
         log "  backup: $backup_dir"
     fi
 
-    install_system_file "$GETTY_SRC" "$GETTY_DST" "$TARGET_USER"
-    install_system_file "$VT_SRC" "$VT_DST"
-    install_user_file "$COLD_BOOT_SRC" "$USER_HELPER_DIR/catflix-coldboot.zsh" 0644
+    # Never keep a tty4 getty autologin drop-in from the earlier plan.
+    remove_system_file "$LEGACY_GETTY_DST"
+    remove_system_dir_if_empty "$SYSTEMD_DIR/getty@tty4.service.d"
+
+    install_system_file "$TTY4_SRC" "$TTY4_DST" 1
+    install_system_file "$VT_SRC" "$VT_DST" 1
+    install_user_file "$SESSION_SRC" "$USER_HELPER_DIR/catflix-tty4-session" 0755
     install_user_file "$RECONNECT_SRC" "$USER_HELPER_DIR/catflix-spotlight-reconnect" 0755
     install_user_file "$RECONNECT_SRC_SERVICE" "$RECONNECT_SERVICE_DST" 0644
     install_user_file "$RECONNECT_SRC_TIMER" "$RECONNECT_TIMER_DST" 0644
@@ -248,12 +268,14 @@ if [[ $MODE == "apply" ]]; then
     else
         log "[dry-run] enable state file (0600): $STATE_FILE"
     fi
-    write_zshrc_block "$ZSHRC"
+    strip_legacy_zshrc_block "$ZSHRC"
     run_systemctl_system daemon-reload
-    run_systemctl_system enable getty@tty4.service mattflix-console-vt.service
+    run_systemctl_system disable getty@tty4.service
+    run_systemctl_system enable mattflix-tty4.service mattflix-console-vt.service
     run_systemctl_user daemon-reload
     run_systemctl_user enable --now mattflix-spotlight-reconnect.timer
-    log "Cold-boot recovery prepared. The current tty4 session is not stopped."
+    log "Dedicated tty4 session prepared. The current tty4 session is not stopped or changed."
+    log "No unrestricted autologin is installed. No interactive shell starts on tty4."
     log "Changes take effect on the next cold boot."
     if [[ $DRY_RUN -eq 0 ]]; then
         log "Backup: $backup_dir"
@@ -262,28 +284,22 @@ if [[ $MODE == "apply" ]]; then
     exit 0
 fi
 
-log "MattFlix cold-boot recovery rollback"
-remove_system_file "$GETTY_DST"
+log "MattFlix dedicated tty4 session rollback"
+run_systemctl_system disable --now mattflix-tty4.service mattflix-console-vt.service
+run_systemctl_user disable --now mattflix-spotlight-reconnect.timer
+remove_system_file "$LEGACY_GETTY_DST"
 remove_system_dir_if_empty "$SYSTEMD_DIR/getty@tty4.service.d"
+remove_system_file "$TTY4_DST"
 remove_system_file "$VT_DST"
 run_systemctl_system daemon-reload
-run_systemctl_system disable mattflix-console-vt.service getty@tty4.service
-run_systemctl_user disable --now mattflix-spotlight-reconnect.timer
 remove_system_file "$RECONNECT_TIMER_DST"
 remove_system_file "$RECONNECT_SERVICE_DST"
 run_systemctl_user daemon-reload
-remove_user_file "$USER_HELPER_DIR/catflix-coldboot.zsh"
+remove_user_file "$USER_HELPER_DIR/catflix-tty4-session"
 remove_user_file "$USER_HELPER_DIR/catflix-spotlight-reconnect"
 if [[ $DRY_RUN -eq 0 ]]; then
     rmdir "$USER_HELPER_DIR" 2>/dev/null || true
 fi
 remove_user_file "$STATE_FILE"
-if [[ $DRY_RUN -eq 0 && -f $ZSHRC ]]; then
-    tmp="$(mktemp)"
-    strip_zshrc_block "$ZSHRC" "$tmp"
-    cat "$tmp" > "$ZSHRC"
-    rm -f "$tmp"
-elif [[ $DRY_RUN -eq 1 ]]; then
-    log "[dry-run] remove zshrc block from: $ZSHRC"
-fi
-log "Rollback complete. Other virtual consoles, SSH, XRDP, LightDM and Bluetooth configuration were not changed."
+strip_legacy_zshrc_block "$ZSHRC"
+log "Rollback complete. Other virtual consoles, SSH, XRDP, LightDM, QuickLaunch and Bluetooth configuration were not changed."
