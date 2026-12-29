@@ -753,3 +753,9 @@ python3 -m catflix
 - Integrated into YouTube search (`youtube_app.py`): remote-only entry, keyboard hides on submit/cancel, navigation ignored while open.
 - Tests and screenshots pending.
 - On-screen keyboard is integrated into YouTube search: arrows move the amber key focus, Enter submits, Back/Escape cancels, and physical characters type into the query.  Settings page 1 now exposes YOUTUBE ACCOUNT via SETTING_ROWS.
+
+## Full-suite status
+- `python3 -m unittest discover -s tests -p "test_*.py"` ran 673 tests: 80 failures.
+- Most failures are PTY smoke tests blocked by a stale runtime lock (`MattFlix is already running` / lock leftovers), plus two PTY/black-background failures.
+- Isolated `tests.test_youtube` (28) passes. `tests.test_native_playback` (20), `tests.test_playback` (17) and `tests.test_continuous_playback` (10) pass.
+- To rerun full tests with a clean lock, set the temp lock env vars used by the project harness.
