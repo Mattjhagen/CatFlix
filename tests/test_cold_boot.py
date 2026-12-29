@@ -22,6 +22,7 @@ import catflix  # noqa: E402
 INSTALLER = ROOT / "scripts" / "install-coldboot-recovery.sh"
 COLD_BOOT_ZSH = ROOT / "scripts" / "catflix-coldboot.zsh"
 RECONNECT = ROOT / "scripts" / "catflix-spotlight-reconnect"
+REBOOT_CHECK = ROOT / "scripts" / "verify-reboot-acceptance.sh"
 
 
 class SingleInstanceTests(unittest.TestCase):
@@ -258,7 +259,10 @@ class SpotlightReconnectTests(unittest.TestCase):
 
 class ScriptSyntaxTests(unittest.TestCase):
     def test_shell_scripts_syntax(self) -> None:
-        rc = subprocess.run(["bash", "-n", str(INSTALLER), str(RECONNECT)], capture_output=True, text=True)
+        rc = subprocess.run(
+            ["bash", "-n", str(INSTALLER), str(RECONNECT), str(REBOOT_CHECK)],
+            capture_output=True, text=True,
+        )
         self.assertEqual(rc.returncode, 0, rc.stderr)
         rc = subprocess.run(["zsh", "-n", str(COLD_BOOT_ZSH)], capture_output=True, text=True)
         self.assertEqual(rc.returncode, 0, rc.stderr)
