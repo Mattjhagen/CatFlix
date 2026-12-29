@@ -277,7 +277,7 @@ class OnScreenKeyboard:
 
     # -- rendering -----------------------------------------------------------
     def _render_row(self, frame, y: int, x: int, width: int, keys: Sequence[str], focused: bool) -> None:
-        for col, key in enumerate(keys):
+
             label = str(key)
             if key == "SPACE":
                 label = "SPACE"
