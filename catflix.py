@@ -5746,6 +5746,28 @@ class MattFlixApp:
         if name in ("channel_down", "down"):
             target = self._native_step_channel(key, 1)
             return ("tune", target) if target and target != key else None
+        if name == "cast":
+            try:
+                cast_fn = getattr(control, "start_cast", None)
+                if callable(cast_fn):
+                    cast_fn()
+                    self._control_show(control, "CAST REQUESTED", 1600)
+                else:
+                    self._control_show(control, "CAST USE PLAY ON FROM MOVIES", 2000)
+            except Exception:
+                self._control_show(control, "CAST NOT AVAILABLE IN NATIVE PLAYBACK", 2000)
+            return None
+        if name == "bluetooth":
+            try:
+                bt_fn = getattr(control, "toggle_bluetooth_audio", None)
+                if callable(bt_fn):
+                    bt_fn()
+                    self._control_show(control, "BLUETOOTH AUDIO", 1600)
+                else:
+                    self._control_show(control, "BLUETOOTH AUDIO VIA SYSTEM", 2000)
+            except Exception:
+                self._control_show(control, "BLUETOOTH AUDIO VIA SYSTEM", 2000)
+            return None
         return None
 
     def _native_key(
@@ -5788,8 +5810,12 @@ class MattFlixApp:
             return self._native_action("start_over", control, key, state, digits)
         if key_code in (ord("v"), ord("V")):
             return self._native_action("go_live", control, key, state, digits)
-        if key_code in (ord("z"), ord("Z")):
+        if key_code in (ord("l"), ord("L"), ord("z"), ord("Z")):
             return self._native_action("last_channel", control, key, state, digits)
+        if key_code in (ord("c"), ord("C")):
+            return self._native_action("cast", control, key, state, digits)
+        if key_code in (ord("b"), ord("B")):
+            return self._native_action("bluetooth", control, key, state, digits)
         if key_code in (ord("g"), ord("G"), getattr(curses, "KEY_F1", -1001), ord("f"), ord("F")):
             return ("guide", "")
         if key_code in (ord("h"), ord("H"), curses.KEY_HOME):
