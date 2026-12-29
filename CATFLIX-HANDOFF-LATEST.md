@@ -1,5 +1,22 @@
 # MattFlix — Development Handoff (Latest)
 
+## V2.7 branch integration checkpoint (2026-12-29)
+
+- Fetched `feature/catflix-v2.7-unified` at `ad75566` and merged it into the
+  existing `feature/mattflix-v2.7-midnight-elite` branch from `0646d2a`.
+  The merge commit has both branch tips as parents; neither branch was
+  recreated or rebased.
+- Preserved unified keyboard, query routing, settings, cinema-title, and test
+  fixes alongside the Midnight guide/preview work. Resolved `home.py` by
+  retaining its extended settings panel and both provenance/preview notes.
+  Kept both branches' handoff sections. Updated the older cinema guide test to
+  check the Midnight `Verified schedule` provenance label instead of its
+  superseded asterisk marker.
+- Compile and focused merged suites (`test_home_midnight`, `test_guide_preview`,
+  `test_on_screen_keyboard`, `test_cinema`, `test_youtube`) passed: **90 tests**.
+- This is the merge checkpoint. Native Qt guide work starts from the existing
+  `v27_qt.py` prototype; no additional frontend is being created.
+
 ## Addendum — V2.7 Midnight Elite live guide preview (2026-12-29)
 
 Branch: `feature/mattflix-v2.7-midnight-elite`, based on remote
@@ -38,6 +55,58 @@ Branch: `feature/mattflix-v2.7-midnight-elite`, based on remote
 - Next: implement native embedded video with the graphical guide in Milestone
   7. The terminal audio/graphical limitations remain open and must not be
   treated as completed requirements.
+## Unified b793ba8 integration and search verification (2026-12-29)
+
+Branch: `feature/catflix-v2.7-unified`. The working tree was clean at `388ee6b`
+before the fast-forward to `b793ba8` (`Complete Cinema search keyboard controls`).
+No production files, `main`, or Midnight Elite branches were changed.
+
+- Full regression suite with isolated temporary locks and state
+  (`CATFLIX_INSTANCE_LOCK_FILE`, `CATFLIX_SPOTLIGHT_LOCK_FILE`,
+  `CATFLIX_QUICKLAUNCH_LOCK_FILE`, `CATFLIX_STATE_FILE`): **681 tests OK**
+  before the fix below.
+- Explicit verification passed for Movie search, TV series search (Series tab
+  scope), On Demand search, remote-only keyboard navigation (arrows/Enter and
+  Spotlight one-axis), search-only submission (Enter on a letter inserts that
+  key; only the focused SEARCH action submits), numeric tuning suppression
+  (digits go to the query; `_digit_buffer` stays empty), and Cancel restoration
+  (section, query, selection, and scroll return to their pre-search values;
+  Spotlight double-top also cancels).
+- Fixed a genuine key-routing bug: the global `q`/`Q` quit check in
+  `catflix.py` ran before the Cinema browser handler. Typing `q` in Cinema
+  search exited MattFlix, and `q` in the browser quit the app instead of
+  closing the browser. `q`/`Q` now goes to the active playback chooser, media
+  detail, or Cinema browser first; Ctrl-C (3) still quits globally. The
+  playback chooser now treats `q`/`Q` as close, consistent with media detail
+  and Cinema.
+- Added `tests/test_on_screen_keyboard.py`
+  `test_cinema_search_owns_q_and_browser_closes_before_app_quit`.
+- Validation after the fix: focused `test_on_screen_keyboard`, `test_cinema`,
+  `test_numeric_tuning`, `test_youtube` **82 tests OK**; full isolated suite
+  **682 tests OK** in 163.2 s; `py_compile` passed.
+
+
+## On-screen keyboard search integration (2026-12-29)
+
+Branch: `feature/catflix-v2.7-unified`, starting checkpoint `388ee6b`.
+
+- Integrated the shared `OnScreenKeyboard` into the Cinema on-demand search
+  flow. `/` opens the keyboard; search from the Series tab is scoped to TV
+  episodes/series, while the standard Cinema browser search returns movies.
+- OK activates the focused key. Search runs only when the Search action is
+  focused; Escape/Back cancels and restores the prior section, query, scroll,
+  and selected item. Text entry consumes digits so they cannot start channel
+  tuning.
+- CAPS toggles lower/uppercase, 123/SYM opens digits and punctuation, and
+  Space, Backspace, Clear, Search and Cancel are visible keyboard actions.
+  Spotlight next/back traverse all keys linearly so its one-axis controls can
+  reach every key and action; directional remotes use the same component.
+- Validation: focused keyboard/Cinema/YouTube tests **40 passed**; compile
+  passed. Full suite with isolated runtime locks and temporary state ran **676
+  tests: 8 failures, 5 errors, 3 skipped**. Failures include cloud-missing
+  Pillow and zsh plus PTY startup timing cases that exited before the UI was
+  rendered. No system packages were installed. No guide redesign files were
+  changed.
 
 
 ## Addendum — V2.4.1 Spotlight Mapping Correction (2026-12-27)
@@ -816,3 +885,31 @@ python3 -m catflix
 - Updated the design tokens to the requested Midnight Elite values (`#0D0D0F`, `#19191C`, `#28282B`, `#E4B35B`, `#F4F4F5`, `#A3A3A7`) and remapped the guide's legacy cyan style to ivory and dim style to secondary text. This removes cyan/blue from the default guide palette.
 - Actual application captures at 80×30 and 120×40: `assets/midnight/guide-engine-80x30-80x30.png` and `assets/midnight/guide-engine-120x40-120x40.png`.
 - Validation: `tests.test_guide_satellite`, `tests.test_midnight_theme`, `tests.test_cinema.CinemaRegistryScheduleTests`, `tests.test_virtual_tv`, and `tests.test_continuous_playback` — **48 tests passed**. `py_compile` and `git diff --check` passed. A broader `tests.test_cinema` run also exposed one title-normalization expectation mismatch (`Owner Film` vs `Owner Film (2021)`); that case is outside the guide changes. Full-suite regression remains scheduled for the final validation milestone.
+## Regression Fixes — Settings Page 1 and Title Cleanup (2026-12-29)
+- Fixed settings page 1 navigation after the YouTube rows were added to `SETTING_ROWS`:
+  - `_home_settings_total()` for page 1 is now `len(SETTING_ROWS) + 3` (the settings rows plus CAST & DEVICE, REMOTES and METADATA REVIEW nav rows).
+  - Removed the duplicate hidden `len(SETTING_ROWS) + 3` -> page 4 mapping; the visible `_youtube_account_nav` row opens page 4.
+  - Back from the YouTube account page now selects the visible `_youtube_account_nav` row.
+  - The page-1 note line moved down one row so it no longer overlaps the METADATA REVIEW nav row.
+  - `_youtube_account_nav` formats as `PRESS ENTER` instead of `None`.
+- `cinema._clean_title` now keeps parenthetical years such as `(2021)` and strips only 5+ digit media ids.
+- Updated two stale hardcoded row indexes in tests to use live lookups:
+  `tests/test_cast_jellyfin.py` (CAST nav row at `len(SETTING_ROWS)`) and
+  `tests/test_youtube.py` (YouTube account row located by field name). Assertions are unchanged.
+- The earlier 80 full-suite failures were caused by the live production MattFlix instance
+  owning the real single-instance lock. No production lock, state, or process was touched.
+  Run the suite with isolated temporary lock/state files:
+  ```bash
+  TMPD=$(mktemp -d /tmp/catflix-regression-XXXXXX)
+  CATFLIX_INSTANCE_LOCK_FILE=$TMPD/instance.lock \
+  CATFLIX_SPOTLIGHT_LOCK_FILE=$TMPD/spotlight.lock \
+  CATFLIX_QUICKLAUNCH_LOCK_FILE=$TMPD/quicklaunch.lock \
+  CATFLIX_STATE_FILE=$TMPD/state.json \
+  python3 -m unittest discover -s tests -p 'test_*.py'
+  ```
+- Result: **673 tests OK** in 164.2 s. Focused `test_cast_jellyfin`, `test_youtube`,
+  `test_metadata_matching`, `test_remotes`: **64 tests OK**.
+- On-screen keyboard search integration (Movie, TV, On Demand), directional layout control
+  and numeric-tuning suppression during text entry were not part of this regression-only session
+  and remain to be completed.
+- No deploy, no merge to main, no Midnight Elite changes.

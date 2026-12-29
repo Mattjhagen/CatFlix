@@ -9,6 +9,7 @@ pending separate owner approval.
 from __future__ import annotations
 
 import json
+import curses
 import os
 import shlex
 import stat
@@ -303,7 +304,7 @@ class CinemaRegistryScheduleTests(unittest.TestCase):
             self.assertIn("MATTFLIX CINEMA", text)
             self.assertIn("MOVIE:", text.upper())
             self.assertIn("BROWSE ON-DEMAND", text)
-            self.assertIn("*", text)  # actual schedule marker
+            self.assertIn("Verified schedule", text)
             # Early slot title matches the wall-clock movie title.
             self.assertTrue(any(line[:10] in text or slot.movie.title[:8].upper() in text.upper() for line in [slot.movie.title]))
             app.close_guide()
@@ -1113,6 +1114,10 @@ class CinemaBrowserIntegrationTests(unittest.TestCase):
                 browser.handle_key(ord("/"))
                 for ch in "tram":
                     browser.handle_key(ord(ch))
+                # OK inserts the currently focused key. Search is submitted
+                # only after moving focus to the visible Search action.
+                for _ in range(len(browser.on_screen_keyboard._rows_with_actions()) - 1):
+                    browser.handle_key(curses.KEY_DOWN)
                 browser.handle_key(10)
                 self.assertEqual(browser.section, "search")
                 self.assertEqual(len(browser.items()), 1)

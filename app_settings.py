@@ -129,6 +129,8 @@ def format_setting(settings: AppSettings, field: str) -> str:
         return "OFF" if not int(value or 0) else f"{int(value)} HOURS"
     if field == "sleep_timer_minutes":
         return "OFF" if not int(value or 0) else f"{int(value)} MINUTES"
+    if field == "_youtube_account_nav":
+        return "PRESS ENTER"
     if field == "youtube_playback_provider":
         labels = {
             "yout-ube-redirect": "YOUT-UBE REDIRECT",

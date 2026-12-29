@@ -31,6 +31,7 @@ from engine import (
     display_width,
 )
 from cinema import CinemaService, MovieEntry, CINEMA_CHANNEL_META_BY_KEY
+from on_screen_keyboard import OnScreenKeyboard
 from playback import PLAYBACK_LABELS
 
 _TABS: Tuple[Tuple[str, str], ...] = (
@@ -77,6 +78,9 @@ class CinemaBrowser:
         self.section = "all"
         self.query = ""
         self.search_editing = False
+        self.search_scope = "movies"
+        self.on_screen_keyboard: Optional[OnScreenKeyboard] = None
+        self._search_return_state: Optional[Tuple[str, str, int, int]] = None
         self.selected = 0
         self.scroll = 0
         self.message = ""
@@ -94,6 +98,10 @@ class CinemaBrowser:
         self.section = "all"
         self.query = ""
         self.search_editing = False
+        self.search_scope = "movies"
+        self._search_return_state = None
+        if self.on_screen_keyboard is not None:
+            self.on_screen_keyboard.close()
         self.selected = 0
         self.scroll = 0
         self.message = ""
@@ -110,6 +118,8 @@ class CinemaBrowser:
     def close(self) -> None:
         self.is_open = False
         self.search_editing = False
+        if self.on_screen_keyboard is not None:
+            self.on_screen_keyboard.close()
         with self._whisper_lock:
             procs = list(self._whisper_procs)
             self._whisper_procs.clear()
@@ -174,6 +184,15 @@ class CinemaBrowser:
 
     # -- data helpers --------------------------------------------------------
     def items(self) -> List[MovieEntry]:
+        if self.section == "search" and self.search_scope == "series":
+            needle = " ".join(self.query.lower().split())
+            return [
+                movie for movie in self.service.section_movies("series")
+                if not needle or needle in movie.series.lower() or needle in movie.title.lower()
+            ]
+        if self.section == "search" and self.search_scope == "movies":
+            return [movie for movie in self.service.section_movies("search", self.query)
+                    if movie.media_kind != "episode"]
         return self.service.section_movies(self.section, self.query)
 
     def selected_movie(self) -> Optional[MovieEntry]:
@@ -229,6 +248,52 @@ class CinemaBrowser:
         index = _TAB_KEYS.index(self.section) if self.section in _TAB_KEYS else 0
         self._set_section(_TAB_KEYS[(index + step) % len(_TAB_KEYS)])
 
+    def _start_search(self) -> None:
+        if self.search_editing:
+            return
+        self._search_return_state = (self.section, self.query, self.selected, self.scroll)
+        if self.section == "series":
+            self.search_scope = "series"
+        elif self.section != "search":
+            self.search_scope = "movies"
+        if self.on_screen_keyboard is None:
+            title = "TV SERIES SEARCH" if self.search_scope == "series" else "ON DEMAND SEARCH"
+            self.on_screen_keyboard = OnScreenKeyboard(title)
+        else:
+            self.on_screen_keyboard.title = (
+                "TV SERIES SEARCH" if self.search_scope == "series" else "ON DEMAND SEARCH"
+            )
+        self.query = ""
+        self.section = "search"
+        self.selected = 0
+        self.scroll = 0
+        self.search_editing = True
+        self.on_screen_keyboard.open()
+
+    def _cancel_search(self) -> None:
+        if self.on_screen_keyboard is not None:
+            self.on_screen_keyboard.close()
+        saved = self._search_return_state
+        self._search_return_state = None
+        self.search_editing = False
+        if saved is not None:
+            self.section, self.query, self.selected, self.scroll = saved
+        else:
+            self.section = "all"
+            self.query = ""
+            self.selected = 0
+            self.scroll = 0
+
+    def _finish_search(self) -> None:
+        self.query = self.on_screen_keyboard.capture() if self.on_screen_keyboard is not None else self.query
+        if self.on_screen_keyboard is not None:
+            self.on_screen_keyboard.close()
+        self.search_editing = False
+        self._search_return_state = None
+        self.section = "search"
+        self.selected = 0
+        self.scroll = 0
+
     def _visible_rows(self, height: int) -> int:
         compact = height < 16
         return max(1, int(height) - (4 if compact else 6))
@@ -248,33 +313,16 @@ class CinemaBrowser:
         height = 30
         # -- search text entry ------------------------------------------------
         if self.search_editing:
-            if key in (10, 13, curses.KEY_ENTER):
-                self.search_editing = False
-                if not self.query.strip():
-                    self._set_section("all")
+            keyboard = self.on_screen_keyboard
+            if keyboard is not None:
+                action = keyboard.handle_key(key)
+                if action == "submit":
+                    self._finish_search()
+                elif action == "cancel":
+                    self._cancel_search()
                 else:
-                    self.section = "search"
-                    self.selected = 0
-                    self.scroll = 0
+                    self.query = keyboard.capture()
                 return None
-            if key == 27:
-                self.search_editing = False
-                self._set_section("all")
-                return None
-            if key in (curses.KEY_BACKSPACE, 127, 8):
-                self.query = self.query[:-1]
-                self.selected = 0
-                self.scroll = 0
-                return None
-            if 32 <= key <= 126:
-                ch = chr(key)
-                if len(self.query) < 40:
-                    self.query += ch
-                    self.section = "search"
-                    self.selected = 0
-                    self.scroll = 0
-                return None
-            return None
 
         if key == 27:
             return {"action": "close"}
@@ -330,8 +378,7 @@ class CinemaBrowser:
                 return None
             return {"action": "details", "movie_id": movie.movie_id}
         if key in (ord("/"),):
-            self._set_section("search")
-            self.search_editing = True
+            self._start_search()
             return None
         if key in (ord("f"), ord("F")):
             movie = self.selected_movie()
@@ -381,6 +428,21 @@ class CinemaBrowser:
         return None
 
     def handle_spotlight(self, kind: str) -> Optional[Dict[str, Any]]:
+        if self.search_editing:
+            keyboard = self.on_screen_keyboard
+            if kind == "pointer_single":
+                return self.handle_key(10)
+            if kind == "pointer_double":
+                return self.handle_key(27)
+            if kind == "next":
+                if keyboard is not None:
+                    keyboard.move_focus_linear(1)
+                return None
+            if kind == "back":
+                if keyboard is not None:
+                    keyboard.move_focus_linear(-1)
+                return None
+            return None
         if kind == "next":
             return self.handle_key(curses.KEY_DOWN)
         if kind == "back":
@@ -619,6 +681,8 @@ class CinemaBrowser:
         if w < len(footer) + 2:
             footer = "SPOTLIGHT: CHOOSE A MOVIE"
         frame.text(1, footer_y, _fit(footer, w - 2), DIM, max_width=w - 2)
+        if self.search_editing and self.on_screen_keyboard is not None:
+            self.on_screen_keyboard.render(frame)
 
 
 def _wrap_text(text: str, width: int) -> List[str]:

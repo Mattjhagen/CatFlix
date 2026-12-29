@@ -753,7 +753,9 @@ class YouTubeAccountSettingsTests(unittest.TestCase):
         app.home_selected = next(i for i, item in enumerate(catflix.HOME_APPS) if item["key"] == "settings")
         app.handle_key(10)
         app.home_settings_page = 1
-        app.home_settings_selected = len(catflix.SETTING_ROWS) + 3
+        app.home_settings_selected = next(
+            i for i, row in enumerate(catflix.SETTING_ROWS) if row[0] == "_youtube_account_nav"
+        )
         return app, ctrl, renderer, screen
 
     def test_settings_youtube_account_screen_guest_mode_and_layout(self) -> None:
@@ -787,7 +789,9 @@ class YouTubeAccountSettingsTests(unittest.TestCase):
             self.assertFalse(service.signed_in)
             # Guest mode is still fully usable without credentials.
             app._set_settings_page(1)
-            app.home_settings_selected = len(catflix.SETTING_ROWS) + 3
+            app.home_settings_selected = next(
+                i for i, row in enumerate(catflix.SETTING_ROWS) if row[0] == "_youtube_account_nav"
+            )
             app.handle_key(10)
             app.home_settings_selected = 10  # OPEN YOUTUBE APP
             app.handle_key(10)

@@ -3353,7 +3353,7 @@ class MattFlixApp:
 
     def _home_settings_total(self) -> int:
         if self.home_settings_page == 1:
-            return len(SETTING_ROWS) + 4
+            return len(SETTING_ROWS) + 3
         if self.home_settings_page == 2:
             return len(self._settings_cast_rows())
         if self.home_settings_page == 3:
@@ -3388,10 +3388,6 @@ class MattFlixApp:
                 self.open_remote_wizard()
             elif index == len(SETTING_ROWS) + 2:
                 self.open_metadata_review()
-            elif index == len(SETTING_ROWS) + 3:
-                self._set_settings_page(4)
-                self.home_settings_selected = 0
-                self.home_settings_selected = 0
             return
         if page == 4:
             self._apply_youtube_account_setting(index)
@@ -3557,9 +3553,12 @@ class MattFlixApp:
             return
         if key in (27, curses.KEY_LEFT, ord("g"), ord("G")):
             if self.home_settings_page == 4:
-                # Back from the YouTube account page opens its menu on page 1.
+                # Back from the YouTube account page selects its row on page 1.
                 self.home_settings_page = 1
-                self.home_settings_selected = len(SETTING_ROWS) + 3
+                self.home_settings_selected = next(
+                    (i for i, row in enumerate(SETTING_ROWS) if row[0] == "_youtube_account_nav"),
+                    len(SETTING_ROWS) - 1,
+                )
                 return
             if self.home_settings_page > 0:
                 self._set_settings_page(self.home_settings_page - 1)
@@ -3819,7 +3818,7 @@ class MattFlixApp:
         if key in (10, 13, curses.KEY_ENTER, ord(" ")):
             self._apply_playback_chooser()
             return
-        if key in (27, curses.KEY_LEFT, ord("g"), ord("G")):
+        if key in (27, ord("q"), ord("Q"), curses.KEY_LEFT, ord("g"), ord("G")):
             self.close_playback_chooser()
             return
 
@@ -7275,7 +7274,7 @@ class MattFlixApp:
         if self.discover_screen is not None:
             self._handle_discover_action(self.discover_screen.handle_key(key))
             return
-        if key in (ord("q"), ord("Q"), 3):
+        if key == 3:
             self.running = False
             return
         if key in (-1, curses.KEY_RESIZE):
@@ -7290,6 +7289,9 @@ class MattFlixApp:
         if self.cinema_browser is not None:
             result = self.cinema_browser.handle_key(key)
             self._handle_cinema_browser_action(result)
+            return
+        if key in (ord("q"), ord("Q")):
+            self.running = False
             return
         if self._spotlight_suppresses(key):
             return
