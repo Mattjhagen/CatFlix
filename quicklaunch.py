@@ -10,7 +10,7 @@ foreground, never by injecting keystrokes into the terminal.
 Safety model:
 * Disabled unless the explicit enable-state file exists.
 * Only the configured physical TTY is targeted (default /dev/tty4).
-* SSH, tmux, screen and Freebuff/Codebuff environments are rejected.
+* SSH, tmux, screen, Freebuff/Codebuff, XRDP and graphical X/Wayland environments are rejected.
 * The shell must own the terminal foreground process group and be alive.
 * An existing MattFlix/VulnWatch process or another QuickLaunch listener
   prevents launch/start; the listener lock prevents duplicate listeners.
@@ -41,7 +41,10 @@ DEFAULT_WINDOW_MS = 1000
 DEFAULT_DUPLICATE_MS = 25
 DEFAULT_STATE_NAME = os.path.join("catflix", "quicklaunch.enabled")
 DEFAULT_LOCK_NAME = "catflix-quicklaunch.lock"
-FORBIDDEN_ENV_VARS = ("TMUX", "SSH_CONNECTION", "SSH_TTY", "FREEBUFF", "CODEBUFF", "STY")
+FORBIDDEN_ENV_VARS = (
+    "TMUX", "SSH_CONNECTION", "SSH_TTY", "FREEBUFF", "CODEBUFF", "STY",
+    "XRDP_SESSION", "DISPLAY", "WAYLAND_DISPLAY",
+)
 
 
 def _env(env: Optional[Dict[str, str]] = None) -> Dict[str, str]:

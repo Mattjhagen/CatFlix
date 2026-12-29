@@ -30,6 +30,7 @@ _catflix_quicklaunch_allowed() {
     local state=${CATFLIX_QUICKLAUNCH_STATE_FILE:-$HOME/.config/catflix/quicklaunch.enabled}
     [[ -f $state ]] || return 1
     [[ -n ${TMUX-} || -n ${SSH_CONNECTION-} || -n ${SSH_TTY-} || -n ${FREEBUFF-} || -n ${CODEBUFF-} || -n ${STY-} ]] && return 1
+    [[ -n ${XRDP_SESSION-} || -n ${DISPLAY-} || -n ${WAYLAND_DISPLAY-} ]] && return 1
     local target=${CATFLIX_QUICKLAUNCH_TTY:-/dev/tty4}
     local current=${TTY-}
     if [[ -z $current && -t 0 ]]; then
