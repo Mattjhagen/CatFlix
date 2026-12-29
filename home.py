@@ -449,7 +449,7 @@ def draw_home_settings(
         total = len(SETTING_ROWS)
         selected = max(0, min(total - 1, int(selected)))
         pw = min(64, max(26, w - 4))
-        ph = 18
+        ph = 21
         px, py = max(0, (w - pw) // 2), max(0, (h - ph) // 2)
         px, py, pw, ph = min(px, max(0, w - pw)), min(py, max(0, h - ph)), min(pw, w), min(ph, h)
         frame.fill(px, py, pw, ph, " ", DEFAULT)
@@ -486,8 +486,8 @@ def draw_home_settings(
                 frame.text(px + 2, nav_y, _clip(f"{marker} {nav_line}", inner_w), SELECT_BAR, max_width=inner_w)
             else:
                 frame.text(px + 2, nav_y, _clip(f"  {nav_line}", inner_w), WHITE, max_width=inner_w)
-        note = "Markers are used only when owner-verified; timestamps are never guessed."
-        frame.text(px + 2, py + 13, _clip(note, inner_w), SKY, max_width=inner_w)
+        note = "Guide previews wait briefly before tuning; terminal audio stays muted."
+        frame.text(px + 2, py + 17, _clip(note, inner_w), SKY, max_width=inner_w)
         hint = "↑↓ CHOOSE  ENTER CHANGE  TAB PAGE  ESC BACK" if not ascii_only else "^v CHOOSE  ENTER CHANGE  TAB PAGE  ESC BACK"
         frame.text(px + 2, py + ph - 2, _clip(hint, inner_w), CYAN, max_width=inner_w)
         return

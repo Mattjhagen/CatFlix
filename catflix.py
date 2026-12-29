@@ -134,6 +134,7 @@ from channels import (
     UTILITY_KEYS,
     VULNWATCH_INFO,
     channel_info,
+    create_channel,
     disabled_channel_keys,
     guide_items,
     is_channel_enabled,
@@ -1480,9 +1481,10 @@ def _guide_metrics(w: int, h: int, total: int = 19) -> Dict[str, Any]:
         preview_w = max(14, min(content_w, 14))
     else:
         preview_w = max(14, min(content_w - 14, int(content_w * 0.44)))
-    preview_rect = (content_left, studio_top, preview_w, studio_h)
-    info_x = content_left + preview_w + 1
-    info_w = max(1, w - info_x - 1)
+    info_x = content_left
+    info_w = max(1, content_w - preview_w - 1)
+    preview_x = info_x + info_w + 1
+    preview_rect = (preview_x, studio_top, preview_w, studio_h)
     info_rect = (info_x, studio_top, info_w, studio_h)
     divider_y = studio_top + studio_h
     list_header_y = divider_y + 1
@@ -1572,6 +1574,9 @@ def _draw_guide_preview(
     vulnwatch_status: str = "",
     news_snapshot: Optional[Dict[str, Any]] = None,
     vulnwatch_snapshot: Optional[VulnWatchSnapshot] = None,
+    preview_channel: Any = None,
+    preview_state: str = "legacy",
+    preview_title: str = "",
 ) -> None:
     """Render a live animated preview clipped to its own inner viewport."""
     inner_w = max(0, int(pw) - 2)
@@ -1580,7 +1585,29 @@ def _draw_guide_preview(
         return
     inner = Frame(inner_w, inner_h, ascii_only)
     inner.clear()
-    if key == "vulnwatch":
+    if preview_channel is not None:
+        try:
+            preview_channel.draw(inner)
+        except Exception:
+            inner.clear()
+            preview_state = "unavailable"
+    elif preview_state != "legacy":
+        inner.clear()
+        title = {
+            "off": "PREVIEW OFF",
+            "tuning": "TUNING PREVIEW",
+            "up_next": "UP NEXT",
+            "ended": "PROGRAM ENDED",
+            "unavailable": "PREVIEW UNAVAILABLE",
+            "safe": "SAFE PREVIEW",
+        }.get(preview_state, "PREVIEW UNAVAILABLE")
+        inner.text_center(max(0, inner_h // 2 - (1 if preview_title else 0)), title, GUIDE_GOLD)
+        if preview_title and inner_h >= 2:
+            text = preview_title
+            if display_width(text) > inner_w:
+                text = text[:max(1, inner_w - 1)] + "…"
+            inner.text_center(inner_h // 2 + 1, text, GUIDE)
+    elif key == "vulnwatch":
         _draw_vulnwatch_preview_inner(inner, t, vulnwatch_status, vulnwatch_snapshot)
     elif key == "news":
         _draw_news_preview_inner(inner, t, news_snapshot)
@@ -1856,6 +1883,9 @@ def draw_guide(
     ambient_mode: bool = False,
     ambient_interval: int = 30,
     vulnwatch_snapshot: Optional[VulnWatchSnapshot] = None,
+    preview_channel: Any = None,
+    preview_state: str = "legacy",
+    preview_title: str = "",
 ) -> None:
     """Draw the classic satellite-receiver program guide in the Midnight theme."""
     ascii_only = bool(ascii_only or frame.ascii_only)
@@ -1995,7 +2025,7 @@ def draw_guide(
     if profile_label and status_x + 2 + len(profile_label) < w:
         frame.text(w - len(profile_label) - 1, 1, profile_label, GUIDE_GOLD, max_width=len(profile_label))
 
-    # ---- upper-left: animated preview clipped to its own viewport -------
+    # ---- upper-right: actual selected-channel preview ------------------
     px, py, pw, ph = preview_rect
     frame.box(px, py, pw, ph, GUIDE_GOLD, double=True)
     _draw_guide_preview(
@@ -2003,9 +2033,26 @@ def draw_guide(
         vulnwatch_status=vulnwatch_status,
         news_snapshot=news_snapshot if item["key"] == "news" else None,
         vulnwatch_snapshot=vulnwatch_snapshot,
+        preview_channel=preview_channel,
+        preview_state=preview_state,
+        preview_title=preview_title,
     )
     if pw >= 14:
-        if item["key"] == "vulnwatch":
+        if preview_state == "off":
+            tag = "PREVIEW OFF"
+        elif preview_state == "tuning":
+            tag = "TUNING PREVIEW"
+        elif preview_state == "up_next":
+            tag = "UP NEXT"
+        elif preview_state == "ended":
+            tag = "PROGRAM ENDED"
+        elif preview_state == "unavailable":
+            tag = "PREVIEW UNAVAILABLE"
+        elif preview_state == "safe":
+            tag = "SAFE PREVIEW"
+        elif preview_state == "preview":
+            tag = "LIVE PREVIEW · MUTED" if preview_channel is not None else "LIVE PREVIEW"
+        elif item["key"] == "vulnwatch":
             tag = "SAFE PREVIEW"
         elif item["key"] in VIRTUAL_ACTIVE_KEYS:
             tag = "LINEAR TV PREVIEW"
@@ -2016,18 +2063,18 @@ def draw_guide(
         tag_text = " " + tag + " "
         interior = pw - 2
         if len(tag_text) > interior:
-            tag_text = " " + tag[: max(0, interior - 2)] + " "
+            tag_text = tag if len(tag) <= interior else " " + tag[: max(0, interior - 2)] + " "
         if len(tag_text) <= interior:
             tx = px + 1 + (interior - len(tag_text)) // 2
             # Put the caption on the top border without losing the corners.
             frame.text(tx, py, tag_text, GUIDE_GOLD, max_width=interior)
 
-    # ---- upper-right: selected program information ----------------------
+    # ---- upper-left: selected program information -----------------------
     ix, iy, iw, ih = info_rect
-    if ix > 0 and iw >= 6 and ih >= 1:
+    if iw >= 6 and ih >= 1:
         sep_char = "|" if ascii_only else "│"
         for sy in range(studio_top, min(h, studio_top + studio_h)):
-            frame.put(ix - 1, sy, sep_char, GUIDE_DIM)
+            frame.put(px - 1, sy, sep_char, GUIDE_DIM)
         header_lines = _guide_header_lines(item, num, iw)
         header_drawn = 0
         for hi, (text, style) in enumerate(header_lines):
@@ -2205,6 +2252,7 @@ def draw_guide(
         "CH ▲▼ TIME ◄► ENTER WATCH ESC BACK DIGITS JUMP S SHUF H HUD Q QUIT",
         "CH ▲▼ TIME ◄► ENTER WATCH A AMBIENT M MODE ESC BACK S SHUF Q QUIT",
         "CH ▲▼ TIME ◄► ENTER WATCH ESC BACK S SHUF Q QUIT",
+        "CH ▲▼ TIME ◄► ENTER WATCH P PREVIEW ESC BACK Q QUIT",
         "ENTER WATCH  ESC BACK  Q QUIT",
         "ENTER ESC",
         "",
@@ -2214,6 +2262,7 @@ def draw_guide(
         "CH ^v TIME <> ENTER WATCH ESC BACK DIGITS JUMP S SHUF H HUD Q QUIT",
         "CH ^v TIME <> ENTER WATCH A AMBIENT M MODE ESC BACK S SHUF Q QUIT",
         "CH ^v TIME <> ENTER WATCH ESC BACK S SHUF Q QUIT",
+        "CH ^v TIME <> ENTER WATCH P PREVIEW ESC BACK Q QUIT",
         "ENTER WATCH  ESC BACK  Q QUIT",
         "ENTER ESC",
         "",
@@ -2662,6 +2711,11 @@ class MattFlixApp:
         self.guide_selected = 0
         self.guide_program_col = 0
         self.guide_time_offset_slots = 0
+        self.guide_preview_channel: Any = None
+        self.guide_preview_identity: Optional[Tuple[Any, ...]] = None
+        self.guide_preview_age = 0.0
+        self.guide_preview_state = "off"
+        self.guide_preview_title = ""
         self.guide_from_key: Optional[str] = None
         self.guide_from_startup = False
         self._guide_scroll: Optional[float] = None
@@ -3011,6 +3065,8 @@ class MattFlixApp:
         if self.youtube_app is not None:
             self.close_youtube_app(resume=False)
         if self.guide_open:
+            self._stop_guide_preview()
+            self.guide_preview_identity = None
             self.guide_open = False
             self.guide_from_startup = False
             self.guide_category = None
@@ -4175,6 +4231,107 @@ class MattFlixApp:
             self.last_guide_key = items[self.guide_selected]["key"]
             self._persist_state()
 
+    def _stop_guide_preview(self) -> None:
+        channel = self.guide_preview_channel
+        self.guide_preview_channel = None
+        if channel is not None:
+            closer = getattr(channel, "close", None)
+            if callable(closer):
+                try:
+                    closer()
+                except Exception:
+                    pass
+
+    def _tick_guide_preview(self, dt: float) -> None:
+        """Own at most one real channel preview, switching after a short dwell."""
+        if not self.guide_open or self.cat_mode:
+            self._stop_guide_preview()
+            self.guide_preview_identity = None
+            self.guide_preview_state = "off"
+            return
+        mode = str(getattr(self.app_settings, "guide_preview_mode", "live_muted") or "live_muted")
+        if mode == "off":
+            self._stop_guide_preview()
+            self.guide_preview_identity = ("off",)
+            self.guide_preview_state = "off"
+            self.guide_preview_title = ""
+            return
+        items = self.guide_items()
+        if not (0 <= self.guide_selected < len(items)):
+            self._stop_guide_preview()
+            self.guide_preview_state = "unavailable"
+            return
+        item = items[self.guide_selected]
+        key = str(item.get("key") or "")
+        metrics = _guide_metrics(self.renderer.w, self.renderer.h, len(items))
+        px, py, pw, ph = metrics.get("preview", (0, 0, 0, 0))
+        inner_w, inner_h = max(0, int(pw) - 2), max(0, int(ph) - 2)
+        identity = (key, int(self.guide_program_col), int(self.guide_time_offset_slots), inner_w, inner_h, mode)
+        if identity != self.guide_preview_identity:
+            self._stop_guide_preview()
+            self.guide_preview_identity = identity
+            self.guide_preview_age = 0.0
+            self.guide_preview_state = "tuning"
+            self.guide_preview_title = ""
+            return
+        if inner_w <= 0 or inner_h <= 0:
+            self._stop_guide_preview()
+            self.guide_preview_state = "unavailable"
+            return
+        self.guide_preview_age += max(0.0, min(0.25, float(dt)))
+        if self.guide_preview_age < 0.8:
+            self.guide_preview_state = "tuning"
+            return
+        if self.guide_preview_channel is None and self.guide_preview_state in ("tuning", "up_next", "safe"):
+            if key == "vulnwatch" or key == "shuffle":
+                self.guide_preview_state = "legacy" if key == "vulnwatch" else "safe"
+                return
+            # Never play a program when its selected guide interval is ahead
+            # of wall clock. This also applies to estimated schedule entries:
+            # their timing may be uncertain, but a future slot is still not
+            # permission to start its content early.
+            if key in CINEMA_ACTIVE_KEYS:
+                try:
+                    slots = max(1, int(_guide_grid_layout(self.renderer.w)["slot_count"]))
+                    browse_ts = time.time() + self.guide_time_offset_slots * SLOT_SECONDS
+                    built = build_guide_schedule(
+                        [item], slots, browse_ts, provider=self.schedule_provider,
+                    )
+                    programs = built.get("programs", {}).get(key) or []
+                    program = programs[self.guide_program_col]
+                except (Exception, IndexError):
+                    program = None
+                if program is not None:
+                    now_ts = time.time()
+                    start_ts = float(program.start_ts or now_ts)
+                    end_ts = float(program.end_ts or start_ts)
+                    if not (start_ts <= now_ts < end_ts):
+                        self.guide_preview_state = "up_next" if start_ts > now_ts else "ended"
+                        self.guide_preview_title = program.title
+                        return
+            try:
+                channel = create_channel(
+                    key, inner_w, inner_h,
+                    ascii_only=getattr(self.renderer, "ascii_only", False),
+                    rng=self.rng, ui_visible=False, news_service=self.news,
+                    vulnwatch_feed=self.vulnwatch_feed,
+                    vulnwatch_status=self.vulnwatch_status,
+                    cinema_service=self.cinema_service,
+                )
+                self.guide_preview_channel = channel
+                self.guide_preview_state = "preview"
+            except Exception:
+                self._stop_guide_preview()
+                self.guide_preview_state = "unavailable"
+                return
+        channel = self.guide_preview_channel
+        if channel is not None:
+            try:
+                channel.update(max(0.0, min(0.25, float(dt))))
+            except Exception:
+                self._stop_guide_preview()
+                self.guide_preview_state = "unavailable"
+
     def open_guide(self, initial: bool = False) -> None:
         if self.cat_mode or self.guide_open:
             return
@@ -4222,6 +4379,8 @@ class MattFlixApp:
         self.guide_from_startup = False
         self.guide_category = None
         self._digit_buffer = None
+        self._stop_guide_preview()
+        self.guide_preview_identity = None
         self.controller.resume()
         return True
 
@@ -4238,6 +4397,8 @@ class MattFlixApp:
         self.home_settings_open = False
         self.playback_chooser_open = False
         if self.guide_open:
+            self._stop_guide_preview()
+            self.guide_preview_identity = None
             self.guide_open = False
             self.guide_from_startup = False
             self.guide_category = None
@@ -4912,6 +5073,8 @@ class MattFlixApp:
         self.home_open = False
         self.home_settings_open = False
         self.playback_chooser_open = False
+        self._stop_guide_preview()
+        self.guide_preview_identity = None
         self.controller.resume()
         if key == "shuffle":
             self.controller.enable_shuffle()
@@ -6820,6 +6983,13 @@ class MattFlixApp:
             else:
                 self.guide_time_offset_slots = min(7 * 48, self.guide_time_offset_slots + 1)
             return
+        if key in (ord("p"), ord("P")):
+            cycle_setting(self.app_settings, "guide_preview_mode")
+            self._save_app_settings()
+            self._stop_guide_preview()
+            self.guide_preview_identity = None
+            self.notify("GUIDE PREVIEW: " + format_setting(self.app_settings, "guide_preview_mode"), seconds=2.0)
+            return
         if ord("0") <= key <= ord("9"):
             self._digit_press(chr(key))
             return
@@ -7337,6 +7507,9 @@ class MattFlixApp:
                 selected_slot=self.guide_program_col,
                 timeline_offset_slots=self.guide_time_offset_slots,
                 schedule_provider=self.schedule_provider,
+                preview_channel=self.guide_preview_channel,
+                preview_state=self.guide_preview_state,
+                preview_title=self.guide_preview_title,
                 category_label=self.guide_category or "",
                 ambient_mode=self.ambient_mode,
                 ambient_interval=self.ambient_rotate_minutes,
@@ -7544,6 +7717,7 @@ class MattFlixApp:
 
                 if self._digit_buffer is not None and time.monotonic() >= self._digit_deadline:
                     self.resolve_pending_digit(force=True)
+                self._tick_guide_preview(real_dt)
                 self.handle_resize()
                 if not self.running:
                     break
@@ -7587,6 +7761,7 @@ class MattFlixApp:
                 self._pacer.wait()
         finally:
             # Always stop native players/extras, live decoders, Whisper and resolver workers on exit.
+            self._stop_guide_preview()
             self._release_remote_mounts()
             self.controller.close()
             self._stop_spotlight()

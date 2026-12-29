@@ -1,5 +1,44 @@
 # MattFlix — Development Handoff (Latest)
 
+## Addendum — V2.7 Midnight Elite live guide preview (2026-12-29)
+
+Branch: `feature/mattflix-v2.7-midnight-elite`, based on remote
+`feature/catflix-v2.7-unified` commit `65c1ae0`. Milestone 1 is committed as
+`a747742`; this preview follow-up is in a separate commit on the branch.
+
+- Terminal guide preview defaults to Live Preview (muted), waits 800 ms after
+  highlight changes, owns one selected preview channel, and closes obsolete
+  channel/decoder work on selection changes, guide exits and app exit.
+- The guide's live preview panel is positioned at the upper right, with program
+  details on the upper left.
+- Live channels use the existing `LiveTVChannel` / `LiveVideoPlayer` path and
+  show actual decoded content through the terminal's aspect-preserving ASCII
+  renderer. Native ASCII channels draw their actual channel animation.
+- Cinema and Virtual TV preview honors the selected schedule interval. Future
+  or ended selections show a slate and are not started early, including
+  estimated schedule entries. The active playback channel is suspended while
+  the guide is open, preventing a second live decoder.
+- Off / Live Preview / Live Preview with Audio settings persist and can be
+  changed using `P` from the guide. **Audio mode is not implemented in the
+  terminal renderer; it is a stored preference for a future graphical
+  backend. Native embedded video and the graphical guide remain Milestone 7
+  work.** The terminal guide therefore does not meet the requested native
+  graphical preview behavior yet.
+- Verification: `python3 -m py_compile catflix.py app_settings.py home.py
+  tests/test_guide_preview.py` passed; focused preview, guide, playback and
+  home/compact-layout tests passed (**46 tests**). Synthetic live decoding produced a frame
+  and closed on guide exit. No authorized owner media was supplied, and no
+  physical Kali/display/R510 testing was done in this cloud workspace.
+- Full regression: **674 tests; 7 failures, 5 errors, 3 skipped**. The cloud
+  image lacks Pillow (one aviation error and two aviation failures) and `zsh`
+  (four shell integration errors). Remaining failures include the existing
+  cinema title normalization and guide marker assertions, a cast-settings
+  navigation assertion, and old tests that expect placeholder labels removed
+  by the new guide brief. The focused 46-test preview/guide set is green.
+- Next: implement native embedded video with the graphical guide in Milestone
+  7. The terminal audio/graphical limitations remain open and must not be
+  treated as completed requirements.
+
 
 ## Addendum — V2.4.1 Spotlight Mapping Correction (2026-12-27)
 

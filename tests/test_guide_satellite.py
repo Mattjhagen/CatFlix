@@ -223,10 +223,10 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
         other_base = (metrics["list_top"] + mouse_index + 1) * 80
         other_styles = frame.styles[other_base + col0["x"]: other_base + col0["x"] + col0["width"]]
         self.assertNotIn(SELECT_BAR, other_styles)
-        # Upper-left preview, upper-right details and clipped preview.
+        # Upper-right preview, upper-left details and clipped preview.
         px, py, pw, ph = metrics["preview"]
         ix, iy, iw, ih = metrics["info"]
-        self.assertLess(px, ix)
+        self.assertGreater(px, ix)
         self.assertGreater(pw, 20)
         self.assertGreater(iw, 30)
         self.assertIn("00 VULN", text)

@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 AUTOPLAY_COUNTDOWN_OPTIONS = (5, 10, 15, 30)
 STILL_WATCHING_OPTIONS = (0, 2, 4, 6)
 SLEEP_TIMER_OPTIONS = (0, 30, 60, 90, 120)
+GUIDE_PREVIEW_OPTIONS = ("off", "live_muted", "live_audio")
 
 
 def default_settings_path() -> str:
@@ -39,6 +40,7 @@ class AppSettings:
     max_transcodes: int = 1
     personalized_recommendations: bool = True
     youtube_playback_provider: str = "yout-ube-redirect"
+    guide_preview_mode: str = "live_muted"
 
     def to_dict(self) -> Dict[str, Any]:
         return dataclasses.asdict(self)
@@ -77,6 +79,9 @@ class AppSettings:
         provider = str(raw.get("youtube_playback_provider") or base.youtube_playback_provider).strip().lower()[:40]
         if provider not in ("yout-ube-redirect", "yout-ube-queue-player", "official-youtube"):
             provider = base.youtube_playback_provider
+        preview_mode = str(raw.get("guide_preview_mode") or base.guide_preview_mode).strip().lower()[:20]
+        if preview_mode not in GUIDE_PREVIEW_OPTIONS:
+            preview_mode = base.guide_preview_mode
         try:
             max_transcodes = int(raw.get("max_transcodes", base.max_transcodes))
         except (TypeError, ValueError):
@@ -94,6 +99,7 @@ class AppSettings:
             max_transcodes=max(0, min(8, max_transcodes)),
             personalized_recommendations=_bool("personalized_recommendations"),
             youtube_playback_provider=provider,
+            guide_preview_mode=preview_mode,
         )
 
 
@@ -108,6 +114,7 @@ SETTING_ROWS: Tuple[Tuple[str, str, Any], ...] = (
     ("skip_intro", "SKIP INTRO (VERIFIED MARKERS)", ("on_off",)),
     ("skip_credits", "SKIP CREDITS (VERIFIED MARKERS)", ("on_off",)),
     ("youtube_playback_provider", "YOUTUBE PLAYBACK PROVIDER", YOUTUBE_PROVIDER_OPTIONS),
+    ("guide_preview_mode", "GUIDE PREVIEW", GUIDE_PREVIEW_OPTIONS),
     ("_youtube_account_nav", "YOUTUBE ACCOUNT - GUEST, API & SIGN-IN", ("page4",)),
 )
 
@@ -129,6 +136,12 @@ def format_setting(settings: AppSettings, field: str) -> str:
             "official-youtube": "OFFICIAL YOUTUBE",
         }
         return labels.get(str(value), str(value).upper())
+    if field == "guide_preview_mode":
+        return {
+            "off": "OFF",
+            "live_muted": "LIVE PREVIEW (MUTED)",
+            "live_audio": "LIVE PREVIEW WITH AUDIO",
+        }.get(str(value), "LIVE PREVIEW (MUTED)")
     return str(value)
 
 
@@ -143,18 +156,22 @@ def cycle_setting(settings: AppSettings, field: str) -> AppSettings:
         "still_watching_hours": STILL_WATCHING_OPTIONS,
         "sleep_timer_minutes": SLEEP_TIMER_OPTIONS,
         "youtube_playback_provider": YOUTUBE_PROVIDER_OPTIONS,
+        "guide_preview_mode": GUIDE_PREVIEW_OPTIONS,
     }
     options = options_map.get(field)
     if not options:
         return settings
-    try:
-        value = int(current)
-    except (TypeError, ValueError):
-        value = options[0]
-    if value not in options:
-        nxt = options[0]
+    if current in options:
+        nxt = options[(options.index(current) + 1) % len(options)]
     else:
-        nxt = options[(options.index(value) + 1) % len(options)]
+        try:
+            value = int(current)
+        except (TypeError, ValueError):
+            value = options[0]
+        if value not in options:
+            nxt = options[0]
+        else:
+            nxt = options[(options.index(value) + 1) % len(options)]
     setattr(settings, field, nxt)
     return settings
 

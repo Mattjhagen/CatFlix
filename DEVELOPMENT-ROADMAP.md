@@ -230,6 +230,13 @@ This workstream follows the owner's new eight-milestone brief and starts from th
 - Actual interface screenshots were generated at 80×30 and 120×40 in `assets/midnight/guide-engine-80x30-80x30.png` and `assets/midnight/guide-engine-120x40-120x40.png`.
 - Validation: focused schedule/guide/theme/virtual-TV/continuous-playback set **48 tests passed**; compile and diff checks passed. The full suite is reserved for the final validation milestone.
 
+### Live guide preview follow-up (implemented for terminal guide)
+
+- The terminal guide defaults to a real selected-channel preview, with an 800 ms highlight debounce, a single preview channel owner and immediate close on selection change, guide exit or app exit. Live TV uses the existing `LiveTVChannel`/`LiveVideoPlayer`; native ASCII channel engines draw their actual animation. The playback controller is suspended while the guide is open so it does not keep a second live decoder running.
+- Cinema/Virtual TV preview follows the selected schedule interval. Future and ended selections show an honest slate instead of starting the feature early, for verified and estimated schedule entries alike.
+- Settings now persist Off, Live Preview (muted), and Live Preview with Audio. **The terminal renderer has no audio output**, so audio mode is a persisted preference for the future graphical backend and does not produce sound in this implementation. The graphical frontend and embedded native video path remain Milestone 7 work.
+- Validation: `py_compile` and focused preview/guide/playback/home/compact-layout tests passed (**46 tests**). The synthetic live source reached the real `LiveVideoPlayer` live state, delivered a frame, and closed on guide exit. Full regression: **674 tests; 7 failures, 5 errors, 3 skipped**. Pillow is absent (3 aviation failures/errors) and `zsh` is absent (4 errors); remaining failures are listed in the latest handoff. No owner-provided local media or physical Kali hardware was available in this cloud workspace; no such validation is claimed.
+
 ### Remaining user milestones
 
 Proceed in order: 2 premium visual design and artwork/one optional preview; 3 metadata-backed remote filters; 4 Classic Grid/Cinema/Discovery modes; 5 remote-first navigation and playback return focus; 6 adaptive display calibration without privileged system changes; 7 evaluate a lightweight native graphical frontend; 8 full regression and actual screenshots for all guide modes at supported sizes. Physical Kali, display, Bluetooth and R510 acceptance stays separate. Each milestone gets its own tested commit and handoff update; no merge, deploy, production/system change, or R510 service modification without owner approval.
