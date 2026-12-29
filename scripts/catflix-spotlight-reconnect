@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Reconnect a paired, trusted SPOTLIGHT Bluetooth device when available.
+#
+# Runs as the normal user from a user systemd timer. It never pairs, trusts,
+# removes, or disconnects devices, and it exits 0 when Bluetooth, the adapter,
+# or the Spotlight is absent. Only devices named SPOTLIGHT are considered.
+set -u
+
+if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+    exit 0
+fi
+
+if ! command -v bluetoothctl >/dev/null 2>&1 && [[ -z ${CATFLIX_BLUETOOTHCTL-} ]]; then
+    exit 0
+fi
+BTCTL=${CATFLIX_BLUETOOTHCTL:-bluetoothctl}
+TIMEOUT_BIN=${CATFLIX_TIMEOUT_BIN:-timeout}
+
+run_bt() {
+    local seconds="$1"
+    shift
+    if [[ -n $TIMEOUT_BIN ]] && command -v "$TIMEOUT_BIN" >/dev/null 2>&1; then
+        "$TIMEOUT_BIN" "$seconds" "$BTCTL" "$@" 2>/dev/null
+    else
+        "$BTCTL" "$@" 2>/dev/null
+    fi
+}
+
+show=$(run_bt 5 show) || exit 0
+[[ -n $show ]] || exit 0
+if grep -q 'Powered: no' <<<"$show"; then
+    run_bt 5 power on >/dev/null || true
+    show=$(run_bt 5 show) || exit 0
+    grep -q 'Powered: yes' <<<"$show" || exit 0
+fi
+
+devices=$(run_bt 5 devices) || exit 0
+[[ -n $devices ]] || exit 0
+
+addrs=()
+while IFS= read -r addr; do
+    [[ -n $addr ]] && addrs+=("$addr")
+done < <(awk '$1 == "Device" && $3 == "SPOTLIGHT" {print $2}' <<<"$devices")
+[[ ${#addrs[@]} -gt 0 ]] || exit 0
+
+targets=()
+for addr in "${addrs[@]}"; do
+    info=$(run_bt 5 info "$addr") || continue
+    grep -q 'Paired: yes' <<<"$info" || continue
+    grep -q 'Trusted: yes' <<<"$info" || continue
+    if grep -q 'Connected: yes' <<<"$info"; then
+        exit 0
+    fi
+    targets+=("$addr")
+done
+
+for addr in "${targets[@]}"; do
+    if run_bt 10 connect "$addr" >/dev/null; then
+        exit 0
+    fi
+done
+
+exit 0

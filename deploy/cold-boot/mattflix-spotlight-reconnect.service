@@ -1,0 +1,9 @@
+[Unit]
+Description=Reconnect the trusted Spotlight Bluetooth device when available
+After=bluetooth.target
+ConditionPathExists=%h/.local/libexec/catflix-boot/catflix-spotlight-reconnect
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/libexec/catflix-boot/catflix-spotlight-reconnect
+TimeoutStartSec=45

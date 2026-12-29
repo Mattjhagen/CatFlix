@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import curses
+import fcntl
 import json
 import locale
 import math
@@ -16,6 +17,7 @@ import os
 import random
 import shutil
 import sys
+import tempfile
 import textwrap
 import time
 from collections import deque
@@ -244,6 +246,55 @@ def state_file() -> str:
     if override:
         return override
     return os.path.join(os.path.expanduser("~"), ".config", "catflix", "state.json")
+
+
+def instance_lock_path() -> str:
+    """Return the per-user single-instance lock path."""
+    override = (os.environ.get("CATFLIX_INSTANCE_LOCK_FILE") or "").strip()
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+    runtime = (os.environ.get("XDG_RUNTIME_DIR") or "").strip()
+    base = runtime if runtime and os.path.isdir(runtime) else tempfile.gettempdir()
+    return os.path.join(base, f"catflix-mattflix-{os.getuid()}.lock")
+
+
+def acquire_instance_lock(path: Optional[str] = None) -> Optional[int]:
+    """Return a held exclusive lock fd, or None if another MattFlix is running."""
+    target = path or instance_lock_path()
+    parent = os.path.dirname(os.path.abspath(target))
+    try:
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        fd = os.open(target, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (BlockingIOError, OSError):
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return None
+    try:
+        os.ftruncate(fd, 0)
+        os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+    except OSError:
+        pass
+    return fd
+
+
+def release_instance_lock(fd: Optional[int]) -> None:
+    if fd is None:
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    try:
+        os.close(fd)
+    except OSError:
+        pass
 
 
 def load_ui_state() -> Dict[str, str]:
@@ -5939,21 +5990,31 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         setattr(args, "effective_fps", fps)
         print(_diagnostics_report(args))
         return 0
+    if os.geteuid() == 0:
+        print("MattFlix must run as a normal user, not root.", file=sys.stderr)
+        return 1
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         print("MattFlix needs an interactive terminal. Run it directly in a terminal window.", file=sys.stderr)
         return 2
+    lock_fd = acquire_instance_lock()
+    if lock_fd is None:
+        print("MattFlix is already running. Close the existing instance first.", file=sys.stderr)
+        return 3
     try:
-        locale.setlocale(locale.LC_ALL, "")
-    except locale.Error:
-        pass
-    os.environ.setdefault("ESCDELAY", "25")
-    try:
-        curses.wrapper(_run_curses, args, args.channel_key)
-    except KeyboardInterrupt:
-        pass
-    except curses.error as exc:
-        print(f"Curses could not start: {exc}. Check that TERM is set (for example TERM=xterm-256color).", file=sys.stderr)
-        return 1
+        try:
+            locale.setlocale(locale.LC_ALL, "")
+        except locale.Error:
+            pass
+        os.environ.setdefault("ESCDELAY", "25")
+        try:
+            curses.wrapper(_run_curses, args, args.channel_key)
+        except KeyboardInterrupt:
+            pass
+        except curses.error as exc:
+            print(f"Curses could not start: {exc}. Check that TERM is set (for example TERM=xterm-256color).", file=sys.stderr)
+            return 1
+    finally:
+        release_instance_lock(lock_fd)
     if getattr(args, "return_to_vulnwatch", False):
         print("Returning to VulnWatch (CH 00).")
         return INTERACTIVE_REQUEST_EXIT_CODE

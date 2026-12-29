@@ -1,0 +1,11 @@
+[Unit]
+Description=Retry trusted Spotlight Bluetooth reconnect periodically
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=30s
+AccuracySec=5s
+Unit=mattflix-spotlight-reconnect.service
+
+[Install]
+WantedBy=timers.target

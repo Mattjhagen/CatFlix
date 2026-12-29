@@ -1,0 +1,14 @@
+[Unit]
+Description=Show the MattFlix physical console on tty4 after boot
+Documentation=file:///home/matt/CatFlix-release-v2.5/deploy/cold-boot/README.md
+Wants=getty@tty4.service
+After=systemd-user-sessions.service getty@tty4.service display-manager.service
+ConditionPathExists=/dev/tty0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/chvt 4
+RemainAfterExit=yes
+
+[Install]
+WantedBy=graphical.target
