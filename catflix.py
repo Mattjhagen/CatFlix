@@ -5125,6 +5125,15 @@ class MattFlixApp:
             except Exception:
                 pass
 
+    # Compatibility aliases.
+    def _show_playback_overlay(self, control, media, state, *, force=False):
+        return self._playback_overlay_show(control, media, state, force=force)
+
+    def _hide_playback_overlay(self, control=None, state=None, *a, **k):
+        if state is None:
+            return None
+        return self._playback_overlay_hide(state)
+
     def _playback_overlay_hide(self, state: Dict[str, Any]) -> None:
         ov = state.setdefault("overlay", {})
         ov["visible"] = False

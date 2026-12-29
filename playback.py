@@ -1184,6 +1184,22 @@ class PlaybackSession:
                 return t
         return {"id":"off","label":"Captions Off","selected":True}
 
+    # Compatibility aliases for callers/tests using shorter names.
+    def subtitle_tracks(self):
+        return self.list_subtitle_tracks()
+
+    def audio_tracks(self):
+        return self.list_audio_tracks()
+
+    def set_subtitle(self, track_id):
+        return self.set_subtitle_track(track_id)
+
+    def set_subtitle_size(self, scale):
+        try:
+            return self.adjust_subtitle_scale(float(scale) - self.subtitle_scale())
+        except Exception:
+            return self.subtitle_scale()
+
     def stop(self, timeout: float = 3.0) -> None:
         self._stopped_by_user = True
         if self.ipc is not None:
