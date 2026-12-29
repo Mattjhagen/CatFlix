@@ -477,7 +477,7 @@ class NativeTelevisionLoopTests(unittest.TestCase):
         self.assertFalse(app.home_open)
         self.assertTrue(host.closed)
         # Circular channel up/down wraps over all tunable channels.
-        app2, _s2, _r2, _sc2, host2 = self.run_native([ord("g")])
+        app2, _s2, _r2, _sc2, host2 = self.run_native([ord("h")])
         keys = [item["key"] for item in app2._manual_navigation_items()]
         current = keys[0]
         self.assertEqual(app2._native_step_channel(current, -1), keys[-1])

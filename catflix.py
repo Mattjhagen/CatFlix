@@ -3770,13 +3770,16 @@ class MattFlixApp:
         interval = max(0.001, float(getattr(self, "_playback_poll_interval", 0.05)))
         skip_at = float(getattr(media, "skip_credits_at", 0.0) or 0.0)
         key = str(getattr(media, "channel_key", "") or self.controller.channel_key or "")
-        state: Dict[str, Any] = {"start_over": False}
+        state: Dict[str, Any] = {"start_over": False, "overlay": {"visible": False, "focus": 4, "menu": "", "menu_index": 0, "hide_at": 0.0}}
         digits: Dict[str, Any] = {"buffer": None, "deadline": 0.0}
         buffering_shown = False
         while True:
             code = session.poll()
             if code is not None:
                 return session.result(stopped_by_user=False)
+            ov = state.setdefault("overlay", {})
+            if ov.get("visible") and not ov.get("menu") and time.monotonic() > float(ov.get("hide_at", 0.0) or 0.0):
+                self._playback_overlay_hide(state)
             if skip_at > 0.0 and media.kind == "movie":
                 pos_fn = getattr(session, "position", None)
                 try:
@@ -3820,6 +3823,89 @@ class MattFlixApp:
                             continue
                         if translation.action:
                             mapped = translation.action
+                ov_state = state.setdefault("overlay", {"visible": False, "focus": 4, "menu": "", "menu_index": 0, "hide_at": 0.0})
+                overlay_visible = bool(ov_state.get("visible"))
+                # Map physical keys to overlay actions while the overlay is open.
+                overlay_key = None
+                if overlay_visible:
+                    if key_code in (curses.KEY_UP, ord("k"), ord("K")):
+                        overlay_key = "up"
+                    elif key_code in (curses.KEY_DOWN, ord("j"), ord("J")):
+                        overlay_key = "down"
+                    elif key_code in (curses.KEY_LEFT, ord(","), ord("<")):
+                        overlay_key = "left"
+                    elif key_code in (curses.KEY_RIGHT, ord("."), ord(">")):
+                        overlay_key = "right"
+                    elif key_code in (10, 13, getattr(curses, "KEY_ENTER", 343)):
+                        overlay_key = "select"
+                    elif key_code in (27,):
+                        overlay_key = "close"
+                    elif key_code in (ord("g"), ord("G")):
+                        overlay_key = "close"
+                        action = ("guide", "")
+                    elif key_code in (ord("h"), ord("H")):
+                        overlay_key = "close"
+                        action = ("home", "")
+                    elif key_code in (ord("i"), ord("I")):
+                        ov_state["menu"] = "info"
+                        overlay_key = "refresh"
+                    elif key_code in (ord("t"), ord("T")):
+                        ov_state["menu"] = "captions"
+                        ov_state["menu_index"] = 0
+                        overlay_key = "refresh"
+                    elif key_code in (ord("b"), ord("B")):
+                        ov_state["menu"] = "bluetooth"
+                        ov_state["bt_index"] = 0
+                        overlay_key = "refresh"
+                    elif key_code in (ord("r"), ord("R")):
+                        state["start_over_request"] = True
+                        ov_state["message"] = "Start over requested"
+                        overlay_key = "refresh"
+                    elif key_code in (ord(" "),):
+                        try:
+                            session.toggle_pause()
+                        except Exception:
+                            pass
+                        overlay_key = "refresh"
+                if overlay_visible and overlay_key is not None and action is None:
+                    if overlay_key != "refresh":
+                        result_ov = self._playback_overlay_action(session, media, overlay_key, state)
+                        if result_ov is not None:
+                            action = result_ov
+                    self._playback_overlay_show(session, media, state, force=True)
+                    if action is not None:
+                        break
+                    continue
+                # Hidden overlay: open it on control/navigation keys.
+                if (not overlay_visible) and key_code in (10, 13, getattr(curses, "KEY_ENTER", 343)):
+                    ov_state["visible"] = True
+                    ov_state["focus"] = 4
+                    self._playback_overlay_show(session, media, state, force=True)
+                    continue
+                if (not overlay_visible) and key_code in (ord(" "), ord("i"), ord("I"), ord("t"), ord("T"), ord("b"), ord("B"), ord("r"), ord("R")):
+                    ov_state["visible"] = True
+                    ov_state["focus"] = 4
+                    if key_code == ord(" "):
+                        try:
+                            session.toggle_pause()
+                        except Exception:
+                            pass
+                    elif key_code in (ord("i"), ord("I")):
+                        ov_state["menu"] = "info"
+                    elif key_code in (ord("t"), ord("T")):
+                        ov_state["menu"] = "captions"
+                        ov_state["menu_index"] = 0
+                    elif key_code in (ord("b"), ord("B")):
+                        ov_state["menu"] = "bluetooth"
+                        ov_state["bt_index"] = 0
+                    elif key_code in (ord("r"), ord("R")):
+                        state["start_over_request"] = True
+                        ov_state["message"] = "Start over requested"
+                    self._playback_overlay_show(session, media, state, force=True)
+                    if key_code in (ord(" "), ord("r"), ord("R")):
+                        # also perform native feedback
+                        pass
+                    continue
                 if mapped:
                     action = self._native_action(mapped, session, key, state, digits)
                 else:
@@ -3849,16 +3935,44 @@ class MattFlixApp:
                                     continue
                                 if translation.action:
                                     mapped = translation.action
+                        ov_state = state.setdefault("overlay", {"visible": False, "focus": 4, "menu": "", "menu_index": 0, "hide_at": 0.0})
                         if mapped:
                             action = self._native_action(mapped, session, key, state, digits)
                         elif kind == "pointer_double":
                             action = ("exit", "")
-                        elif kind == "pointer_single":
-                            action = self._native_action("play_pause", session, key, state, digits)
-                        elif kind == "next":
-                            action = self._native_action("channel_down", session, key, state, digits)
-                        elif kind == "back":
-                            action = self._native_action("channel_up", session, key, state, digits)
+                        elif ov_state.get("visible"):
+                            if kind == "pointer_single":
+                                res = self._playback_overlay_action(session, media, "select", state)
+                                action = res if res is not None else None
+                                self._playback_overlay_show(session, media, state, force=True)
+                            elif kind == "next":
+                                res = self._playback_overlay_action(session, media, "down", state)
+                                action = res if res is not None else None
+                                self._playback_overlay_show(session, media, state, force=True)
+                            elif kind == "back":
+                                res = self._playback_overlay_action(session, media, "up", state)
+                                action = res if res is not None else None
+                                self._playback_overlay_show(session, media, state, force=True)
+                        else:
+                            if kind == "pointer_single":
+                                ov_state["visible"] = True
+                                ov_state["focus"] = 4
+                                try:
+                                    session.toggle_pause()
+                                except Exception:
+                                    pass
+                                self._playback_overlay_show(session, media, state, force=True)
+                                action = None
+                            elif kind == "next":
+                                action = self._native_action("channel_down", session, key, state, digits)
+                                ov_state["visible"] = True
+                                ov_state["focus"] = 4
+                                self._playback_overlay_show(session, media, state, force=True)
+                            elif kind == "back":
+                                action = self._native_action("channel_up", session, key, state, digits)
+                                ov_state["visible"] = True
+                                ov_state["focus"] = 4
+                                self._playback_overlay_show(session, media, state, force=True)
                         if action:
                             break
             if action is not None:
@@ -4859,8 +4973,383 @@ class MattFlixApp:
         return "\n".join(line for line in lines if line)[:500]
 
     def _control_show(self, control: Any, text: str, duration_ms: int = 2500) -> bool:
-        if control is None:
+        try:
+            show = getattr(control, "show_text", None) or getattr(control, "show_overlay", None)
+            if callable(show):
+                return bool(show(str(text or ""), int(duration_ms)))
+        except Exception:
             return False
+        return False
+
+    # ---- fullscreen playback overlay (mpv OSD, no mouse) -----------------
+
+    def _playback_overlay_controls(self, media: Any, state: Dict[str, Any]) -> List[Tuple[str, str]]:
+        is_live = bool(getattr(media, "is_live", False))
+        items = [
+            ("back_guide", "Back to Guide"),
+            ("home", "Home"),
+            ("start_over", "Start Over"),
+            ("rewind", "Rewind 10s"),
+            ("play_pause", "Play/Pause"),
+            ("forward", "Forward 30s"),
+            ("volume_down", "Volume -"),
+            ("volume_up", "Volume +"),
+            ("mute", "Mute"),
+            ("captions", "Captions"),
+            ("audio", "Audio Track"),
+            ("bluetooth", "Bluetooth Audio"),
+            ("settings", "Playback Settings"),
+            ("info", "Playback Info"),
+        ]
+        if is_live:
+            items.insert(3, ("go_live", "Go Live"))
+        return items
+
+    def _playback_overlay_show(self, control: Any, media: Any, state: Dict[str, Any], *, force: bool = False) -> None:
+        ov = state.setdefault("overlay", {})
+        if not force and not ov.get("visible"):
+            return
+        ov["visible"] = True
+        ov["hide_at"] = time.monotonic() + (9999.0 if ov.get("menu") else 5.0)
+        controls = self._playback_overlay_controls(media, state)
+        if not controls:
+            return
+        ov["controls"] = controls
+        focus = max(0, min(int(ov.get("focus", 4)), len(controls) - 1))
+        ov["focus"] = focus
+        title = str(getattr(media, "title", "") or "MattFlix")
+        source = str(getattr(media, "source_label", "") or "")
+        pos = 0.0
+        dur = 0.0
+        try:
+            pos = float(control.position()) if callable(getattr(control, "position", None)) else float(getattr(media, "start_position", 0.0) or 0.0)
+        except Exception:
+            pos = 0.0
+        try:
+            dur = float(control.duration()) if callable(getattr(control, "duration", None)) else float(getattr(media, "duration", 0.0) or 0.0)
+        except Exception:
+            dur = float(getattr(media, "duration", 0.0) or 0.0)
+        if dur <= 0.0:
+            dur = float(getattr(media, "duration", 0.0) or 0.0)
+        pos = max(0.0, min(pos, dur if dur > 0 else pos))
+        def fmt(sec: float) -> str:
+            sec = max(0, int(sec))
+            h = sec // 3600
+            m = (sec % 3600) // 60
+            s = sec % 60
+            return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+        bar_w = 28
+        filled = int(round((pos / dur) * bar_w)) if dur > 0 else 0
+        filled = max(0, min(bar_w, filled))
+        bar = "█" * filled + "░" * (bar_w - filled)
+        paused = bool(control.paused()) if callable(getattr(control, "paused", None)) else False
+        muted = bool(control.muted()) if callable(getattr(control, "muted", None)) else False
+        vol = control.volume() if callable(getattr(control, "volume", None)) else 100
+        menu = ov.get("menu") or ""
+        lines = []
+        lines.append(f"{title}")
+        if source:
+            lines.append(source)
+        lines.append(f"{fmt(pos)} / {fmt(dur) if dur > 0 else 'LIVE'}  {bar}")
+        lines.append(("PAUSED" if paused else "PLAYING") + f"   VOL {int(vol)}" + (" MUTED" if muted else ""))
+        # controls row
+        row = []
+        for i, (_cid, label) in enumerate(controls):
+            if _cid == "play_pause":
+                label = "Pause" if not paused else "Play"
+            if _cid == "mute":
+                label = "Unmute" if muted else "Mute"
+            if i == focus:
+                row.append(f"[ {label} ]")
+            else:
+                row.append(f"  {label}  ")
+        # wrap controls into two lines
+        mid = max(4, len(row) // 2)
+        lines.append("".join(row[:mid]))
+        lines.append("".join(row[mid:]))
+        if menu == "captions":
+            lines.append("CAPTIONS: Up/Down select  Enter apply  Esc back")
+            tracks = control.list_subtitle_tracks() if callable(getattr(control, "list_subtitle_tracks", None)) else []
+            sel = int(ov.get("menu_index", 0))
+            for i, t in enumerate(tracks[:8]):
+                mark = ">" if i == sel else " "
+                cur = "*" if t.get("selected") else " "
+                lines.append(f"{mark}{cur} {t.get('label','Track')}")
+            if not tracks:
+                lines.append("  No subtitles available")
+        elif menu == "audio":
+            lines.append("AUDIO: Up/Down select  Enter apply  Esc back")
+            tracks = control.list_audio_tracks() if callable(getattr(control, "list_audio_tracks", None)) else []
+            sel = int(ov.get("menu_index", 0))
+            for i, t in enumerate(tracks[:8]):
+                mark = ">" if i == sel else " "
+                cur = "*" if t.get("selected") else " "
+                lines.append(f"{mark}{cur} {t.get('label','Track')}")
+            if not tracks:
+                lines.append("  No audio tracks available")
+        elif menu == "bluetooth":
+            lines.append("BLUETOOTH / AUDIO OUTPUT")
+            for line in self._playback_bluetooth_lines(control, ov)[:8]:
+                lines.append(line)
+        elif menu == "settings":
+            lines.append("PLAYBACK SETTINGS: Left/Right adjust  Esc back")
+            sdelay = control.subtitle_delay() if callable(getattr(control, "subtitle_delay", None)) else 0.0
+            adelay = control.audio_delay() if callable(getattr(control, "audio_delay", None)) else 0.0
+            sscale = control.subtitle_scale() if callable(getattr(control, "subtitle_scale", None)) else 1.0
+            sel = int(ov.get("menu_index", 0))
+            opts = [
+                f"Subtitle size: {sscale:.2f}x",
+                f"Subtitle delay: {sdelay:+.1f}s",
+                f"Audio sync: {adelay:+.1f}s",
+                "Autoplay next episode: " + ("ON" if getattr(self.app_settings, 'autoplay_next', True) else "OFF"),
+            ]
+            for i, opt in enumerate(opts):
+                lines.append(("> " if i == sel else "  ") + opt)
+        elif menu == "info":
+            lines.append("PLAYBACK INFO  (I/Esc closes)")
+            lines.append(f"Mode: {str(getattr(control,'mode','')).upper()}  Volume: {int(vol)}  Muted: {'YES' if muted else 'NO'}")
+            lines.append(f"Position: {fmt(pos)} / {fmt(dur) if dur>0 else 'LIVE'}")
+        else:
+            lines.append("Enter: select   Arrows: move/seek   Esc: back   G: guide   H: home")
+        msg = str(ov.get("message") or "").strip()
+        if msg:
+            lines.append(msg)
+        # Use ASS tags for black box + amber highlight feel (mpv renders over video).
+        # Keep it simple/plain for compatibility.
+        text = "\n".join(lines[:14])
+        try:
+            control.show_text(text, 5200)
+        except Exception:
+            try:
+                control.show_overlay(text, 5200)
+            except Exception:
+                pass
+
+    def _playback_overlay_hide(self, state: Dict[str, Any]) -> None:
+        ov = state.setdefault("overlay", {})
+        ov["visible"] = False
+        ov["menu"] = ""
+        ov["message"] = ""
+
+    def _playback_bluetooth_lines(self, control: Any, ov: Dict[str, Any]) -> List[str]:
+        # Best-effort local BlueZ/PipeWire status; no disconnect of Spotlight.
+        lines = []
+        try:
+            import subprocess as _sp
+            sink = _sp.run(["pactl", "get-default-sink"], capture_output=True, text=True, timeout=1.5)
+            name = (sink.stdout or "").strip() or "unknown"
+            lines.append(f"Output: {name[:60]}")
+        except Exception:
+            lines.append("Output: unavailable (pactl not available)")
+        try:
+            import subprocess as _sp
+            devs = _sp.run(["bluetoothctl", "devices"], capture_output=True, text=True, timeout=1.5)
+            paired = [ln.strip() for ln in (devs.stdout or "").splitlines() if ln.strip().startswith("Device ")]
+            if not paired:
+                lines.append("No paired Bluetooth devices found.")
+            for i, ln in enumerate(paired[:5]):
+                mark = ">" if i == int(ov.get("bt_index", 0)) else " "
+                parts = ln.split(" ", 2)
+                addr = parts[1] if len(parts) > 1 else ""
+                label = parts[2] if len(parts) > 2 else addr
+                status = "?"
+                try:
+                    info = _sp.run(["bluetoothctl", "info", addr], capture_output=True, text=True, timeout=1.5)
+                    txt = info.stdout or ""
+                    connected = "Connected: yes" in txt
+                    status = "CONNECTED" if connected else "paired"
+                except Exception:
+                    status = "paired"
+                lines.append(f"{mark} {label[:34]} [{status}]")
+            lines.append("Enter: connect/disconnect  R: refresh  B/Esc: back")
+            lines.append("Spotlight remote is not disconnected.")
+        except Exception:
+            lines.append("Bluetooth status unavailable (bluetoothctl not available)")
+            lines.append("Press Esc/B to return.")
+        return lines
+
+    def _playback_overlay_action(self, control: Any, media: Any, key: str, state: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+        ov = state.setdefault("overlay", {"visible": False, "focus": 4, "menu": "", "menu_index": 0})
+        menu = ov.get("menu") or ""
+        controls = self._playback_overlay_controls(media, state)
+        if not controls:
+            return None
+        focus = max(0, min(int(ov.get("focus", 4)), len(controls) - 1))
+        # menu handling
+        if menu == "captions":
+            tracks = control.list_subtitle_tracks() if callable(getattr(control, "list_subtitle_tracks", None)) else []
+            if not tracks:
+                tracks = [{"id": "off", "label": "No subtitles available"}]
+            idx = max(0, min(int(ov.get("menu_index", 0)), len(tracks)-1))
+            if key in ("up", "prev"):
+                ov["menu_index"] = (idx - 1) % len(tracks)
+            elif key in ("down", "next"):
+                ov["menu_index"] = (idx + 1) % len(tracks)
+            elif key in ("select",):
+                t = tracks[idx]
+                if callable(getattr(control, "set_subtitle_track", None)):
+                    control.set_subtitle_track(t.get("id"))
+                ov["message"] = f"Subtitle: {t.get('label')}"
+                ov["menu"] = ""
+            elif key in ("back", "close"):
+                ov["menu"] = ""
+            elif key == "left":
+                if callable(getattr(control, "set_subtitle_delay", None)): control.set_subtitle_delay(-0.5)
+            elif key == "right":
+                if callable(getattr(control, "set_subtitle_delay", None)): control.set_subtitle_delay(0.5)
+            self._playback_overlay_show(control, media, state, force=True)
+            return None
+        if menu == "audio":
+            tracks = control.list_audio_tracks() if callable(getattr(control, "list_audio_tracks", None)) else []
+            if not tracks:
+                tracks = [{"id": None, "label": "No audio tracks available"}]
+            idx = max(0, min(int(ov.get("menu_index", 0)), len(tracks)-1))
+            if key in ("up", "prev"):
+                ov["menu_index"] = (idx - 1) % len(tracks)
+            elif key in ("down", "next"):
+                ov["menu_index"] = (idx + 1) % len(tracks)
+            elif key in ("select",):
+                t = tracks[idx]
+                if t.get("id") is not None and callable(getattr(control, "set_audio_track", None)):
+                    control.set_audio_track(t.get("id"))
+                ov["message"] = f"Audio: {t.get('label')}"
+                ov["menu"] = ""
+            elif key in ("back", "close"):
+                ov["menu"] = ""
+            elif key == "left":
+                if callable(getattr(control, "set_audio_delay", None)): control.set_audio_delay(-0.1)
+            elif key == "right":
+                if callable(getattr(control, "set_audio_delay", None)): control.set_audio_delay(0.1)
+            self._playback_overlay_show(control, media, state, force=True)
+            return None
+        if menu == "bluetooth":
+            if key in ("back","close"):
+                ov["menu"] = ""
+            elif key in ("up","prev"):
+                ov["bt_index"] = max(0, int(ov.get("bt_index",0)) - 1)
+            elif key in ("down","next"):
+                ov["bt_index"] = int(ov.get("bt_index",0)) + 1
+            elif key in ("select",):
+                # best-effort toggle connect/disconnect on selected paired device
+                try:
+                    import subprocess as _sp
+                    devs = _sp.run(["bluetoothctl", "devices"], capture_output=True, text=True, timeout=1.5)
+                    paired = [ln.strip().split() for ln in (devs.stdout or "").splitlines() if ln.strip().startswith("Device ")]
+                    idx = max(0, min(int(ov.get("bt_index",0)), max(0,len(paired)-1)))
+                    if paired:
+                        addr = paired[idx][1]
+                        info = _sp.run(["bluetoothctl", "info", addr], capture_output=True, text=True, timeout=1.5)
+                        connected = "Connected: yes" in (info.stdout or "")
+                        cmd = "disconnect" if connected else "connect"
+                        _sp.run(["bluetoothctl", cmd, addr], capture_output=True, text=True, timeout=8)
+                        ov["message"] = f"Bluetooth {cmd} {addr}"
+                except Exception:
+                    ov["message"] = "Bluetooth action unavailable"
+            elif key == "refresh":
+                ov["message"] = "Bluetooth list refreshed"
+            self._playback_overlay_show(control, media, state, force=True)
+            return None
+        if menu == "settings":
+            idx = max(0, min(int(ov.get("menu_index", 0)), 3))
+            if key in ("up","prev"):
+                ov["menu_index"] = (idx - 1) % 4
+            elif key in ("down","next"):
+                ov["menu_index"] = (idx + 1) % 4
+            elif key in ("left",):
+                if idx == 0 and callable(getattr(control,"adjust_subtitle_scale",None)): control.adjust_subtitle_scale(-0.05)
+                elif idx == 1 and callable(getattr(control,"set_subtitle_delay",None)): control.set_subtitle_delay(-0.5)
+                elif idx == 2 and callable(getattr(control,"set_audio_delay",None)): control.set_audio_delay(-0.1)
+                elif idx == 3: self.app_settings.autoplay_next = not bool(getattr(self.app_settings,'autoplay_next',True))
+            elif key in ("right","select"):
+                if idx == 0 and callable(getattr(control,"adjust_subtitle_scale",None)): control.adjust_subtitle_scale(0.05)
+                elif idx == 1 and callable(getattr(control,"set_subtitle_delay",None)): control.set_subtitle_delay(0.5)
+                elif idx == 2 and callable(getattr(control,"set_audio_delay",None)): control.set_audio_delay(0.1)
+                elif idx == 3: self.app_settings.autoplay_next = not bool(getattr(self.app_settings,'autoplay_next',True))
+            elif key in ("back","close"):
+                ov["menu"] = ""
+            self._playback_overlay_show(control, media, state, force=True)
+            return None
+        if menu == "info":
+            if key in ("back","close","select","info"):
+                ov["menu"] = ""
+            self._playback_overlay_show(control, media, state, force=True)
+            return None
+
+        # no submenu
+        if key in ("up", "prev"):
+            ov["focus"] = (focus - 1) % len(controls)
+            self._playback_overlay_show(control, media, state, force=True)
+            return None
+        if key in ("down", "next"):
+            ov["focus"] = (focus + 1) % len(controls)
+            self._playback_overlay_show(control, media, state, force=True)
+            return None
+        if key == "left":
+            # seek while overlay is open
+            try:
+                control.seek_relative(-10.0)
+            except Exception:
+                pass
+            self._playback_overlay_show(control, media, state, force=True)
+            return None
+        if key == "right":
+            try:
+                control.seek_relative(30.0)
+            except Exception:
+                pass
+            self._playback_overlay_show(control, media, state, force=True)
+            return None
+        if key in ("back","close"):
+            self._playback_overlay_hide(state)
+            try:
+                control.show_text("", 100)
+            except Exception:
+                pass
+            return None
+        if key == "select":
+            cid = controls[focus][0]
+            if cid == "back_guide":
+                return ("guide", "")
+            if cid == "home":
+                return ("home", "")
+            if cid == "start_over":
+                state["start_over_request"] = True
+                ov["message"] = "Start over requested"
+            elif cid == "go_live":
+                state["go_live_request"] = True
+                ov["message"] = "Go live requested"
+            elif cid == "rewind":
+                try: control.seek_relative(-10.0)
+                except Exception: pass
+            elif cid == "play_pause":
+                try: control.toggle_pause()
+                except Exception: pass
+            elif cid == "forward":
+                try: control.seek_relative(30.0)
+                except Exception: pass
+            elif cid == "volume_down":
+                try: control.adjust_volume(-5)
+                except Exception: pass
+            elif cid == "volume_up":
+                try: control.adjust_volume(5)
+                except Exception: pass
+            elif cid == "mute":
+                try: control.toggle_mute()
+                except Exception: pass
+            elif cid == "captions":
+                ov["menu"] = "captions"; ov["menu_index"] = 0
+            elif cid == "audio":
+                ov["menu"] = "audio"; ov["menu_index"] = 0
+            elif cid == "bluetooth":
+                ov["menu"] = "bluetooth"; ov["bt_index"] = 0
+            elif cid == "settings":
+                ov["menu"] = "settings"; ov["menu_index"] = 0
+            elif cid == "info":
+                ov["menu"] = "info"
+            self._playback_overlay_show(control, media, state, force=True)
+            return None
+        return None
+
         for name in ("show_text", "show_overlay"):
             fn = getattr(control, name, None)
             if callable(fn):
@@ -5268,10 +5757,10 @@ class MattFlixApp:
             return self._native_action("go_live", control, key, state, digits)
         if key_code in (ord("z"), ord("Z")):
             return self._native_action("last_channel", control, key, state, digits)
-        if key_code in (ord("g"), ord("G"), curses.KEY_HOME):
-            return ("home", "")
-        if key_code in (getattr(curses, "KEY_F1", -1001), ord("f"), ord("F")):
+        if key_code in (ord("g"), ord("G"), getattr(curses, "KEY_F1", -1001), ord("f"), ord("F")):
             return ("guide", "")
+        if key_code in (ord("h"), ord("H"), curses.KEY_HOME):
+            return ("home", "")
         if key_code in (ord("q"), ord("Q"), 27):
             return ("exit", "")
         return None

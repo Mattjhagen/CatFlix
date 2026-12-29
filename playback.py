@@ -1040,6 +1040,150 @@ class PlaybackSession:
         title = str(selected.get("title") or selected.get("lang") or "TRACK")
         return f"SUBTITLES: {title.upper()}"
 
+    def list_subtitle_tracks(self):
+        ipc = self.ipc
+        if ipc is None:
+            return []
+        try:
+            tracks = ipc.get_property("track-list", timeout=0.35) or []
+        except Exception:
+            tracks = []
+        out = [{"id": "off", "label": "Captions Off", "selected": ipc.properties.get("sid") in (None, "no", False)}]
+        for track in tracks:
+            if not isinstance(track, dict) or track.get("type") != "sub":
+                continue
+            tid = track.get("id")
+            lang = str(track.get("lang") or "").strip()
+            title = str(track.get("title") or "").strip()
+            forced = bool(track.get("forced"))
+            label = title or lang.upper() or f"Track {tid}"
+            if lang and title and lang.upper() not in title.upper():
+                label = f"{title} [{lang.upper()}]"
+            if forced:
+                label += " (Forced)"
+            out.append({"id": tid, "label": label, "lang": lang, "forced": forced,
+                        "selected": bool(track.get("selected"))})
+        if len(out) == 1:
+            out[0]["label"] = "No subtitles available"
+        return out
+
+    def list_audio_tracks(self):
+        ipc = self.ipc
+        if ipc is None:
+            return []
+        try:
+            tracks = ipc.get_property("track-list", timeout=0.35) or []
+        except Exception:
+            tracks = []
+        out = []
+        for track in tracks:
+            if not isinstance(track, dict) or track.get("type") != "audio":
+                continue
+            tid = track.get("id")
+            lang = str(track.get("lang") or "").strip()
+            title = str(track.get("title") or "").strip()
+            label = title or lang.upper() or f"Audio {tid}"
+            if lang and title and lang.upper() not in title.upper():
+                label = f"{title} [{lang.upper()}]"
+            out.append({"id": tid, "label": label, "lang": lang, "selected": bool(track.get("selected"))})
+        return out
+
+    def set_subtitle_track(self, track_id):
+        if self.ipc is None:
+            return False
+        value = "no" if str(track_id) in ("off", "no", "none", "") else int(track_id) if str(track_id).isdigit() else track_id
+        ok = self.ipc.command("set_property", "sid", value)
+        self.show_overlay(self._mpv_subtitle_text(), 1600)
+        return ok
+
+    def set_audio_track(self, track_id):
+        if self.ipc is None:
+            return False
+        value = int(track_id) if str(track_id).isdigit() else track_id
+        ok = self.ipc.command("set_property", "aid", value)
+        self.show_overlay("AUDIO TRACK CHANGED", 1400)
+        return ok
+
+    def set_subtitle_delay(self, delta_seconds):
+        if self.ipc is None:
+            return 0.0
+        self.ipc.command("add", "sub-delay", float(delta_seconds))
+        try:
+            value = float(self.ipc.get_property("sub-delay", timeout=0.25) or 0.0)
+        except Exception:
+            value = 0.0
+        self.show_overlay(f"SUBTITLE DELAY {value:+.1f}s", 1400)
+        return value
+
+    def set_audio_delay(self, delta_seconds):
+        if self.ipc is None:
+            return 0.0
+        self.ipc.command("add", "audio-delay", float(delta_seconds))
+        try:
+            value = float(self.ipc.get_property("audio-delay", timeout=0.25) or 0.0)
+        except Exception:
+            value = 0.0
+        self.show_overlay(f"AUDIO SYNC {value:+.1f}s", 1400)
+        return value
+
+    def adjust_subtitle_scale(self, delta):
+        if self.ipc is None:
+            return 1.0
+        self.ipc.command("add", "sub-scale", float(delta))
+        try:
+            value = float(self.ipc.get_property("sub-scale", timeout=0.25) or 1.0)
+        except Exception:
+            value = 1.0
+        self.show_overlay(f"SUBTITLE SIZE {value:.2f}x", 1400)
+        return value
+
+    def subtitle_delay(self):
+        if self.ipc is None:
+            return 0.0
+        try:
+            return float(self.ipc.get_property("sub-delay", timeout=0.2) or 0.0)
+        except Exception:
+            return 0.0
+
+    def audio_delay(self):
+        if self.ipc is None:
+            return 0.0
+        try:
+            return float(self.ipc.get_property("audio-delay", timeout=0.2) or 0.0)
+        except Exception:
+            return 0.0
+
+    def subtitle_scale(self):
+        if self.ipc is None:
+            return 1.0
+        try:
+            return float(self.ipc.get_property("sub-scale", timeout=0.2) or 1.0)
+        except Exception:
+            return 1.0
+
+    def duration(self):
+        ipc = self.ipc
+        if ipc is not None:
+            try:
+                value = ipc.get_property("duration", timeout=0.25)
+                if value is not None:
+                    return max(0.0, float(value))
+            except Exception:
+                pass
+        return max(0.0, float(getattr(self.media, "duration", 0.0) or 0.0))
+
+    def current_audio_track(self):
+        for t in self.list_audio_tracks():
+            if t.get("selected"):
+                return t
+        return None
+
+    def current_subtitle_track(self):
+        for t in self.list_subtitle_tracks():
+            if t.get("selected"):
+                return t
+        return {"id":"off","label":"Captions Off","selected":True}
+
     def stop(self, timeout: float = 3.0) -> None:
         self._stopped_by_user = True
         if self.ipc is not None:
