@@ -759,3 +759,11 @@ python3 -m catflix
 - Most failures are PTY smoke tests blocked by a stale runtime lock (`MattFlix is already running` / lock leftovers), plus two PTY/black-background failures.
 - Isolated `tests.test_youtube` (28) passes. `tests.test_native_playback` (20), `tests.test_playback` (17) and `tests.test_continuous_playback` (10) pass.
 - To rerun full tests with a clean lock, set the temp lock env vars used by the project harness.
+
+## On-screen keyboard checkpoint
+- Commit: 156422d (plus layout cleanup 33d6b9f)
+- Rollback tag: on-screen-keyboard-checkpoint
+- YouTube search opens the Midnight keyboard; arrow keys move focus, Enter submits, Back/Escape cancels, and typing appends characters.
+- Settings page 1 now has a YOUTUBE ACCOUNT row that opens the account page.
+- Isolated YouTube tests: 28 pass. Native playback and playback suites: 20 and 17 pass.
+- Full suite: 673 tests, 80 failures, mostly PTY smoke tests blocked by a stale runtime lock.
