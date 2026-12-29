@@ -1,5 +1,30 @@
 # MattFlix — Development Handoff (Latest)
 
+## Midnight Elite native guide — schedule layout milestone (2026-12-29)
+
+- Continued on the existing Qt prototype in `v27_qt.py` and state adapter in
+  `v27_state.py`; no second frontend or catalog was added.
+- Reused `channels.guide_items()` and `schedule.build_guide_schedule()`, with
+  the existing Cinema/Virtual TV schedule provider. The Qt guide now draws a
+  four-hour continuous timeline, proportional program blocks, the current-time
+  line, registry channel numbers, station monograms, schedule provenance,
+  synopsis, and a delayed title marquee. Its palette uses obsidian, graphite,
+  champagne gold, and the specified text colors. Favorites and the Favorites
+  filter are keyboard/remote accessible.
+- Focused unittest run passed: **33 tests** (`test_v27_midnight_guide`,
+  `test_guide_preview`, `test_channels`). Python compile and `git diff --check`
+  passed. A broader focused command including `test_cinema` hit an existing
+  synthetic-player close-state failure.
+- Full suite: **686 tests, 8 failures, 5 errors, 3 skipped**. The cloud image
+  lacks Pillow and zsh; output also includes existing PTY timing and stale
+  expectations for removed placeholder labels. No changed Qt GUI code can be
+  launched in this image because PyQt6 is absent, so no application screenshot
+  or visual runtime verification is claimed yet.
+- Remaining guide milestones: cached TMDB artwork rendering, real embedded
+  selected-channel video with one decoder and audio controls, playback
+  handoff, complete remote focus model, screenshot capture, and a regression
+  run in a Qt-capable environment. No physical Kali validation was performed.
+
 ## V2.7 branch integration checkpoint (2026-12-29)
 
 - Fetched `feature/catflix-v2.7-unified` at `ad75566` and merged it into the

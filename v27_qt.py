@@ -107,6 +107,8 @@ class PrototypeWindow(QWidget):
         self._nav_rects: List[Tuple[str, QRectF]] = []
         self._frame = 0
         self._last_animate = 0.0
+        self._guide_marquee_key = ""
+        self._guide_marquee_since = time.monotonic()
         self._shot_path = ""
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
@@ -1498,37 +1500,161 @@ class PrototypeWindow(QWidget):
         self._text(p, footer, hint, font, IVORY, align=int(Qt.AlignmentFlag.AlignCenter), elide=False)
 
     def _draw_guide(self, p: QPainter, content: QRectF) -> None:
+        """Midnight Elite schedule view, backed by the production registries."""
         state = self.state
-        panel = content.adjusted(content.width() * 0.035, 0, -content.width() * 0.035, 0)
-        self._panel(p, panel, fill="#050505", border=AMBER, radius=14, width=1.4)
-        header_h = max(40, panel.height() * 0.09)
-        self._text(p, QRectF(panel.left() + 18, panel.top() + 6, panel.width() * 0.46, header_h - 8), "MATTFLIX GUIDE", self._font(max(14, panel.height() * 0.052), bold=True), AMBER)
-        self._pill(p, QRectF(panel.right() - 280, panel.top() + 11, 262, 28), f"◀  {state.guide_category_label()}  ▶", self._font(max(9, panel.height() * 0.026), bold=True), fill=AMBER_SOFT, fg=AMBER, border=AMBER_SOFT)
-        p.setPen(QPen(C(BORDER), 1))
-        p.drawLine(int(panel.left() + 14), int(panel.top() + header_h), int(panel.right() - 14), int(panel.top() + header_h))
+        outer = content.adjusted(content.width() * 0.018, 0, -content.width() * 0.018, 0)
+        self._panel(p, outer, fill="#0D0D0F", border="", radius=16, width=0)
+        pad = max(14, outer.width() * 0.018)
+        header_h = max(42, outer.height() * 0.09)
+        title_font = self._font(max(15, outer.height() * 0.046), bold=True)
+        self._text(p, QRectF(outer.left() + pad, outer.top() + 4, outer.width() * 0.38, header_h - 5), "MattFlix", title_font, "#E4B35B")
+        self._text(p, QRectF(outer.left() + pad + 112, outer.top() + 7, 180, header_h - 7), "MIDNIGHT ELITE", self._font(max(9, outer.height() * 0.021), bold=True), "#A3A3A7")
+        filter_rect = QRectF(outer.right() - min(270, outer.width() * 0.32), outer.top() + 8, min(255, outer.width() * 0.30), 32)
+        self._pill(p, filter_rect, f"‹  {state.guide_category_label().title()}  ›", self._font(max(9, outer.height() * 0.023), bold=True), fill="#19191C", fg="#E4B35B", border="")
+
         rows = state.guide_rows()
         focus = wrap_index(state.guide_index, len(rows)) if rows else 0
-        rows_top = panel.top() + header_h + 6
-        rows_bottom = panel.bottom() - 8
+        left_w = outer.width() * 0.60
+        gap = max(10, pad * 0.7)
+        grid = QRectF(outer.left() + pad, outer.top() + header_h, left_w - pad * 0.4, outer.height() - header_h - pad)
+        info = QRectF(grid.right() + gap, grid.top(), outer.right() - pad - (grid.right() + gap), grid.height())
+        self._panel(p, grid, fill="#19191C", border="", radius=12, width=0)
+        self._panel(p, info, fill="#19191C", border="", radius=12, width=0)
         if not rows:
-            self._text(p, QRectF(panel.left() + 20, rows_top, panel.width() - 40, 40), "NO CHANNELS IN THIS CATEGORY", self._font(max(12, panel.height() * 0.039), bold=True), MUTED)
+            self._text(p, grid.adjusted(18, 18, -18, -18), "No channels in this filter", self._font(16, bold=True), "#A3A3A7")
             return
-        row_h = max(34, min(50, (rows_bottom - rows_top) / 9.2))
-        visible = max(1, int((rows_bottom - rows_top) // row_h))
-        start = max(0, min(focus - visible // 2, max(0, len(rows) - visible)))
+
+        # Four hours of schedule in a continuous, duration-scaled timeline.
+        now = time.time()
+        timeline_start = math.floor(now / 1800.0) * 1800.0
+        timeline_end = timeline_start + 4.0 * 3600.0
+        channel_w = max(112, min(170, grid.width() * 0.25))
+        time_left = grid.left() + channel_w
+        time_w = grid.right() - time_left - 10
+        header_y = grid.top() + 7
+        head_h = max(30, grid.height() * 0.07)
+        self._text(p, QRectF(grid.left() + 12, header_y, channel_w - 14, head_h), "CHANNEL", self._font(max(8, head_h * 0.31), bold=True), "#A3A3A7")
+        schedule = state.guide_schedule(slot_count=12)
+        for tick in range(9):
+            x = time_left + time_w * tick / 8.0
+            stamp = time.strftime("%I:%M", time.localtime(timeline_start + tick * 1800)).lstrip("0")
+            self._text(p, QRectF(x - 30, header_y, 60, head_h), stamp, self._font(max(8, head_h * 0.29)), "#A3A3A7", align=int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter))
+        body_top = header_y + head_h + 2
+        row_h = (grid.bottom() - body_top - 8) / min(9, max(1, len(rows)))
+        visible = max(1, min(9, int((grid.bottom() - body_top - 8) / max(1, row_h))))
+        first = max(0, min(focus - visible // 2, len(rows) - visible))
         for slot in range(visible):
-            index = start + slot
-            if index >= len(rows):
-                break
-            item = rows[index]
-            selected = index == focus
-            row = QRectF(panel.left() + 8, rows_top + slot * row_h, panel.width() - 16, row_h - 3)
+            idx = first + slot
+            item = rows[idx]
+            selected = idx == focus
+            y = body_top + slot * row_h
+            row_rect = QRectF(grid.left() + 6, y + 1, grid.width() - 12, max(1, row_h - 3))
             if selected:
-                self._panel(p, row, fill=AMBER, border="", radius=7, width=0)
-            num_rect = QRectF(row.left() + 10, row.top(), row.width() * 0.10, row.height())
-            self._text(p, num_rect, f"CH {item.number.zfill(2)}", self._font(max(9, row_h * 0.30), bold=True), BLACK if selected else AMBER, elide=False)
-            self._text(p, QRectF(num_rect.right(), row.top(), row.width() * 0.27, row.height()), item.title, self._font(max(10, row_h * 0.32), bold=True), BLACK if selected else WHITE)
-            self._text(p, QRectF(row.left() + row.width() * 0.39, row.top(), row.width() * 0.59, row.height()), item.meta, self._font(max(9, row_h * 0.28)), "#2B1F0C" if selected else MUTED)
+                self._panel(p, row_rect, fill="#28282B", border="", radius=7, width=0)
+                p.fillRect(QRectF(row_rect.left(), row_rect.top() + 5, 3, row_rect.height() - 10), C("#E4B35B"))
+            # Original station identity: a compact monogram built from registry data.
+            logo_d = min(26, row_rect.height() * 0.60)
+            logo = QRectF(row_rect.left() + 9, row_rect.center().y() - logo_d / 2, logo_d, logo_d)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(C("#3A2A12" if selected else "#28282B")))
+            p.drawEllipse(logo)
+            station = str(item.extra.get("raw", {}).get("station") or item.title[:3]).upper()[:4]
+            self._text(p, logo, station[:2], self._font(max(7, logo_d * 0.34), bold=True), "#E4B35B", align=int(Qt.AlignmentFlag.AlignCenter), elide=False)
+            label_x = logo.right() + 7
+            number = str(item.number or "").zfill(2)
+            self._text(p, QRectF(label_x, row_rect.top(), 34, row_rect.height()), number, self._font(max(8, row_rect.height() * 0.27), bold=True), "#E4B35B")
+            favorite_mark = "★ " if item.id in state.favorites else ""
+            self._text(p, QRectF(label_x + 34, row_rect.top(), max(10, time_left - label_x - 40), row_rect.height()), favorite_mark + item.title, self._font(max(8, row_rect.height() * 0.25), bold=selected), "#F4F4F5" if selected else "#A3A3A7")
+
+            programs = schedule.get("programs", {}).get(str(item.extra.get("key") or ""), [])
+            segments = []
+            seen = set()
+            for pindex, program in enumerate(programs):
+                slot_ts = float(schedule.get("slots", [timeline_start] * 12)[pindex])
+                start_ts = float(getattr(program, "start_ts", 0) or slot_ts)
+                end_ts = float(getattr(program, "end_ts", 0) or (slot_ts + max(1, float(getattr(program, "duration_minutes", 30))) * 60))
+                if end_ts <= timeline_start or start_ts >= timeline_end:
+                    continue
+                identity = (str(getattr(program, "title", "")), round(start_ts), round(end_ts))
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                segments.append((start_ts, end_ts, program))
+            for start_ts, end_ts, program in segments:
+                clipped_start = max(timeline_start, start_ts)
+                clipped_end = min(timeline_end, end_ts)
+                x = time_left + time_w * (clipped_start - timeline_start) / (timeline_end - timeline_start)
+                right = time_left + time_w * (clipped_end - timeline_start) / (timeline_end - timeline_start)
+                block = QRectF(x + 1, row_rect.top() + 3, max(2, right - x - 2), max(1, row_rect.height() - 6))
+                is_current = start_ts <= now < end_ts
+                self._panel(p, block, fill="#5A421E" if is_current else "#28282B", border="", radius=5, width=0)
+                self._text(p, block.adjusted(7, 0, -5, 0), str(getattr(program, "title", "Program")), self._font(max(7, row_rect.height() * 0.24), bold=is_current), "#F4F4F5", elide=True)
+            now_x = time_left + time_w * (now - timeline_start) / (timeline_end - timeline_start)
+            if time_left <= now_x <= time_left + time_w:
+                p.setPen(QPen(C("#E4B35B", 220), 1.5))
+                p.drawLine(QPointF(now_x, body_top), QPointF(now_x, grid.bottom() - 5))
+
+        chosen = rows[focus]
+        key = str(chosen.extra.get("key") or "")
+        if key != self._guide_marquee_key:
+            self._guide_marquee_key = key
+            self._guide_marquee_since = time.monotonic()
+        program = schedule.get("programs", {}).get(key, [None])[0]
+        title = str(getattr(program, "title", "") or chosen.title)
+        desc = str(getattr(program, "description", "") or chosen.description or chosen.extra.get("raw", {}).get("tagline", ""))
+        artwork = QPixmap()
+        # Reuse only already-cached metadata artwork; guide painting never starts network work.
+        service = getattr(state, "_cinema", None)
+        metadata = getattr(service, "metadata_service", None) if service is not None else None
+        if metadata is not None:
+            try:
+                for movie in service.movies():
+                    if clean_title(getattr(movie, "title", "")) == clean_title(title):
+                        path = metadata.artwork_path(movie, "backdrop") or metadata.artwork_path(movie, "poster")
+                        if path:
+                            artwork = QPixmap(str(path))
+                        break
+            except Exception:
+                pass
+        art_rect = QRectF(info.left() + 12, info.top() + 12, info.width() - 24, min(info.height() * 0.39, (info.width() - 24) * 0.56))
+        if not artwork.isNull():
+            scaled = artwork.scaled(int(art_rect.width()), int(art_rect.height()), Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+            p.save(); p.setClipRect(art_rect); p.drawPixmap(art_rect.toRect(), scaled, QRect(0, 0, scaled.width(), scaled.height())); p.restore()
+        else:
+            # Original channel identity card is used while cached artwork is unavailable.
+            self._panel(p, art_rect, fill="#111113", border="", radius=9, width=0)
+            identity = str(chosen.extra.get("raw", {}).get("station") or "MATTFLIX").upper()
+            self._text(p, QRectF(art_rect.left() + 14, art_rect.top() + 8, art_rect.width() - 28, art_rect.height() * 0.56), identity, self._font(max(16, art_rect.height() * 0.18), bold=True), "#E4B35B")
+            self._text(p, QRectF(art_rect.left() + 14, art_rect.bottom() - 34, art_rect.width() - 28, 25), "ORIGINAL CHANNEL", self._font(max(8, art_rect.height() * 0.07), bold=True), "#A3A3A7")
+        title_rect = QRectF(info.left() + 14, art_rect.bottom() + 10, info.width() - 28, max(30, info.height() * 0.09))
+        title_font = self._font(max(14, info.height() * 0.042), bold=True)
+        metrics = QFontMetrics(title_font)
+        title_width = metrics.horizontalAdvance(title)
+        p.save(); p.setClipRect(title_rect)
+        p.setPen(C("#F4F4F5")); p.setFont(title_font)
+        if title_width > title_rect.width():
+            delay = max(0.0, time.monotonic() - self._guide_marquee_since - 1.5)
+            offset = (delay * 34) % (title_width + 36)
+            p.drawText(QPointF(title_rect.left() - offset, title_rect.center().y() + metrics.ascent() * 0.35), title)
+            p.drawText(QPointF(title_rect.left() - offset + title_width + 36, title_rect.center().y() + metrics.ascent() * 0.35), title)
+        else:
+            p.drawText(title_rect, int(Qt.AlignmentFlag.AlignVCenter), title)
+        p.restore()
+        body_top = title_rect.bottom() + 4
+        synopsis = QRectF(info.left() + 14, body_top, info.width() - 28, info.height() * 0.24)
+        self._wrapped(p, synopsis, desc, self._font(max(9, info.height() * 0.022)), "#A3A3A7")
+        start_ts = float(getattr(program, "start_ts", 0) or math.floor(now / 1800) * 1800)
+        end_ts = float(getattr(program, "end_ts", 0) or (start_ts + float(getattr(program, "duration_minutes", 30) or 30) * 60))
+        timing = f"{time.strftime('%I:%M %p', time.localtime(start_ts)).lstrip('0')} – {time.strftime('%I:%M %p', time.localtime(end_ts)).lstrip('0')}"
+        remaining = max(0, int((end_ts - now) / 60)) if program else 0
+        info_y = synopsis.bottom() + 4
+        self._text(p, QRectF(info.left() + 14, info_y, info.width() - 28, 24), f"{timing}   ·   {remaining} min remaining", self._font(max(8, info.height() * 0.021), bold=True), "#E4B35B")
+        verified = "Verified schedule" if bool(getattr(program, "actual", False)) else "Estimated schedule"
+        self._text(p, QRectF(info.left() + 14, info_y + 23, info.width() - 28, 20), verified, self._font(max(8, info.height() * 0.019)), "#A3A3A7")
+        buttons_y = info.bottom() - 43
+        button_w = (info.width() - 38) / 2
+        self._pill(p, QRectF(info.left() + 12, buttons_y, button_w, 34), "Watch Live  ·  OK", self._font(max(8, info.height() * 0.021), bold=True), fill="#E4B35B", fg="#0D0D0F", border="")
+        self._pill(p, QRectF(info.left() + 26 + button_w, buttons_y, button_w, 34), "Start Over", self._font(max(8, info.height() * 0.021), bold=True), fill="#28282B", fg="#F4F4F5", border="")
 
     def _draw_keyboard(self, p: QPainter, content: QRectF) -> None:
         state = self.state

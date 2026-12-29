@@ -46,6 +46,7 @@ YT_TABS: Tuple[Tuple[str, str], ...] = (
 
 GUIDE_CATEGORIES: Tuple[Tuple[str, str], ...] = (
     ("all", "ALL CHANNELS"),
+    ("favorites", "FAVORITES"),
     ("live", "LIVE TV"),
     ("ambient", "AMBIENT / ASCII"),
     ("movies", "CINEMA"),
@@ -217,6 +218,7 @@ class PrototypeState:
         self.keyboard: Dict[str, Any] = {}
         self.guide_category = 0
         self.guide_index = 0
+        self._guide_schedule_cache: Tuple[float, Dict[str, Any]] = (0.0, {})
         self._guide_return_overlay: Optional[str] = None
         self.remotes_index = 0
         self.remote_enabled: Dict[str, bool] = {}
@@ -1574,8 +1576,10 @@ class PrototypeState:
         import channels
 
         key, _label = GUIDE_CATEGORIES[_wrap_index(self.guide_category, len(GUIDE_CATEGORIES))]
-        category = None if key == "all" else key
+        category = None if key in ("all", "favorites") else key
         rows = channels.guide_items(False, category) if category else channels.guide_items(False)
+        if key == "favorites":
+            rows = [item for item in rows if f"guide:{item.get('key', '')}" in self.favorites]
         result: List[UIItem] = []
         for item in rows:
             info = dict(item)
@@ -1590,6 +1594,36 @@ class PrototypeState:
                 extra={"key": key_name, "raw": info},
             ))
         return result
+
+    def guide_schedule(self, now_ts: Optional[float] = None, slot_count: int = 12) -> Dict[str, Any]:
+        """Build the guide from the shared channel registry and schedule engine.
+
+        Cinema and virtual linear channels use the same provider as the
+        terminal guide. Other channels use the schedule engine's existing
+        estimated schedule. No alternate catalog is introduced here.
+        """
+        import channels
+        import schedule
+
+        current = time.time() if now_ts is None else float(now_ts)
+        cached_at, cached = self._guide_schedule_cache
+        if now_ts is None and cached and current - cached_at < 20.0:
+            return cached
+
+        rows = channels.guide_items(False)
+        provider = None
+        service = self._service("cinema", self._make_cinema)
+        if service is not None:
+            try:
+                from cinema import CinemaScheduleProvider, CombinedScheduleProvider
+
+                provider = CombinedScheduleProvider(cinema=CinemaScheduleProvider(service))
+            except Exception:
+                provider = None
+        built = schedule.build_guide_schedule(rows, slot_count, current, provider=provider)
+        if now_ts is None:
+            self._guide_schedule_cache = (current, built)
+        return built
 
     def guide_category_label(self) -> str:
         return GUIDE_CATEGORIES[_wrap_index(self.guide_category, len(GUIDE_CATEGORIES))][1]
@@ -1614,6 +1648,18 @@ class PrototypeState:
             self.guide_category = _wrap_index(self.guide_category + 1, len(GUIDE_CATEGORIES))
             self.guide_index = 0
             self._notify(f"GUIDE · {self.guide_category_label()}")
+        elif key == "favorite":
+            rows = self.guide_rows()
+            if rows:
+                item = rows[_wrap_index(self.guide_index, len(rows))]
+                item_id = item.id
+                if item_id in self.favorites:
+                    self.favorites.remove(item_id)
+                    self._notify("REMOVED FROM FAVORITES")
+                else:
+                    self.favorites.add(item_id)
+                    self._notify("ADDED TO FAVORITES")
+                self._guide_schedule_cache = (0.0, {})
         elif key in ("select", "enter"):
             self._select_guide_channel()
         elif key == "home":
