@@ -49,22 +49,24 @@ class MidnightEliteSandboxTests(unittest.TestCase):
             "Physical Xorg display :0",
         ):
             self.assertIn(expected, names)
-        missing = {item["name"] for item in payload["checks"] if not item["ok"]}
+        missing = {item["name"] for item in payload["checks"] if not item["ok"] and item.get("required", True)}
+        optional_missing = {item["name"] for item in payload["checks"] if not item["ok"] and not item.get("required", True)}
         self.assertEqual(set(payload["missing"]), missing)
+        self.assertEqual(set(payload["optional_missing"]), optional_missing)
         commands = payload["install_commands"]
         if missing:
             self.assertIn("sudo apt-get update", commands)
             install = "\n".join(commands)
             for name, package in {
                 "PyQt6": "python3-pyqt6",
-                "Qt multimedia support": "python3-pyqt6.qtmultimedia",
                 "Native mpv": "mpv",
-                "libmpv": "libmpv2",
                 "FFmpeg": "ffmpeg",
                 "Xvfb": "xvfb",
             }.items():
                 if name in missing:
                     self.assertIn(package, install)
+        self.assertNotIn("python3-pyqt6.qtmultimedia", "\n".join(commands))
+        self.assertNotIn("libmpv2", "\n".join(commands))
 
     def test_print_env_isolates_state_and_runtime_locks(self):
         with tempfile.TemporaryDirectory(prefix="midnight-sandbox-test-") as tmp:

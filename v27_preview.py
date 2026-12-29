@@ -199,6 +199,14 @@ class NativeGuidePreview:
                 pass
         self._set_status("Preview audio on" if enabled else "Preview muted")
 
+    def set_paused(self, paused: bool) -> None:
+        """Keep the embedded player paused state aligned with the UI."""
+        if self.session is not None:
+            try:
+                self.session.set_paused(bool(paused))
+            except Exception:
+                pass
+
     def cycle_mode(self) -> None:
         order = ("off", "live_muted", "live_audio")
         self._save_mode(order[(order.index(self.mode) + 1) % len(order)])
@@ -248,6 +256,13 @@ class NativeGuidePreview:
         self._drain_results()
 
         if key and (key != self.target_key or round(float(program_start)) != round(self.target_program_start)):
+            previous_key = self.target_key
+            if previous_key and key != previous_key:
+                # A new selection is obsolete work for the old decoder. Close
+                # it immediately, then wait the 800 ms dwell before starting.
+                self._stop_player()
+                self.surface.set_channel(None)
+                self.surface.set_status("Tuning selected channel…")
             self.target_key = key
             self.target_program_start = float(program_start or 0.0)
             self.target_program_end = float(program_end or 0.0)
@@ -281,6 +296,8 @@ class NativeGuidePreview:
 
         if self.session is not None:
             try:
+                if self.session.ipc is None:
+                    self.session.connect_ipc(0.08)
                 if self.session.poll() is not None:
                     self._stop_player()
                     self._fail(key, "Stream ended or unavailable")
@@ -415,7 +432,7 @@ class NativeGuidePreview:
             session = PlaybackSession(
                 media, "mpv", availability=player, env=os.environ,
                 embed_window_id=window_id, muted=self.mode != "live_audio",
-                ipc_connect_timeout=0.3,
+                ipc_connect_timeout=0.08,
             )
             if not session.start():
                 self._fail(key, session.error or "Embedded playback unavailable")

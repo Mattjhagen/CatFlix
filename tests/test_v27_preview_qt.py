@@ -8,9 +8,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 try:
+    from PyQt6.QtCore import QRect
     from PyQt6.QtWidgets import QApplication, QWidget
     from v27_preview import NativeGuidePreview, PreviewSurface
 except Exception:
+    QRect = None
     QApplication = None
     QWidget = None
     NativeGuidePreview = None
@@ -62,6 +64,121 @@ class QtGuidePreviewTests(unittest.TestCase):
                 self.assertEqual(scheduled.source, str(media_path))
                 self.assertAlmostEqual(scheduled.start_position, 37.5)
                 self.assertEqual(restarted.start_position, 0.0)
+            finally:
+                preview.close()
+                host.close()
+
+    def test_new_selection_stops_obsolete_session_immediately(self):
+        class FakeSession:
+            ipc = None
+
+            def __init__(self) -> None:
+                self.stopped = False
+                self.closed = False
+
+            def stop(self):
+                self.stopped = True
+
+            def close(self):
+                self.closed = True
+
+            def set_paused(self, value):
+                return True
+
+        with tempfile.TemporaryDirectory(prefix="matflix-preview-stop-") as tmp:
+            state = SimpleNamespace(env={"CATFLIX_APP_SETTINGS": str(Path(tmp) / "settings.json")}, guide_start_over=False)
+            host = QWidget()
+            preview = NativeGuidePreview(host, state)
+            fake = FakeSession()
+            try:
+                preview.target_key = "cinema"
+                preview.session_key = "cinema"
+                preview.session = fake
+                preview.changed_at = time.monotonic() - 2.0
+                preview.update(
+                    visible=True, key="cinema_comedy", rect=QRect(0, 0, 320, 180),
+                    program_start=100.0, program_end=200.0,
+                )
+                self.assertTrue(fake.stopped)
+                self.assertTrue(fake.closed)
+                self.assertIsNone(preview.session)
+                self.assertEqual(preview.session_key, "")
+                self.assertEqual(preview.target_key, "cinema_comedy")
+                self.assertEqual(preview.surface._mode, "status")
+            finally:
+                preview.close()
+                host.close()
+
+    def test_set_paused_delegates_to_embedded_session(self):
+        class FakeSession:
+            ipc = None
+
+            def __init__(self) -> None:
+                self.values = []
+
+            def set_paused(self, value):
+                self.values.append(bool(value))
+                return True
+
+            def stop(self):
+                pass
+
+            def close(self):
+                pass
+
+        with tempfile.TemporaryDirectory(prefix="mattflix-preview-pause-") as tmp:
+            state = SimpleNamespace(env={"CATFLIX_APP_SETTINGS": str(Path(tmp) / "settings.json")}, guide_start_over=False)
+            host = QWidget()
+            preview = NativeGuidePreview(host, state)
+            fake = FakeSession()
+            try:
+                preview.session = fake
+                preview.set_paused(True)
+                preview.set_paused(False)
+                self.assertEqual(fake.values, [True, False])
+            finally:
+                preview.close()
+                host.close()
+
+    def test_update_retries_ipc_connection_until_available(self):
+        class FakeSession:
+            def __init__(self) -> None:
+                self.ipc = None
+                self.connect_calls = 0
+
+            def connect_ipc(self, timeout):
+                self.connect_calls += 1
+                return False
+
+            def poll(self):
+                return None
+
+            def buffering(self):
+                return False
+
+            def stop(self):
+                pass
+
+            def close(self):
+                pass
+
+        with tempfile.TemporaryDirectory(prefix="mattflix-preview-ipc-") as tmp:
+            state = SimpleNamespace(env={"CATFLIX_APP_SETTINGS": str(Path(tmp) / "settings.json")}, guide_start_over=False)
+            host = QWidget()
+            preview = NativeGuidePreview(host, state)
+            fake = FakeSession()
+            try:
+                preview.target_key = "cinema"
+                preview.session_key = "cinema"
+                preview.changed_at = time.monotonic() - 2.0
+                preview.session = fake
+                now = time.time()
+                preview.update(
+                    visible=True, key="cinema", rect=QRect(0, 0, 320, 180),
+                    program_start=now - 60.0, program_end=now + 1800.0,
+                )
+                self.assertEqual(fake.connect_calls, 1)
+                self.assertEqual(preview.session, fake)
             finally:
                 preview.close()
                 host.close()

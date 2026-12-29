@@ -750,23 +750,37 @@ class PlaybackSession:
             return False
         self._started_at = float(self._clock())
         if self.mode == "mpv" and self.ipc_path:
-            ipc = MpvIpc(self.ipc_path, connect_timeout=self.ipc_connect_timeout)
-            # A fake/test executable may not create a socket; never fail start
-            # for that reason, simply keep process-exit based control.
-            try:
-                if ipc.connect():
-                    self.ipc = ipc
-                    for idx, name in enumerate(
-                        ("pause", "time-pos", "duration", "eof-reached", "paused-for-cache",
-                         "volume", "mute", "sid", "media-title", "core-idle"), start=1,
-                    ):
-                        ipc.observe(name, idx)
-                    self._poll_ipc_events()
-                    self.ipc.show_text(self._overlay_text(), 3200)
-            except Exception:
-                self.ipc = None
-                ipc.close()
+            self._connect_ipc(self.ipc_connect_timeout)
         return True
+
+    def _connect_ipc(self, timeout: float) -> bool:
+        """Attach JSON IPC if the player socket is ready; safe to retry."""
+        if self.mode != "mpv" or not self.ipc_path:
+            return False
+        if self.ipc is not None:
+            return True
+        ipc = MpvIpc(self.ipc_path, connect_timeout=timeout)
+        # A fake/test executable may not create a socket; never fail start
+        # for that reason, simply keep process-exit based control.
+        try:
+            if ipc.connect():
+                self.ipc = ipc
+                for idx, name in enumerate(
+                    ("pause", "time-pos", "duration", "eof-reached", "paused-for-cache",
+                     "volume", "mute", "sid", "media-title", "core-idle"), start=1,
+                ):
+                    ipc.observe(name, idx)
+                self._poll_ipc_events()
+                self.ipc.show_text(self._overlay_text(), 3200)
+                return True
+        except Exception:
+            self.ipc = None
+        ipc.close()
+        return False
+
+    def connect_ipc(self, timeout: float = 0.15) -> bool:
+        """Retry the player IPC connection for embedded sessions."""
+        return self._connect_ipc(max(0.05, float(timeout)))
 
     def _overlay_text(self) -> str:
         title = str(self.media.title or "").strip()
@@ -1035,6 +1049,27 @@ class PlaybackSession:
             if value != self._muted:
                 self._send_vlc("volmute")
             self._muted = value
+            return True
+        return False
+
+    def set_paused(self, paused: bool) -> bool:
+        """Set pause state explicitly for embedded preview sessions."""
+        value = bool(paused)
+        if self.mode == "mpv" and self.ipc is not None:
+            ok = self.ipc.command("set_property", "pause", value)
+            if ok:
+                self.ipc.properties["pause"] = value
+                now = float(self._clock())
+                if value:
+                    if self._paused_at is None:
+                        self._paused_at = now
+                else:
+                    if self._paused_at is not None:
+                        self._paused_total += max(0.0, now - self._paused_at)
+                        self._paused_at = None
+            return ok
+        if self.mode == "vlc" and value != self.paused():
+            self._send_vlc("pause")
             return True
         return False
 

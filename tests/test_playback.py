@@ -240,6 +240,57 @@ class CommandTests(unittest.TestCase):
                 session.stop()
                 session.close()
 
+    def test_embedded_session_set_paused_uses_ipc_and_updates_state(self) -> None:
+        class FakeIpc:
+            def __init__(self) -> None:
+                self.commands = []
+                self.properties = {}
+
+            def command(self, *args):
+                self.commands.append(args)
+                return True
+
+            def close(self):
+                pass
+
+        media = playback.PlaybackMedia(
+            kind="movie", title="Preview", source="/tmp/test.mp4",
+            duration=30.0, start_position=8.0,
+        )
+        avail = playback.PlayerAvailability("mpv", True, executable="/usr/bin/mpv", display=":0")
+        session = playback.PlaybackSession(
+            media, "mpv", availability=avail,
+            env={"CATFLIX_PLAYER_TEST_NO_IPC": "1"}, embed_window_id=4242,
+        )
+        fake_ipc = FakeIpc()
+        session.ipc = fake_ipc
+        try:
+            self.assertTrue(session.set_paused(True))
+            self.assertEqual(fake_ipc.commands[-1], ("set_property", "pause", True))
+            self.assertTrue(fake_ipc.properties["pause"])
+            self.assertTrue(session.paused())
+            self.assertTrue(session.set_paused(False))
+            self.assertEqual(fake_ipc.commands[-1], ("set_property", "pause", False))
+            self.assertFalse(fake_ipc.properties["pause"])
+            self.assertFalse(session.paused())
+        finally:
+            session.close()
+
+    def test_connect_ipc_retry_returns_false_for_missing_socket(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            media = playback.PlaybackMedia(kind="movie", title="Preview", source="/tmp/test.mp4")
+            avail = playback.PlayerAvailability("mpv", True, executable="/usr/bin/mpv", display=":0")
+            session = playback.PlaybackSession(
+                media, "mpv", availability=avail,
+                env={"CATFLIX_PLAYER_TEST_NO_IPC": "1"}, embed_window_id=4242,
+            )
+            session.ipc_path = os.path.join(td, "missing.sock")
+            try:
+                self.assertFalse(session.connect_ipc(0.05))
+                self.assertIsNone(session.ipc)
+            finally:
+                session.close()
+
     def test_vlc_command_uses_fullscreen_resume_and_rc_without_shell(self) -> None:
         media = playback.PlaybackMedia(
             kind="movie", title="Reel", source="/tmp/My Reel.mp4",

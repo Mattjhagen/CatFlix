@@ -3,8 +3,9 @@
 Date: 2026-12-29
 Branch: `feature/mattflix-v2.7-midnight-elite`
 Separate worktree: `/home/matt/CatFlix-midnight-elite`
-Base commit: `532d2f8` (`Build Midnight Elite Qt schedule guide`); the sandbox
-launcher, test and this document are local uncommitted changes in the worktree
+Integrated remote checkpoint: `7abcd24` (`Add embedded Qt guide preview controller`)
+Sandbox/validation changes are committed on this branch with the native-video
+fixes and screenshots.
 
 This environment is separate from the unified development checkout
 (`/home/matt/CatFlix-consolidation`) and the production release
@@ -17,9 +18,9 @@ tty4, XRDP, VulnWatch, the R510 or boot/systemd configuration.
 | --- | --- | --- |
 | Python virtual environments | Available | Python 3.14.7; `python3-venv` 3.14.7-3; local `.venv` created with `--system-site-packages` |
 | PyQt6 | Available | `python3-pyqt6` 6.11.0-4; import works in `.venv` (PyQt6 6.11.0, Qt 6.11.2) |
-| Qt multimedia support | **Partial / missing Python binding** | Qt6 C++ libraries `libqt6multimedia6` and `libqt6multimediawidgets6` 6.11.2-3 and `qml6-module-qtmultimedia` 6.11.2-3 are installed; `python3-pyqt6.qtmultimedia` is not installed and `from PyQt6 import QtMultimedia` fails |
-| Native mpv | Available | `/usr/bin/mpv` 0.42.0-3 |
-| libmpv | **Missing** | No `libmpv` shared library found; `libmpv2` 0.42.0-3 is available in apt |
+| Qt multimedia support | Optional (not used) | Qt6 C++ libraries `libqt6multimedia6` and `libqt6multimediawidgets6` 6.11.2-3 and `qml6-module-qtmultimedia` 6.11.2-3 are installed; `python3-pyqt6.qtmultimedia` is not installed and `from PyQt6 import QtMultimedia` fails. The implemented embedded preview does not use QtMultimedia |
+| Native mpv | Required and available | `/usr/bin/mpv` 0.42.0-3. Embedded preview uses this executable with `--wid=<Qt surface>` and `--no-fullscreen` |
+| libmpv | Optional (not used) | No `libmpv` shared library found; `libmpv2` 0.42.0-3 is available in apt. The implemented embedded preview does not use libmpv |
 | FFmpeg | Available | `/usr/bin/ffmpeg` 9.1-3+b1 and `/usr/bin/ffprobe` |
 | Xvfb | Available | `/usr/bin/Xvfb` 2:21.1.24-1; `xvfb-run` is also installed |
 | Physical Xorg display `:0` | Available (not used by default) | Xorg `:0 -seat seat0 -auth /var/run/lightdm/root/:0 -nolisten tcp vt7`; `/tmp/.X11-unix/X0` exists; `xdpyinfo -display :0` succeeds; `/home/matt/.Xauthority` exists; active VT is tty7 |
@@ -31,25 +32,15 @@ Read-only service check at inspection time: `xrdp.service`,
 changed. The production checkout remained clean at `6af8f27` (detached HEAD).
 No R510 connection or remote decoder was started.
 
-## Missing dependencies and exact owner-approved commands
+## Dependencies and installed packages
 
-No system package was installed. The current Qt widgets prototype runs with
-PyQt6 alone; QtMultimedia and libmpv are missing for embedded video work.
+No system package was installed. The implemented embedded video path uses the
+installed native `/usr/bin/mpv` executable through `--wid`; it does not use
+`python3-pyqt6.qtmultimedia`, `libmpv2`, `libmpv-dev` or `python3-mpv`. Those
+packages are optional and are not required for the validated playback path.
 
-For owner approval:
-
-```bash
-sudo apt-get update
-sudo apt-get install -y python3-pyqt6.qtmultimedia libmpv2
-```
-
-Optional development packages, only if C or Python libmpv bindings are needed:
-
-```bash
-sudo apt-get install -y libmpv-dev python3-mpv
-```
-
-After approval, rerun the read-only check:
+`scripts/midnight-elite-sandbox --check` now reports them as `OPTIONAL` and
+shows no install commands for this implementation. Re-run the read-only check:
 
 ```bash
 cd /home/matt/CatFlix-midnight-elite
@@ -164,22 +155,64 @@ systemctl is-active xrdp.service xrdp-sesman.service catflix-viewport.service
 
 Do not restart XRDP, MattFlix, VulnWatch or R510 services for this sandbox.
 
+## Validate embedded native video
+
+This runs the real Qt guide window on a private Xvfb display inside the
+isolated sandbox. It generates a 30-second local FFmpeg test clip when
+`--video` is not supplied, drives the real keyboard path, checks actual mpv
+decoding and screenshots, then checks for leftover mpv and Xvfb processes:
+
+```bash
+cd /home/matt/CatFlix-midnight-elite
+scripts/validate-midnight-elite-native-video
+```
+
+Optional arguments: `--video PATH` uses an existing local clip instead of
+FFmpeg generation; `--screenshots-dir DIR` selects the PNG output folder
+(default `artifacts/midnight-elite/native-video-validation`).
+
+The validated runtime checks cover: one native mpv embedded with `--wid` and
+`--no-fullscreen`, actual decoded 640x360 video and advancing playback position,
+video pixels inside the upper-right guide preview widget, muted default
+(`--mute=yes` and mpv `mute=True`), the 800 ms selection dwell, immediate
+closure of the obsolete player on a new selection, Enter expanding the same
+playback session to the full window, Space pausing/resuming through mpv IPC,
+the playback controls overlay (surface shrinks to the stage while paused),
+PageUp/PageDown channel changes during fullscreen playback, Back returning the
+same session to the guide preview with a continuing position, no extra
+mpv top-level desktop window, and no orphaned mpv or Xvfb after exit.
+
+Screenshots from the validated run are in
+`artifacts/midnight-elite/native-video-validation/`:
+
+- `guide-preview.png` - guide with native video in the upper-right preview.
+- `fullscreen.png` - fullscreen native playback.
+- `playback-controls.png` - paused playback controls overlay.
+- `guide-after-return.png` - guide after returning from fullscreen.
+- `fullscreen-channel-up.png`, `guide-ascii-preview.png` - extra checks.
+
 ## Verification and limits
 
 Verified in this worktree:
 
-- `scripts/midnight-elite-sandbox --check` and `--check --json`.
+- `scripts/midnight-elite-sandbox --check` and `--check --json` with required
+  and optional dependencies separated.
 - Isolated environment and lock path inspection with `--print-env --json`.
 - Qt screenshot capture on private Xvfb with isolated state and locks
   (`tests/test_midnight_elite_sandbox.py`).
-- Focused Midnight regression tests.
+- Real embedded native mpv video validation on private Xvfb using the generated
+  local FFmpeg clip (`scripts/validate-midnight-elite-native-video`): all
+  checks passed, including the four required screenshots. No orphaned mpv or
+  Xvfb process remained, and no extra mpv top-level desktop window existed.
+  The test uses a synthetic Cinema service that points one guide channel to the
+  local clip; it does not read owner media or connect to the R510.
+- Focused playback, guide preview, guide state, sandbox and preview tests.
 
 Not verified here:
 
 - Interactive launch on physical Xorg `:0` was not performed, to avoid
   touching the owner's active desktop. The owner should run the visible
   command above.
-- QtMultimedia and libmpv remain unavailable until the owner approves the apt
-  commands. Embedded Qt video and libmpv playback were not tested.
-- Real R510 media, live streams, audio output and physical monitor/tty4/touch
-  behavior were not tested.
+- Real R510 media, live streams, audio output, hardware decoding and physical
+  monitor/tty4/touch behavior were not tested. The functional validation used
+  a local synthetic H.264/AAC clip.

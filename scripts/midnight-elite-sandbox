@@ -258,13 +258,16 @@ def collect_checks(python: str, is_project_venv: bool) -> List[Dict[str, Any]]:
     ]
     order = {name: index for index, name in enumerate(COMPONENT_ORDER)}
     checks.sort(key=lambda item: order.get(item["name"], 99))
+    optional = {"Qt multimedia support", "libmpv"}
+    for item in checks:
+        item["required"] = item["name"] not in optional
     return checks
 
 
 def install_commands(checks: Sequence[Dict[str, Any]]) -> List[str]:
     packages: List[str] = []
     for item in checks:
-        if item["ok"]:
+        if item["ok"] or not item.get("required", True):
             continue
         package = INSTALL_PACKAGES.get(item["name"])
         if package and package not in packages:
@@ -284,7 +287,8 @@ def _git_value(args: Sequence[str]) -> str:
 def print_check(python: str, is_project_venv: bool, as_json: bool) -> int:
     checks = collect_checks(python, is_project_venv)
     commands = install_commands(checks)
-    missing = [item for item in checks if not item["ok"]]
+    missing = [item for item in checks if not item["ok"] and item.get("required", True)]
+    optional_missing = [item for item in checks if not item["ok"] and not item.get("required", True)]
     if as_json:
         payload = {
             "worktree": str(ROOT),
@@ -294,6 +298,7 @@ def print_check(python: str, is_project_venv: bool, as_json: bool) -> int:
             "project_venv": is_project_venv,
             "checks": checks,
             "missing": [item["name"] for item in missing],
+            "optional_missing": [item["name"] for item in optional_missing],
             "install_commands": commands,
         }
         print(json.dumps(payload, indent=2, sort_keys=True))
@@ -304,16 +309,21 @@ def print_check(python: str, is_project_venv: bool, as_json: bool) -> int:
     print(f"selected Python: {python}")
     print("")
     for item in checks:
-        print(f"[{item['status']}] {item['name']}: {item['detail']}")
+        status = item["status"]
+        if not item["ok"] and not item.get("required", True):
+            status = "OPTIONAL"
+        print(f"[{status}] {item['name']}: {item['detail']}")
     print("")
+    if optional_missing:
+        print("Optional components not used by the implemented native mpv --wid path; no install is required:")
+        print("  " + ", ".join(item["name"] for item in optional_missing))
+        print("")
     if commands:
-        print("Missing dependencies. Exact commands for owner approval (not run by this launcher):")
+        print("Missing required dependencies. Exact commands for owner approval (not run by this launcher):")
         for command in commands:
             print(f"  {command}")
-        print("Optional development packages (only if C/Python libmpv bindings are needed):")
-        print("  sudo apt-get install -y libmpv-dev python3-mpv")
     else:
-        print("No missing dependencies were found.")
+        print("No missing required dependencies were found. The embedded preview uses the native mpv executable.")
     return 0
 
 

@@ -1,0 +1,589 @@
+#!/usr/bin/env python3
+"""Validate Midnight Elite embedded native MPV video in an isolated sandbox.
+
+The parent process creates an isolated sandbox (temporary HOME, XDG state and
+runtime locks), starts a private Xvfb display, generates a local FFmpeg test
+clip when no video is supplied, and runs the real Qt guide window in a child
+process.  The child drives the real keyboard path, checks actual decoded video
+in the upper-right preview widget, fullscreen expansion, pause controls,
+channel up/down, Back, and captures X11 screenshots of the running window.
+
+No system package is installed.  The implemented playback path uses the native
+mpv executable with --wid, so QtMultimedia and libmpv are not required.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import types
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+LAUNCHER = ROOT / "scripts" / "midnight-elite-sandbox"
+
+
+def _load_launcher():
+    loader = importlib.machinery.SourceFileLoader("midnight_elite_sandbox", str(LAUNCHER))
+    spec = importlib.util.spec_from_loader("midnight_elite_sandbox", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def _select_python() -> str:
+    venv = ROOT / ".venv" / "bin" / "python"
+    if venv.is_file() and os.access(venv, os.X_OK):
+        return str(venv)
+    return sys.executable
+
+
+def _generate_video(path: Path) -> Path:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg is required to generate the local test video")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    command = [
+        ffmpeg, "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=30",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=30",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast",
+        "-c:a", "aac", "-shortest", "-y", str(path),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=120)
+    if result.returncode != 0 or not path.is_file() or path.stat().st_size == 0:
+        raise RuntimeError(f"FFmpeg test video generation failed: {result.stderr.strip()[-500:]}")
+    return path
+
+
+def _processes(pattern: str):
+    result = subprocess.run(["pgrep", "-af", pattern], capture_output=True, text=True, check=False)
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def _parent(args: argparse.Namespace) -> int:
+    output = Path(args.screenshots_dir).expanduser().resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    video: Path
+    temp_video: Path | None = None
+    if args.video:
+        video = Path(args.video).expanduser().resolve()
+        if not video.is_file():
+            print(f"validation video not found: {video}", file=sys.stderr)
+            return 2
+    else:
+        temp_dir = Path(tempfile.mkdtemp(prefix="midnight-elite-validation-media-"))
+        temp_video = temp_dir / "native-preview-test.mp4"
+        video = _generate_video(temp_video)
+
+    sandbox_module = _load_launcher()
+    sandbox_root = Path(tempfile.mkdtemp(prefix="midnight-elite-validation-sandbox-"))
+    before_mpv = _processes("mpv")
+    before_xvfb = _processes("Xvfb")
+    xvfb = None
+    rc = 1
+    child_result = None
+    sandbox = sandbox_module.Sandbox(sandbox_root / "sandbox", explicit=True, keep=True)
+    try:
+        sandbox.create()
+        env = sandbox_module.build_environment(sandbox)
+        xvfb = sandbox_module.XvfbDisplay(args.width, args.height, env)
+        display = xvfb.start()
+        launch_env = dict(env)
+        launch_env["DISPLAY"] = display
+        launch_env["CATFLIX_PLAYER_DISPLAY"] = display
+        print(f"display: {display} (private Xvfb {args.width}x{args.height})", flush=True)
+        print(f"sandbox: {sandbox.path}", flush=True)
+        print(f"video: {video}", flush=True)
+        command = [
+            _select_python(), str(Path(__file__).resolve()), "--child",
+            "--video", str(video), "--screenshots-dir", str(output),
+            "--width", str(args.width), "--height", str(args.height),
+        ]
+        completed = subprocess.run(
+            command, cwd=str(ROOT), env=launch_env, text=True,
+            capture_output=True, timeout=args.timeout, check=False,
+        )
+        rc = completed.returncode
+        if completed.stderr.strip():
+            print("child stderr:", completed.stderr.strip()[-3000:], file=sys.stderr)
+        match = re.search(r"RESULTS_JSON_START\n(.*?)\nRESULTS_JSON_END", completed.stdout, re.S)
+        if match:
+            child_result = json.loads(match.group(1))
+        else:
+            print("child did not return validation JSON", file=sys.stderr)
+            print(completed.stdout[-3000:], file=sys.stderr)
+            rc = 1
+    except Exception as exc:
+        print(f"validation error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        rc = 1
+    finally:
+        if xvfb is not None:
+            xvfb.stop()
+        sandbox.cleanup()
+        if temp_video is not None:
+            shutil.rmtree(temp_video.parent, ignore_errors=True)
+        shutil.rmtree(sandbox_root, ignore_errors=True)
+        time.sleep(0.4)
+        after_mpv = _processes("mpv")
+        after_xvfb = _processes("Xvfb")
+        leftover_mpv = [line for line in after_mpv if line not in before_mpv]
+        leftover_xvfb = [line for line in after_xvfb if line not in before_xvfb]
+
+    if child_result is not None:
+        checks = list(child_result.get("checks", []))
+        checks.append({
+            "name": "no_orphaned_mpv_after_exit",
+            "ok": not leftover_mpv,
+            "detail": json.dumps(leftover_mpv),
+        })
+        checks.append({
+            "name": "no_orphaned_xvfb_after_exit",
+            "ok": not leftover_xvfb,
+            "detail": json.dumps(leftover_xvfb),
+        })
+        child_result["checks"] = checks
+        child_result["all_passed"] = all(item["ok"] for item in checks)
+        child_result["screenshots"] = sorted(
+            str(path) for path in output.glob("*.png")
+        )
+        print(json.dumps(child_result, indent=2))
+        rc = 0 if child_result["all_passed"] else 1
+    else:
+        print(json.dumps({
+            "all_passed": False,
+            "leftover_mpv": leftover_mpv,
+            "leftover_xvfb": leftover_xvfb,
+        }, indent=2))
+    return rc
+
+
+# ---------------------------------------------------------------------------
+# Child process: real Qt app on the private Xvfb display
+# ---------------------------------------------------------------------------
+
+def _child(args: argparse.Namespace) -> int:
+    sys.path.insert(0, str(ROOT))
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QImage
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QApplication
+
+    import channels
+    from v27_state import PrototypeState
+    from v27_qt import PrototypeWindow
+    from youtube_service import YouTubeService
+
+    video = Path(args.video).resolve()
+    output = Path(args.screenshots_dir).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    display = os.environ.get("DISPLAY", "")
+    checks: list[dict] = []
+    results: dict = {}
+
+    def check(name: str, ok: bool, detail: str = "") -> None:
+        checks.append({"name": name, "ok": bool(ok), "detail": detail})
+        results["CHECK_" + name] = {"ok": bool(ok), "detail": detail}
+
+    def shot(name: str) -> Path:
+        path = output / name
+        subprocess.run(
+            ["import", "-display", display, "-window", "root", str(path)],
+            check=True, timeout=15,
+        )
+        return path
+
+    def image_stats(path: Path, rect=None) -> dict:
+        image = QImage(str(path))
+        if rect is not None:
+            image = image.copy(int(rect[0]), int(rect[1]), int(rect[2]), int(rect[3]))
+        image = image.convertToFormat(QImage.Format.Format_RGB32)
+        step_x = max(1, image.width() // 48)
+        step_y = max(1, image.height() // 27)
+        colors = set()
+        bright = 0
+        total = 0
+        for y in range(0, image.height(), step_y):
+            for x in range(0, image.width(), step_x):
+                color = image.pixelColor(x, y)
+                colors.add((color.red() // 32, color.green() // 32, color.blue() // 32))
+                if max(color.red(), color.green(), color.blue()) > 80:
+                    bright += 1
+                total += 1
+        return {
+            "size": [image.width(), image.height()],
+            "coarse_colors": len(colors),
+            "bright_ratio": round(bright / max(1, total), 3),
+        }
+
+    def x_tree() -> str:
+        result = subprocess.run(
+            ["xwininfo", "-display", display, "-root", "-tree"],
+            capture_output=True, text=True, check=True, timeout=10,
+        )
+        return result.stdout
+
+    def window_tree_info(tree: str) -> dict:
+        top = []
+        nested_mpv = []
+        for line in tree.splitlines():
+            match = re.match(r"^(\s*)0x[0-9a-f]+\s", line)
+            if not match:
+                continue
+            indent = len(match.group(1))
+            if "mpv" in line.lower():
+                if indent <= 5:
+                    top.append(line.strip())
+                else:
+                    nested_mpv.append(line.strip())
+        return {"top_mpv": top, "nested_mpv": nested_mpv}
+
+    def pump(seconds: float, step: float = 0.05) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            app.processEvents()
+            time.sleep(min(step, max(0.0, end - time.monotonic())))
+
+    def wait_until(predicate, timeout: float = 6.0, poll: float = 0.04) -> bool:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            app.processEvents()
+            if predicate():
+                return True
+            time.sleep(poll)
+        app.processEvents()
+        return bool(predicate())
+
+    movie = types.SimpleNamespace(
+        title="Native Preview Test", movie_id="synthetic-native-test",
+        effective_duration=30.0, duration=30.0, genres=("all",),
+        media_kind="movie", source="local", path=str(video), extension=".mp4",
+        series="", season=0, episode=0, feature_end_ts=0.0,
+    )
+
+    class FakeScheduler:
+        def ordered(self, movies, key="cinema"):
+            return list(movies)
+
+    class FakeCinema:
+        metadata_service = None
+        scheduler = FakeScheduler()
+        source_summary = "SYNTHETIC LOCAL TEST CLIP"
+
+        def movies(self):
+            return [movie]
+
+        def catalog_series(self):
+            return []
+
+        def slot_at(self, now, key="cinema"):
+            return types.SimpleNamespace(
+                movie=movie, offset=8.0, start_ts=now - 8.0,
+                end_ts=now + 22.0, feature_end_ts=now + 22.0,
+            )
+
+        def upcoming(self, now, count=2, key="cinema"):
+            return [types.SimpleNamespace(
+                movie=movie, start_ts=now + 22.0,
+                end_ts=now + 52.0, feature_end_ts=now + 52.0,
+            )]
+
+        def virtual_channel_status(self, key, now=None):
+            return ""
+
+        def is_movie_available(self, item):
+            return True
+
+        def materialize_movie(self, item):
+            return str(video)
+
+    app = QApplication(["midnight-elite-native-validation"])
+    tmp = Path(os.environ["HOME"]) / "youtube-fixture"
+    youtube = YouTubeService(
+        fixture=True, config_dir=str(tmp), state_dir=str(tmp / "state"),
+        config_path=str(tmp / "youtube.json"),
+        token_path=str(tmp / "state" / "token.json"),
+        bookmarks_path=str(tmp / "state" / "bookmarks.json"),
+    )
+    state = PrototypeState(
+        env=os.environ, cinema=FakeCinema(), youtube=youtube,
+        allow_service_writes=False,
+    )
+    target_key = "cinema"
+    second_key = channels.CINEMA_KEYS[1]
+    rows = state.guide_rows()
+    target_index = next(i for i, row in enumerate(rows) if row.extra.get("key") == target_key)
+    second_index = next(i for i, row in enumerate(rows) if row.extra.get("key") == second_key)
+    ascii_index = next(i for i, row in enumerate(rows) if row.extra.get("key") == "mice")
+
+    window = None
+    preview = None
+    try:
+        state.tuned_channel = "mice"
+        state.open_guide()
+        state.guide_index = ascii_index
+        window = PrototypeWindow(state, screenshot_mode=False)
+        window.resize(args.width, args.height)
+        window.move(0, 0)
+        window.show()
+        window.setFocus()
+        pump(0.25)
+        preview = window._preview
+        preview_rect = window._guide_preview_rect.getRect()
+        results["preview_rect"] = list(preview_rect)
+        results["window_rect"] = list(window.rect().getRect())
+        results["window_tree_initial"] = window_tree_info(x_tree())
+
+        # Select the cinema test channel and measure the 800 ms dwell.
+        previous_changed = preview.changed_at
+        state.guide_index = target_index
+        window.update()
+        t_select = time.monotonic()
+        while preview.changed_at == previous_changed and time.monotonic() - t_select < 1.0:
+            app.processEvents()
+            time.sleep(0.01)
+        changed_at = preview.changed_at
+        early_session = False
+        session_seen_at = None
+        end = time.monotonic() + 2.0
+        while time.monotonic() < end:
+            app.processEvents()
+            elapsed = time.monotonic() - changed_at
+            if elapsed < 0.75 and preview.session is not None:
+                early_session = True
+            if preview.session is not None:
+                session_seen_at = elapsed
+                break
+            time.sleep(0.015)
+        results["dwell_seconds_to_session"] = round(session_seen_at, 3) if session_seen_at is not None else None
+        check("preview_not_early", not early_session, "no player session before 750 ms")
+        check("preview_starts_after_800ms_delay", session_seen_at is not None and session_seen_at >= 0.8, f"session appeared {session_seen_at:.3f} s after selection")
+        session = preview.session
+        check("session_started_for_selected_channel", session is not None and preview.session_key == target_key, f"session_key={preview.session_key}")
+        if session is None:
+            raise RuntimeError("embedded preview session did not start")
+
+        results["mpv_pid"] = session.proc.pid if session.proc else None
+        results["mpv_command"] = session.command
+        command_text = " ".join(session.command)
+        check("native_mpv_embedded_arguments", "--wid=" in command_text and "--no-fullscreen" in command_text, "command uses --wid and --no-fullscreen")
+        check("preview_muted_by_default", session.muted() is True and "--mute=yes" in session.command, f"muted={session.muted()}")
+
+        wait_until(lambda: session.ipc is not None, 4.0)
+        check("mpv_ipc_connected", session.ipc is not None, f"ipc_path={session.ipc_path}")
+        wait_until(lambda: bool(session.ipc and session.ipc.get_property("video-params")), 8.0)
+        video_params = session.ipc.get_property("video-params") if session.ipc else None
+        results["video_params"] = video_params
+        check(
+            "real_video_decoded",
+            isinstance(video_params, dict) and int(video_params.get("w", 0)) == 640 and int(video_params.get("h", 0)) == 360,
+            str(video_params),
+        )
+        if session.ipc:
+            check("mpv_mute_property_true", bool(session.ipc.get_property("mute")) is True, str(session.ipc.get_property("mute")))
+            pos_before = session.ipc.get_property("time-pos")
+            pump(1.2)
+            pos_after = session.ipc.get_property("time-pos")
+            results["guide_positions"] = [pos_before, pos_after]
+            check(
+                "preview_position_advances",
+                pos_before is not None and pos_after is not None and float(pos_after) > float(pos_before) + 0.4,
+                f"{pos_before} -> {pos_after}",
+            )
+        else:
+            pos_after = None
+
+        guide_shot = shot("guide-preview.png")
+        stats = image_stats(guide_shot, preview_rect)
+        results["guide_preview_image"] = stats
+        check("preview_widget_is_upper_right", preview_rect[0] > args.width // 2 and preview_rect[1] < args.height // 2, str(preview_rect))
+        check("surface_matches_preview_widget", list(preview.surface.geometry().getRect()) == list(preview_rect), f"surface={preview.surface.geometry().getRect()}")
+        check("video_pixels_inside_preview_widget", stats["coarse_colors"] >= 5 and stats["bright_ratio"] > 0.2, str(stats))
+        guide_tree = window_tree_info(x_tree())
+        results["window_tree_guide"] = guide_tree
+        check(
+            "no_extra_desktop_window_in_guide",
+            not guide_tree["top_mpv"] and len(guide_tree["nested_mpv"]) >= 1,
+            str(guide_tree),
+        )
+
+        # Enter expands the same embedded surface into fullscreen.
+        QTest.keyClick(window, Qt.Key.Key_Return)
+        pump(0.5)
+        check("enter_opens_fullscreen_playback", state.overlay == "playback" and state.playback.get("kind") == "channel", f"overlay={state.overlay} kind={state.playback.get('kind')}")
+        check("enter_keeps_same_player_session", preview.session is session, "same PlaybackSession object")
+        check("surface_expands_to_full_window", list(preview.surface.geometry().getRect()) == list(window.rect().getRect()), f"surface={preview.surface.geometry().getRect()}")
+        full_before = session.ipc.get_property("time-pos") if session.ipc else None
+        pump(0.9)
+        full_after = session.ipc.get_property("time-pos") if session.ipc else None
+        results["fullscreen_positions"] = [full_before, full_after]
+        check(
+            "position_continues_into_fullscreen",
+            full_before is not None and full_after is not None and pos_after is not None
+            and float(full_after) > float(full_before) + 0.3 and float(full_before) >= float(pos_after) - 0.1,
+            f"{pos_after} -> {full_before} -> {full_after}",
+        )
+        full_shot = shot("fullscreen.png")
+        full_stats = image_stats(full_shot)
+        results["fullscreen_image"] = full_stats
+        check("fullscreen_shows_video_pixels", full_stats["coarse_colors"] >= 5 and full_stats["bright_ratio"] > 0.2, str(full_stats))
+        full_tree = window_tree_info(x_tree())
+        results["window_tree_fullscreen"] = full_tree
+        check(
+            "no_extra_desktop_window_in_fullscreen",
+            not full_tree["top_mpv"] and len(full_tree["nested_mpv"]) >= 1,
+            str(full_tree),
+        )
+
+        # Pause shows the playback controls overlay on the same stage.
+        QTest.keyClick(window, Qt.Key.Key_Space)
+        pump(0.6)
+        paused = wait_until(lambda: session.paused() is True if session.ipc else False, 1.5)
+        check("space_pauses_embedded_video", bool(state.playback.get("paused")) and paused, f"state_paused={state.playback.get('paused')} mpv_paused={session.paused()}")
+        stage = list(window._playback_stage_rect().getRect())
+        results["stage_rect"] = stage
+        check(
+            "controls_overlay_surface_is_stage",
+            list(preview.surface.geometry().getRect()) == stage and stage[3] < args.height,
+            f"surface={preview.surface.geometry().getRect()} stage={stage}",
+        )
+        controls_shot = shot("playback-controls.png")
+        controls_stats = image_stats(controls_shot)
+        results["controls_image"] = controls_stats
+        check("playback_controls_overlay_visible", controls_stats["coarse_colors"] >= 4 and controls_stats["bright_ratio"] > 0.05, str(controls_stats))
+        QTest.keyClick(window, Qt.Key.Key_Space)
+        pump(0.5)
+        resumed = wait_until(lambda: session.paused() is False if session.ipc else False, 1.5)
+        check("space_resumes_embedded_video", not bool(state.playback.get("paused")) and resumed, f"state_paused={state.playback.get('paused')} mpv_paused={session.paused()}")
+        check("surface_returns_to_fullscreen_on_resume", list(preview.surface.geometry().getRect()) == list(window.rect().getRect()), f"surface={preview.surface.geometry().getRect()}")
+
+        # Channel up/down during fullscreen: old player closes, new player loads.
+        QTest.keyClick(window, Qt.Key.Key_PageUp)
+        pump(0.25)
+        new_key = state.playback.get("channel_key")
+        check("channel_up_changes_channel", new_key == second_key, f"key={new_key}")
+        check("channel_up_closes_obsolete_player", preview.session is None and session.poll() is not None, f"session={preview.session_key!r} old_poll={session.poll()}")
+        wait_until(lambda: preview.session is not None and preview.session_key == second_key, 5.0)
+        up_session = preview.session
+        check("channel_up_starts_new_player", up_session is not None and up_session is not session and preview.session_key == second_key, f"session_key={preview.session_key}")
+        if up_session is None:
+            raise RuntimeError("channel up did not start a new player")
+        results["channel_up_mpv_pid"] = up_session.proc.pid if up_session.proc else None
+        wait_until(lambda: up_session.ipc is not None, 2.0)
+        wait_until(lambda: bool(up_session.ipc and up_session.ipc.get_property("video-params")), 4.0)
+        check("channel_up_new_video_decoded", bool(up_session.ipc and up_session.ipc.get_property("video-params")), str(up_session.ipc.get_property("video-params") if up_session.ipc else None))
+        check("channel_up_obsolete_player_dead", session.poll() is not None, f"old_poll={session.poll()}")
+        shot("fullscreen-channel-up.png")
+
+        QTest.keyClick(window, Qt.Key.Key_PageDown)
+        pump(0.25)
+        check("channel_down_changes_channel", state.playback.get("channel_key") == target_key, f"key={state.playback.get('channel_key')}")
+        check("channel_down_closes_obsolete_player", preview.session is None and up_session.poll() is not None, f"old_poll={up_session.poll()}")
+        wait_until(lambda: preview.session is not None and preview.session_key == target_key, 5.0)
+        down_session = preview.session
+        check("channel_down_starts_new_player", down_session is not None and down_session is not up_session, f"session_key={preview.session_key}")
+        if down_session is None:
+            raise RuntimeError("channel down did not start a new player")
+        results["channel_down_mpv_pid"] = down_session.proc.pid if down_session.proc else None
+        wait_until(lambda: down_session.ipc is not None, 2.0)
+        wait_until(lambda: bool(down_session.ipc and down_session.ipc.get_property("video-params")), 4.0)
+        check("channel_down_new_video_decoded", bool(down_session.ipc and down_session.ipc.get_property("video-params")), str(down_session.ipc.get_property("video-params") if down_session.ipc else None))
+        check("channel_down_obsolete_player_dead", up_session.poll() is not None, f"old_poll={up_session.poll()}")
+
+        # Back returns to the guide with the same player and continuing position.
+        pos_before_back = down_session.ipc.get_property("time-pos") if down_session.ipc else None
+        QTest.keyClick(window, Qt.Key.Key_Escape)
+        pump(0.8)
+        guide_rect = list(window._guide_preview_rect.getRect())
+        check("back_returns_to_guide", state.overlay == "guide", f"overlay={state.overlay}")
+        check("back_keeps_same_player_session", preview.session is down_session, "same PlaybackSession after Back")
+        check("back_restores_preview_surface", list(preview.surface.geometry().getRect()) == guide_rect, f"surface={preview.surface.geometry().getRect()} guide={guide_rect}")
+        pos_after_back = down_session.ipc.get_property("time-pos") if down_session.ipc else None
+        pump(0.7)
+        pos_after_back2 = down_session.ipc.get_property("time-pos") if down_session.ipc else None
+        results["back_positions"] = [pos_before_back, pos_after_back, pos_after_back2]
+        check(
+            "position_continues_back_to_guide",
+            pos_before_back is not None and pos_after_back is not None and pos_after_back2 is not None
+            and float(pos_after_back) >= float(pos_before_back) - 0.05
+            and float(pos_after_back2) > float(pos_after_back) + 0.25,
+            f"{pos_before_back} -> {pos_after_back} -> {pos_after_back2}",
+        )
+        back_shot = shot("guide-after-return.png")
+        back_stats = image_stats(back_shot, guide_rect)
+        results["guide_after_return_image"] = back_stats
+        check("guide_after_return_shows_video", back_stats["coarse_colors"] >= 5 and back_stats["bright_ratio"] > 0.2, str(back_stats))
+
+        # Selecting another guide channel closes the obsolete player at once.
+        state.guide_index = second_index
+        window.update()
+        app.processEvents()
+        pump(0.2)
+        check(
+            "selection_change_closes_obsolete_player",
+            down_session.poll() is not None and preview.session is None,
+            f"old_poll={down_session.poll()} session={preview.session_key!r}",
+        )
+        wait_until(lambda: preview.session is not None and preview.session_key == second_key, 5.0)
+        third_session = preview.session
+        check("selection_change_starts_new_player", third_session is not None and third_session is not down_session, f"session_key={preview.session_key}")
+        if third_session is not None:
+            wait_until(lambda: third_session.ipc is not None, 2.0)
+            wait_until(lambda: bool(third_session.ipc and third_session.ipc.get_property("video-params")), 4.0)
+            check("selection_change_new_video_decoded", bool(third_session.ipc and third_session.ipc.get_property("video-params")), "video-params available")
+            state.guide_index = ascii_index
+            window.update()
+            app.processEvents()
+            pump(1.0)
+            check(
+                "ascii_preview_closes_video_player",
+                third_session.poll() is not None and preview.session is None and preview.surface._mode == "ascii",
+                f"old_poll={third_session.poll()} mode={preview.surface._mode}",
+            )
+            shot("guide-ascii-preview.png")
+    finally:
+        if window is not None:
+            window.close()
+            pump(0.4)
+        if preview is not None:
+            check("window_close_stops_player", preview.session is None and not preview.surface.isVisible(), f"session={preview.session} visible={preview.surface.isVisible()}")
+
+    summary = {"all_passed": all(item["ok"] for item in checks), "checks": checks, "results": results}
+    print("RESULTS_JSON_START")
+    print(json.dumps(summary, indent=2, default=str))
+    print("RESULTS_JSON_END")
+    return 0
+
+
+def _parse_args(argv=None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Validate Midnight Elite embedded native MPV video in an isolated sandbox.")
+    parser.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--video", default="", help="Optional local test video; generated with FFmpeg when omitted")
+    parser.add_argument("--screenshots-dir", default=str(ROOT / "artifacts" / "midnight-elite" / "native-video-validation"))
+    parser.add_argument("--width", type=int, default=1280)
+    parser.add_argument("--height", type=int, default=720)
+    parser.add_argument("--timeout", type=float, default=90.0)
+    return parser.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    args = _parse_args(argv)
+    if args.width < 640 or args.height < 480:
+        print("width must be at least 640 and height at least 480", file=sys.stderr)
+        return 2
+    if args.child:
+        return _child(args)
+    return _parent(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

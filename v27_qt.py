@@ -113,6 +113,7 @@ class PrototypeWindow(QWidget):
         self._guide_preview_rect = QRect()
         self._guide_preview_program_start = 0.0
         self._guide_preview_program_end = 0.0
+        self._playback_controls_visible = False
         self._preview = NativeGuidePreview(self, state)
         self._shot_path = ""
         self._timer = QTimer(self)
@@ -140,6 +141,7 @@ class PrototypeWindow(QWidget):
         self._sync_timer()
         now = time.monotonic()
         # Animate only the painted preview region where possible.
+        self._sync_preview()
         dirty = self._animation_rect()
         if dirty is not None:
             self._last_animate = now
@@ -149,6 +151,10 @@ class PrototypeWindow(QWidget):
             self._last_animate = now
             self._frame += 1
             self.update()
+
+    def resizeEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        self._sync_preview()
 
     def _content_rect(self, w: float, h: float) -> QRectF:
         margin = max(18, int(w * 0.024))
@@ -204,7 +210,15 @@ class PrototypeWindow(QWidget):
         ):
             # The preview player remains attached to its Qt host; Back returns
             # to the guide and restores the exact selection/timeline viewport.
+            self._playback_controls_visible = False
+            state.playback["paused"] = False
+            self._preview.set_paused(False)
             state.open_guide()
+            self._after_key()
+            return
+
+        if state.overlay == "playback" and key == Qt.Key.Key_H:
+            self._playback_controls_visible = not self._playback_controls_visible
             self._after_key()
             return
 
@@ -316,7 +330,52 @@ class PrototypeWindow(QWidget):
         self._sync_timer()
         if self.state.notice:
             self.state.notice_at = time.monotonic()
+        if self.state.overlay == "guide":
+            self._playback_controls_visible = False
+        self._sync_preview()
         self.update()
+
+    def _playback_stage_rect(self) -> QRect:
+        w, h = self.width(), self.height()
+        margin = max(18, int(w * 0.024))
+        header_h = int(h * 0.085)
+        stage_h = min(h * 0.62, (w - margin * 2) * 9 / 16)
+        stage_w = min(w - margin * 2, stage_h * 16 / 9)
+        stage = QRectF((w - stage_w) / 2, header_h + (h - header_h - stage_h) * 0.34, stage_w, stage_h)
+        return stage.toRect()
+
+    def _sync_preview(self) -> None:
+        """Drive the native preview even when it covers the parent window."""
+        state = self.state
+        if state.overlay == "guide":
+            if self._guide_preview_rect.isEmpty():
+                return
+            rows = state.guide_rows()
+            focus = wrap_index(state.guide_index, len(rows)) if rows else 0
+            key = str(rows[focus].extra.get("key") or "") if rows else ""
+            if self._preview.session is not None:
+                self._preview.set_paused(False)
+            self._preview.update(
+                visible=True, key=key, rect=self._guide_preview_rect, fullscreen=False,
+                program_start=self._guide_preview_program_start,
+                program_end=self._guide_preview_program_end,
+            )
+            return
+        if state.overlay == "playback" and self._preview.engaged:
+            key = str(state.playback.get("channel_key") or "")
+            if not key:
+                self._preview.update(visible=False)
+                return
+            paused = bool(state.playback.get("paused", False))
+            controls = paused or self._playback_controls_visible
+            self._preview.update(
+                visible=True, key=key,
+                rect=self._playback_stage_rect() if controls else self.rect(),
+                fullscreen=not controls, program_start=0.0, program_end=0.0,
+            )
+            self._preview.set_paused(paused)
+            return
+        self._preview.update(visible=False)
 
     def mousePressEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
         if self.state.overlay is not None:
@@ -362,15 +421,7 @@ class PrototypeWindow(QWidget):
             self._draw_footer(painter, w, h)
             self._draw_notice(painter, w, h)
             painter.end()
-            key = str(state.playback.get("channel_key") or "")
-            if self._preview.engaged and key:
-                self._preview.update(
-                    visible=True, key=key, rect=self.rect(), fullscreen=True,
-                    program_start=self._guide_preview_program_start,
-                    program_end=self._guide_preview_program_end,
-                )
-            else:
-                self._preview.update(visible=False)
+            self._sync_preview()
             return
 
         dispatch = {
@@ -398,17 +449,7 @@ class PrototypeWindow(QWidget):
         self._draw_footer(painter, w, h)
         self._draw_notice(painter, w, h)
         painter.end()
-        if state.overlay == "guide":
-            rows = state.guide_rows()
-            focus = wrap_index(state.guide_index, len(rows)) if rows else 0
-            key = str(rows[focus].extra.get("key") or "") if rows else ""
-            self._preview.update(
-                visible=True, key=key, rect=self._guide_preview_rect, fullscreen=False,
-                program_start=self._guide_preview_program_start,
-                program_end=self._guide_preview_program_end,
-            )
-        else:
-            self._preview.update(visible=False)
+        self._sync_preview()
 
     def closeEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
         self._preview.close()

@@ -1,5 +1,78 @@
 # MattFlix — Development Handoff (Latest)
 
+## Midnight Elite native embedded MPV video validation (2026-12-29)
+
+- Worktree `/home/matt/CatFlix-midnight-elite`, branch
+  `feature/mattflix-v2.7-midnight-elite`. Committed the existing local sandbox
+  launcher, tests, `.gitignore` and documentation as `a638ed4`, fetched the
+  published GUI checkpoint and merged it without discarding either side. The
+  only conflict was `CATFLIX-HANDOFF-LATEST.md`; both sections were kept. Merge
+  commit: `be110a9` (parents `a638ed4` and `7abcd24`).
+- Inspected the integrated Qt implementation (`v27_preview.py`, `v27_qt.py`,
+  `playback.py`). Embedded preview uses the installed native `/usr/bin/mpv`
+  with `--wid=<Qt surface>` and `--no-fullscreen`; it does **not** use
+  `python3-pyqt6.qtmultimedia`, `libmpv2`, `libmpv-dev` or `python3-mpv`. No
+  system packages were installed. `scripts/midnight-elite-sandbox --check` now
+  marks QtMultimedia/libmpv as optional and reports no required missing
+  dependency or install command for this path.
+- Fixed runtime bugs in the embedded preview: IPC connect uses a short timeout
+  with retry; selecting another channel immediately stops the obsolete player;
+  active preview synchronization runs independently of guide paint suppression
+  while the native surface covers the window; pause is sent through mpv IPC;
+  and the playback controls overlay appears when paused or toggled with `H`
+  (the surface shrinks to the video stage while paused so the overlay is
+  visible). Back restores the guide preview and resets pause/overlay state.
+- Added repeatable validation script
+  `scripts/validate-midnight-elite-native-video`. It runs the real Qt guide in
+  the isolated sandbox on a private Xvfb display with a local generated FFmpeg
+  H.264/AAC test clip (`testsrc2` + sine, 640x360), drives real key events and
+  checks actual decoded video, IPC state and X11 windows.
+- Actual runtime validation: `scripts/validate-midnight-elite-native-video
+  --timeout 80` passed **49 checks (RC=0)**. Observed: preview starts after the
+  roughly 1.0-1.5 s selection dwell; mpv runs with `--wid`, `--no-fullscreen`
+  and `--mute=yes`; IPC connects, `video-params` reports 640x360 yuv420p and
+  `mute=True`; video pixels appear inside the upper-right guide preview rect
+  `(797,178,398,187)`; Enter expands the same playback session to fullscreen
+  `(0,0,1280,720)`; pause/resume via IPC reports `true` then `false`; controls
+  overlay shows over the stage `(243,133,794,447)`; PageUp/PageDown replace the
+  player and the old process closes (poll returns `-15`); Back returns to the
+  same guide session with playback position continuing; switching to an ASCII
+  preview closes mpv; no top-level mpv desktop window exists (`xwininfo` shows
+  a nested `("x11" "mpv")` child inside the MattFlix window); and no mpv or
+  Xvfb process remains after exit.
+- Captured and visually inspected real X11 screenshots in
+  `artifacts/midnight-elite/native-video-validation/`:
+  `guide-preview.png` (live testsrc video in the upper-right preview),
+  `fullscreen.png` (full testsrc video), `playback-controls.png` (paused video
+  stage with controls overlay showing PAUSED), `guide-after-return.png` (video
+  back in the upper-right preview), plus `fullscreen-channel-up.png` and
+  `guide-ascii-preview.png`.
+- Focused checks passed: `xvfb-run -a .venv/bin/python -m unittest
+  tests.test_v27_preview_qt tests.test_playback
+  tests.test_midnight_elite_sandbox tests.test_v27_midnight_guide
+  tests.test_guide_preview -q` -> **38 tests OK**; compile and `git diff
+  --check` passed; sandbox `--check` passed with optional QtMultimedia/libmpv.
+- Full isolated regression suite (private temporary HOME/XDG/TMP and private
+  Xvfb, no `CATFLIX_*` overrides except `CATFLIX_PLAYER_DISPLAY=:54321` to keep
+  the non-interactive navigation test from entering the interactive native mpv
+  loop on this mpv/Xvfb host): **Ran 721 tests in 138.279s, 3 failures, 0
+  errors, 0 skipped**. All three are existing stale-label expectations outside
+  the changed files: `test_customer_info` expected `PLACEHOLDER PROGRAMMING`
+  (actual `Estimated schedule`), `test_story_v24` expected `PLACEHOLDER`
+  (actual `Estimated schedule`), and `test_guide_satellite` expected
+  `12:30 PM`/`2:30 PM` while the rendered schedule shows `6:30 AM`-`8:30 AM`.
+  No mpv, Xvfb or unittest process remained afterward. Without that display
+  override, `test_navigation_v24.test_every_registered_channel_tunes_by_number_and_in_guide`
+  enters `_run_native_tv()` and loops in `_native_play_channel()` because Kali
+  has both mpv and an X display; this is existing native-playback behavior in
+  the merged branch and not caused by the embedded preview changes.
+- Limits: validation used a synthetic `FakeCinema` service pointing one guide
+  channel at the generated local clip. Physical `:0`, real live streams,
+  audio output through speakers, hardware decoding, real R510 media,
+  production MattFlix, tty4, XRDP and VulnWatch were not touched or tested.
+  The worktree has untracked root-owned `my-wifi-lab-01.*` capture files from
+  another process; they were not created, modified, staged or committed here.
+
 ## Midnight Elite isolated graphical test environment (2026-12-29)
 
 - Fetched `feature/mattflix-v2.7-midnight-elite` from origin (`532d2f8`) into a
