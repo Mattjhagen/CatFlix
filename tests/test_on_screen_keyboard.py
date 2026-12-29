@@ -186,6 +186,23 @@ class CinemaSearchKeyboardIntegrationTests(unittest.TestCase):
             app.close_cinema_browser()
             app.controller.close()
 
+    def test_cinema_search_owns_q_and_browser_closes_before_app_quit(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            service = temp_service(td)
+            app = make_app(start="mice", service=service)[0]
+            app.open_cinema_browser()
+            app.handle_key(ord("/"))
+            app.handle_key(ord("q"))
+            self.assertTrue(app.running)
+            self.assertTrue(app.cinema_browser.search_editing)
+            self.assertEqual(app.cinema_browser.query, "q")
+            app.handle_key(27)
+            self.assertFalse(app.cinema_browser.search_editing)
+            app.handle_key(ord("q"))
+            self.assertIsNone(app.cinema_browser)
+            self.assertTrue(app.running)
+            app.controller.close()
+
     def test_spotlight_one_axis_can_reach_caps_symbols_and_search(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             browser = CinemaBrowser(temp_service(td))

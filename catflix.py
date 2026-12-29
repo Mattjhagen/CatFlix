@@ -3726,7 +3726,7 @@ class MattFlixApp:
         if key in (10, 13, curses.KEY_ENTER, ord(" ")):
             self._apply_playback_chooser()
             return
-        if key in (27, curses.KEY_LEFT, ord("g"), ord("G")):
+        if key in (27, ord("q"), ord("Q"), curses.KEY_LEFT, ord("g"), ord("G")):
             self.close_playback_chooser()
             return
 
@@ -7061,7 +7061,7 @@ class MattFlixApp:
         if self.discover_screen is not None:
             self._handle_discover_action(self.discover_screen.handle_key(key))
             return
-        if key in (ord("q"), ord("Q"), 3):
+        if key == 3:
             self.running = False
             return
         if key in (-1, curses.KEY_RESIZE):
@@ -7076,6 +7076,9 @@ class MattFlixApp:
         if self.cinema_browser is not None:
             result = self.cinema_browser.handle_key(key)
             self._handle_cinema_browser_action(result)
+            return
+        if key in (ord("q"), ord("Q")):
+            self.running = False
             return
         if self._spotlight_suppresses(key):
             return

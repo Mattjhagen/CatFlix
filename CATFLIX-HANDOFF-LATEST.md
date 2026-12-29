@@ -1,5 +1,36 @@
 # MattFlix — Development Handoff (Latest)
 
+## Unified b793ba8 integration and search verification (2026-12-29)
+
+Branch: `feature/catflix-v2.7-unified`. The working tree was clean at `388ee6b`
+before the fast-forward to `b793ba8` (`Complete Cinema search keyboard controls`).
+No production files, `main`, or Midnight Elite branches were changed.
+
+- Full regression suite with isolated temporary locks and state
+  (`CATFLIX_INSTANCE_LOCK_FILE`, `CATFLIX_SPOTLIGHT_LOCK_FILE`,
+  `CATFLIX_QUICKLAUNCH_LOCK_FILE`, `CATFLIX_STATE_FILE`): **681 tests OK**
+  before the fix below.
+- Explicit verification passed for Movie search, TV series search (Series tab
+  scope), On Demand search, remote-only keyboard navigation (arrows/Enter and
+  Spotlight one-axis), search-only submission (Enter on a letter inserts that
+  key; only the focused SEARCH action submits), numeric tuning suppression
+  (digits go to the query; `_digit_buffer` stays empty), and Cancel restoration
+  (section, query, selection, and scroll return to their pre-search values;
+  Spotlight double-top also cancels).
+- Fixed a genuine key-routing bug: the global `q`/`Q` quit check in
+  `catflix.py` ran before the Cinema browser handler. Typing `q` in Cinema
+  search exited MattFlix, and `q` in the browser quit the app instead of
+  closing the browser. `q`/`Q` now goes to the active playback chooser, media
+  detail, or Cinema browser first; Ctrl-C (3) still quits globally. The
+  playback chooser now treats `q`/`Q` as close, consistent with media detail
+  and Cinema.
+- Added `tests/test_on_screen_keyboard.py`
+  `test_cinema_search_owns_q_and_browser_closes_before_app_quit`.
+- Validation after the fix: focused `test_on_screen_keyboard`, `test_cinema`,
+  `test_numeric_tuning`, `test_youtube` **82 tests OK**; full isolated suite
+  **682 tests OK** in 163.2 s; `py_compile` passed.
+
+
 ## On-screen keyboard search integration (2026-12-29)
 
 Branch: `feature/catflix-v2.7-unified`, starting checkpoint `388ee6b`.
