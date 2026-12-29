@@ -24,6 +24,55 @@ AUTOPLAY_COUNTDOWN_OPTIONS = (5, 10, 15, 30)
 STILL_WATCHING_OPTIONS = (0, 2, 4, 6)
 SLEEP_TIMER_OPTIONS = (0, 30, 60, 90, 120)
 GUIDE_PREVIEW_OPTIONS = ("off", "live_muted", "live_audio")
+REMOTE_BUTTON_SLOTS = (
+    ("middle_short", "Middle short"),
+    ("bottom_short", "Bottom short"),
+    ("top_short", "Top short"),
+    ("top_long", "Top long"),
+    ("middle_long", "Middle long"),
+    ("bottom_long", "Bottom long"),
+)
+REMOTE_MAPPING_OPTIONS = (
+    "context",
+    "next",
+    "previous",
+    "select",
+    "back",
+    "play_pause",
+    "control_menu",
+    "guide",
+    "home",
+    "filters",
+    "settings",
+    "page_up",
+    "page_down",
+    "rewind",
+    "fast_forward",
+    "captions",
+    "volume_up",
+    "volume_down",
+)
+REMOTE_MAPPING_LABELS = {
+    "context": "CONTEXT DEFAULT",
+    "next": "Next",
+    "previous": "Previous",
+    "select": "Select",
+    "back": "Back",
+    "play_pause": "Play / pause",
+    "control_menu": "Control menu",
+    "guide": "Guide",
+    "home": "Home",
+    "filters": "Filters",
+    "settings": "Settings",
+    "page_up": "Page up",
+    "page_down": "Page down",
+    "rewind": "Rewind",
+    "fast_forward": "Fast-forward",
+    "captions": "Captions",
+    "volume_up": "Volume up",
+    "volume_down": "Volume down",
+}
+DEFAULT_REMOTE_BUTTON_MAPPINGS = {slot: "context" for slot, _label in REMOTE_BUTTON_SLOTS}
 
 
 def default_settings_path() -> str:
@@ -51,6 +100,9 @@ class AppSettings:
     guide_filter: str = "all"
     display_geometry_mode: str = "auto"
     display_cell_size: str = "auto"
+    remote_button_mappings: Dict[str, str] = dataclasses.field(
+        default_factory=lambda: dict(DEFAULT_REMOTE_BUTTON_MAPPINGS)
+    )
 
     def to_dict(self) -> Dict[str, Any]:
         return dataclasses.asdict(self)
@@ -99,6 +151,13 @@ class AppSettings:
             max_transcodes = int(raw.get("max_transcodes", base.max_transcodes))
         except (TypeError, ValueError):
             max_transcodes = base.max_transcodes
+        remote_mappings = dict(DEFAULT_REMOTE_BUTTON_MAPPINGS)
+        raw_mappings = raw.get("remote_button_mappings")
+        if isinstance(raw_mappings, Mapping):
+            for slot, _label in REMOTE_BUTTON_SLOTS:
+                candidate = str(raw_mappings.get(slot) or "").strip().lower()
+                if candidate in REMOTE_MAPPING_OPTIONS:
+                    remote_mappings[slot] = candidate
         return cls(
             autoplay_next=_bool("autoplay_next"),
             autoplay_countdown=_int_choice("autoplay_countdown", AUTOPLAY_COUNTDOWN_OPTIONS),
@@ -116,6 +175,7 @@ class AppSettings:
             guide_filter=guide_filter,
             display_geometry_mode=normalize_geometry_mode(raw.get("display_geometry_mode", base.display_geometry_mode)),
             display_cell_size=normalize_cell_size(raw.get("display_cell_size", base.display_cell_size)),
+            remote_button_mappings=remote_mappings,
         )
 
 

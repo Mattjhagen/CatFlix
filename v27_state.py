@@ -16,6 +16,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from app_settings import (
+    DEFAULT_REMOTE_BUTTON_MAPPINGS,
+    REMOTE_BUTTON_SLOTS,
+    REMOTE_MAPPING_LABELS,
+    REMOTE_MAPPING_OPTIONS,
+)
+
 VERSION = "2.7.0-prototype"
 ROOT = Path(__file__).resolve().parent
 POSTER_PATH = ROOT / "assets" / "midnight" / "sample-poster.png"
@@ -71,8 +78,27 @@ SCREENSAVER_SCENES: Tuple[Tuple[str, str, str], ...] = (
 KEYBOARD_ROWS: Tuple[Tuple[str, ...], ...] = (
     tuple("ABCDEFGHIJKLM"),
     tuple("NOPQRSTUVWXYZ"),
-    ("0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "SPACE"),
-    ("BACKSPACE", "CLEAR", "CANCEL", "SEARCH"),
+    tuple("0123456789"),
+    ("!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "-", "_", "=", "+"),
+    ("[", "]", "{", "}", "\\", "|", ";", ":", "'", '"', ",", ".", "/", "?", "`", "~", "<", ">"),
+    ("SPACE", "BACKSPACE", "CLEAR", "CANCEL", "SEARCH"),
+)
+GUIDE_PAGE_STEP = 6
+
+CONTROL_MENU_ITEMS: Tuple[Tuple[str, str, str], ...] = (
+    ("guide", "GUIDE", "Open the channel guide"),
+    ("home", "HOME", "Return to Live TV home"),
+    ("filters", "FILTERS", "Open guide category filters"),
+    ("play_pause", "PLAY / PAUSE", "Pause or resume the current program"),
+    ("start_over", "START OVER", "Restart the current program from the beginning"),
+    ("go_live", "GO LIVE", "Return a live channel to the live edge"),
+    ("rewind", "REWIND", "Seek backward 10 seconds"),
+    ("fast_forward", "FAST FORWARD", "Seek forward 10 seconds"),
+    ("captions", "CAPTIONS", "Toggle program captions"),
+    ("bluetooth_audio", "BLUETOOTH AUDIO", "Toggle Bluetooth audio output state"),
+    ("chromecast", "CHROMECAST", "Show Chromecast destination state"),
+    ("volume", "VOLUME", "Adjust playback volume"),
+    ("settings", "SETTINGS", "Open application settings"),
 )
 
 _QUALITY_SUFFIX = re.compile(r"\s+\d{2,6}\s+(?:\d{3,4}p)\s*$", re.IGNORECASE)
@@ -220,18 +246,22 @@ class PrototypeState:
         self._digit_changed_at = 0.0
 
         # Overlays.
-        self.overlay: Optional[str] = None  # playback|guide|keyboard|remotes|screensaver
+        self.overlay: Optional[str] = None  # playback|guide|keyboard|remotes|screensaver|control_menu|remote_map
         self.playback: Dict[str, Any] = {}
         self.keyboard: Dict[str, Any] = {}
         self.guide_category = 0
         self._guide_settings_store: Any = None
         self.guide_filter_key = "all"
+        self.remote_mappings: Dict[str, str] = dict(DEFAULT_REMOTE_BUTTON_MAPPINGS)
         try:
             from app_settings import AppSettingsStore
 
             settings_path = self.env.get("CATFLIX_APP_SETTINGS") or self.env.get("MATTFLIX_APP_SETTINGS")
             self._guide_settings_store = AppSettingsStore(path=settings_path)
-            self.guide_filter_key = self._guide_settings_store.load().guide_filter
+            loaded_settings = self._guide_settings_store.load()
+            self.guide_filter_key = loaded_settings.guide_filter
+            self.remote_mappings = dict(DEFAULT_REMOTE_BUTTON_MAPPINGS)
+            self.remote_mappings.update(dict(getattr(loaded_settings, "remote_button_mappings", {}) or {}))
         except Exception:
             self._guide_settings_store = None
         self.guide_index = 0
@@ -247,11 +277,18 @@ class PrototypeState:
         self.remotes_index = 0
         self.remote_enabled: Dict[str, bool] = {}
         self.screensaver: Dict[str, Any] = {}
+        self.control_menu_index = 0
+        self._control_menu_return_overlay: Optional[str] = None
+        self.remote_map_index = 0
+        self.bluetooth_audio = False
+        self.chromecast_enabled = False
+        self.chromecast_status = "NO VERIFIED DEVICE"
 
         # Favorites (prototype-local, in memory).
         self.favorites: set[str] = set()
 
         # Settings values.
+        self._prototype_volume = 70
         self.eco_mode = str(self.env.get("CATFLIX_V27_ECO", "1")).strip().lower() not in ("0", "false", "no", "off")
         self.playback_engine = "mpv"
         self.default_screensaver = "fireplace"
@@ -603,6 +640,8 @@ class PrototypeState:
              "description": "Guest mode, optional API config and official Google OAuth live in the existing YouTube service. No password is requested in MattFlix."},
             {"id": "remotes", "label": "REMOTES & BLUETOOTH", "value": f"{sum(1 for v in self.remote_enabled.values() if v)} ENABLED", "kind": "action",
              "description": "Spotlight, G60S Pro and Cardputer profiles from the existing RemoteManager. Pair Bluetooth devices with the official OS tool."},
+            {"id": "remote_map", "label": "REMOTE BUTTON MAPPINGS", "value": f"{sum(1 for value in self.remote_mappings.values() if value != 'context')} CUSTOM", "kind": "action",
+             "description": "Configure what the Spotlight Middle, Bottom and Top buttons do on short and long press. Context default follows the active screen."},
             {"id": "screensaver", "label": "DEFAULT SCREENSAVER", "value": self.default_screensaver.replace("_", " ").upper(), "kind": "cycle",
              "description": "The scene used when the screensaver starts from this prototype."},
             {"id": "theme", "label": "THEME", "value": "MIDNIGHT", "kind": "static",
@@ -835,15 +874,19 @@ class PrototypeState:
 
     def help_hints(self) -> str:
         if self.overlay == "keyboard":
-            return "ARROWS MOVE · ENTER SELECT · TYPE TO ENTER · ESC CANCEL"
+            return "MIDDLE NEXT · BOTTOM PREVIOUS · TOP SELECT · TOP LONG CANCEL · TYPE OR ARROWS"
         if self.overlay == "guide":
-            return "UP/DOWN CHANNEL · LEFT/RIGHT CATEGORY · ENTER WATCH · ESC BACK"
+            return "MIDDLE NEXT CHANNEL · BOTTOM PREVIOUS CHANNEL · TOP WATCH · TOP LONG BACK"
         if self.overlay == "remotes":
             return "UP/DOWN DEVICE · ENTER TOGGLE PROTOTYPE STATE · ESC BACK"
         if self.overlay == "screensaver":
             return "LEFT/RIGHT SCENE · SPACE PAUSE · ESC RETURN"
         if self.overlay == "playback":
-            return "SPACE PLAY/PAUSE · LEFT/RIGHT SEEK · UP/DOWN VOL · M MUTE · T SUBS · ESC BACK"
+            return "MIDDLE NEXT CH · BOTTOM PREV CH · TOP CONTROLS · TOP LONG GUIDE · SPACE PAUSE · ESC BACK"
+        if self.overlay == "control_menu":
+            return "MIDDLE NEXT · BOTTOM PREVIOUS · TOP SELECT · TOP LONG BACK"
+        if self.overlay == "remote_map":
+            return "MIDDLE/BOTTOM BUTTON · LEFT/RIGHT CHANGE · TOP CYCLE · TOP LONG BACK"
         if self.section == "live":
             return "UP/DOWN SELECT · ENTER WATCH · 1-9 TUNE · PGUP/PGDN CH · Z LAST · / FIND · G GUIDE"
         if self.section == "movies":
@@ -871,8 +914,24 @@ class PrototypeState:
         """Dispatch one logical key/remote action."""
         key = str(name or "").lower()
 
-        # Spotlight hardware actions (physical Spotlight is mapped by the OS/daemon
-        # to keyboard events; this API also supports a future native daemon).
+        # Raw physical Spotlight button actions with long-press support.
+        raw_spotlight = {
+            "spotlight_middle": ("middle", False),
+            "spotlight_middle_short": ("middle", False),
+            "spotlight_middle_long": ("middle", True),
+            "spotlight_bottom": ("bottom", False),
+            "spotlight_bottom_short": ("bottom", False),
+            "spotlight_bottom_long": ("bottom", True),
+            "spotlight_top": ("top", False),
+            "spotlight_top_short": ("top", False),
+            "spotlight_top_long": ("top", True),
+        }
+        if key in raw_spotlight:
+            button, is_long = raw_spotlight[key]
+            self.apply_remote_button(button, long=is_long)
+            return
+
+        # Legacy logical Spotlight actions remain supported for existing callers.
         spotlight_map = {
             "spotlight_previous": "up",
             "spotlight_next": "down",
@@ -897,6 +956,26 @@ class PrototypeState:
             self._press_digit(digit)
             return
 
+        if key in ("control_menu", "controls", "open_controls"):
+            self.open_control_menu()
+            return
+        if key in ("page_up", "page_down"):
+            self._page_vertical(-1 if key == "page_up" else 1)
+            return
+        if key == "filters":
+            self.open_filters()
+            return
+        if key == "settings":
+            self.overlay = None
+            self.go_section("settings")
+            return
+        if key in (
+            "start_over", "go_live", "rewind", "fast_forward", "captions",
+            "subtitles", "bluetooth_audio", "chromecast", "mute", "volume_up", "volume_down",
+        ):
+            self._media_action(key)
+            return
+
         if self.overlay == "guide":
             self._key_guide(key)
             return
@@ -908,6 +987,12 @@ class PrototypeState:
             return
         if self.overlay == "playback":
             self._key_playback(key)
+            return
+        if self.overlay == "control_menu":
+            self._key_control_menu(key)
+            return
+        if self.overlay == "remote_map":
+            self._key_remote_map(key)
             return
 
         handlers = {
@@ -949,6 +1034,129 @@ class PrototypeState:
         if self.overlay == "keyboard" and len(char) == 1 and 32 <= ord(char) < 127:
             self.keyboard["text"] = (str(self.keyboard.get("text") or "") + char)[:64]
             self._notify("TYPE · ENTER SUBMIT · ESC CANCEL")
+
+    # ----------------------------------------------------------- spotlight remote
+    def apply_remote_button(self, button: str, long: bool = False) -> None:
+        """Apply a physical Spotlight Middle/Bottom/Top press with optional long press."""
+        name = str(button or "").lower()
+        if name not in ("middle", "bottom", "top"):
+            return
+        slot = f"{name}_{'long' if long else 'short'}"
+        mapped = str(self.remote_mappings.get(slot, "context") or "context")
+        if mapped != "context":
+            self._dispatch_remote_mapping(mapped)
+            return
+        self._default_remote_button(name, bool(long))
+
+    def _dispatch_remote_mapping(self, action: str) -> None:
+        if action == "next":
+            self.key("down")
+        elif action == "previous":
+            self.key("up")
+        elif action in ("select", "back"):
+            self.key(action)
+        elif action == "play_pause":
+            self.play_pause()
+        elif action == "control_menu":
+            self.open_control_menu()
+        elif action == "guide":
+            self.open_guide()
+        elif action == "home":
+            self.home()
+        elif action == "filters":
+            self.open_filters()
+        elif action == "settings":
+            self.overlay = None
+            self.go_section("settings")
+        elif action == "page_up":
+            self._page_vertical(-1)
+        elif action == "page_down":
+            self._page_vertical(1)
+        elif action == "rewind":
+            self._seek_playback(-10)
+        elif action == "fast_forward":
+            self._seek_playback(10)
+        elif action == "captions":
+            self.toggle_subtitles()
+        elif action == "volume_up":
+            self.adjust_volume(5)
+        elif action == "volume_down":
+            self.adjust_volume(-5)
+
+    def _default_remote_button(self, button: str, long: bool) -> None:
+        if self.overlay == "keyboard":
+            if button == "top":
+                self.key("back" if long else "select")
+            elif button == "middle":
+                self._move_keyboard_linear(5 if long else 1)
+            elif button == "bottom":
+                self._move_keyboard_linear(-5 if long else -1)
+            return
+        if self.overlay == "guide":
+            if button == "top":
+                if long:
+                    self.key("back")
+                else:
+                    self._select_guide_channel()
+                return
+            rows = self.guide_rows()
+            if not rows:
+                return
+            self.guide_focus_zone = "channels"
+            step = GUIDE_PAGE_STEP if long else 1
+            delta = step if button == "middle" else -step
+            self.guide_index = _wrap_index(self.guide_index + delta, len(rows))
+            return
+        if self.overlay == "playback":
+            if button == "top":
+                if long:
+                    self.key("guide")
+                else:
+                    self._playback_top_short()
+                return
+            if button == "middle":
+                self._channel_step(1)
+            elif button == "bottom":
+                self._channel_step(-1)
+            return
+        # Menus, overlays and sections: move between visible controls.
+        if button == "top":
+            self.key("back" if long else "select")
+        elif button == "middle":
+            self._page_vertical(1) if long else self.key("down")
+        elif button == "bottom":
+            self._page_vertical(-1) if long else self.key("up")
+
+    def _page_vertical(self, direction: int) -> None:
+        if self.overlay == "keyboard":
+            self._move_keyboard_linear(5 * direction)
+            return
+        if self.overlay == "guide":
+            rows = self.guide_rows()
+            if rows:
+                self.guide_focus_zone = "channels"
+                self.guide_index = _wrap_index(self.guide_index + direction * GUIDE_PAGE_STEP, len(rows))
+            return
+        if self.overlay == "control_menu":
+            self.control_menu_index = _wrap_index(self.control_menu_index + direction * 5, len(CONTROL_MENU_ITEMS))
+            return
+        if self.overlay == "remote_map":
+            self.remote_map_index = _wrap_index(self.remote_map_index + direction * 5, len(REMOTE_BUTTON_SLOTS))
+            return
+        if self.overlay == "remotes":
+            rows = self.remote_rows()
+            if rows:
+                self.remotes_index = _wrap_index(self.remotes_index + direction * 5, len(rows))
+            return
+        if self.overlay == "screensaver":
+            self.key("right" if direction > 0 else "left")
+            return
+        if self.section == "settings" and self.overlay is None:
+            rows = self.settings_rows()
+            if rows:
+                self.setting_index = _wrap_index(self.setting_index + direction * 5, len(rows))
+            return
+        self._move_vertical(direction * 5)
 
     # -------------------------------------------------------------- focus movement
     def _move_vertical(self, delta: int) -> None:
@@ -1026,6 +1234,12 @@ class PrototypeState:
         if self.overlay == "playback":
             self._toggle_playback_pause()
             return
+        if self.overlay == "control_menu":
+            self._activate_control_menu()
+            return
+        if self.overlay == "remote_map":
+            self._cycle_remote_mapping(1)
+            return
 
         if self.section == "live":
             items = self.channel_items()
@@ -1081,6 +1295,19 @@ class PrototypeState:
             self.keyboard = {}
             self._notify("SEARCH CANCELLED")
             return
+        if self.overlay == "control_menu":
+            previous = self._control_menu_return_overlay
+            self._control_menu_return_overlay = None
+            self.overlay = previous if previous in ("playback", "guide") else None
+            if self.overlay == "playback" and not self.playback:
+                self.overlay = None
+            if self.overlay == "playback" and self.playback:
+                self.playback["controls_visible"] = False
+            return
+        if self.overlay == "remote_map":
+            self.overlay = None
+            self._notify("REMOTE BUTTON MAPPINGS SAVED")
+            return
         if self.overlay == "guide":
             self.overlay = self._guide_return_overlay
             self._guide_return_overlay = None
@@ -1132,6 +1359,7 @@ class PrototypeState:
             "muted": bool(self.playback.get("muted", False)),
             "subtitles": bool(self.playback.get("subtitles", False)),
             "paused": False,
+            "controls_visible": False,
             "state": "PLAYBACK SURFACE READY · PROTOTYPE",
             "note": "",
         }
@@ -1179,6 +1407,7 @@ class PrototypeState:
             "muted": bool(self.playback.get("muted", False)),
             "subtitles": bool(self.playback.get("subtitles", False)),
             "paused": bool(self.playback.get("paused", False)) if self.overlay == "playback" else False,
+            "controls_visible": False,
             "state": "LIVE PLAYBACK SURFACE · PROTOTYPE",
             "note": "Lightweight painted preview. The existing channel engine renders this channel in the unified window in Phase 6.",
             "channel_key": key,
@@ -1209,6 +1438,7 @@ class PrototypeState:
                 "muted": bool(self.playback.get("muted", False)),
                 "subtitles": bool(self.playback.get("subtitles", False)),
                 "paused": False,
+                "controls_visible": False,
                 "state": "MANAGED OFFICIAL WINDOW READY · PHASE 5",
                 "note": "Guest mode opens the official YouTube search page in managed fullscreen Chromium and returns to MattFlix with selection preserved.",
             }
@@ -1249,6 +1479,7 @@ class PrototypeState:
             "muted": bool(self.playback.get("muted", False)),
             "subtitles": bool(self.playback.get("subtitles", False)),
             "paused": False,
+            "controls_visible": False,
             "state": state,
             "note": note,
             "video_id": video_id,
@@ -1290,7 +1521,66 @@ class PrototypeState:
         elif key == "last_channel":
             self.last_channel()
 
+    def _playback_top_short(self) -> None:
+        if self.overlay != "playback" or not self.playback:
+            return
+        # Top shows the remote playback control menu.  Inside the menu, Middle/
+        # Bottom move, Top selects and Top long returns to playback.
+        self.playback["controls_visible"] = True
+        self.open_control_menu()
+
+    def _media_action(self, key: str) -> None:
+        if key == "start_over":
+            self.start_over_playback()
+        elif key == "go_live":
+            self.go_live_playback()
+        elif key == "rewind":
+            self._seek_playback(-10)
+        elif key == "fast_forward":
+            self._seek_playback(10)
+        elif key in ("captions", "subtitles"):
+            self.toggle_subtitles()
+        elif key == "bluetooth_audio":
+            self.toggle_bluetooth_audio()
+        elif key == "chromecast":
+            self.toggle_chromecast()
+        elif key == "mute":
+            self.toggle_mute()
+        elif key == "volume_up":
+            self.adjust_volume(5)
+        elif key == "volume_down":
+            self.adjust_volume(-5)
+
+    def start_over_playback(self) -> None:
+        if not self.playback:
+            self._notify("NO ACTIVE PLAYBACK")
+            return
+        self.playback["position"] = 0.0
+        self.playback["paused"] = False
+        self._notify("START OVER · FROM THE BEGINNING")
+
+    def go_live_playback(self) -> None:
+        if not self.playback:
+            self._notify("NO ACTIVE PLAYBACK")
+            return
+        self.playback["live"] = True
+        self.playback["position"] = 0.0
+        self.playback["paused"] = False
+        self._notify("GO LIVE")
+
+    def toggle_bluetooth_audio(self) -> None:
+        self.bluetooth_audio = not bool(self.bluetooth_audio)
+        self._notify("BLUETOOTH AUDIO ON" if self.bluetooth_audio else "BLUETOOTH AUDIO OFF")
+
+    def toggle_chromecast(self) -> None:
+        self.chromecast_enabled = False
+        self.chromecast_status = "NO VERIFIED DEVICE"
+        self._notify("CHROMECAST · NO VERIFIED DESTINATION CONFIGURED")
+
     def _toggle_playback_pause(self) -> None:
+        if not self.playback:
+            self._notify("NO ACTIVE PLAYBACK")
+            return
         self.playback["paused"] = not bool(self.playback.get("paused", False))
         if self.playback.get("paused"):
             self.playback["state"] = "PAUSED · INTEGRATED OVERLAY"
@@ -1306,6 +1596,9 @@ class PrototypeState:
             self._notify("PLAYBACK RESUMED")
 
     def _seek_playback(self, delta: float) -> None:
+        if not self.playback:
+            self._notify("NO ACTIVE PLAYBACK")
+            return
         if self.playback.get("live"):
             self._notify("LIVE PLAYBACK · SEEK NOT AVAILABLE")
             return
@@ -1319,8 +1612,10 @@ class PrototypeState:
         self._notify(f"SEEK {format_clock(position)}" + (f" / {format_clock(duration)}" if duration else ""))
 
     def adjust_volume(self, delta: int) -> None:
-        current = int(self.playback.get("volume", 70)) if self.playback else 70
+        fallback = int(getattr(self, "_prototype_volume", 70))
+        current = int(self.playback.get("volume", fallback)) if self.playback else fallback
         current = _clamp(current + int(delta), 0, 100)
+        self._prototype_volume = current
         if self.playback:
             self.playback["volume"] = current
             self.playback["muted"] = False
@@ -1344,8 +1639,10 @@ class PrototypeState:
         self._notify("SUBTITLES ON" if on else "SUBTITLES OFF")
 
     def play_pause(self) -> None:
-        if self.overlay == "playback":
+        if self.overlay in ("playback", "control_menu") and self.playback:
             self._toggle_playback_pause()
+        elif self.overlay == "control_menu" and not self.playback:
+            self._notify("NO ACTIVE PLAYBACK")
         else:
             self.select()
 
@@ -1495,7 +1792,7 @@ class PrototypeState:
             "col": 0,
         }
         self.overlay = "keyboard"
-        self._notify(f"{title} · TYPE OR USE ARROWS")
+        self._notify(f"{title} · MIDDLE NEXT · BOTTOM PREVIOUS · TOP SELECT")
 
     def keyboard_grid(self) -> Tuple[Tuple[str, ...], ...]:
         return KEYBOARD_ROWS
@@ -1515,6 +1812,20 @@ class PrototypeState:
         self.keyboard["row"] = row
         self.keyboard["col"] = col
 
+    def _move_keyboard_linear(self, delta: int) -> None:
+        grid = self.keyboard_grid()
+        cells = [(row, col) for row, labels in enumerate(grid) for col in range(len(labels))]
+        if not cells:
+            return
+        current = (
+            _clamp(int(self.keyboard.get("row", 0)), 0, len(grid) - 1),
+            _clamp(int(self.keyboard.get("col", 0)), 0, len(grid[_clamp(int(self.keyboard.get("row", 0)), 0, len(grid) - 1)]) - 1),
+        )
+        index = cells.index(current) if current in cells else 0
+        row, col = cells[_wrap_index(index + delta, len(cells))]
+        self.keyboard["row"] = row
+        self.keyboard["col"] = col
+
     def _key_keyboard(self, key: str) -> None:
         if key in ("back", "escape"):
             self.overlay = None
@@ -1528,6 +1839,10 @@ class PrototypeState:
             self._move_keyboard(0, -1)
         elif key == "right":
             self._move_keyboard(0, 1)
+        elif key in ("page_up", "previous"):
+            self._move_keyboard_linear(-5)
+        elif key in ("page_down", "next"):
+            self._move_keyboard_linear(5)
         elif key in ("select", "enter"):
             self._activate_keyboard_key()
         elif key == "backspace":
@@ -1922,6 +2237,160 @@ class PrototypeState:
         state = "ENABLED" if self.remote_enabled[pid] else "DISABLED"
         self._notify(f"{row['name'].upper()} {state} (PROTOTYPE ONLY)")
 
+    # ---------------------------------------------------- remote control menu
+    def open_control_menu(self) -> None:
+        if self.overlay == "control_menu":
+            return
+        self._control_menu_return_overlay = self.overlay
+        self.overlay = "control_menu"
+        self.control_menu_index = 0
+        self._notify("PLAYBACK CONTROLS")
+
+    def control_menu_rows(self) -> List[Dict[str, str]]:
+        has_playback = bool(self.playback)
+        volume = int(self.playback.get("volume", getattr(self, "_prototype_volume", 70))) if has_playback else int(getattr(self, "_prototype_volume", 70))
+        values = {
+            "guide": "OPEN",
+            "home": "OPEN",
+            "filters": "OPEN",
+            "play_pause": ("PAUSED" if self.playback.get("paused") else "PLAYING") if has_playback else "NO PLAYBACK",
+            "start_over": "READY" if has_playback else "NO PLAYBACK",
+            "go_live": ("LIVE" if self.playback.get("live") else "READY") if has_playback else "NO PLAYBACK",
+            "rewind": "-10 SEC",
+            "fast_forward": "+10 SEC",
+            "captions": "ON" if (has_playback and self.playback.get("subtitles")) else "OFF",
+            "bluetooth_audio": "ON" if self.bluetooth_audio else "OFF",
+            "chromecast": self.chromecast_status,
+            "volume": f"{volume}%",
+            "settings": "OPEN",
+        }
+        rows: List[Dict[str, str]] = []
+        for item_id, label, description in CONTROL_MENU_ITEMS:
+            rows.append({
+                "id": item_id,
+                "label": label,
+                "value": values.get(item_id, ""),
+                "description": description,
+            })
+        return rows
+
+    def _key_control_menu(self, key: str) -> None:
+        rows = self.control_menu_rows()
+        if key in ("back", "escape"):
+            self.back()
+        elif key == "home":
+            self._control_menu_return_overlay = None
+            self.home()
+        elif key == "up":
+            if rows:
+                self.control_menu_index = _wrap_index(self.control_menu_index - 1, len(rows))
+        elif key == "down":
+            if rows:
+                self.control_menu_index = _wrap_index(self.control_menu_index + 1, len(rows))
+        elif key in ("select", "enter"):
+            self._activate_control_menu()
+        elif key in ("guide", "filters", "settings"):
+            self._run_control_action(key)
+
+    def _activate_control_menu(self) -> None:
+        rows = self.control_menu_rows()
+        if not rows:
+            return
+        row = rows[_wrap_index(self.control_menu_index, len(rows))]
+        self._run_control_action(row["id"])
+
+    def _run_control_action(self, action: str) -> None:
+        if action == "guide":
+            self.overlay = None
+            self._guide_return_overlay = None
+            self.open_guide()
+        elif action == "home":
+            self._control_menu_return_overlay = None
+            self.home()
+        elif action == "filters":
+            self.open_filters()
+        elif action == "play_pause":
+            self.play_pause()
+        elif action == "start_over":
+            self.start_over_playback()
+        elif action == "go_live":
+            self.go_live_playback()
+        elif action == "rewind":
+            self._seek_playback(-10)
+        elif action == "fast_forward":
+            self._seek_playback(10)
+        elif action == "captions":
+            self.toggle_subtitles()
+        elif action == "bluetooth_audio":
+            self.toggle_bluetooth_audio()
+        elif action == "chromecast":
+            self.toggle_chromecast()
+        elif action == "volume":
+            volume = int(self.playback.get("volume", getattr(self, "_prototype_volume", 70))) if self.playback else int(getattr(self, "_prototype_volume", 70))
+            self.adjust_volume(10 if volume < 100 else -volume)
+        elif action == "settings":
+            self.overlay = None
+            self._control_menu_return_overlay = None
+            self.go_section("settings")
+
+    # ------------------------------------------------ remote button mapping UI
+    def open_filters(self) -> None:
+        if self.overlay != "guide":
+            self.open_guide()
+        self.guide_focus_zone = "filter"
+        self._notify(f"GUIDE FILTER · {self.guide_category_label()}")
+
+    def remote_map_rows(self) -> List[Dict[str, str]]:
+        rows: List[Dict[str, str]] = []
+        for slot, label in REMOTE_BUTTON_SLOTS:
+            action = str(self.remote_mappings.get(slot, "context") or "context")
+            rows.append({
+                "slot": slot,
+                "label": label.upper(),
+                "action": action,
+                "value": REMOTE_MAPPING_LABELS.get(action, action.upper()),
+            })
+        return rows
+
+    def open_remote_map(self) -> None:
+        self.remote_map_index = 0
+        self.overlay = "remote_map"
+        self._notify("REMOTE BUTTON MAPPINGS")
+
+    def _key_remote_map(self, key: str) -> None:
+        rows = self.remote_map_rows()
+        if key in ("back", "escape"):
+            self.back()
+        elif key == "up" and rows:
+            self.remote_map_index = _wrap_index(self.remote_map_index - 1, len(rows))
+        elif key == "down" and rows:
+            self.remote_map_index = _wrap_index(self.remote_map_index + 1, len(rows))
+        elif key in ("left", "right", "select", "enter"):
+            self._cycle_remote_mapping(-1 if key == "left" else 1)
+
+    def _cycle_remote_mapping(self, delta: int) -> None:
+        rows = self.remote_map_rows()
+        if not rows:
+            return
+        row = rows[_wrap_index(self.remote_map_index, len(rows))]
+        current = row["action"]
+        options = REMOTE_MAPPING_OPTIONS
+        index = options.index(current) if current in options else 0
+        new_action = options[_wrap_index(index + delta, len(options))]
+        self.remote_mappings[row["slot"]] = new_action
+        self._persist_remote_mappings()
+        self._notify(f"{row['label']} · {REMOTE_MAPPING_LABELS.get(new_action, new_action.upper())}")
+
+    def _persist_remote_mappings(self) -> None:
+        if self._guide_settings_store is None:
+            return
+        try:
+            settings = self._guide_settings_store.load()
+            settings.remote_button_mappings = dict(self.remote_mappings)
+            self._guide_settings_store.save(settings)
+        except Exception:
+            pass
+
     # ------------------------------------------------------------------ screensaver
     def open_screensaver(self, scene: str = "") -> None:
         valid = {key for key, _name, _desc in SCREENSAVER_SCENES}
@@ -1983,6 +2452,8 @@ class PrototypeState:
             self.cycle_setting(rid, 1)
         elif rid == "remotes":
             self.open_remotes()
+        elif rid == "remote_map":
+            self.open_remote_map()
         elif rid == "youtube":
             self.go_section("youtube")
         elif rid == "about":

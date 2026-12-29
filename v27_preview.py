@@ -264,10 +264,12 @@ class NativeGuidePreview:
             previous_key = self.target_key
             if previous_key and key != previous_key:
                 # A new selection is obsolete work for the old decoder. Close
-                # it immediately, then wait the 800 ms dwell before starting.
+                # it and repaint a clean status immediately, then wait the
+                # 800 ms dwell before starting the new player.
                 self._stop_player()
                 self.surface.set_channel(None)
                 self.surface.set_status("Tuning selected channel…")
+                self.surface.repaint()
             self.target_key = key
             self.target_program_start = float(program_start or 0.0)
             self.target_program_end = float(program_end or 0.0)

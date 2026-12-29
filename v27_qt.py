@@ -92,6 +92,19 @@ def wrap_index(index: int, count: int) -> int:
     return 0 if count <= 0 else index % count
 
 
+def guide_layout_metrics(row_count: int, body_height: float, view_height: float) -> Tuple[float, int, float]:
+    """Return target row height, visible row count and fixed row height.
+
+    Sparse categories keep the same row height instead of stretching their
+    few rows vertically to fill the guide body.
+    """
+    target_row_h = max(48.0, min(72.0, float(view_height) * 0.06))
+    count = max(0, int(row_count))
+    visible = max(1, min(max(1, count), int(max(0.0, body_height) / max(1.0, target_row_h))))
+    row_h = min(target_row_h, max(1.0, body_height) / max(1, visible))
+    return target_row_h, visible, row_h
+
+
 class PrototypeWindow(QWidget):
     """One fullscreen MattFlix television surface."""
 
@@ -114,6 +127,14 @@ class PrototypeWindow(QWidget):
         self._guide_preview_program_start = 0.0
         self._guide_preview_program_end = 0.0
         self._playback_controls_visible = False
+        self._spotlight: Any = None
+        self._spotlight_passive = False
+        self._remote_last: Dict[str, Tuple[str, float]] = {}
+        self._remote_dedupe_seconds = 0.25
+        self._remote_long_seconds = 0.65
+        self._remote_dedupe_count = 0
+        self._mouse_press_at = 0.0
+        self._mouse_press_handled = False
         self._preview = NativeGuidePreview(self, state)
         self._shot_path = ""
         self._timer = QTimer(self)
@@ -135,6 +156,7 @@ class PrototypeWindow(QWidget):
         self._timer.setInterval(interval)
 
     def _tick(self) -> None:
+        self._poll_spotlight()
         self.state.tick()
         if self.state.notice and time.monotonic() - self.state.notice_at > 2.8:
             self.state.clear_notice()
@@ -198,12 +220,80 @@ class PrototypeWindow(QWidget):
             return QRect(int(stage.left()), int(stage.top()), int(stage.width() + 2), int(stage.height() + 2))
         return None
 
+    # ------------------------------------------------------------ spotlight input
+    def attach_spotlight(self, controller: Any, *, passive: bool = False) -> None:
+        self._spotlight = controller
+        self._spotlight_passive = bool(passive)
+
+    def stop_spotlight(self) -> None:
+        controller = self._spotlight
+        self._spotlight = None
+        if controller is not None:
+            try:
+                controller.stop()
+            except Exception:
+                pass
+
+    def _poll_spotlight(self) -> None:
+        controller = self._spotlight
+        if controller is None:
+            return
+        try:
+            actions = controller.drain_actions()
+        except Exception:
+            return
+        for action in actions or ():
+            self.handle_spotlight_action(action)
+
+    def handle_spotlight_action(self, action: Any) -> bool:
+        kind = str(getattr(action, "kind", action) or "").lower()
+        mapping = {
+            "middle": ("middle", False),
+            "middle_long": ("middle", True),
+            "bottom": ("bottom", False),
+            "bottom_long": ("bottom", True),
+            "top": ("top", False),
+            "top_long": ("top", True),
+            # Legacy SpotlightInput action names, supported for compatibility.
+            "back": ("middle", False),
+            "next": ("bottom", False),
+            "pointer_single": ("top", False),
+            "pointer_double": ("top", True),
+        }
+        pair = mapping.get(kind)
+        if pair is None:
+            return False
+        button, is_long = pair
+        return self.dispatch_remote(button, long=is_long, source="hid")
+
+    def dispatch_remote(self, button: str, *, long: bool = False, source: str = "hid") -> bool:
+        """Route one Spotlight press and suppress a duplicate HID/Qt event."""
+        signature = f"{button}_{'long' if long else 'short'}"
+        now = time.monotonic()
+        previous = self._remote_last.get(signature)
+        if previous is not None and previous[0] != source and 0.0 <= now - previous[1] <= self._remote_dedupe_seconds:
+            self._remote_dedupe_count += 1
+            return False
+        self._remote_last[signature] = (source, now)
+        self.state.apply_remote_button(button, long=long)
+        self._after_key()
+        return True
+
     # ------------------------------------------------------------------- inputs
     def keyPressEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
         key = event.key()
         mods = event.modifiers()
         text = event.text() or ""
         state = self.state
+
+        # When production QuickLaunch owns the global Spotlight lock and
+        # pointer grab, raw buttons are read passively and X11 also delivers
+        # the Spotlight Middle/Bottom as Left/Right keys.  Route those Qt
+        # events through the same remote action; dispatch_remote suppresses
+        # whichever copy arrives second.  Real keyboard arrows keep working.
+        if self._spotlight_passive and key in (Qt.Key.Key_Right, Qt.Key.Key_Left):
+            self.dispatch_remote("middle" if key == Qt.Key.Key_Right else "bottom", source="qt")
+            return
 
         if state.overlay == "playback" and self._preview.engaged and key in (
             Qt.Key.Key_Escape, Qt.Key.Key_Backspace, getattr(Qt.Key, "Key_Back", Qt.Key.Key_Escape),
@@ -218,7 +308,8 @@ class PrototypeWindow(QWidget):
             return
 
         if state.overlay == "playback" and key == Qt.Key.Key_H:
-            self._playback_controls_visible = not self._playback_controls_visible
+            state.playback["controls_visible"] = not bool(state.playback.get("controls_visible", False))
+            self._playback_controls_visible = bool(state.playback["controls_visible"])
             self._after_key()
             return
 
@@ -278,6 +369,8 @@ class PrototypeWindow(QWidget):
             Qt.Key.Key_Home: "home",
             Qt.Key.Key_F1: "guide",
             Qt.Key.Key_G: "guide",
+            Qt.Key.Key_C: "control_menu",
+            getattr(Qt.Key, "Key_Menu", Qt.Key.Key_C): "control_menu",
             Qt.Key.Key_Slash: "search",
             Qt.Key.Key_F5: "search",
             Qt.Key.Key_PageUp: "channel_up",
@@ -332,6 +425,8 @@ class PrototypeWindow(QWidget):
             self.state.notice_at = time.monotonic()
         if self.state.overlay == "guide":
             self._playback_controls_visible = False
+        elif self.state.overlay == "playback":
+            self._playback_controls_visible = bool(self.state.playback.get("controls_visible", False))
         self._sync_preview()
         self.update()
 
@@ -348,11 +443,17 @@ class PrototypeWindow(QWidget):
         """Drive the native preview even when it covers the parent window."""
         state = self.state
         if state.overlay == "guide":
-            if self._guide_preview_rect.isEmpty():
-                return
             rows = state.guide_rows()
-            focus = wrap_index(state.guide_index, len(rows)) if rows else 0
-            key = str(rows[focus].extra.get("key") or "") if rows else ""
+            if not rows or self._guide_preview_rect.isEmpty():
+                # No highlighted channel (for example an empty filter): stop the
+                # obsolete decoder immediately and never leave its frame visible.
+                self._preview.update(visible=False)
+                return
+            focus = wrap_index(state.guide_index, len(rows))
+            key = str(rows[focus].extra.get("key") or "")
+            if not key:
+                self._preview.update(visible=False)
+                return
             if self._preview.session is not None:
                 self._preview.set_paused(False)
             self._preview.update(
@@ -378,15 +479,37 @@ class PrototypeWindow(QWidget):
         self._preview.update(visible=False)
 
     def mousePressEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        self._mouse_press_at = time.monotonic()
+        self._mouse_press_handled = False
+        left = event.button() == Qt.MouseButton.LeftButton
         if self.state.overlay is not None:
+            if self._spotlight_passive and left:
+                # Wait for release to distinguish Spotlight Top short vs long.
+                return
             return super().mousePressEvent(event)
         pos = event.position()
         for section, rect in self._nav_rects:
             if rect.contains(pos):
+                self._mouse_press_handled = True
                 self.state.go_section(section)
                 self._after_key()
                 return
         super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        if (
+            self._spotlight_passive
+            and event.button() == Qt.MouseButton.LeftButton
+            and self._mouse_press_at > 0.0
+            and not self._mouse_press_handled
+        ):
+            elapsed = time.monotonic() - self._mouse_press_at
+            self._mouse_press_at = 0.0
+            self.dispatch_remote("top", long=elapsed >= self._remote_long_seconds, source="qt")
+            event.accept()
+            return
+        self._mouse_press_at = 0.0
+        super().mouseReleaseEvent(event)
 
     # ------------------------------------------------------------------- paint
     def paintEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
@@ -446,6 +569,10 @@ class PrototypeWindow(QWidget):
             self._draw_keyboard(painter, content)
         elif state.overlay == "remotes":
             self._draw_remotes(painter, content)
+        elif state.overlay == "control_menu":
+            self._draw_control_menu(painter, content)
+        elif state.overlay == "remote_map":
+            self._draw_remote_map(painter, content)
 
         self._draw_footer(painter, w, h)
         self._draw_notice(painter, w, h)
@@ -453,6 +580,7 @@ class PrototypeWindow(QWidget):
         self._sync_preview()
 
     def closeEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        self.stop_spotlight()
         self._preview.close()
         super().closeEvent(event)
 
@@ -697,14 +825,7 @@ class PrototypeWindow(QWidget):
         p.drawLine(0, y, w, y)
         margin = max(18, int(w * 0.024))
         if self.state.overlay == "guide":
-            if self.state.guide_focus_zone == "filter":
-                hint = "LEFT CHANNELS · RIGHT FILTER · DOWN ACTIONS · OK APPLY · BACK CLOSE"
-            elif self.state.guide_focus_zone == "actions":
-                hint = "LEFT/RIGHT ACTION · UP FILTER · DOWN PROGRAMS · OK SELECT · BACK CLOSE"
-            elif self.state.guide_focus_zone == "programs":
-                hint = "LEFT/RIGHT PROGRAM · UP/DOWN CHANNEL · OK WATCH LIVE · BACK CLOSE"
-            else:
-                hint = "UP/DOWN CHANNELS · RIGHT PROGRAMS · LEFT ACTIONS · CH± TIME · F FAVORITE · OK WATCH"
+            hint = "MIDDLE NEXT CHANNEL · BOTTOM PREVIOUS CHANNEL · TOP WATCH · TOP LONG BACK · LONG PAGE"
         else:
             hint = self.state.help_hints()
         font = self._font(max(9, h * 0.0165), bold=False)
@@ -1651,12 +1772,18 @@ class PrototypeWindow(QWidget):
         timeline_start = math.floor(now / 1800.0) * 1800.0 + float(state.guide_time_offset) * 3600.0
         timeline_hours = 2 if self.width() < 1600 else (3 if self.width() < 1900 else 4)
         timeline_end = timeline_start + timeline_hours * 3600.0
-        channel_w = max(126, min(204, grid.width() * 0.27))
+        channel_w = max(176, min(276, grid.width() * 0.36))
         time_left = grid.left() + channel_w
         time_w = grid.right() - time_left - 10
         header_y = grid.top() + 7
         head_h = max(30, grid.height() * 0.07)
-        self._text(p, QRectF(grid.left() + 12, header_y, channel_w - 14, head_h), "CHANNEL", self._font(max(8, head_h * 0.31), bold=True), "#A3A3A7")
+        self._text(p, QRectF(grid.left() + 12, header_y, channel_w - 78, head_h), "CHANNEL", self._font(max(8, head_h * 0.31), bold=True), "#A3A3A7")
+        # Focus is amber; the current-time indicator is glacier blue and has
+        # a legend/triangle so the two cannot be confused.
+        legend_x = grid.left() + channel_w - 62
+        p.setPen(QPen(C(GLACIER, 235), 1.8))
+        p.drawLine(QPointF(legend_x, header_y + head_h / 2), QPointF(legend_x + 11, header_y + head_h / 2))
+        self._text(p, QRectF(legend_x + 15, header_y, 42, head_h), "NOW", self._font(max(7, head_h * 0.27), bold=True), GLACIER, elide=False)
         schedule = state.guide_schedule(timeline_start, slot_count=timeline_hours * 2)
         for tick in range(timeline_hours * 2 + 1):
             x = time_left + time_w * tick / (timeline_hours * 2)
@@ -1664,10 +1791,10 @@ class PrototypeWindow(QWidget):
             self._text(p, QRectF(x - 30, header_y, 60, head_h), stamp, self._font(max(8, head_h * 0.29)), "#A3A3A7", align=int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter))
         body_top = header_y + head_h + 2
         body_height = grid.bottom() - body_top - 8
-        target_row_h = max(48, min(72, self.height() * 0.06))
-        visible = max(1, min(len(rows), int(body_height / target_row_h)))
-        row_h = body_height / visible
-        first = max(0, min(focus - visible // 2, len(rows) - visible))
+        # Keep a consistent row height.  A sparse category must never stretch
+        # its few programming rows to fill the whole guide body.
+        _target_row_h, visible, row_h = guide_layout_metrics(len(rows), body_height, self.height())
+        first = max(0, min(focus - visible // 2, max(0, len(rows) - visible)))
         for slot in range(visible):
             idx = first + slot
             item = rows[idx]
@@ -1675,10 +1802,10 @@ class PrototypeWindow(QWidget):
             y = body_top + slot * row_h
             row_rect = QRectF(grid.left() + 6, y + 1, grid.width() - 12, max(1, row_h - 3))
             if selected:
-                self._panel(p, row_rect, fill="#28282B", border="", radius=7, width=0)
-                p.fillRect(QRectF(row_rect.left(), row_rect.top() + 5, 3, row_rect.height() - 10), C("#E4B35B"))
+                self._panel(p, row_rect, fill="#2B2114", border="#E4B35B", radius=7, width=1.4)
+                p.fillRect(QRectF(row_rect.left(), row_rect.top() + 5, 4, row_rect.height() - 10), C("#E4B35B"))
             # Original station identity: a compact monogram built from registry data.
-            logo_d = min(36, row_rect.height() * 0.62)
+            logo_d = min(30, row_rect.height() * 0.56)
             logo = QRectF(row_rect.left() + 9, row_rect.center().y() - logo_d / 2, logo_d, logo_d)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QBrush(C("#3A2A12" if selected else "#28282B")))
@@ -1687,10 +1814,10 @@ class PrototypeWindow(QWidget):
             self._text(p, logo, station[:2], self._font(max(7, logo_d * 0.34), bold=True), "#E4B35B", align=int(Qt.AlignmentFlag.AlignCenter), elide=False)
             label_x = logo.right() + 7
             number = str(item.number or "").zfill(2)
-            number_w = max(34, row_rect.height() * 0.72)
+            number_w = max(28, min(38, row_rect.height() * 0.62))
             self._text(p, QRectF(label_x, row_rect.top(), number_w, row_rect.height()), number, self._font(max(10, row_rect.height() * 0.27), bold=True), "#E4B35B", elide=False)
             favorite_mark = "★ " if item.id in state.favorites else ""
-            self._text(p, QRectF(label_x + number_w, row_rect.top(), max(10, time_left - label_x - number_w - 6), row_rect.height()), favorite_mark + item.title, self._font(max(10, row_rect.height() * 0.23), bold=selected), "#F4F4F5" if selected else "#A3A3A7")
+            self._text(p, QRectF(label_x + number_w, row_rect.top(), max(10, time_left - label_x - number_w - 4), row_rect.height()), favorite_mark + item.title, self._font(max(10, row_rect.height() * 0.25), bold=selected), "#F4F4F5" if selected else "#C7C7CC")
 
             programs = schedule.get("programs", {}).get(str(item.extra.get("key") or ""), [])
             segments = []
@@ -1721,14 +1848,19 @@ class PrototypeWindow(QWidget):
                 is_focused = selected and state.guide_focus_zone == "programs" and segment_index == chosen_segment
                 if selected and state.guide_focus_zone != "programs" and segment_index == current_segment:
                     state.guide_program_index = current_segment
-                self._panel(p, block, fill="#503817" if is_focused else "#28282B", border="#E4B35B" if is_focused else "", radius=5, width=2 if is_focused else 0)
+                self._panel(p, block, fill="#503817" if is_focused else "#28282B", border=AMBER if is_focused else "", radius=5, width=2.4 if is_focused else 0)
                 text_rect = block.adjusted(8 if is_focused else 7, 0, -5, 0)
                 label = "Schedule unavailable" if str(getattr(program, "source", "")) in ("cinema-empty", "virtual-unavailable") else str(getattr(program, "title", "Program"))
-                self._text(p, text_rect, label, self._font(max(9, row_rect.height() * 0.27), bold=is_focused or (selected and segment_index == current_segment)), "#F4F4F5", elide=True)
+                self._text(p, text_rect, label, self._font(max(9, row_rect.height() * 0.27), bold=is_focused or (selected and segment_index == current_segment)), "#FFFFFF" if is_focused else "#EAEAEA", elide=True)
             now_x = time_left + time_w * (now - timeline_start) / (timeline_end - timeline_start)
             if time_left <= now_x <= time_left + time_w:
-                p.setPen(QPen(C("#E4B35B", 220), 1.5))
+                p.setPen(QPen(C(GLACIER, 235), 1.8))
                 p.drawLine(QPointF(now_x, body_top), QPointF(now_x, grid.bottom() - 5))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QBrush(C(GLACIER, 245)))
+                p.drawPolygon(QPolygonF([
+                    QPointF(now_x - 5, body_top), QPointF(now_x + 5, body_top), QPointF(now_x, body_top + 7),
+                ]))
 
         chosen = rows[focus]
         key = str(chosen.extra.get("key") or "")
@@ -1869,8 +2001,8 @@ class PrototypeWindow(QWidget):
     def _draw_keyboard(self, p: QPainter, content: QRectF) -> None:
         state = self.state
         kb = state.keyboard
-        panel_w = min(content.width() * 0.86, 920)
-        panel_h = min(content.height() * 0.72, 500)
+        panel_w = min(content.width() * 0.90, 980)
+        panel_h = min(content.height() * 0.88, 580)
         panel = QRectF(content.center().x() - panel_w / 2, content.center().y() - panel_h / 2, panel_w, panel_h)
         self._panel(p, panel, fill="#050505", border=AMBER, radius=16, width=1.5)
         self._text(p, QRectF(panel.left() + 20, panel.top() + 12, panel.width() - 40, 32), kb.get("title", "SEARCH"), self._font(max(13, panel_h * 0.060), bold=True), AMBER)
@@ -1886,7 +2018,7 @@ class PrototypeWindow(QWidget):
         row_h = (panel.bottom() - 14 - grid_top - row_gap * (len(grid) - 1)) / len(grid)
         focus_row = int(kb.get("row", 0))
         focus_col = int(kb.get("col", 0))
-        key_font = self._font(max(9, row_h * 0.38), bold=True)
+        key_font = self._font(max(8, row_h * 0.36), bold=True)
         for r, row_keys in enumerate(grid):
             y = grid_top + r * (row_h + row_gap)
             total_gap = col_gap * (len(row_keys) - 1)
@@ -1936,8 +2068,58 @@ class PrototypeWindow(QWidget):
             self._text(p, QRectF(box.right() + 12, cell.top() + 2, cell.width() * 0.60, cell.height() * 0.55), row["name"], self._font(max(10, row_h * 0.30), bold=True), WHITE)
             self._text(p, QRectF(box.right() + 12, cell.top() + cell.height() * 0.53, cell.width() * 0.60, cell.height() * 0.36), f"{row['kind'].upper()}  ·  {row['transport'] or 'SYSTEM INPUT'}", self._font(max(8, row_h * 0.21)), MUTED)
             self._pill(p, QRectF(cell.right() - 92, cell.top() + cell.height() * 0.25, 80, cell.height() * 0.48), "ENABLED" if row["enabled"] else "DISABLED", self._font(max(8, row_h * 0.22), bold=True), fill=AMBER if row["enabled"] else "#181818", fg=BLACK if row["enabled"] else MUTED, border="" if row["enabled"] else BORDER)
-        self._wrapped(p, QRectF(panel.left() + 20, panel.bottom() - 72, panel.width() - 40, 48), "Spotlight: Top = select, Middle = previous, Bottom = next, Double Top = back. G60S Pro and Cardputer profiles remain compatible with the existing remote translation layer.", self._font(max(8, panel_h * 0.028)), MUTED)
+        self._wrapped(p, QRectF(panel.left() + 20, panel.bottom() - 72, panel.width() - 40, 48), "Spotlight: Middle short = next channel, Bottom short = previous channel, Top short = watch/select, Top long = back; Middle/Bottom long = page. Mappings are editable in Settings.", self._font(max(8, panel_h * 0.028)), MUTED)
         self._text(p, QRectF(panel.left() + 20, panel.bottom() - 24, panel.width() - 40, 16), "ESC BACK · ENTER TOGGLE PROTOTYPE STATE", self._font(max(8, panel_h * 0.025), bold=True), AMBER)
+
+    def _draw_control_menu(self, p: QPainter, content: QRectF) -> None:
+        state = self.state
+        rows = state.control_menu_rows()
+        focus = wrap_index(state.control_menu_index, len(rows)) if rows else 0
+        panel_w = min(content.width() * 0.74, 880)
+        panel_h = min(content.height() * 0.96, 740)
+        panel = QRectF(content.center().x() - panel_w / 2, content.center().y() - panel_h / 2, panel_w, panel_h)
+        self._panel(p, panel, fill="#050505", border=AMBER, radius=16, width=1.5)
+        self._text(p, QRectF(panel.left() + 22, panel.top() + 12, panel.width() - 44, 34), "REMOTE CONTROL MENU", self._font(max(13, panel_h * 0.052), bold=True), AMBER)
+        self._text(p, QRectF(panel.left() + 22, panel.top() + 42, panel.width() - 44, 18), "MIDDLE / BOTTOM MOVE · TOP SELECTS · TOP LONG RETURNS", self._font(max(8, panel_h * 0.024), bold=True), MUTED)
+        rows_top = panel.top() + 68
+        footer_h = 26
+        row_h = max(24, min(46, (panel.bottom() - footer_h - rows_top) / max(1, len(rows)) - 3))
+        for index, row in enumerate(rows):
+            selected = index == focus
+            cell = QRectF(panel.left() + 16, rows_top + index * (row_h + 3), panel.width() - 32, row_h)
+            if selected:
+                self._panel(p, cell, fill="#2B2114", border=AMBER, radius=8, width=1.6)
+                p.fillRect(QRectF(cell.left(), cell.top() + 4, 4, cell.height() - 8), C(AMBER))
+            label_font = self._font(max(9, min(15, row_h * 0.36)), bold=True)
+            value_font = self._font(max(8, min(12, row_h * 0.28)), bold=True)
+            self._text(p, QRectF(cell.left() + 16, cell.top(), cell.width() * 0.62, cell.height()), row["label"], label_font, WHITE if selected else IVORY)
+            self._text(p, QRectF(cell.left() + cell.width() * 0.62, cell.top(), cell.width() * 0.34, cell.height()), row["value"], value_font, AMBER, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
+            if selected:
+                self._text(p, QRectF(cell.right() - 20, cell.top(), 16, cell.height()), "›", self._font(max(10, row_h * 0.40), bold=True), AMBER, align=int(Qt.AlignmentFlag.AlignCenter), elide=False)
+        self._text(p, QRectF(panel.left() + 20, panel.bottom() - 22, panel.width() - 40, 16), "BACK RETURNS TO THE PREVIOUS SCREEN", self._font(max(8, panel_h * 0.022), bold=True), MUTED, align=int(Qt.AlignmentFlag.AlignCenter))
+
+    def _draw_remote_map(self, p: QPainter, content: QRectF) -> None:
+        state = self.state
+        rows = state.remote_map_rows()
+        focus = wrap_index(state.remote_map_index, len(rows)) if rows else 0
+        panel_w = min(content.width() * 0.76, 860)
+        panel_h = min(content.height() * 0.86, 620)
+        panel = QRectF(content.center().x() - panel_w / 2, content.center().y() - panel_h / 2, panel_w, panel_h)
+        self._panel(p, panel, fill="#050505", border=AMBER, radius=16, width=1.5)
+        self._text(p, QRectF(panel.left() + 22, panel.top() + 14, panel.width() - 44, 34), "REMOTE BUTTON MAPPINGS", self._font(max(13, panel_h * 0.055), bold=True), AMBER)
+        self._text(p, QRectF(panel.left() + 22, panel.top() + 46, panel.width() - 44, 20), "SPOTLIGHT · SHORT AND LONG PRESS · SAVED TO APP SETTINGS", self._font(max(8, panel_h * 0.026), bold=True), MUTED)
+        rows_top = panel.top() + 82
+        row_h = max(40, min(64, (panel.bottom() - 74 - rows_top) / max(1, len(rows))))
+        for index, row in enumerate(rows):
+            selected = index == focus
+            cell = QRectF(panel.left() + 18, rows_top + index * row_h, panel.width() - 36, row_h - 6)
+            if selected:
+                self._panel(p, cell, fill="#2B2114", border=AMBER, radius=9, width=1.5)
+            self._text(p, QRectF(cell.left() + 16, cell.top(), cell.width() * 0.42, cell.height()), row["label"], self._font(max(10, row_h * 0.28), bold=True), WHITE if selected else IVORY)
+            value_color = AMBER if selected else "#C7C7CC"
+            self._text(p, QRectF(cell.left() + cell.width() * 0.42, cell.top(), cell.width() * 0.44, cell.height()), row["value"], self._font(max(9, row_h * 0.25), bold=True), value_color, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
+            self._text(p, QRectF(cell.right() - 26, cell.top(), 22, cell.height()), "‹›", self._font(max(8, row_h * 0.24), bold=True), AMBER if selected else MUTED, align=int(Qt.AlignmentFlag.AlignCenter), elide=False)
+        self._text(p, QRectF(panel.left() + 20, panel.bottom() - 26, panel.width() - 40, 18), "LEFT/RIGHT CHANGE · TOP/ENTER CYCLE · TOP LONG BACK", self._font(max(8, panel_h * 0.026), bold=True), AMBER, align=int(Qt.AlignmentFlag.AlignCenter))
 
     def _draw_playback(self, p: QPainter, rect: QRectF, t: float) -> None:
         state = self.state
@@ -2044,7 +2226,8 @@ class PrototypeWindow(QWidget):
         self._text(p, QRectF(vtrack.right() + 8, controls.top(), 72, controls.height()), f"{volume}%", bar_font, IVORY)
         subs_on = bool(pb.get("subtitles", False))
         self._pill(p, QRectF(controls.right() - 238, controls.top() + 2, 80, controls.height() - 4), "CC ON" if subs_on else "CC OFF", bar_font, fill=AMBER if subs_on else "#171717", fg=BLACK if subs_on else MUTED, border="" if subs_on else BORDER)
-        self._pill(p, QRectF(controls.right() - 148, controls.top() + 2, 148, controls.height() - 4), "NOTE: PHASE 4 / 5", self._font(max(7, h * 0.014), bold=True), fill="#171717", fg=MUTED, border=BORDER)
+        remote_hint = "TOP MENU · LONG GUIDE" if pb.get("controls_visible") else "NOTE: PHASE 4 / 5"
+        self._pill(p, QRectF(controls.right() - 148, controls.top() + 2, 148, controls.height() - 4), remote_hint, self._font(max(7, h * 0.014), bold=True), fill="#171717", fg=AMBER if pb.get("controls_visible") else MUTED, border=BORDER)
 
 
 
@@ -2052,7 +2235,7 @@ class PrototypeWindow(QWidget):
 def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="MattFlix 2.7 interactive PyQt6 prototype")
     parser.add_argument("--section", choices=[key for key, _label in SECTIONS], default="live")
-    parser.add_argument("--overlay", choices=("guide", "keyboard", "remotes", "screensaver", "playback"), default="")
+    parser.add_argument("--overlay", choices=("guide", "keyboard", "remotes", "screensaver", "playback", "control_menu", "remote_map"), default="")
     parser.add_argument("--query", default="", help="YouTube search query for the prototype")
     parser.add_argument("--focus", type=int, default=0, help="Initial focus index in the selected section")
     parser.add_argument("--guide-channel", default="", help="Select this registered channel in a guide screenshot")
@@ -2064,6 +2247,7 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--windowed", action="store_true")
+    parser.add_argument("--no-spotlight", action="store_true", help="Disable physical Spotlight input for this run")
     return parser.parse_args(argv)
 
 
@@ -2115,8 +2299,77 @@ def build_state(args: argparse.Namespace) -> PrototypeState:
         state.open_screensaver(scene)
     elif args.overlay == "playback":
         state.select()
+    elif args.overlay == "control_menu":
+        state.open_control_menu()
+    elif args.overlay == "remote_map":
+        state.open_remote_map()
     state.clear_notice()
     return state
+
+
+def _spotlight_disabled() -> bool:
+    for name in ("CATFLIX_DISABLE_SPOTLIGHT", "CATFLIX_NO_SPOTLIGHT", "MATTFLIX_DISABLE_SPOTLIGHT"):
+        if str(os.environ.get(name, "")).strip().lower() in ("1", "true", "yes", "on"):
+            return True
+    return False
+
+
+def create_spotlight_controller() -> Tuple[Any, bool]:
+    """Create raw Spotlight input without disturbing production QuickLaunch.
+
+    Normal mode takes the global Spotlight lock and grabs both interfaces.  If
+    production QuickLaunch already owns the lock, switch to a passive
+    read-only button/pointer reader (no lock, no grab), so production tty4 is
+    untouched; HID/Qt dedupe in the window prevents double actions.
+    """
+    if _spotlight_disabled():
+        return None, False
+    try:
+        from spotlight import SpotlightInput
+    except Exception:
+        return None, False
+    long_ms = 650
+    force_passive = str(os.environ.get("CATFLIX_SPOTLIGHT_PASSIVE", "")).strip().lower() in ("1", "true", "yes", "on")
+    if not force_passive:
+        active = SpotlightInput(
+            long_press_ms=long_ms,
+            semantic_buttons=True,
+            roles=("buttons", "pointer"),
+            grab=True,
+            ownership_label="midnight-elite",
+        )
+        try:
+            active.start()
+        except Exception:
+            try:
+                active.stop()
+            except Exception:
+                pass
+        else:
+            connection = active.connection_state()
+            if connection not in ("owned_by_other", "ownership_unavailable"):
+                return active, False
+            try:
+                active.stop()
+            except Exception:
+                pass
+    passive = SpotlightInput(
+        long_press_ms=long_ms,
+        semantic_buttons=True,
+        roles=("buttons", "pointer"),
+        grab=False,
+        require_lock=False,
+        ownership_label="midnight-elite-passive",
+    )
+    try:
+        passive.start()
+    except Exception:
+        try:
+            passive.stop()
+        except Exception:
+            pass
+        return None, False
+    return passive, True
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -2126,6 +2379,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     state = build_state(args)
     screenshot_mode = bool(args.screenshot)
     window = PrototypeWindow(state, screenshot_mode=screenshot_mode)
+    if not screenshot_mode and not getattr(args, "no_spotlight", False):
+        controller, passive = create_spotlight_controller()
+        if controller is not None:
+            window.attach_spotlight(controller, passive=passive)
+        app.aboutToQuit.connect(window.stop_spotlight)
     window.resize(max(640, args.width), max(480, args.height))
     if screenshot_mode:
         window.show()

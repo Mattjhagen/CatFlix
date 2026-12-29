@@ -586,7 +586,20 @@ class SpotlightInput:
         emit_actions: bool = True,
         lock_file: Optional[str] = None,
         ownership_label: str = "catflix",
+        long_press_ms: int = 0,
+        semantic_buttons: bool = False,
+        require_lock: bool = True,
     ) -> None:
+        self.semantic_buttons = bool(semantic_buttons)
+        self.require_lock = bool(require_lock)
+        self.long_press_seconds = (
+            max(0.05, float(long_press_ms) / 1000.0)
+            if long_press_ms and int(long_press_ms) > 0
+            else (0.6 if self.semantic_buttons else 0.0)
+        )
+        self._deferred_buttons = bool(self.semantic_buttons or self.long_press_seconds > 0.0)
+        self._press_started: Dict[Tuple[str, int], float] = {}
+        self._press_long_fired: set[Tuple[str, int]] = set()
         self.double_click_ms = max(
             SPOTLIGHT_DOUBLE_CLICK_MIN_MS,
             min(SPOTLIGHT_DOUBLE_CLICK_MAX_MS, int(double_click_ms)),
@@ -649,6 +662,8 @@ class SpotlightInput:
                 return True
         self._actions = queue.Queue()
         self._click = ClickDecoder(self.double_click_ms / 1000.0)
+        self._press_started = {}
+        self._press_long_fired = set()
         self._last_direction = {}
         self._open_errors = {}
         self._grab_errors = {}
@@ -766,6 +781,14 @@ class SpotlightInput:
 
     def _try_acquire_ownership_locked(self) -> bool:
         if self._owns_spotlight:
+            return True
+        if not self.require_lock:
+            # Passive read-only mode (for example while production QuickLaunch
+            # owns the global lock and pointer grab).  Never grab devices and
+            # never take or disturb the production ownership lock.
+            self._owns_spotlight = True
+            self._ownership_error = None
+            self._ownership_info = {}
             return True
         if self._ownership.acquire():
             self._owns_spotlight = True
@@ -953,18 +976,26 @@ class SpotlightInput:
         timeout = max(0.0, self.rescan_seconds - (now - self._last_scan))
         with self._lock:
             no_handles = not self._handles
+            press_deadlines = [
+                started + self.long_press_seconds - now
+                for key, started in self._press_started.items()
+                if key not in self._press_long_fired
+            ] if self._deferred_buttons and self.long_press_seconds > 0 else []
         if no_handles:
             # Recover quickly after sleep/disconnect or initial absence.
             timeout = min(timeout, 0.25)
         deadline = self._click.deadline()
         if deadline is not None:
             timeout = min(timeout, max(0.0, deadline - now))
+        for press_deadline in press_deadlines:
+            timeout = min(timeout, max(0.0, press_deadline))
         return max(0.0, timeout)
 
     def _loop(self) -> None:
         while not self._stop_event.is_set():
             now = self._clock()
             self._flush_click(now)
+            self._flush_long_presses(now)
             timeout = self._timeout(now)
             with self._lock:
                 fds = ([self._stop_r] if self._stop_r is not None else []) + [
@@ -986,6 +1017,7 @@ class SpotlightInput:
                 break
             now = self._clock()
             self._flush_click(now)
+            self._flush_long_presses(now)
             for fd in readable:
                 if fd == self._stop_r:
                     continue
@@ -1014,9 +1046,44 @@ class SpotlightInput:
         events, handle.buffer = parse_input_events(data, handle.buffer)
         role = handle.info.role
         for ev_type, code, value in events:
-            if ev_type != EV_KEY or value != 1:
-                # Releases, key repeats (long-press is not a supported action),
-                # pointer movement and all non-key events are ignored.
+            if ev_type != EV_KEY:
+                continue
+            valid_button = (
+                (role == "buttons" and code in (KEY_RIGHT, KEY_LEFT))
+                or (role == "pointer" and code == BTN_LEFT)
+            )
+            if not valid_button:
+                continue
+            key = (role, code)
+            if self._deferred_buttons:
+                if value == 1:
+                    if self._press_observer is not None:
+                        try:
+                            self._press_observer(role, code, now)
+                        except Exception:
+                            pass
+                    if role == "buttons":
+                        self._record_direction("right" if code == KEY_RIGHT else "left", now)
+                    self._press_started[key] = now
+                    self._press_long_fired.discard(key)
+                elif value == 0:
+                    started = self._press_started.pop(key, None)
+                    if started is None:
+                        continue
+                    fired = key in self._press_long_fired
+                    self._press_long_fired.discard(key)
+                    if fired:
+                        continue
+                    is_long = bool(
+                        self.long_press_seconds > 0
+                        and (now - started) >= self.long_press_seconds - 1e-9
+                    )
+                    self._emit_button_action(role, code, now, is_long)
+                # value == 2 (key repeat) is ignored for Spotlight buttons.
+                continue
+            if value != 1:
+                # Legacy mode: releases, key repeats and non-key events are
+                # ignored exactly as before.
                 continue
             if self._press_observer is not None:
                 try:
@@ -1024,8 +1091,8 @@ class SpotlightInput:
                 except Exception:
                     pass
             if role == "buttons":
-                # Physical Middle (KEY_RIGHT) navigates UP / previous channel.
-                # Physical Bottom (KEY_LEFT) navigates DOWN / next channel.
+                # Physical Middle (KEY_RIGHT) is the legacy back action.
+                # Physical Bottom (KEY_LEFT) is the legacy next action.
                 if code == KEY_RIGHT:
                     self._record_direction("right", now)
                     self._emit(SpotlightAction("back", now, code))
@@ -1042,6 +1109,8 @@ class SpotlightInput:
             if current is not None and current.fd == fd:
                 self._handles.pop(handle.info.path, None)
                 self._close_handle_locked(current)
+                self._press_started = {}
+                self._press_long_fired = set()
                 self._was_disconnected = True
                 self._last_disconnect = self._clock()
                 self._last_disconnect_reason = f"{handle.info.path} disconnected"
@@ -1052,6 +1121,35 @@ class SpotlightInput:
     def _record_direction(self, direction: str, now: float) -> None:
         with self._lock:
             self._last_direction[direction] = now
+
+    def _emit_button_action(self, role: str, code: int, now: float, is_long: bool) -> None:
+        if role == "buttons" and code == KEY_RIGHT:
+            base, legacy = "middle", "back"
+        elif role == "buttons" and code == KEY_LEFT:
+            base, legacy = "bottom", "next"
+        elif role == "pointer" and code == BTN_LEFT:
+            base, legacy = "top", "pointer_single"
+        else:
+            return
+        if self.semantic_buttons:
+            kind = f"{base}_long" if is_long else base
+        else:
+            kind = f"{legacy}_long" if is_long else legacy
+        self._emit(SpotlightAction(kind, now, code))
+
+    def _flush_long_presses(self, now: float) -> None:
+        if not self._deferred_buttons or self.long_press_seconds <= 0:
+            return
+        fired_now: List[Tuple[str, int]] = []
+        with self._lock:
+            for key, started in list(self._press_started.items()):
+                if key in self._press_long_fired:
+                    continue
+                if (now - started) >= self.long_press_seconds - 1e-9:
+                    self._press_long_fired.add(key)
+                    fired_now.append(key)
+        for role, code in fired_now:
+            self._emit_button_action(role, code, now, True)
 
     def _flush_click(self, now: float) -> None:
         for action in self._click.poll(now):
@@ -1165,7 +1263,7 @@ class SpotlightInput:
                 f"  runtime_selected_transport={self._selected_transport}",
                 f"  runtime_connection_state={self._connection_state}",
                 f"  connection_state={self._connection_state}",
-                f"  spotlight_ownership={'owned_by_this_process' if self._owns_spotlight else 'not_owned'}",
+                f"  spotlight_ownership={'passive_read_only_no_lock' if self._owns_spotlight and not self.require_lock else ('owned_by_this_process' if self._owns_spotlight else 'not_owned')}",
                 f"  ownership_lock={self._ownership_path}",
                 f"  active_devices={roles}",
                 f"  reconnects={self._reconnect_count}",

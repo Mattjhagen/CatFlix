@@ -1,5 +1,83 @@
 # MattFlix — Development Handoff (Latest)
 
+## Midnight Elite physical Spotlight remote navigation fixes (2026-12-29)
+
+- Worktree `/home/matt/CatFlix-midnight-elite`, branch
+  `feature/mattflix-v2.7-midnight-elite`. Started from clean commit `75b006f`
+  with no newer origin commits. Existing untracked root-owned `my-wifi-lab-01.*`
+  capture files were left untouched and not committed.
+- Root cause confirmed on the real Bluetooth Spotlight: HID buttons are
+  `/dev/input/event15` (`SPOTLIGHT Keyboard`; Middle = `KEY_RIGHT` 106, Bottom =
+  `KEY_LEFT` 105) and pointer is `/dev/input/event16` (`SPOTLIGHT Mouse`; Top =
+  `BTN_LEFT` 272), vendor `046d`, product `b503`, bus `0005`, MAC
+  `f1:37:2f:5c:39:d2`. Midnight Elite had no raw Spotlight integration, so
+  Middle/Bottom reached Qt as Left/Right keys and cycled guide focus/category
+  instead of channels.
+- Implemented in `spotlight.py`: optional semantic button mode with short/long
+  press timing plus optional passive read-only mode (`require_lock=False`,
+  `grab=False`) while preserving legacy default action names and release
+  behavior for existing terminal/QuickLaunch users. Semantic actions are
+  `middle`, `bottom`, `top`, `middle_long`, `bottom_long`, `top_long`.
+- Implemented in `v27_state.py`: context-aware Spotlight routing. Guide Middle
+  short = next channel, Bottom short = previous channel, Middle/Bottom long =
+  page channels, Top short = watch highlighted channel, Top long = back.
+  Playback Middle/Bottom = next/previous channel, Top short = open the
+  playback/control menu, Top long = guide. Menus and overlays use Middle/Bottom
+  to move visible controls, Top to select, Top long back. On-screen keyboard
+  now has every printable punctuation symbol row and linear full-grid focus
+  traversal with Middle/Bottom (long = five-cell page) and Top select/Top long
+  cancel, so every key/action is reachable with only the three Spotlight
+  buttons.
+- Added `CONTROL_MENU_ITEMS` and overlay `control_menu` with all 13 requested
+  controls: Guide, Home, Filters, Play/Pause, Start Over, Go Live, Rewind,
+  Fast Forward, Captions, Bluetooth Audio, Chromecast, Volume, Settings.
+  Chromecast honestly reports `NO VERIFIED DEVICE`; no capability is claimed.
+  Captions/start-over/go-live/seek/volume update the prototype playback state.
+- Added persistent configurable remote mappings in `app_settings.py`
+  (`remote_button_mappings`) and Settings row `REMOTE BUTTON MAPPINGS` opening
+  overlay `remote_map`. Six slots (Middle short/long, Bottom short/long, Top
+  short/long) can be mapped to context default or explicit actions; changes
+  save to the private app settings file and apply immediately.
+- Fixed guide layout in `v27_qt.py`: `guide_layout_metrics()` keeps fixed
+  target row height (never divides body height by a sparse row count), widens
+  the channel column so titles such as `MattFlix News Network` are readable,
+  uses amber border/fill for focus and glacier blue legend/triangle/line for
+  the current-time indicator.
+- Fixed preview clearing: empty guide filters and missing preview rects now
+  call `_preview.update(visible=False)` immediately, stopping and hiding any
+  obsolete decoder; selection changes stop the old player, repaint clean
+  status immediately, retain the 800 ms debounce, and keep one active decoder.
+- Raw Spotlight startup and dedupe live in `v27_qt.py`. Normal mode owns the
+  Spotlight lock and grabs both interfaces. If production QuickLaunch owns the
+  lock, Midnight Elite starts a passive no-lock/no-grab reader instead of
+  disturbing production, and deduplicates passive Qt Left/Right (Middle/
+  Bottom) and pointer Top fallback against HID events using a 250 ms
+  cross-source window. `--no-spotlight` and `CATFLIX_DISABLE_SPOTLIGHT=1`
+  disable startup for tests/screenshots.
+- Real hardware probe while production QuickLaunch PID `1069509` was running:
+  `create_spotlight_controller()` selected passive mode, reported
+  `connection_state=connected`, transport `bluetooth`, handles
+  `/dev/input/event15(buttons,ungrabbed)` and
+  `/dev/input/event16(pointer,ungrabbed)`, then stopped cleanly. QuickLaunch PID,
+  lock owner and `/proc/<pid>/fd` set were unchanged before/after. Physical
+  button presses were not generated or claimed by mocked tests; the probe
+  verified real device discovery/open/read-path setup only. With production
+  QuickLaunch still holding its pointer grab, physical Top presses are consumed
+  by QuickLaunch and cannot reach a passive window; full Top/long-press
+  physical acceptance requires running without the competing QuickLaunch
+  pointer owner, and remains owner confirmation after relaunch.
+- Validation: focused `tests.test_spotlight tests.test_v27_remote
+  tests.test_v27_remote_qt tests.test_v27_midnight_guide
+  tests.test_v27_preview_qt` -> **59 tests OK** under private Xvfb.
+  Isolated full regression suite -> **Ran 738 tests in 138.711 s, 3 failures,
+  0 errors, 0 skipped**. The same three pre-existing stale-label failures
+  remain outside changed files (`test_customer_info`, `test_guide_satellite`,
+  `test_story_v24`). No production service, main branch, R510, tty4, XRDP,
+  VulnWatch or production MattFlix was restarted or modified.
+- Rendered and visually inspected screenshots in
+  `artifacts/midnight-elite/remote-fixes/`: `control-menu.png`,
+  `remote-map.png`, `keyboard-symbols.png`, `guide-sparse-news.png`.
+
 ## Midnight Elite native embedded MPV video validation (2026-12-29)
 
 - Worktree `/home/matt/CatFlix-midnight-elite`, branch

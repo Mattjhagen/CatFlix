@@ -860,6 +860,62 @@ class SpotlightInputTests(unittest.TestCase):
         self.assertIn("connection_state=permission_denied", runtime)
         self.assertIn("open_error=/dev/input/no-access: Permission denied", runtime)
 
+    def test_semantic_buttons_short_and_long_press(self) -> None:
+        spec, instance = self._make(semantic_buttons=True, long_press_ms=70)
+        spec.paths = [("/dev/input/fake-buttons", "buttons"), ("/dev/input/fake-pointer", "pointer")]
+        instance.start()
+        # Short press: physical Middle (KEY_RIGHT) -> middle, Bottom (KEY_LEFT) -> bottom.
+        spec.write(
+            "/dev/input/fake-buttons",
+            _event(spotlight.EV_KEY, spotlight.KEY_RIGHT, 1)
+            + _event(spotlight.EV_KEY, spotlight.KEY_RIGHT, 0)
+            + _event(spotlight.EV_KEY, spotlight.KEY_LEFT, 1)
+            + _event(spotlight.EV_KEY, spotlight.KEY_LEFT, 0),
+        )
+        self.assertEqual(_wait_action(instance).kind, "middle")
+        self.assertEqual(_wait_action(instance).kind, "bottom")
+        # Physical Top short press arrives on release.
+        spec.write(
+            "/dev/input/fake-pointer",
+            _event(spotlight.EV_KEY, spotlight.BTN_LEFT, 1)
+            + _event(spotlight.EV_KEY, spotlight.BTN_LEFT, 0),
+        )
+        self.assertEqual(_wait_action(instance).kind, "top")
+        # Long press emits while held; the later release must not emit again.
+        for path, code, expected in (
+            ("/dev/input/fake-buttons", spotlight.KEY_RIGHT, "middle_long"),
+            ("/dev/input/fake-buttons", spotlight.KEY_LEFT, "bottom_long"),
+            ("/dev/input/fake-pointer", spotlight.BTN_LEFT, "top_long"),
+        ):
+            spec.write(path, _event(spotlight.EV_KEY, code, 1))
+            action = _wait_action(instance, timeout=1.0)
+            self.assertEqual(action.kind, expected)
+            spec.write(path, _event(spotlight.EV_KEY, code, 0))
+            self.assertIsNone(instance.pop_action(timeout=0.12))
+
+    def test_passive_mode_reads_buttons_without_lock_or_grab(self) -> None:
+        spec, instance = self._make(
+            semantic_buttons=True, long_press_ms=70, require_lock=False, grab=False,
+            roles=("buttons",),
+        )
+        spec.paths = [("/dev/input/fake-buttons", "buttons")]
+        instance.start()
+        self.assertFalse(os.path.exists(instance._ownership_path))
+        self.assertEqual(spec.grab_calls, [])
+        self.assertEqual(instance.connection_state(), "connected")
+        self.assertEqual(instance.active_handles()[0][1], False)
+        spec.write(
+            "/dev/input/fake-buttons",
+            _event(spotlight.EV_KEY, spotlight.KEY_RIGHT, 1)
+            + _event(spotlight.EV_KEY, spotlight.KEY_RIGHT, 0)
+            + _event(spotlight.EV_KEY, spotlight.KEY_LEFT, 1)
+            + _event(spotlight.EV_KEY, spotlight.KEY_LEFT, 0),
+        )
+        self.assertEqual(_wait_action(instance).kind, "middle")
+        self.assertEqual(_wait_action(instance).kind, "bottom")
+        instance.stop()
+        self.assertEqual(spec.grab_calls, [])
+
 
 class FakeSpotlightAppInput:
     def __init__(self, actions=None):
