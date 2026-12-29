@@ -40,14 +40,16 @@ from sprites import STYLE_COUNT
 
 class MidnightTokenTests(unittest.TestCase):
     def test_named_palette_hex_values_and_rgb(self) -> None:
-        self.assertEqual(theme.OBSIDIAN, "#000000")
-        self.assertEqual(theme.GRAPHITE, "#181818")
-        self.assertEqual(theme.IVORY, "#E8E8E8")
-        self.assertEqual(theme.AMBER, "#E7AD58")
+        self.assertEqual(theme.OBSIDIAN, "#0D0D0F")
+        self.assertEqual(theme.GRAPHITE, "#19191C")
+        self.assertEqual(theme.PROGRAM_TILE, "#28282B")
+        self.assertEqual(theme.IVORY, "#F4F4F5")
+        self.assertEqual(theme.SECONDARY, "#A3A3A7")
+        self.assertEqual(theme.AMBER, "#E4B35B")
         self.assertEqual(theme.GLACIER, "#83B5DE")
         self.assertEqual(theme.SAGE, "#83C9A0")
-        self.assertEqual(theme.hex_to_rgb(theme.OBSIDIAN), (0, 0, 0))
-        self.assertEqual(theme.hex_to_rgb(theme.AMBER), (231, 173, 88))
+        self.assertEqual(theme.hex_to_rgb(theme.OBSIDIAN), (13, 13, 15))
+        self.assertEqual(theme.hex_to_rgb(theme.AMBER), (228, 179, 91))
         self.assertEqual(theme.hex_to_rgb(theme.GLACIER), (131, 181, 222))
         self.assertEqual(theme.hex_to_rgb("zz"), (0, 0, 0))
 
@@ -90,12 +92,13 @@ class MidnightTokenTests(unittest.TestCase):
                       SELECT_BAR):
             with self.subTest(style=style):
                 token = theme.style_token(style)
-                self.assertIn(token, ("ivory", "amber", "glacier", "sage", "alert"))
+                self.assertIn(token, ("ivory", "amber", "secondary", "glacier", "sage", "alert"))
                 if style not in (SELECT_BAR, INFO_HIGHLIGHT):
                     self.assertEqual(style_background(style), curses.COLOR_BLACK)
         self.assertEqual(theme.style_token(GUIDE), "ivory")
         self.assertEqual(theme.style_token(GUIDE_GOLD), "amber")
-        self.assertEqual(theme.style_token(GUIDE_CYAN), "glacier")
+        self.assertEqual(theme.style_token(GUIDE_CYAN), "ivory")
+        self.assertEqual(theme.style_token(GUIDE_DIM), "secondary")
         self.assertEqual(theme.style_token(SELECT_BAR), "amber")
 
     def test_amber_bars_emit_obsidian_text_on_amber(self) -> None:

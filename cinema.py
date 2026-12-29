@@ -2573,6 +2573,8 @@ class CinemaScheduleProvider:
             actual=True,
             status=f"{_clock(slot.start_ts)}-{_clock(slot.feature_end_ts)}",
             source="virtual-schedule" if linear else "cinema-schedule",
+            start_ts=float(slot.start_ts),
+            end_ts=float(slot.feature_end_ts),
         )
 
     def programs_for(

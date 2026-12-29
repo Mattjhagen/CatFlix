@@ -1,8 +1,8 @@
 """MattFlix Midnight Design System.
 
-One centralized palette and token set for the whole application.  The UI never
+One centralized palette and token set for the whole application. The UI never
 paints a blue base background: every channel, menu, overlay and guide uses
-Obsidian true black, with Graphite panels and Ivory/Amber/Glacier/Sage accents.
+Obsidian near-black, with Graphite panels and Ivory/Amber/Glacier/Sage accents.
 
 Terminal consoles have limited colours.  Each token declares its ANSI fallback
 for 8/16-colour consoles (``TERM=linux`` on the physical 80x30 monitor).  The
@@ -18,10 +18,12 @@ from typing import Dict, Tuple
 # Midnight palette tokens
 # ---------------------------------------------------------------------------
 
-OBSIDIAN = "#000000"
-GRAPHITE = "#181818"
-IVORY = "#E8E8E8"
-AMBER = "#E7AD58"
+OBSIDIAN = "#0D0D0F"
+GRAPHITE = "#19191C"
+PROGRAM_TILE = "#28282B"
+IVORY = "#F4F4F5"
+SECONDARY = "#A3A3A7"
+AMBER = "#E4B35B"
 GLACIER = "#83B5DE"
 SAGE = "#83C9A0"
 ALERT = "#E06C75"  # restrained warning/critical red, not a base background
@@ -29,7 +31,9 @@ ALERT = "#E06C75"  # restrained warning/critical red, not a base background
 TOKENS: Dict[str, str] = {
     "obsidian": OBSIDIAN,
     "graphite": GRAPHITE,
+    "program_tile": PROGRAM_TILE,
     "ivory": IVORY,
+    "secondary": SECONDARY,
     "amber": AMBER,
     "glacier": GLACIER,
     "sage": SAGE,
@@ -56,7 +60,9 @@ TOKEN_RGB: Dict[str, Tuple[int, int, int]] = {
 ANSI_FALLBACK: Dict[str, int] = {
     "obsidian": curses.COLOR_BLACK,
     "graphite": curses.COLOR_BLACK,
+    "program_tile": curses.COLOR_BLACK,
     "ivory": curses.COLOR_WHITE,
+    "secondary": curses.COLOR_WHITE,
     "amber": curses.COLOR_YELLOW,
     "glacier": curses.COLOR_CYAN,
     "sage": curses.COLOR_GREEN,
@@ -132,8 +138,8 @@ STYLE_SPECS: Dict[int, Tuple[object, ...]] = {
     INFO_HIGHLIGHT: (curses.COLOR_BLACK, False, True, False, curses.COLOR_YELLOW),
     GUIDE: (curses.COLOR_WHITE, True, False, False, curses.COLOR_BLACK),
     GUIDE_GOLD: (curses.COLOR_YELLOW, True, True, False, curses.COLOR_BLACK),
-    GUIDE_CYAN: (curses.COLOR_CYAN, True, False, False, curses.COLOR_BLACK),
-    GUIDE_DIM: (curses.COLOR_CYAN, False, False, False, curses.COLOR_BLACK),
+    GUIDE_CYAN: (curses.COLOR_WHITE, True, False, False, curses.COLOR_BLACK),
+    GUIDE_DIM: (curses.COLOR_WHITE, False, False, True, curses.COLOR_BLACK),
     GUIDE_RED: (curses.COLOR_RED, True, True, False, curses.COLOR_BLACK),
 }
 
@@ -165,8 +171,8 @@ STYLE_TOKENS: Dict[int, str] = {
     INFO_HIGHLIGHT: "amber",
     GUIDE: "ivory",
     GUIDE_GOLD: "amber",
-    GUIDE_CYAN: "glacier",
-    GUIDE_DIM: "glacier",
+    GUIDE_CYAN: "ivory",
+    GUIDE_DIM: "secondary",
     GUIDE_RED: "alert",
 }
 

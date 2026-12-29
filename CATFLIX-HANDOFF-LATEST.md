@@ -767,3 +767,13 @@ python3 -m catflix
 - Settings page 1 now has a YOUTUBE ACCOUNT row that opens the account page.
 - Isolated YouTube tests: 28 pass. Native playback and playback suites: 20 and 17 pass.
 - Full suite: 673 tests, 80 failures, mostly PTY smoke tests blocked by a stale runtime lock.
+
+## MattFlix 2.7 Midnight Elite — Milestone 1: Program Guide Engine
+
+- Development started from remote `feature/catflix-v2.7-unified` at `65c1ae0` and continues on `feature/mattflix-v2.7-midnight-elite`. No main merge, deploy, R510 access, or physical hardware action was performed.
+- `schedule.Program` now carries optional exact `start_ts` / `end_ts` boundaries. `CinemaScheduleProvider` supplies the feature's real wall-clock interval. The guide deduplicates repeated provider samples and paints one duration-scaled continuous block for a program across the timeline.
+- Left/Right navigation moves through the visible timeline and keeps scrolling beyond either edge, bounded to seven days in each direction. Calendar dates appear in timeline labels when browsing crosses a date boundary. Sticky channel numbers/names and the shared provider registry are preserved.
+- The guide shows a current-time marker, program progress, start/end and remaining time in the selected details panel. Normal schedule states read `Verified schedule` or `Estimated schedule`; repeated ACTUAL/PLACEHOLDER tags and placeholder boilerplate were removed from guide and channel-banner presentation. The full title marquee begins after a short delay.
+- Updated the design tokens to the requested Midnight Elite values (`#0D0D0F`, `#19191C`, `#28282B`, `#E4B35B`, `#F4F4F5`, `#A3A3A7`) and remapped the guide's legacy cyan style to ivory and dim style to secondary text. This removes cyan/blue from the default guide palette.
+- Actual application captures at 80×30 and 120×40: `assets/midnight/guide-engine-80x30-80x30.png` and `assets/midnight/guide-engine-120x40-120x40.png`.
+- Validation: `tests.test_guide_satellite`, `tests.test_midnight_theme`, `tests.test_cinema.CinemaRegistryScheduleTests`, `tests.test_virtual_tv`, and `tests.test_continuous_playback` — **48 tests passed**. `py_compile` and `git diff --check` passed. A broader `tests.test_cinema` run also exposed one title-normalization expectation mismatch (`Owner Film` vs `Owner Film (2021)`); that case is outside the guide changes. Full-suite regression remains scheduled for the final validation milestone.

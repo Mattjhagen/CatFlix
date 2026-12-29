@@ -15,6 +15,7 @@ import locale
 import math
 import os
 import random
+import re
 import shutil
 import sys
 import tempfile
@@ -38,6 +39,7 @@ from battery import (
 from news import NewsService, format_published, sanitize_text, youtube_links as news_youtube_links
 from schedule import (
     Program,
+    SLOT_SECONDS,
     build_guide_schedule,
     current_program,
     format_slot_time,
@@ -1729,6 +1731,7 @@ def _guide_selected_lines(
     vulnwatch_status: str = "",
     vulnwatch_snapshot: Optional[VulnWatchSnapshot] = None,
     progress_text: str = "",
+    now_ts: Optional[float] = None,
 ) -> List[Tuple[str, int]]:
     """Return selected-program title, description, duration and status lines."""
     key = item.get("key", "")
@@ -1736,12 +1739,18 @@ def _guide_selected_lines(
     lines: List[Tuple[str, int]] = []
     if program is None:
         program = current_program(item)
-    marker = program.marker
-    title_line = f"{marker} {program.title.upper()}"
-    status_line = program_status_text(program, selected_slot)
+    title_line = program.title
+    stamp = time.time() if now_ts is None else float(now_ts)
+    start_ts = float(program.start_ts if program.start_ts is not None else stamp)
+    end_ts = float(program.end_ts if program.end_ts is not None else start_ts + program.duration_minutes * 60)
+    current_program_selected = start_ts <= stamp < end_ts
+    status_line = program_status_text(program, 0 if current_program_selected else 1)
     status_style = GUIDE_CYAN if program.actual else GUIDE_DIM
     title_style = GUIDE_GOLD if program.actual else GUIDE
     progress_style = GUIDE_CYAN if selected_slot == 0 else GUIDE_DIM
+    time_line = f"{format_slot_time(start_ts)} – {format_slot_time(end_ts)}"
+    if start_ts <= stamp < end_ts:
+        time_line += f" · {max(0, int((end_ts - stamp + 59) // 60))} min left"
 
     if key == "vulnwatch":
         snap = vulnwatch_snapshot or ReadOnlyVulnWatchFeed(
@@ -1810,9 +1819,11 @@ def _guide_selected_lines(
 
     lines.append((title_line, title_style))
     lines.append((status_line, status_style))
+    lines.append((time_line, GUIDE_DIM))
     if progress_text:
         lines.append((progress_text, progress_style))
     description = sanitize_text(program.description, 220)
+    description = re.sub(r"^Placeholder programming(?: for [^.]+)?\.\s*", "", description, flags=re.IGNORECASE)
     for line in textwrap.wrap(description, width=width)[:3]:
         lines.append((line, GUIDE_CYAN))
     if key in VIRTUAL_ACTIVE_KEYS:
@@ -1839,6 +1850,7 @@ def draw_guide(
     news_snapshot: Optional[Dict[str, Any]] = None,
     battery_snapshot: Optional[BatterySnapshot] = None,
     selected_slot: int = 0,
+    timeline_offset_slots: int = 0,
     schedule_provider: Any = None,
     category_label: str = "",
     ambient_mode: bool = False,
@@ -1909,7 +1921,8 @@ def draw_guide(
     columns = grid_layout["columns"]
     slot_count = int(grid_layout["slot_count"])
     selected_slot = max(0, min(slot_count - 1, int(selected_slot)))
-    guide_schedule = build_guide_schedule(items, slot_count, now_ts, provider=schedule_provider)
+    browse_ts = now_ts + int(timeline_offset_slots) * SLOT_SECONDS
+    guide_schedule = build_guide_schedule(items, slot_count, browse_ts, provider=schedule_provider)
     slot_starts = guide_schedule["slots"]
     schedule_rows = guide_schedule["programs"]
     selected_rows = schedule_rows.get(item["key"]) or [current_program(item, now_ts)]
@@ -1979,9 +1992,6 @@ def draw_guide(
         cat_label = GUIDE_CATEGORY_SHORT.get(category_key, category_key.upper())
         status_x = frame.text(status_x + 2, 1, cat_label, GUIDE_CYAN, max_width=min(14, w - status_x - 2))
     profile_x = (w - len(profile_label) - 1) if profile_label else (w - 1)
-    legend = "~ PLACEHOLDER  * ACTUAL"
-    if status_x + 2 + len(legend) < profile_x:
-        frame.text(status_x + 2, 1, legend, GUIDE_DIM, max_width=max(0, profile_x - status_x - 3))
     if profile_label and status_x + 2 + len(profile_label) < w:
         frame.text(w - len(profile_label) - 1, 1, profile_label, GUIDE_GOLD, max_width=len(profile_label))
 
@@ -2029,21 +2039,32 @@ def draw_guide(
             progress_text = ""
             if slot_starts and selected_slot < len(slot_starts):
                 bar_w = max(4, min(12, iw - 18))
-                if selected_slot == 0:
-                    duration = max(60.0, float(selected_program.duration_minutes) * 60.0)
-                    elapsed = max(0.0, min(1.0, (now_ts - float(slot_starts[selected_slot])) / duration))
+                if selected_slot == 0 and float(selected_program.start_ts or slot_starts[selected_slot]) <= now_ts < float(selected_program.end_ts or (slot_starts[selected_slot] + SLOT_SECONDS)):
+                    prog_start = float(selected_program.start_ts if selected_program.start_ts is not None else slot_starts[selected_slot])
+                    prog_end = float(selected_program.end_ts if selected_program.end_ts is not None else prog_start + selected_program.duration_minutes * 60)
+                    duration = max(60.0, prog_end - prog_start)
+                    elapsed = max(0.0, min(1.0, (now_ts - prog_start) / duration))
                 else:
                     elapsed = 0.0
                 filled = int(round(elapsed * bar_w))
                 bar = "#" * filled + "-" * (bar_w - filled)
-                progress_text = f"{'NOW' if selected_slot == 0 else 'UPCOMING'} [{bar}] {int(round(elapsed * 100)):3d}%"
+                is_current_program = float(selected_program.start_ts or slot_starts[selected_slot]) <= now_ts < float(selected_program.end_ts or (slot_starts[selected_slot] + SLOT_SECONDS))
+                progress_text = f"{'NOW' if is_current_program else 'UPCOMING'} [{bar}] {int(round(elapsed * 100)):3d}%"
             lines = _guide_selected_lines(
                 item, max(4, iw), news_snapshot,
                 program=selected_program, selected_slot=selected_slot,
                 vulnwatch_status=vulnwatch_status,
                 vulnwatch_snapshot=vulnwatch_snapshot,
                 progress_text=progress_text,
+                now_ts=now_ts,
             )
+            if lines and display_width(lines[0][0]) > iw and t >= 1.2:
+                title = lines[0][0]
+                title_cells = max(1, iw - 1)
+                text = title + "   "
+                offset = int((t - 1.2) * 3.0) % max(1, len(text))
+                marquee = (text + text)[offset:offset + title_cells]
+                lines[0] = (marquee, lines[0][1])
             max_lines = ih - header_drawn
             for row_i, (text, style) in enumerate(lines[:max_lines]):
                 clean = text
@@ -2089,7 +2110,9 @@ def draw_guide(
         cx = int(col["x"])
         cw = int(col["width"])
         label = format_slot_time(slot_starts[c_idx])
-        if c_idx == 0 and len(label) + 4 <= cw:
+        if time.localtime(slot_starts[c_idx]).tm_yday != time.localtime(now_ts).tm_yday or time.localtime(slot_starts[c_idx]).tm_year != time.localtime(now_ts).tm_year:
+            label = time.strftime("%b %d ", time.localtime(slot_starts[c_idx])) + label
+        if c_idx == 0 and timeline_offset_slots == 0 and len(label) + 4 <= cw:
             label += " NOW"
         while display_width(label) > cw:
             label = label[:-1]
@@ -2097,7 +2120,14 @@ def draw_guide(
         time_style = GUIDE_GOLD if c_idx == selected_slot else GUIDE_CYAN
         frame.text(lx, list_header_y, label, time_style, max_width=cw)
 
-    # Tightly arranged rectangular program cells with vertical grid lines.
+    timeline_start = float(slot_starts[0])
+    timeline_end = float(slot_starts[-1]) + SLOT_SECONDS
+    timeline_x = int(grid_layout["time_x"])
+    timeline_width = max(1, w - timeline_x)
+    timeline_seconds = max(1.0, timeline_end - timeline_start)
+    now_x = timeline_x + max(0, min(timeline_width - 1, int((now_ts - timeline_start) / timeline_seconds * timeline_width)))
+    # Program cards use their real interval, so a two-hour feature occupies one
+    # uninterrupted span instead of repeating its title at each half-hour mark.
     for row_i in range(visible):
         idx = start + row_i
         if idx >= total:
@@ -2128,34 +2158,39 @@ def draw_guide(
             elif line == 1:
                 name_style = SELECT_BAR if is_sel else GUIDE_DIM
                 frame.text(channel_x + 1, y, str(entry.get("name", "")).upper(), name_style, max_width=max(0, channel_w - 1))
-            for c_idx, col in enumerate(columns):
-                cx = int(col["x"])
-                cw = int(col["width"])
-                prog = row_programs[c_idx] if c_idx < len(row_programs) else row_programs[0]
-                highlight = is_sel and c_idx == selected_slot
-                if highlight:
-                    frame.fill(cx, y, cw, 1, " ", SELECT_BAR)
-                if highlight:
-                    p_style = SELECT_BAR
-                elif prog.actual:
-                    p_style = GUIDE_GOLD
-                else:
-                    p_style = GUIDE
+        seen = set()
+        for c_idx, prog in enumerate(row_programs):
+            p_start = float(prog.start_ts if prog.start_ts is not None else slot_starts[c_idx])
+            p_end = float(prog.end_ts if prog.end_ts is not None else p_start + SLOT_SECONDS)
+            identity = (p_start, p_end, prog.title, prog.source, prog.actual)
+            if identity in seen or p_end <= timeline_start or p_start >= timeline_end:
+                continue
+            seen.add(identity)
+            left = timeline_x + int(max(0.0, min(1.0, (p_start - timeline_start) / timeline_seconds)) * timeline_width)
+            right = timeline_x + int(max(0.0, min(1.0, (p_end - timeline_start) / timeline_seconds)) * timeline_width + 0.999)
+            left = max(timeline_x, min(w - 1, left))
+            right = max(left + 1, min(w, right))
+            if right <= left:
+                continue
+            selected_start = float(slot_starts[selected_slot])
+            selected_end = selected_start + SLOT_SECONDS
+            highlight = is_sel and p_start < selected_end and p_end > selected_start
+            p_style = SELECT_BAR if highlight else (GUIDE_GOLD if prog.actual else GUIDE)
+            for line in range(row_h):
+                y = y0 + line
+                if y >= footer_y:
+                    break
+                frame.fill(left, y, right - left, 1, " ", p_style)
                 if line == 0:
-                    cell_text = f"{prog.marker} {prog.title}"
-                    frame.text(cx + 1, y, cell_text, p_style, max_width=max(0, cw - 1))
+                    frame.text(left + 1, y, prog.title, p_style, max_width=max(0, right - left - 2))
                 elif line == 1:
-                    kind_text = "ACTUAL" if prog.actual else "PLACEHOLDER"
-                    if cw >= 17:
-                        kind_text = f"{kind_text} {int(prog.duration_minutes)}M"
-                    kind_style = SELECT_BAR if highlight else (GUIDE_CYAN if prog.actual else GUIDE_DIM)
-                    frame.text(cx + 1, y, kind_text, kind_style, max_width=max(0, cw - 1))
-                elif line == 2:
-                    desc_style = SELECT_BAR if highlight else GUIDE_DIM
-                    frame.text(cx + 1, y, sanitize_text(prog.description, 120), desc_style, max_width=max(0, cw - 1))
-            for sx in sep_positions:
-                if 0 <= sx < w:
-                    frame.put(sx, y, vchar, GUIDE_CYAN)
+                    start_label = format_slot_time(p_start).replace(" AM", "a").replace(" PM", "p")
+                    end_label = format_slot_time(p_end).replace(" AM", "a").replace(" PM", "p")
+                    frame.text(left + 1, y, f"{start_label} – {end_label}", p_style, max_width=max(0, right - left - 2))
+        # The current-time marker runs through the schedule and points to the
+        # same position shown by the live clock in the timeline header.
+        if timeline_start <= now_ts <= timeline_end:
+            frame.put(now_x, divider_y, "▼" if not ascii_only else "v", GUIDE_GOLD)
 
     # ---- footer: classic remote hints + position indicator --------------
     frame.fill(0, footer_y, w, 1, " ", GUIDE)
@@ -2442,7 +2477,7 @@ def draw_channel_banner(
         line_style = NAVY_CYAN
     else:
         program_line = (
-            f"{program.marker} {program.title.upper()} - {program.kind_label}"
+            f"{program.title} - {'Verified schedule' if program.actual else 'Estimated schedule'}"
             f" - {int(program.duration_minutes)} MIN"
         )
         line_style = NAVY_CYAN if program.actual else NAVY
@@ -2626,6 +2661,7 @@ class MattFlixApp:
         self.guide_open = False
         self.guide_selected = 0
         self.guide_program_col = 0
+        self.guide_time_offset_slots = 0
         self.guide_from_key: Optional[str] = None
         self.guide_from_startup = False
         self._guide_scroll: Optional[float] = None
@@ -4157,6 +4193,7 @@ class MattFlixApp:
         idx = next((i for i, item in enumerate(items) if item["key"] == target), 0)
         self.guide_selected = max(0, min(len(items) - 1, idx))
         self.guide_program_col = 0
+        self.guide_time_offset_slots = 0
         self.guide_open = True
         self.controller.suspend()
         self._guide_scroll = float(guide_scroll_target(self.renderer.w, self.renderer.h, len(items), self.guide_selected))
@@ -6771,11 +6808,17 @@ class MattFlixApp:
                 self.notify("SELECT CH 38 MATTFLIX CINEMA TO BROWSE MOVIES")
             return
         if key == curses.KEY_LEFT:
-            self.guide_program_col = max(0, self.guide_program_col - 1)
+            if self.guide_program_col > 0:
+                self.guide_program_col -= 1
+            else:
+                self.guide_time_offset_slots = max(-7 * 48, self.guide_time_offset_slots - 1)
             return
         if key == curses.KEY_RIGHT:
             slots = max(1, int(_guide_grid_layout(self.renderer.w)["slot_count"]))
-            self.guide_program_col = min(slots - 1, self.guide_program_col + 1)
+            if self.guide_program_col < slots - 1:
+                self.guide_program_col += 1
+            else:
+                self.guide_time_offset_slots = min(7 * 48, self.guide_time_offset_slots + 1)
             return
         if ord("0") <= key <= ord("9"):
             self._digit_press(chr(key))
@@ -7292,6 +7335,7 @@ class MattFlixApp:
                 news_snapshot=self.news.snapshot(),
                 battery_snapshot=self.battery_snapshot,
                 selected_slot=self.guide_program_col,
+                timeline_offset_slots=self.guide_time_offset_slots,
                 schedule_provider=self.schedule_provider,
                 category_label=self.guide_category or "",
                 ambient_mode=self.ambient_mode,

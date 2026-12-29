@@ -217,3 +217,19 @@ After owner review of this Milestone 0 checkpoint, start **Milestone 1 — Globa
 - `V2.5-INTEGRATION-AUDIT.md`: phase 1–4 commit map, preserved channel/behavior audit, validation results, owner-run acceptance checks and launcher install/rollback instructions. Confirmed 55 unique tunable/guide/menu rows, CH 39 reserved, CH 47 in its original position between CH 46 and CH 48, and all virtual channels excluded from shuffle.
 - Preserved repository and production launcher names: existing `catflix` / `CatFlix` production commands are untouched; `scripts/install-mattflix-launchers.sh` only manages optional repo-checkout `mattflix` / `MattFlix` symlinks; `scripts/install-production-launcher.sh` supports a dedicated release root and pinned `--ref feature/catflix-v2.5-live-tv`; `scripts/rollback-production-launcher.sh` restores the recorded backup manifest. Dry-runs and shell syntax checks passed; no production install was performed.
 - Validation: release launcher tests 3 OK; full suite **621 tests OK** in 125.984 s. Only the development branch is pushed; no merge, deployment, R510, production launcher, firewall/security or authentication change occurred.
+
+## MattFlix 2.7 Midnight Elite workstream checkpoint (2026-12-29)
+
+This workstream follows the owner's new eight-milestone brief and starts from the newer remote `feature/catflix-v2.7-unified` line, not `main`. Its separate development branch is `feature/mattflix-v2.7-midnight-elite`; implementation base: `65c1ae0`.
+
+### Milestone 1 — Program Guide Engine (implemented)
+
+- Guide `Program` values can carry exact wall-clock start/end boundaries. Cinema's provider now includes the scheduled feature interval, and the guide consolidates adjacent provider samples into one continuous duration-scaled program block.
+- The selected details area includes verified/estimated provenance, full title marquee, progress, start/end and remaining time. The guide's shared timeline scrolls left/right through seven days in either direction and retains original channel numbers/names.
+- The guide palette now uses the owner's requested Midnight Elite tokens and has no cyan/blue styles in the default guide. Placeholder boilerplate and repeated schedule-status labels are hidden from normal presentation.
+- Actual interface screenshots were generated at 80×30 and 120×40 in `assets/midnight/guide-engine-80x30-80x30.png` and `assets/midnight/guide-engine-120x40-120x40.png`.
+- Validation: focused schedule/guide/theme/virtual-TV/continuous-playback set **48 tests passed**; compile and diff checks passed. The full suite is reserved for the final validation milestone.
+
+### Remaining user milestones
+
+Proceed in order: 2 premium visual design and artwork/one optional preview; 3 metadata-backed remote filters; 4 Classic Grid/Cinema/Discovery modes; 5 remote-first navigation and playback return focus; 6 adaptive display calibration without privileged system changes; 7 evaluate a lightweight native graphical frontend; 8 full regression and actual screenshots for all guide modes at supported sizes. Physical Kali, display, Bluetooth and R510 acceptance stays separate. Each milestone gets its own tested commit and handoff update; no merge, deploy, production/system change, or R510 service modification without owner approval.

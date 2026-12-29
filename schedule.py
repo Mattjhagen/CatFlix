@@ -146,7 +146,7 @@ def _clean(text: Any, limit: int = 160) -> str:
 
 @dataclass(frozen=True)
 class Program:
-    """One half-hour (or longer) guide entry."""
+    """A guide program, with optional exact wall-clock boundaries."""
 
     channel_key: str
     title: str
@@ -155,6 +155,8 @@ class Program:
     actual: bool = False
     status: str = ""
     source: str = "placeholder"
+    start_ts: Optional[float] = None
+    end_ts: Optional[float] = None
 
     @property
     def marker(self) -> str:
@@ -235,6 +237,8 @@ def _placeholder_cached(
         actual=False,
         status="",
         source="placeholder",
+        start_ts=float(slot_ts),
+        end_ts=float(slot_ts) + SLOT_SECONDS,
     )
 
 
@@ -256,6 +260,10 @@ def _coerce_program(value: Any, item: Mapping[str, Any], slot_ts: float) -> Opti
     key = str(item.get("key") or "")
     if isinstance(value, Program):
         actual = bool(value.actual)
+        start_ts = _optional_timestamp(value.start_ts, float(slot_ts))
+        end_ts = _optional_timestamp(value.end_ts, float(slot_ts) + SLOT_SECONDS)
+        if end_ts <= start_ts:
+            start_ts, end_ts = float(slot_ts), float(slot_ts) + SLOT_SECONDS
         return Program(
             channel_key=key,
             title=_clean(value.title, 80) or _title_for(item, 0, slot_ts),
@@ -264,6 +272,8 @@ def _coerce_program(value: Any, item: Mapping[str, Any], slot_ts: float) -> Opti
             actual=actual,
             status=_clean(value.status, 40),
             source=_clean(value.source, 40) or ("actual" if actual else "placeholder"),
+            start_ts=start_ts,
+            end_ts=end_ts,
         )
     if isinstance(value, Mapping):
         title = _clean(value.get("title") or "", 80)
@@ -275,6 +285,10 @@ def _coerce_program(value: Any, item: Mapping[str, Any], slot_ts: float) -> Opti
             duration = SLOT_MINUTES
         actual = bool(value.get("actual", False))
         source = _clean(value.get("source") or ("actual" if actual else "placeholder"), 40)
+        start_ts = _optional_timestamp(value.get("start_ts"), float(slot_ts))
+        end_ts = _optional_timestamp(value.get("end_ts"), float(slot_ts) + SLOT_SECONDS)
+        if end_ts <= start_ts:
+            start_ts, end_ts = float(slot_ts), float(slot_ts) + SLOT_SECONDS
         return Program(
             channel_key=key,
             title=title,
@@ -283,8 +297,17 @@ def _coerce_program(value: Any, item: Mapping[str, Any], slot_ts: float) -> Opti
             actual=actual,
             status=_clean(value.get("status") or "", 40),
             source=source,
+            start_ts=start_ts,
+            end_ts=end_ts,
         )
     return None
+
+
+def _optional_timestamp(value: Any, fallback: float) -> float:
+    try:
+        return float(value) if value is not None else float(fallback)
+    except (TypeError, ValueError):
+        return float(fallback)
 
 
 class ScheduleProvider:
@@ -382,7 +405,7 @@ def current_program(
 
 def program_status_text(program: Program, slot_index: int = 0) -> str:
     """Human-readable status line for the selected-program info panel."""
-    bits = [program.kind_label, f"{int(program.duration_minutes)} MIN"]
+    bits = ["Verified schedule" if program.actual else "Estimated schedule", f"{int(program.duration_minutes)} min"]
     bits.append("NOW" if int(slot_index) == 0 else "UPCOMING")
     if program.status:
         bits.append(program.status.upper())

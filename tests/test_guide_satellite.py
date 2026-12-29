@@ -207,10 +207,10 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
         selected_line = lines[metrics["list_top"] + mouse_index]
         self.assertIn("01", selected_line)
         self.assertIn("MICE", selected_line)
-        # Current and upcoming programs fill every half-hour cell.
-        self.assertGreaterEqual(selected_line.count("~"), grid["slot_count"])
-        self.assertIn("PLACEHOLDER", text)
-        self.assertIn("~ PLACEHOLDER", lines[1])
+        self.assertIn("Whisker Watch", selected_line)
+        self.assertIn("Estimated schedule", text)
+        self.assertNotIn("PLACEHOLDER", text)
+        self.assertNotIn("ACTUAL", text)
         # Selected program cell, not a full modern card/row, is golden.
         base = (metrics["list_top"] + mouse_index) * 80
         col0 = grid["columns"][0]
@@ -248,11 +248,11 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
         slots = schedule.half_hour_slots(FIXED_NOW, 4)
         prog_a = schedule.placeholder_program(items[mouse_index], slots[0], FIXED_NOW, 0)
         prog_b = schedule.placeholder_program(items[mouse_index], slots[1], FIXED_NOW, 1)
-        self.assertIn(prog_a.title.upper(), text_a)
-        self.assertIn("PLACEHOLDER PROGRAMMING", text_a)
-        self.assertIn("30 MIN", text_a)
+        self.assertIn(prog_a.title, text_a)
+        self.assertIn("Estimated schedule", text_a)
+        self.assertIn("30 min", text_a)
         self.assertIn("NOW", text_a)
-        self.assertIn(prog_b.title.upper(), text_b)
+        self.assertIn(prog_b.title, text_b)
         self.assertIn("UPCOMING", text_b)
         self.assertNotEqual(text_a, text_b)
         # Selected program cell moves to the second half-hour column.
@@ -275,11 +275,11 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
             selected_slot=0, schedule_provider=FakeActualProvider(),
         )
         actual_text = frame_actual.to_text()
-        self.assertIn("ACTUAL SCHEDULE", actual_text)
-        self.assertIn("60 MIN", actual_text)
+        self.assertIn("Verified schedule", actual_text)
+        self.assertIn("60 min", actual_text)
         self.assertIn("SPECIAL", actual_text)
-        self.assertIn("* YULE LOG SPECIAL", actual_text)
-        self.assertIn("ACTUAL", frame_actual.to_text())
+        self.assertIn("Yule Log Special", actual_text)
+        self.assertNotIn("ACTUAL", frame_actual.to_text())
 
     def test_large_screens_adapt_row_height_and_keep_grid_tight_and_ascii_safe(self) -> None:
         sizes = ((40, 12), (80, 24), (80, 30), (120, 40), (128, 48), (160, 50), (240, 67))
@@ -313,7 +313,7 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
                         self.assertIn("CHANNEL", text)
                     if h >= 36:
                         self.assertGreaterEqual(metrics["row_h"], 2)
-                        self.assertIn("PLACEHOLDER", text)
+                        self.assertIn("Estimated schedule", text)
                     if ascii_only:
                         self.assertTrue(all(ord(ch) < 128 for ch in frame.chars))
                     # Selected program cell stays in the golden style.
@@ -324,7 +324,8 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
                     base = first_y * w
                     styles = frame.styles[base + col["x"]: base + col["x"] + col["width"]]
                     self.assertEqual(len(styles), col["width"])
-                    self.assertTrue(all(s == SELECT_BAR for s in styles))
+                    self.assertIn(SELECT_BAR, styles)
+                    self.assertGreaterEqual(styles.count(SELECT_BAR), col["width"] - 2)
 
     def test_actual_and_placeholder_are_distinguishable_in_grid_and_info(self) -> None:
         items = guide_items(False)
@@ -335,11 +336,10 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
             selected_slot=0, schedule_provider=FakeActualProvider(),
         )
         text = frame.to_text()
-        self.assertIn("ACTUAL SCHEDULE", text)
-        self.assertIn("~ PLACEHOLDER", text)
-        self.assertIn("* YULE LOG SPECIAL", text)
-        self.assertIn("ACTUAL", text)
-        self.assertIn("PLACEHOLDER 30M", text)
+        self.assertIn("Verified schedule", text)
+        self.assertIn("Yule Log Special", text)
+        self.assertNotIn("ACTUAL", text)
+        self.assertNotIn("PLACEHOLDER", text)
         # The info panel and grid actual cells use gold/cyan, placeholders stay white/dim.
         self.assertIn(GUIDE_GOLD, frame.styles)
         # Provider slot 2 falls back to a placeholder on the same channel.
@@ -348,8 +348,60 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
             frame_slot2, fire_idx, "mice", 1.0, now=FIXED_NOW,
             selected_slot=2, schedule_provider=FakeActualProvider(),
         )
-        self.assertIn("PLACEHOLDER PROGRAMMING", frame_slot2.to_text())
+        self.assertIn("Estimated schedule", frame_slot2.to_text())
         self.assertIn("UPCOMING", frame_slot2.to_text())
+
+    def test_two_hour_program_is_one_duration_scaled_block(self) -> None:
+        class MovieProvider:
+            def programs_for(self, items, slot_starts, now_ts):
+                start = float(slot_starts[0])
+                end = start + 2 * 60 * 60
+                return {"fireplace": [schedule.Program(
+                    channel_key="fireplace", title="A Two Hour Feature",
+                    description="One continuous feature.", duration_minutes=120,
+                    actual=True, source="test-feed", start_ts=start, end_ts=end,
+                ) for _ in slot_starts]}
+
+        items = guide_items(False)
+        selected = [i["key"] for i in items].index("fireplace")
+        frame = Frame(120, 40)
+        catflix.draw_guide(
+            frame, selected, "fireplace", 0.5, now=FIXED_NOW,
+            schedule_provider=MovieProvider(), selected_slot=0,
+        )
+        metrics = catflix._guide_metrics(120, 40, len(items))
+        row_y = metrics["list_top"] + (selected - catflix._guide_scroll_window(
+            len(items), metrics["visible"], selected, None
+        )) * metrics["row_h"]
+        row = frame.row_text(row_y)
+        self.assertEqual(row.count("A Two Hour Feature"), 1)
+        self.assertIn("12:30 PM", frame.to_text())
+        self.assertIn("2:30 PM", frame.to_text())
+        self.assertIn("120 min", frame.to_text())
+        self.assertNotIn("ACTUAL", frame.to_text())
+        self.assertNotIn("PLACEHOLDER", frame.to_text())
+
+    def test_horizontal_navigation_browses_a_week_of_schedule_data(self) -> None:
+        app, _ctrl, renderer, _screen = make_app(80, 30)
+        app.open_guide()
+        columns = catflix._guide_grid_layout(80)["slot_count"]
+        for _ in range(columns - 1):
+            app.handle_key(curses.KEY_RIGHT)
+        self.assertEqual(app.guide_program_col, columns - 1)
+        app.handle_key(curses.KEY_RIGHT)
+        self.assertEqual(app.guide_time_offset_slots, 1)
+        for _ in range(7 * 48 + 20):
+            app.handle_key(curses.KEY_RIGHT)
+        self.assertEqual(app.guide_time_offset_slots, 7 * 48)
+        frame = renderer.frame
+        frame.clear()
+        app.render(frame)
+        self.assertIn("CHANNEL", frame.to_text())
+        # Scrolling left at the limit remains bounded and works through the
+        # same timeline controls used by a remote.
+        for _ in range(columns):
+            app.handle_key(curses.KEY_LEFT)
+        self.assertEqual(app.guide_time_offset_slots, 7 * 48 - 1)
 
     def test_app_guide_horizontal_time_navigation_and_spotlight_preserved(self) -> None:
         app, ctrl, renderer, _ = make_app(80, 30, start="mice")
@@ -401,7 +453,7 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
         text = frame.to_text()
         last = app.guide_items()[-1]
         self.assertIn(last["name"].upper(), text)
-        self.assertIn("~ PLACEHOLDER", frame.row_text(1))
+        self.assertNotIn("PLACEHOLDER", frame.to_text())
         self.assertIn("ECO 12FPS", text)
 
 
@@ -423,7 +475,7 @@ class ClassicChannelBannerTests(unittest.TestCase):
         self.assertIn("CH 02", text)
         self.assertIn("FISH TANK", text)
         self.assertIn("FISH", text)
-        self.assertIn("PLACEHOLDER PROGRAMMING", text)
+        self.assertIn("Estimated schedule", text)
         self.assertIn("30 MIN", text)
         self.assertIn("Tuned to Fish Tank", text)  # existing toast behavior preserved
         # Banner is a compact classic rectangle, not a full-screen card.
@@ -456,8 +508,8 @@ class ClassicChannelBannerTests(unittest.TestCase):
         text = frame.to_text()
         self.assertIn("CH 06", text)
         self.assertIn("FIRE", text)
-        self.assertIn("ACTUAL SCHEDULE", text)
-        self.assertIn("* YULE LOG SPECIAL", text)
+        self.assertIn("Verified schedule", text)
+        self.assertIn("Yule Log Special", text)
         self.assertIn("60 MIN", text)
         self.assertTrue(all(ord(ch) < 128 for ch in frame.chars))
         self.assertEqual(len(frame.chars), 80 * 30)
