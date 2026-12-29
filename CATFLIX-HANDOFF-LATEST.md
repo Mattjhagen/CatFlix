@@ -1,5 +1,27 @@
 # MattFlix — Development Handoff (Latest)
 
+## Midnight Elite isolated graphical test environment (2026-12-29)
+
+- Fetched `feature/mattflix-v2.7-midnight-elite` from origin (`532d2f8`) into a
+  separate worktree `/home/matt/CatFlix-midnight-elite`; the unified checkout
+  `/home/matt/CatFlix-consolidation` and production
+  `/home/matt/CatFlix-release-v2.5` were not changed.
+- Added `scripts/midnight-elite-sandbox`, an isolated Qt launch/screenshot tool
+  using a private temporary HOME, XDG state/cache/config, runtime lock files
+  and a private Xvfb display. It defaults to Xvfb and offline synthetic fixture
+  data; `--display :0` is explicit owner opt-in. The launcher never calls
+  systemd, VT helpers or production launchers.
+- Created local `.venv` with `--system-site-packages` (no system packages
+  installed). Read-only inspection found PyQt6 6.11.0/Qt 6.11.2, native mpv
+  0.42.0, FFmpeg 9.1, Xvfb and physical Xorg `:0` available; missing
+  `python3-pyqt6.qtmultimedia` and `libmpv2`. Exact owner-approval install
+  commands are in `MIDNIGHT-ELITE-TEST-ENV.md`; no packages were installed.
+- Verified `scripts/midnight-elite-sandbox --check`, isolated `--print-env`
+  paths, and real Qt screenshots on private Xvfb. Added
+  `tests/test_midnight_elite_sandbox.py`; focused sandbox and Midnight guide
+  tests passed (**7 tests**). Physical `:0` interactive launch and embedded
+  Qt/libmpv video remain unverified. Files are uncommitted in the worktree.
+
 ## Midnight Elite native guide — schedule layout milestone (2026-12-29)
 
 - Continued on the existing Qt prototype in `v27_qt.py` and state adapter in

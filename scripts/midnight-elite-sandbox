@@ -1,0 +1,723 @@
+#!/usr/bin/env python3
+"""Isolated graphical sandbox launcher for the MattFlix Midnight Elite Qt app.
+
+The launcher uses a temporary HOME, temporary XDG state/cache/config paths and
+temporary runtime lock files.  It defaults to a private Xvfb display so tests
+and screenshots never touch the production tty4 session, XRDP, VulnWatch, the
+R510 or the physical Xorg :0 desktop.  An explicit ``--display :0`` is
+available for an owner-visible acceptance run.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes.util
+import fcntl
+import glob
+import json
+import os
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_WIDTH = 1280
+DEFAULT_HEIGHT = 720
+MARKER = ".midnight-elite-sandbox"
+
+INSTALL_PACKAGES = {
+    "Python virtual environments": "python3-venv",
+    "PyQt6": "python3-pyqt6",
+    "Qt multimedia support": "python3-pyqt6.qtmultimedia",
+    "Native mpv": "mpv",
+    "libmpv": "libmpv2",
+    "FFmpeg": "ffmpeg",
+    "Xvfb": "xvfb",
+    "Physical Xorg display :0": "xserver-xorg",
+}
+
+COMPONENT_ORDER = (
+    "Python virtual environments",
+    "PyQt6",
+    "Qt multimedia support",
+    "Native mpv",
+    "libmpv",
+    "FFmpeg",
+    "Xvfb",
+    "Physical Xorg display :0",
+)
+
+
+def _run(cmd: Sequence[str], *, env: Optional[Dict[str, str]] = None, timeout: float = 5.0) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            list(cmd),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return subprocess.CompletedProcess(list(cmd), 127, "", f"{type(exc).__name__}: {exc}")
+
+
+def _which(name: str) -> str:
+    return shutil.which(name) or ""
+
+
+def _version_line(cmd: Sequence[str]) -> str:
+    result = _run(cmd)
+    for line in (result.stdout or result.stderr).splitlines():
+        line = line.strip()
+        if line:
+            return line
+    return ""
+
+
+def _selected_python(explicit: str = "") -> Tuple[str, bool]:
+    if explicit:
+        return str(Path(explicit).expanduser()), Path(explicit).expanduser().is_file()
+    venv_python = ROOT / ".venv" / "bin" / "python"
+    if venv_python.is_file() and os.access(venv_python, os.X_OK):
+        return str(venv_python), True
+    return sys.executable, False
+
+
+def _check_venv(python: str, is_project_venv: bool) -> Dict[str, Any]:
+    module = _run([python, "-c", "import venv"])
+    cfg = ROOT / ".venv" / "pyvenv.cfg"
+    detail = f"python3 -m venv available; interpreter {python}"
+    if cfg.is_file():
+        try:
+            cfg_text = cfg.read_text(encoding="utf-8")
+        except OSError:
+            cfg_text = ""
+        if "include-system-site-packages = true" in cfg_text:
+            detail += "; .venv uses system site packages"
+        else:
+            detail += "; .venv exists"
+    elif is_project_venv:
+        detail += "; project .venv present"
+    else:
+        detail += "; project .venv not created (run: python3 -m venv --system-site-packages .venv)"
+    ok = module.returncode == 0 or cfg.is_file()
+    return {"name": "Python virtual environments", "ok": ok, "status": "OK" if ok else "MISSING", "detail": detail}
+
+
+def _check_pyqt6(python: str) -> Tuple[Dict[str, Any], bool]:
+    result = _run([
+        python,
+        "-c",
+        "from PyQt6.QtCore import PYQT_VERSION_STR, QT_VERSION_STR; print(PYQT_VERSION_STR); print(QT_VERSION_STR)",
+    ])
+    if result.returncode == 0 and result.stdout.strip():
+        lines = result.stdout.strip().splitlines()
+        pyqt_version = lines[0] if lines else ""
+        qt_version = lines[1] if len(lines) > 1 else ""
+        return {
+            "name": "PyQt6",
+            "ok": True,
+            "status": "OK",
+            "detail": f"PyQt6 {pyqt_version} (Qt {qt_version}) import works",
+        }, True
+    message = (result.stderr or result.stdout).strip().splitlines()
+    detail = message[-1] if message else "PyQt6 import failed"
+    return {"name": "PyQt6", "ok": False, "status": "MISSING", "detail": detail}, False
+
+
+def _check_qtmultimedia(python: str) -> Dict[str, Any]:
+    result = _run([python, "-c", "from PyQt6 import QtMultimedia; print('import ok')"])
+    if result.returncode == 0:
+        return {
+            "name": "Qt multimedia support",
+            "ok": True,
+            "status": "OK",
+            "detail": "PyQt6.QtMultimedia import works",
+        }
+    cpp = ctypes.util.find_library("Qt6Multimedia")
+    if cpp:
+        detail = f"Qt6 C++ multimedia runtime present ({cpp}); PyQt6.QtMultimedia Python binding is missing"
+    else:
+        detail = "PyQt6.QtMultimedia Python binding is missing"
+    return {"name": "Qt multimedia support", "ok": False, "status": "MISSING", "detail": detail}
+
+
+def _check_native_mpv() -> Dict[str, Any]:
+    path = _which("mpv")
+    if not path:
+        return {"name": "Native mpv", "ok": False, "status": "MISSING", "detail": "mpv executable not found"}
+    version = _version_line([path, "--version"])
+    return {"name": "Native mpv", "ok": True, "status": "OK", "detail": f"{path} ({version})"}
+
+
+def _find_libmpv() -> str:
+    found = ctypes.util.find_library("mpv")
+    if found:
+        return found
+    for pattern in ("/usr/lib/*/libmpv.so*", "/lib/*/libmpv.so*", "/usr/local/lib/libmpv.so*"):
+        matches = sorted(glob.glob(pattern))
+        if matches:
+            return matches[0]
+    return ""
+
+
+def _check_libmpv() -> Dict[str, Any]:
+    path = _find_libmpv()
+    if not path:
+        return {
+            "name": "libmpv",
+            "ok": False,
+            "status": "MISSING",
+            "detail": "libmpv shared library not found (native mpv executable is independent)",
+        }
+    return {"name": "libmpv", "ok": True, "status": "OK", "detail": path}
+
+
+def _check_ffmpeg() -> Dict[str, Any]:
+    ffmpeg = _which("ffmpeg")
+    ffprobe = _which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        missing = [name for name, value in (("ffmpeg", ffmpeg), ("ffprobe", ffprobe)) if not value]
+        return {
+            "name": "FFmpeg",
+            "ok": False,
+            "status": "MISSING",
+            "detail": "missing executable(s): " + ", ".join(missing),
+        }
+    version = _version_line([ffmpeg, "-version"])
+    return {"name": "FFmpeg", "ok": True, "status": "OK", "detail": f"{ffmpeg} ({version}); ffprobe at {ffprobe}"}
+
+
+def _check_xvfb() -> Dict[str, Any]:
+    path = _which("Xvfb")
+    if not path:
+        return {"name": "Xvfb", "ok": False, "status": "MISSING", "detail": "Xvfb executable not found"}
+    return {"name": "Xvfb", "ok": True, "status": "OK", "detail": path}
+
+
+def _display_probe_env(display: str) -> Dict[str, str]:
+    env = dict(os.environ)
+    env["DISPLAY"] = display
+    if not env.get("XAUTHORITY"):
+        candidate = Path.home() / ".Xauthority"
+        if candidate.is_file():
+            env["XAUTHORITY"] = str(candidate)
+    return env
+
+
+def _probe_display(display: str) -> Tuple[bool, str]:
+    xdpyinfo = _which("xdpyinfo")
+    if xdpyinfo:
+        result = _run([xdpyinfo, "-display", display], env=_display_probe_env(display), timeout=5.0)
+        if result.returncode == 0:
+            detail = f"{xdpyinfo} -display {display} succeeded"
+            auth = _display_probe_env(display).get("XAUTHORITY")
+            if auth:
+                detail += f"; XAUTHORITY={auth}"
+            return True, detail
+        err = (result.stderr or result.stdout).strip().splitlines()
+        return False, err[-1] if err else f"xdpyinfo -display {display} failed"
+    number = display.lstrip(":")
+    socket_path = Path("/tmp/.X11-unix") / f"X{number}"
+    if socket_path.exists():
+        return True, f"display socket {socket_path} exists (xdpyinfo not installed)"
+    return False, f"display {display} is not reachable"
+
+
+def _check_display_zero() -> Dict[str, Any]:
+    ok, detail = _probe_display(":0")
+    socket_path = Path("/tmp/.X11-unix/X0")
+    if ok and socket_path.exists():
+        detail += f"; socket {socket_path}"
+    return {
+        "name": "Physical Xorg display :0",
+        "ok": ok,
+        "status": "OK" if ok else "MISSING",
+        "detail": detail if ok else "not reachable now (Xvfb is the safe default)",
+    }
+
+
+def collect_checks(python: str, is_project_venv: bool) -> List[Dict[str, Any]]:
+    pyqt, _ = _check_pyqt6(python)
+    checks = [
+        _check_venv(python, is_project_venv),
+        pyqt,
+        _check_qtmultimedia(python),
+        _check_native_mpv(),
+        _check_libmpv(),
+        _check_ffmpeg(),
+        _check_xvfb(),
+        _check_display_zero(),
+    ]
+    order = {name: index for index, name in enumerate(COMPONENT_ORDER)}
+    checks.sort(key=lambda item: order.get(item["name"], 99))
+    return checks
+
+
+def install_commands(checks: Sequence[Dict[str, Any]]) -> List[str]:
+    packages: List[str] = []
+    for item in checks:
+        if item["ok"]:
+            continue
+        package = INSTALL_PACKAGES.get(item["name"])
+        if package and package not in packages:
+            packages.append(package)
+    if not packages:
+        return []
+    return ["sudo apt-get update", "sudo apt-get install -y " + " ".join(packages)]
+
+
+def _git_value(args: Sequence[str]) -> str:
+    result = _run(["git", "-C", str(ROOT), *args], timeout=3.0)
+    if result.returncode == 0:
+        return result.stdout.strip()
+    return ""
+
+
+def print_check(python: str, is_project_venv: bool, as_json: bool) -> int:
+    checks = collect_checks(python, is_project_venv)
+    commands = install_commands(checks)
+    missing = [item for item in checks if not item["ok"]]
+    if as_json:
+        payload = {
+            "worktree": str(ROOT),
+            "branch": _git_value(["rev-parse", "--abbrev-ref", "HEAD"]),
+            "commit": _git_value(["rev-parse", "--short", "HEAD"]),
+            "python": python,
+            "project_venv": is_project_venv,
+            "checks": checks,
+            "missing": [item["name"] for item in missing],
+            "install_commands": commands,
+        }
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 0
+    print("MattFlix Midnight Elite graphical sandbox dependency check")
+    print(f"worktree: {ROOT}")
+    print(f"branch: {_git_value(['rev-parse', '--abbrev-ref', 'HEAD'])} at {_git_value(['rev-parse', '--short', 'HEAD'])}")
+    print(f"selected Python: {python}")
+    print("")
+    for item in checks:
+        print(f"[{item['status']}] {item['name']}: {item['detail']}")
+    print("")
+    if commands:
+        print("Missing dependencies. Exact commands for owner approval (not run by this launcher):")
+        for command in commands:
+            print(f"  {command}")
+        print("Optional development packages (only if C/Python libmpv bindings are needed):")
+        print("  sudo apt-get install -y libmpv-dev python3-mpv")
+    else:
+        print("No missing dependencies were found.")
+    return 0
+
+
+class Sandbox:
+    def __init__(self, path: Path, *, explicit: bool, keep: bool) -> None:
+        self.path = path
+        self.explicit = explicit
+        self.keep = keep
+        self._lock_handle: Optional[Any] = None
+
+    def create(self) -> None:
+        if self.path.exists():
+            if not self.path.is_dir():
+                raise RuntimeError(f"sandbox path is not a directory: {self.path}")
+            if any(self.path.iterdir()) and not (self.path / MARKER).is_file():
+                raise RuntimeError(
+                    f"refusing to use non-empty directory that is not a Midnight Elite sandbox: {self.path}"
+                )
+        else:
+            self.path.mkdir(parents=True, mode=0o700)
+        (self.path / MARKER).write_text("midnight-elite-sandbox\n", encoding="utf-8")
+        for relative in (
+            "home",
+            "config/catflix",
+            "config/youtube",
+            "state/catflix",
+            "state/cinema",
+            "state/youtube",
+            "cache/cinema",
+            "empty-media",
+            "runtime/mpv",
+            "tmp",
+            "logs",
+        ):
+            directory = self.path / relative
+            directory.mkdir(parents=True, exist_ok=True)
+            mode = 0o700 if relative in ("home", "config", "state", "cache", "runtime", "tmp") else 0o755
+            os.chmod(directory, mode)
+        os.chmod(self.path, 0o700)
+        lock_path = self.path / "runtime" / "launcher.lock"
+        self._lock_handle = open(lock_path, "a+", encoding="utf-8")
+        try:
+            fcntl.flock(self._lock_handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            self._lock_handle.close()
+            self._lock_handle = None
+            raise RuntimeError(f"sandbox is already locked by another launcher: {lock_path}") from exc
+
+    def cleanup(self) -> None:
+        if self._lock_handle is not None:
+            try:
+                fcntl.flock(self._lock_handle.fileno(), fcntl.LOCK_UN)
+            finally:
+                self._lock_handle.close()
+                self._lock_handle = None
+        remove = not self.keep and not self.explicit
+        if remove and self.path.exists():
+            shutil.rmtree(self.path, ignore_errors=True)
+
+
+def _prepare_sandbox(args: argparse.Namespace) -> Sandbox:
+    if args.sandbox_dir:
+        path = Path(args.sandbox_dir).expanduser().resolve()
+        sandbox = Sandbox(path, explicit=True, keep=True)
+    else:
+        path = Path(tempfile.mkdtemp(prefix="midnight-elite-sandbox-"))
+        sandbox = Sandbox(path, explicit=False, keep=bool(args.keep_sandbox))
+    sandbox.create()
+    return sandbox
+
+
+def build_environment(sandbox: Sandbox) -> Dict[str, str]:
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("CATFLIX_") and not key.startswith("MATTFLIX_")
+    }
+    for key in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "QT_QPA_PLATFORM", "QT_QPA_PLATFORM_PLUGIN_PATH"):
+        env.pop(key, None)
+    base = sandbox.path
+    runtime = base / "runtime"
+    state = base / "state"
+    config = base / "config"
+    cache = base / "cache"
+    env.update({
+        "HOME": str(base / "home"),
+        "XDG_CONFIG_HOME": str(config),
+        "XDG_STATE_HOME": str(state),
+        "XDG_CACHE_HOME": str(cache),
+        "XDG_RUNTIME_DIR": str(runtime),
+        "TMPDIR": str(base / "tmp"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "CATFLIX_CONFIG_DIR": str(config / "catflix"),
+        "CATFLIX_STATE_FILE": str(state / "catflix" / "state.json"),
+        "CATFLIX_INSTANCE_LOCK_FILE": str(runtime / "instance.lock"),
+        "CATFLIX_SPOTLIGHT_LOCK_FILE": str(runtime / "spotlight.lock"),
+        "CATFLIX_QUICKLAUNCH_LOCK_FILE": str(runtime / "quicklaunch.lock"),
+        "CATFLIX_MPV_IPC_DIR": str(runtime / "mpv"),
+        "CATFLIX_CINEMA_STATE_DIR": str(state / "cinema"),
+        "CATFLIX_CINEMA_CACHE_DIR": str(cache / "cinema"),
+        "CATFLIX_CINEMA_LOCAL_DIR": str(base / "empty-media"),
+        "CATFLIX_CINEMA_CONFIG": str(config / "catflix" / "cinema.json"),
+        "CATFLIX_CINEMA_TEST_SOURCE": "1",
+        "CATFLIX_CINEMA_PROBE_WORKERS": "1",
+        "CATFLIX_NEWS_CACHE": str(cache / "news_cache.json"),
+        "CATFLIX_NEWS_OFFLINE": "1",
+        "CATFLIX_AVIATION_OFFLINE": "1",
+        "CATFLIX_REMOTES_CONFIG": str(config / "catflix" / "remotes.json"),
+        "CATFLIX_YOUTUBE_CONFIG_DIR": str(config / "youtube"),
+        "CATFLIX_YOUTUBE_STATE_DIR": str(state / "youtube"),
+        "CATFLIX_YOUTUBE_TEST_FIXTURE": "1",
+        "CATFLIX_DISABLE_SPOTLIGHT": "1",
+        "CATFLIX_DISABLE_BATTERY": "1",
+        "CATFLIX_PLAYBACK_MODE": "mpv",
+    })
+    return env
+
+
+def _app_command(python: str, args: argparse.Namespace) -> List[str]:
+    command = [python, str(ROOT / "v27_prototype.py"), "--section", args.section]
+    if args.overlay:
+        command.extend(["--overlay", args.overlay])
+    if args.query:
+        command.extend(["--query", args.query])
+    if args.focus:
+        command.extend(["--focus", str(args.focus)])
+    if args.fixture:
+        command.append("--fixture")
+    command.extend(["--width", str(args.width), "--height", str(args.height)])
+    if not args.fullscreen:
+        command.append("--windowed")
+    if args.screenshot:
+        command.extend(["--screenshot", str(Path(args.screenshot).expanduser().resolve())])
+    return command
+
+
+class XvfbDisplay:
+    def __init__(self, width: int, height: int, env: Dict[str, str]) -> None:
+        self.width = width
+        self.height = height
+        self.env = dict(env)
+        self.process: Optional[subprocess.Popen[str]] = None
+        self.display = ""
+
+    def start(self) -> str:
+        xvfb = _which("Xvfb")
+        if not xvfb:
+            raise RuntimeError("Xvfb is not installed; use --display :0 or install xvfb after approval")
+        read_fd, write_fd = os.pipe()
+        os.set_inheritable(write_fd, True)
+        command = [
+            xvfb,
+            "-displayfd",
+            str(write_fd),
+            "-screen",
+            "0",
+            f"{self.width}x{self.height}x24",
+            "-nolisten",
+            "tcp",
+            "-ac",
+            "-noreset",
+        ]
+        self.process = subprocess.Popen(
+            command,
+            env=self.env,
+            pass_fds=(write_fd,),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        os.close(write_fd)
+        try:
+            readable, _, _ = select.select([read_fd], [], [], 5.0)
+            if not readable:
+                raise RuntimeError("Xvfb did not report a display number within 5 seconds")
+            number = os.read(read_fd, 64).decode("ascii", "replace").strip()
+        finally:
+            os.close(read_fd)
+        if not number.isdigit():
+            self.stop()
+            raise RuntimeError(f"Xvfb returned an invalid display number: {number!r}")
+        display = f":{number}"
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                output = ""
+                if self.process.stdout is not None:
+                    output = self.process.stdout.read().strip()
+                raise RuntimeError(f"Xvfb exited before the display was ready: {output[-500:]}")
+            ok, _detail = _probe_display(display)
+            if ok:
+                self.display = display
+                self.env["DISPLAY"] = display
+                return display
+            time.sleep(0.1)
+        self.stop()
+        raise RuntimeError(f"Xvfb display {display} did not become reachable")
+
+    def stop(self) -> None:
+        process = self.process
+        self.process = None
+        if process is None or process.poll() is not None:
+            return
+        process.terminate()
+        try:
+            process.wait(timeout=3.0)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            try:
+                process.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                pass
+
+
+def print_environment(sandbox: Sandbox, env: Dict[str, str], command: Sequence[str], args: argparse.Namespace, as_json: bool) -> None:
+    keys = (
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_STATE_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_RUNTIME_DIR",
+        "TMPDIR",
+        "CATFLIX_CONFIG_DIR",
+        "CATFLIX_STATE_FILE",
+        "CATFLIX_INSTANCE_LOCK_FILE",
+        "CATFLIX_SPOTLIGHT_LOCK_FILE",
+        "CATFLIX_QUICKLAUNCH_LOCK_FILE",
+        "CATFLIX_MPV_IPC_DIR",
+        "CATFLIX_CINEMA_STATE_DIR",
+        "CATFLIX_CINEMA_CACHE_DIR",
+        "CATFLIX_CINEMA_LOCAL_DIR",
+        "CATFLIX_CINEMA_CONFIG",
+        "CATFLIX_CINEMA_TEST_SOURCE",
+        "CATFLIX_NEWS_CACHE",
+        "CATFLIX_NEWS_OFFLINE",
+        "CATFLIX_REMOTES_CONFIG",
+        "CATFLIX_YOUTUBE_CONFIG_DIR",
+        "CATFLIX_YOUTUBE_STATE_DIR",
+        "CATFLIX_YOUTUBE_TEST_FIXTURE",
+        "CATFLIX_DISABLE_SPOTLIGHT",
+        "CATFLIX_DISABLE_BATTERY",
+        "CATFLIX_PLAYBACK_MODE",
+    )
+    selected_env = {key: env.get(key, "") for key in keys}
+    payload = {
+        "worktree": str(ROOT),
+        "sandbox": str(sandbox.path),
+        "display_mode": args.display,
+        "locks": {
+            "launcher": str(sandbox.path / "runtime" / "launcher.lock"),
+            "instance": env["CATFLIX_INSTANCE_LOCK_FILE"],
+            "spotlight": env["CATFLIX_SPOTLIGHT_LOCK_FILE"],
+            "quicklaunch": env["CATFLIX_QUICKLAUNCH_LOCK_FILE"],
+        },
+        "env": selected_env,
+        "command": list(command),
+    }
+    if as_json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return
+    print(f"worktree: {ROOT}")
+    print(f"sandbox: {sandbox.path}")
+    print(f"display mode: {args.display}")
+    print(f"launcher lock: {payload['locks']['launcher']}")
+    print("isolated environment:")
+    for key in keys:
+        print(f"  {key}={selected_env[key]}")
+    print("planned command:")
+    print("  " + " ".join(command))
+
+
+def _resolve_display(args: argparse.Namespace, env: Dict[str, str]) -> Tuple[Optional[XvfbDisplay], Dict[str, str]]:
+    mode = str(args.display or "xvfb").strip()
+    if mode == "xvfb":
+        xvfb = XvfbDisplay(args.width, args.height, env)
+        display = xvfb.start()
+        launch_env = dict(env)
+        launch_env["DISPLAY"] = display
+        launch_env["CATFLIX_PLAYER_DISPLAY"] = display
+        return xvfb, launch_env
+    if not mode.startswith(":"):
+        raise RuntimeError("--display must be xvfb or an X display such as :0")
+    ok, detail = _probe_display(mode)
+    if not ok:
+        raise RuntimeError(f"display {mode} is not reachable: {detail}")
+    launch_env = dict(env)
+    launch_env["DISPLAY"] = mode
+    launch_env["CATFLIX_PLAYER_DISPLAY"] = mode
+    if not launch_env.get("XAUTHORITY"):
+        candidate = Path.home() / ".Xauthority"
+        if candidate.is_file():
+            launch_env["XAUTHORITY"] = str(candidate)
+    return None, launch_env
+
+
+def launch(args: argparse.Namespace) -> int:
+    python, is_project_venv = _selected_python(args.python)
+    if not Path(python).is_file():
+        print(f"Midnight Elite sandbox: Python interpreter not found: {python}", file=sys.stderr)
+        return 2
+    pyqt, pyqt_ok = _check_pyqt6(python)
+    if not pyqt_ok:
+        print("Midnight Elite sandbox: PyQt6 is not available in the selected interpreter.", file=sys.stderr)
+        print(f"  {pyqt['detail']}", file=sys.stderr)
+        print("  Run --check for the exact owner-approved installation command.", file=sys.stderr)
+        return 2
+    if args.display == "xvfb" and not _which("Xvfb"):
+        print("Midnight Elite sandbox: Xvfb is not installed; use --display :0 or install xvfb after approval.", file=sys.stderr)
+        return 2
+
+    sandbox = _prepare_sandbox(args)
+    xvfb: Optional[XvfbDisplay] = None
+    child: Optional[subprocess.Popen[str]] = None
+    try:
+        env = build_environment(sandbox)
+        command = _app_command(python, args)
+        if args.print_env:
+            print_environment(sandbox, env, command, args, bool(args.json))
+            return 0
+        xvfb, launch_env = _resolve_display(args, env)
+        if args.screenshot:
+            target = Path(args.screenshot).expanduser().resolve()
+            target.parent.mkdir(parents=True, exist_ok=True)
+        print(f"Midnight Elite sandbox: {sandbox.path}")
+        print(f"worktree: {ROOT}")
+        print(f"display: {launch_env['DISPLAY']} ({args.display})")
+        print("state and runtime locks are isolated under the sandbox")
+        print("running: " + " ".join(command))
+        sys.stdout.flush()
+        child = subprocess.Popen(
+            command,
+            cwd=str(ROOT),
+            env=launch_env,
+            text=True,
+        )
+        try:
+            rc = child.wait()
+        except KeyboardInterrupt:
+            child.terminate()
+            try:
+                child.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait(timeout=2.0)
+            rc = 130
+        if args.screenshot and rc == 0:
+            target = Path(args.screenshot).expanduser().resolve()
+            if target.is_file():
+                print(f"screenshot: {target} ({target.stat().st_size} bytes)")
+            else:
+                print(f"screenshot failed: {target} was not created", file=sys.stderr)
+                rc = 1
+        return rc
+    except RuntimeError as exc:
+        print(f"Midnight Elite sandbox error: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        if child is not None and child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                child.kill()
+        if xvfb is not None:
+            xvfb.stop()
+        if args.keep_sandbox or (args.sandbox_dir and not args.screenshot and not args.print_env):
+            print(f"sandbox kept: {sandbox.path}")
+        sandbox.cleanup()
+
+
+def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Launch the Midnight Elite Qt graphical app in an isolated sandbox.",
+    )
+    parser.add_argument("--check", action="store_true", help="Report dependency and display availability; no launch")
+    parser.add_argument("--print-env", action="store_true", help="Print the isolated environment and command; no launch")
+    parser.add_argument("--json", action="store_true", help="Use JSON output for --check or --print-env")
+    parser.add_argument("--screenshot", metavar="PATH", help="Render one PNG with the app's built-in capture and exit")
+    parser.add_argument("--display", default="xvfb", help="xvfb (safe default) or an existing X display such as :0")
+    parser.add_argument("--section", default="live")
+    parser.add_argument("--overlay", default="", choices=("", "guide", "keyboard", "remotes", "screensaver", "playback"))
+    parser.add_argument("--query", default="")
+    parser.add_argument("--focus", type=int, default=0)
+    parser.add_argument("--fixture", dest="fixture", action="store_true", default=True, help="Use fictional offline data (default)")
+    parser.add_argument("--no-fixture", dest="fixture", action="store_false", help="Do not pass --fixture")
+    parser.add_argument("--width", type=int, default=DEFAULT_WIDTH)
+    parser.add_argument("--height", type=int, default=DEFAULT_HEIGHT)
+    parser.add_argument("--fullscreen", action="store_true", help="Ask the Qt window to use fullscreen (default is windowed)")
+    parser.add_argument("--python", default="", help="Python interpreter to use (default: .venv/bin/python or python3)")
+    parser.add_argument("--sandbox-dir", default="", help="Use and keep an explicit sandbox directory")
+    parser.add_argument("--keep-sandbox", action="store_true", help="Keep an automatically created sandbox")
+    return parser.parse_args(argv)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = _parse_args(argv)
+    if args.width < 320 or args.height < 240:
+        print("Midnight Elite sandbox: window width must be at least 320 and height at least 240", file=sys.stderr)
+        return 2
+    python, is_project_venv = _selected_python(args.python)
+    if args.check:
+        return print_check(python, is_project_venv, bool(args.json))
+    return launch(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
