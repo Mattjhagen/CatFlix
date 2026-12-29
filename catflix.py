@@ -3680,9 +3680,9 @@ class MattFlixApp:
                         elif kind == "pointer_single":
                             action = self._native_action("play_pause", session, key, state, digits)
                         elif kind == "next":
-                            action = self._native_action("fast_forward", session, key, state, digits)
+                            action = self._native_action("channel_down", session, key, state, digits)
                         elif kind == "back":
-                            action = self._native_action("rewind", session, key, state, digits)
+                            action = self._native_action("channel_up", session, key, state, digits)
                         if action:
                             break
             if action is not None:
@@ -5150,9 +5150,9 @@ class MattFlixApp:
                     elif kind == "pointer_single":
                         result = self._native_action("play_pause", control, key, state, digits)
                     elif kind == "next":
-                        result = self._native_action("fast_forward", control, key, state, digits)
+                        result = self._native_action("channel_down", control, key, state, digits)
                     elif kind == "back":
-                        result = self._native_action("rewind", control, key, state, digits)
+                        result = self._native_action("channel_up", control, key, state, digits)
                     else:
                         result = None
                     if result:

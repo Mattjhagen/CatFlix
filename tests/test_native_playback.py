@@ -151,6 +151,18 @@ class NativeFakeHost:
         self._alive = False
 
 
+class FakeSpotlight:
+    """Queue Spotlight action kinds for native playback tests."""
+
+    def __init__(self, kinds):
+        self.kinds = list(kinds)
+
+    def drain_actions(self):
+        if not self.kinds:
+            return []
+        return [SimpleNamespace(kind=self.kinds.pop(0))]
+
+
 def make_app(tmp, service, start="cinema", **kwargs):
     screen = FakeScreen(80, 30)
     renderer = HeadlessRenderer(80, 30)
@@ -396,7 +408,7 @@ class NativeTelevisionLoopTests(unittest.TestCase):
         NativeFakeHost.instances = []
         NativeFakeHost.load_behaviors = []
 
-    def run_native(self, keys, *, start="cinema", slot=None, service=None, movie=None, behaviors=None):
+    def run_native(self, keys, *, start="cinema", slot=None, service=None, movie=None, behaviors=None, spotlight=None):
         td = tempfile.mkdtemp()
         if service is None:
             service, movie = local_service(td)
@@ -410,6 +422,8 @@ class NativeTelevisionLoopTests(unittest.TestCase):
         FakeHostList.instances = []
         FakeHostList.load_behaviors = list(behaviors or [])
         app, screen, renderer = make_app(td, service, start=start)
+        if spotlight is not None:
+            app.spotlight = spotlight
         screen.keys.extend(keys)
         with mock.patch.object(service, "slot_at", return_value=slot), mock.patch.object(
             service, "virtual_channel_status", return_value="READY",
@@ -437,6 +451,20 @@ class NativeTelevisionLoopTests(unittest.TestCase):
         self.assertEqual(app.last_native_action, ("exit", ""))
         self.assertEqual(renderer.terminal_suspend_count, 1)
         self.assertEqual(renderer.terminal_restore_count, 1)
+
+    def test_spotlight_native_mapping_channels_pause_and_exit(self):
+        spotlight = FakeSpotlight(["back", "next", "next", "pointer_single", "pointer_double"])
+        app, _service, _screen, _renderer, host = self.run_native(
+            [], start="cinema_comedy", spotlight=spotlight,
+        )
+        self.assertEqual(
+            [m.channel_key for m in host.loads],
+            ["cinema_comedy", "cinema", "cinema_comedy", "cinema_scifi"],
+        )
+        labels = [text for text, _ms in host.texts]
+        self.assertIn("PAUSED", labels)
+        self.assertEqual(app.last_native_action, ("exit", ""))
+        self.assertTrue(host.closed)
 
     def test_numeric_tuning_last_channel_guide_and_home(self):
         # Numeric tune to CH 41, then Last Channel returns to CH 38, then Guide.
