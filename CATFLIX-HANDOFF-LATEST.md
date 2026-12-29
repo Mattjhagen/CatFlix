@@ -1,5 +1,27 @@
 # MattFlix — Development Handoff (Latest)
 
+## On-screen keyboard search integration (2026-12-29)
+
+Branch: `feature/catflix-v2.7-unified`, starting checkpoint `388ee6b`.
+
+- Integrated the shared `OnScreenKeyboard` into the Cinema on-demand search
+  flow. `/` opens the keyboard; search from the Series tab is scoped to TV
+  episodes/series, while the standard Cinema browser search returns movies.
+- OK activates the focused key. Search runs only when the Search action is
+  focused; Escape/Back cancels and restores the prior section, query, scroll,
+  and selected item. Text entry consumes digits so they cannot start channel
+  tuning.
+- CAPS toggles lower/uppercase, 123/SYM opens digits and punctuation, and
+  Space, Backspace, Clear, Search and Cancel are visible keyboard actions.
+  Spotlight next/back traverse all keys linearly so its one-axis controls can
+  reach every key and action; directional remotes use the same component.
+- Validation: focused keyboard/Cinema/YouTube tests **40 passed**; compile
+  passed. Full suite with isolated runtime locks and temporary state ran **676
+  tests: 8 failures, 5 errors, 3 skipped**. Failures include cloud-missing
+  Pillow and zsh plus PTY startup timing cases that exited before the UI was
+  rendered. No system packages were installed. No guide redesign files were
+  changed.
+
 
 ## Addendum — V2.4.1 Spotlight Mapping Correction (2026-12-27)
 
