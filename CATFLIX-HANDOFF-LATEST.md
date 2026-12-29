@@ -747,3 +747,8 @@ python3 -m catflix
 - Added C/B quick handlers for cast and Bluetooth audio.
 - Tests: tests.test_native_playback (20) and tests.test_playback (17) passed.
 - Physical tty4, remote, Bluetooth, and real stream acceptance remain unverified.
+
+## On-Screen Keyboard Milestone (in progress)
+- Added reusable `on_screen_keyboard.py` (`OnScreenKeyboard`) with QWERTY/numbers/symbols, caps, space, backspace, clear, OK/Enter submit, Back/Escape cancel, arrows and Tab layout.
+- Integrated into YouTube search (`youtube_app.py`): remote-only entry, keyboard hides on submit/cancel, navigation ignored while open.
+- Tests and screenshots pending.

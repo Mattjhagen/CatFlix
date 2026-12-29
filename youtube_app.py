@@ -12,6 +12,8 @@ from __future__ import annotations
 import curses
 import textwrap
 import time
+from on_screen_keyboard import BACK_KEYS, OK_KEYS, OnScreenKeyboard
+
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from engine import (
@@ -100,6 +102,13 @@ class YouTubeApp:
         self._signin_active = False
         self._last_status = ""
         self.list_scroll = 0
+        self.on_screen_keyboard: Optional[OnScreenKeyboard] = None
+        self._on_screen_keyboard_return_browse = False
+
+    def _ensure_keyboard(self) -> OnScreenKeyboard:
+        if self.on_screen_keyboard is None:
+            self.on_screen_keyboard = OnScreenKeyboard("YOUTUBE SEARCH")
+        return self.on_screen_keyboard
 
     # -- lifecycle -----------------------------------------------------------
     def open(self, initial_tab: str = "search") -> bool:
@@ -255,15 +264,20 @@ class YouTubeApp:
         self.query_before = self.tab_query.get(key, "")
         self.query = ""
         self.mode = "query"
+        # Search is always reachable with directional keys, OK and Back only.
+        self._ensure_keyboard().open(self.query)
 
     def _finish_query(self) -> None:
         clean = normalize_search_query(self.query)
         self.mode = "browse"
+        self.on_screen_keyboard = None
+        self.query = clean
         self._load_tab(self.tab_index, query=clean)
 
     def _cancel_query(self) -> None:
         self.mode = "browse"
         self.query = self.query_before
+        self.on_screen_keyboard = None
 
     def _open_details(self) -> None:
         item = self._selected_item()
@@ -298,6 +312,22 @@ class YouTubeApp:
 
     # -- input ---------------------------------------------------------------
     def _handle_query_key(self, key: int) -> Optional[Dict[str, Any]]:
+        # On-screen keyboard owns every key while it is active.  Navigation is
+        # limited to arrows, OK/Enter and Back/Escape so a physical keyboard
+        # cannot bypass the remote-first flow.
+        keyboard = self._ensure_keyboard()
+        if keyboard.active:
+            action = keyboard.handle_key(key)
+            if action == "submit":
+                self.query = keyboard.capture()
+                self._finish_query()
+                return None
+            if action == "cancel":
+                self._cancel_query()
+                return None
+            if action == "char":
+                self.query = keyboard.capture()
+            return None
         if key == curses.KEY_HOME:
             return {"action": "home"}
         if key == 27:
@@ -313,8 +343,7 @@ class YouTubeApp:
             self.query = ""
             return None
         if 32 <= key <= 126:
-            if display_width(self.query) < 120:
-                self.query += chr(key)
+            # Physical typing is ignored while the remote-first keyboard is open.
             return None
         return None
 

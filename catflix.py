@@ -74,6 +74,7 @@ from cinema import (
     CombinedScheduleProvider,
 )
 from cinema_browser import CinemaBrowser
+from on_screen_keyboard import OnScreenKeyboard
 from brand_compat import apply_env_compat, env_value
 from app_settings import (
     AppSettingsStore,
@@ -4380,6 +4381,7 @@ class MattFlixApp:
             self.guide_from_startup = False
             self.guide_category = None
         self._digit_buffer = None
+        self._youtube_on_screen_keyboard = None
         self.controller.suspend()
         self.youtube_app = YouTubeApp(self._ensure_youtube_service())
         self.youtube_app.open(initial_tab=initial_tab)
@@ -4399,6 +4401,16 @@ class MattFlixApp:
             self.youtube_app._set_message(message, seconds)
         else:
             self.notify(message, seconds=seconds)
+
+    def _youtube_on_screen_keyboard(self) -> Any:
+        """Return the shared YouTube on-screen keyboard, creating it once."""
+        if self.youtube_app is None:
+            return None
+        keyboard = getattr(self, "_youtube_on_screen_keyboard", None)
+        if keyboard is None:
+            keyboard = OnScreenKeyboard("YOUTUBE SEARCH")
+            self._youtube_on_screen_keyboard = keyboard
+        return keyboard
 
     def _handle_youtube_action(self, action: Any) -> None:
         if not isinstance(action, dict):
