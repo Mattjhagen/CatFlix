@@ -1,5 +1,47 @@
 # MattFlix — Development Handoff (Latest)
 
+## Midnight Elite Guide 2.0 (2026-12-29)
+
+- Continued from the preserved `7abcd24` checkpoint on
+  `feature/mattflix-v2.7-midnight-elite`; the existing PyQt6 guide, channel
+  registry, schedule engine, native MPV preview controller, and playback
+  controller remain in use.
+- Reworked the guide for a two-hour visible timeline at 1280×720, expanding to
+  three hours at 1920×1080 and four hours at 1920×1200. Program blocks remain
+  duration-scaled; unavailable Cinema entries collapse into one readable state
+  instead of repeated technical placeholder titles. The current-time line is
+  independent from the focused program, which receives a gold fill and outline.
+- Rebuilt channel rows with larger station marks and readable original channel
+  numbers. The focused title scrolls after a delay only while program focus is
+  active. The guide now uses the full graphical viewport without the duplicate
+  app header/navigation, and its footer describes remote navigation.
+- Added metadata-backed filters for All Channels, Favorites, Recently Watched,
+  Live TV, Virtual TV, Movies, Series, News, Documentary, Family, Animation,
+  and Ambient & ASCII. Category filters only appear when registered channel
+  metadata supports them, and the active filter persists in the existing app
+  settings store. Program focus and action controls are traversable with
+  directional input, OK, and Back; the Cinema Watch Later action appears only
+  when a matching local program is available.
+- Expanded program details with the real embedded channel surface, full title,
+  available description, schedule timing/progress, Now/Next, runtime, and
+  available episode/genre/captions metadata. No rating is shown because the
+  current local Cinema metadata model does not provide one. Raw local-library
+  configuration details are replaced by a clean unavailable state.
+- Rendered six screenshots from the running Qt application under
+  `artifacts/midnight-elite/guide-2.0/`: animated Mouse Hunt and Cinema
+  selection at 1280×720, 1920×1080, and 1920×1200. The Mouse Hunt images show
+  its actual original ASCII animation. Cinema images have the visible label
+  “Synthetic fixture · no media”: the cloud VM has no configured
+  authorized movie library or MPV binary, so they show the real unavailable
+  state and do not claim video playback. Native embedded video still requires
+  Kali validation with authorized local media.
+- Focused tests passed: **83 tests** across the guide, preview, display
+  calibration, on-screen keyboard, Spotlight and Virtual TV suites; one
+  Spotlight ownership recording test skipped because Pillow is absent. All
+  **3 Qt preview tests** passed under the isolated project venv. Python compile
+  and `git diff --check` passed. The full regression suite was not run for this
+  milestone.
+
 ## Native Qt guide preview implementation checkpoint (2026-12-29)
 
 - Added `v27_preview.py` to the existing `v27_qt.py` prototype. It uses one

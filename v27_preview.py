@@ -170,6 +170,11 @@ class NativeGuidePreview:
 
     def _save_mode(self, value: str) -> None:
         if self.settings is not None:
+            if self._settings_store is not None:
+                try:
+                    self.settings = self._settings_store.load()
+                except Exception:
+                    pass
             self.settings.guide_preview_mode = value
             if self._settings_store is not None:
                 self._settings_store.save(self.settings)
@@ -352,8 +357,8 @@ class NativeGuidePreview:
     def _resolve_worker(self, generation: int, key: str, start_over: bool) -> None:
         try:
             result = self._resolve(key, start_over)
-        except Exception as exc:
-            result = {"status": f"Preview unavailable ({type(exc).__name__})"}
+        except Exception:
+            result = {"status": "Preview unavailable"}
         self.results.put((generation, key, result))
 
     def _resolve(self, key: str, start_over: bool) -> Dict[str, Any]:
@@ -380,7 +385,10 @@ class NativeGuidePreview:
                 return {"status": "Cinema library unavailable"}
             slot = service.slot_at(time.time(), key)
             if slot is None:
-                return {"status": service.virtual_channel_status(key, time.time())}
+                reason = str(service.virtual_channel_status(key, time.time()) or "")
+                if any(marker in reason.lower() for marker in ("not configured", "catflix_", "set catflix")):
+                    reason = "Cinema preview unavailable"
+                return {"status": reason or "No scheduled program available"}
             movie = slot.movie
             position = 0.0 if start_over else max(0.0, float(slot.offset))
             duration = float(getattr(movie, "effective_duration", 0.0) or 0.0)
@@ -422,7 +430,7 @@ class NativeGuidePreview:
                 session.close()
                 return
         except Exception as exc:
-            self._fail(key, f"Embedded playback unavailable ({type(exc).__name__})")
+            self._fail(key, "Embedded playback unavailable")
             return
         self.session = session
         self.session_key = key

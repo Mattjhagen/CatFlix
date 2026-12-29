@@ -60,11 +60,12 @@ class MidnightGuideTests(unittest.TestCase):
     def test_remote_zones_reach_filters_actions_and_timeline(self):
         state = self.state
         state.open_guide()
-        state.key("right")
-        self.assertEqual(state.guide_focus_zone, "filter")
-        state.key("right")
-        self.assertEqual(state.guide_category_label(), "FAVORITES")
         state.key("left")
+        state.key("up")
+        self.assertEqual(state.guide_focus_zone, "filter")
+        state.guide_category = next(i for i, pair in enumerate(state.guide_category_options()) if pair[0] == "live")
+        self.assertEqual(state.guide_category_label(), "LIVE TV")
+        state.guide_category = 0
         self.assertEqual(state.guide_category_label(), "ALL CHANNELS")
         state.key("down")
         self.assertEqual(state.guide_focus_zone, "actions")
@@ -77,6 +78,49 @@ class MidnightGuideTests(unittest.TestCase):
         state.open_guide()
         state.key("channel_down")
         self.assertEqual(state.guide_time_offset, 4)
+
+    def test_metadata_filters_return_only_matching_registered_channels(self):
+        state = self.state
+        labels = {label for _key, label in state.guide_category_options()}
+        self.assertIn("AMBIENT & ASCII", labels)
+        self.assertIn("NEWS", labels)
+        for key, expected in (("news", "news"), ("ambient", "fireplace")):
+            state.guide_category = next(i for i, pair in enumerate(state.guide_category_options()) if pair[0] == key)
+            self.assertTrue(state.guide_rows())
+            if key == "news":
+                self.assertEqual([item.extra["key"] for item in state.guide_rows()], [expected])
+
+    def test_program_lane_has_remote_focus_and_horizontal_selection(self):
+        state = self.state
+        state.open_guide()
+        state.key("right")
+        self.assertEqual(state.guide_focus_zone, "programs")
+        initial = state.guide_program_index
+        state.key("right")
+        self.assertEqual(state.guide_program_index, initial + 1)
+        state.key("left")
+        self.assertEqual(state.guide_program_index, initial)
+
+    def test_selected_filter_persists_in_isolated_settings(self):
+        settings_path = str(self.tmp_path / "settings.json")
+        state = PrototypeState(env={
+            "HOME": str(self.tmp_path),
+            "CATFLIX_APP_SETTINGS": settings_path,
+            "CATFLIX_CINEMA_LOCAL_DIR": str(self.tmp_path / "empty-media"),
+        })
+        state.open_guide()
+        state.key("left")
+        state.key("up")
+        state.key("right")
+        self.assertEqual(state.guide_category_label(), "FAVORITES")
+
+        restored = PrototypeState(env={
+            "HOME": str(self.tmp_path),
+            "CATFLIX_APP_SETTINGS": settings_path,
+            "CATFLIX_CINEMA_LOCAL_DIR": str(self.tmp_path / "empty-media"),
+        })
+        restored.open_guide()
+        self.assertEqual(restored.guide_category_label(), "FAVORITES")
 
 
 if __name__ == "__main__":
