@@ -325,7 +325,10 @@ class WizardTests(unittest.TestCase):
         self.assertIn("vendor/product", joined)
         self.assertEqual(remotes.CARDPUTER_FIRMWARE_URL, "https://github.com/Mattjhagen/MattFlix-Remote")
         self.assertEqual(remotes.PROTOCOL_KEY_ACTIONS, {
-            "KEY_F1": "guide", "KEY_F6": "channel_up", "KEY_F7": "channel_down",
+            "KEY_F1": "guide", "KEY_F2": "volume_down", "KEY_F3": "volume_up",
+            "KEY_F4": "mute", "KEY_F5": "subtitles", "KEY_F6": "channel_up",
+            "KEY_F7": "channel_down", "KEY_F8": "rewind", "KEY_F9": "fast_forward",
+            "KEY_F10": "start_over", "KEY_F11": "go_live", "KEY_F12": "exit",
         })
         table = {row["key"]: row["action"] for row in remotes.protocol_table()}
         for key in ("KEY_UP", "KEY_DOWN", "ENTER", "ESC", "KEY_G", "KEY_Z", "SPACE"):

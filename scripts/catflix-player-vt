@@ -11,12 +11,14 @@ set -u
 name="$(basename "$0")"
 if [[ -n ${CATFLIX_PLAYER_VT_REAL:-} ]]; then
     real="${CATFLIX_PLAYER_VT_REAL}"
+elif [[ "$name" == mpv* ]]; then
+    real="/usr/bin/mpv"
 elif [[ "$name" == vlc* ]]; then
     real="/usr/bin/vlc"
 elif [[ "$name" == chromium* ]]; then
     real="/usr/bin/chromium"
 else
-    echo "catflix-player-vt: invoke through vlc or chromium symlink" >&2
+    echo "catflix-player-vt: invoke through mpv, vlc or chromium symlink" >&2
     exit 2
 fi
 if [[ ! -x "$real" ]]; then

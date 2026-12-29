@@ -493,7 +493,13 @@ def draw_home_settings(
     selected = max(0, min(total - 1, int(selected)))
     avail_map = dict(availability or {})
     pw = min(64, max(26, w - 4))
-    ph = 19
+    playback_header_y = 8
+    modes_start_y = 9
+    current_playback_y = modes_start_y + len(PLAYBACK_MODES)
+    nav_y_offset = current_playback_y + 1
+    note_y_offset = nav_y_offset + 2
+    hint_y_offset = note_y_offset + 2
+    ph = max(19, hint_y_offset + 3)
     px = max(0, (w - pw) // 2)
     py = max(0, (h - ph) // 2)
     px, py, pw, ph = min(px, max(0, w - pw)), min(py, max(0, h - ph)), min(pw, w), min(ph, h)
@@ -519,17 +525,17 @@ def draw_home_settings(
     if py + 7 < py + ph - 2:
         frame.text(px + 2, py + 7, _clip("CURRENT STARTUP: " + STARTUP_LABELS.get(startup_screen, startup_screen), inner_w), GREEN, max_width=inner_w)
 
-    if py + 8 < py + ph - 2:
-        frame.text(px + 2, py + 8, _clip("PLAYBACK MODE", inner_w), YELLOW, max_width=inner_w)
+    if py + playback_header_y < py + ph - 2:
+        frame.text(px + 2, py + playback_header_y, _clip("PLAYBACK MODE", inner_w), YELLOW, max_width=inner_w)
     base = len(STARTUP_OPTIONS)
     for offset, mode in enumerate(PLAYBACK_MODES):
         idx = base + offset
-        y = py + 9 + offset
+        y = py + modes_start_y + offset
         if y >= py + ph - 2:
             break
         info = avail_map.get(mode)
         if mode == "ascii":
-            status = "READY"
+            status = "READY (EXPERIMENTAL)"
         else:
             status = getattr(info, "short_reason", None) or (str(info) if info else "CHECK")
         line = f"{PLAYBACK_LABELS[mode]}  ·  {status}"
@@ -538,10 +544,10 @@ def draw_home_settings(
             frame.text(px + 2, y, _clip(f"{marker} {line}", inner_w), SELECT_BAR, max_width=inner_w)
         else:
             frame.text(px + 2, y, _clip(f"  {line}", inner_w), WHITE, max_width=inner_w)
-    if py + 12 < py + ph - 2:
-        frame.text(px + 2, py + 12, _clip("CURRENT PLAYBACK: " + PLAYBACK_LABELS.get(playback_mode, playback_mode), inner_w), GREEN, max_width=inner_w)
+    if py + current_playback_y < py + ph - 2:
+        frame.text(px + 2, py + current_playback_y, _clip("CURRENT PLAYBACK: " + PLAYBACK_LABELS.get(playback_mode, playback_mode), inner_w), GREEN, max_width=inner_w)
     nav_idx = len(STARTUP_OPTIONS) + len(PLAYBACK_MODES)
-    nav_y = py + 13
+    nav_y = py + nav_y_offset
     if nav_y < py + ph - 2:
         nav_line = "MORE SETTINGS - AUTOPLAY, CAST & DEVICES"
         if nav_idx == selected:
@@ -549,12 +555,12 @@ def draw_home_settings(
             frame.text(px + 2, nav_y, _clip(f"{marker} {nav_line}", inner_w), SELECT_BAR, max_width=inner_w)
         else:
             frame.text(px + 2, nav_y, _clip(f"  {nav_line}", inner_w), WHITE, max_width=inner_w)
-    note = "Full Settings hub is planned for Milestone 9."
-    if py + 15 < py + ph - 2:
-        frame.text(px + 2, py + 15, _clip(note, inner_w), SKY, max_width=inner_w)
+    note = "Native playback never falls back to ASCII video automatically."
+    if py + note_y_offset < py + ph - 2:
+        frame.text(px + 2, py + note_y_offset, _clip(note, inner_w), SKY, max_width=inner_w)
     hint = "↑↓ CHOOSE  ENTER APPLY  TAB AUTOPLAY  ESC BACK" if not ascii_only else "^v CHOOSE  ENTER APPLY  TAB AUTOPLAY  ESC BACK"
-    if py + 16 < py + ph - 1:
-        frame.text(px + 2, py + 16, _clip(hint, inner_w), CYAN, max_width=inner_w)
+    if py + hint_y_offset < py + ph - 1:
+        frame.text(px + 2, py + hint_y_offset, _clip(hint, inner_w), CYAN, max_width=inner_w)
 
 
 __all__ = [

@@ -33,6 +33,15 @@ REMOTE_ACTIONS: Tuple[str, ...] = (
     "play_pause",
     "channel_up",
     "channel_down",
+    "volume_up",
+    "volume_down",
+    "mute",
+    "rewind",
+    "fast_forward",
+    "start_over",
+    "go_live",
+    "subtitles",
+    "exit",
 )
 DIGIT_ACTIONS: Tuple[str, ...] = tuple(f"digit_{digit}" for digit in range(10))
 VALID_ACTIONS: Tuple[str, ...] = REMOTE_ACTIONS + DIGIT_ACTIONS
@@ -49,6 +58,15 @@ ACTION_LABELS: Dict[str, str] = {
     "play_pause": "Play / pause",
     "channel_up": "Channel up",
     "channel_down": "Channel down",
+    "volume_up": "Volume up",
+    "volume_down": "Volume down",
+    "mute": "Mute",
+    "rewind": "Rewind",
+    "fast_forward": "Fast-forward",
+    "start_over": "Start over",
+    "go_live": "Go live",
+    "subtitles": "Subtitles",
+    "exit": "Exit to MattFlix",
     **{f"digit_{digit}": f"Digit {digit}" for digit in range(10)},
 }
 
@@ -68,6 +86,15 @@ PROTOCOL_BUTTONS: Tuple[Tuple[str, str, str], ...] = (
     ("SPACE", "play_pause", "Play / pause (Space)"),
     ("KEY_F6", "channel_up", "Channel up (F6; new non-conflicting alias)"),
     ("KEY_F7", "channel_down", "Channel down (F7; new non-conflicting alias)"),
+    ("KEY_F2", "volume_down", "Volume down (F2; native playback)"),
+    ("KEY_F3", "volume_up", "Volume up (F3; native playback)"),
+    ("KEY_F4", "mute", "Mute (F4; native playback)"),
+    ("KEY_F5", "subtitles", "Subtitles (F5; native playback)"),
+    ("KEY_F8", "rewind", "Rewind (F8; native playback)"),
+    ("KEY_F9", "fast_forward", "Fast-forward (F9; native playback)"),
+    ("KEY_F10", "start_over", "Start over (F10; virtual TV)"),
+    ("KEY_F11", "go_live", "Go live (F11; virtual TV)"),
+    ("KEY_F12", "exit", "Exit back to MattFlix (F12; native playback)"),
 )
 PROTOCOL_DIGITS: Tuple[Tuple[str, str, str], ...] = tuple(
     (f"DIGIT_{digit}", f"digit_{digit}", f"Digit {digit}") for digit in range(10)
@@ -79,6 +106,15 @@ PROTOCOL_KEY_ACTIONS: Dict[str, str] = {
     "KEY_F1": "guide",
     "KEY_F6": "channel_up",
     "KEY_F7": "channel_down",
+    "KEY_F2": "volume_down",
+    "KEY_F3": "volume_up",
+    "KEY_F4": "mute",
+    "KEY_F5": "subtitles",
+    "KEY_F8": "rewind",
+    "KEY_F9": "fast_forward",
+    "KEY_F10": "start_over",
+    "KEY_F11": "go_live",
+    "KEY_F12": "exit",
 }
 CARDPUTER_PROTOCOL_VERSION = "mattflix-remote-v1"
 CARDPUTER_FIRMWARE_URL = "https://github.com/Mattjhagen/MattFlix-Remote"
@@ -183,6 +219,11 @@ def key_name_from_sysfs_code(code: int) -> str:
         63: "KEY_F5",
         64: "KEY_F6",
         65: "KEY_F7",
+        66: "KEY_F8",
+        67: "KEY_F9",
+        68: "KEY_F10",
+        87: "KEY_F11",
+        88: "KEY_F12",
         30: "KEY_A",
         48: "KEY_B",
         46: "KEY_C",

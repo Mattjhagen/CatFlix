@@ -78,12 +78,12 @@ class ProductionLauncherTests(unittest.TestCase):
             (root / "catflix.py").write_text(
                 "import json, os\n"
                 "open(os.environ['CAPTURE'], 'w').write(json.dumps({k: os.environ.get(k) for k in ("
-                "'CATFLIX_PLAYER_DISPLAY', 'XAUTHORITY', 'DISPLAY', 'CATFLIX_VLC_BIN', 'CATFLIX_CHROMIUM_BIN')}))\n",
+                "'CATFLIX_PLAYER_DISPLAY', 'XAUTHORITY', 'DISPLAY', 'CATFLIX_MPV_BIN', 'CATFLIX_VLC_BIN', 'CATFLIX_CHROMIUM_BIN')}))\n",
                 encoding="utf-8",
             )
             vt_dir = Path(tmp) / "vt-bin"
             vt_dir.mkdir()
-            for role in ("vlc", "chromium"):
+            for role in ("mpv", "vlc", "chromium"):
                 helper = vt_dir / role
                 helper.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
                 helper.chmod(0o755)
@@ -92,7 +92,7 @@ class ProductionLauncherTests(unittest.TestCase):
                 "CATFLIX_RELEASE_ROOT": str(root), "CAPTURE": str(capture),
                 "CATFLIX_PLAYER_VT_DIR": str(vt_dir),
             })
-            for key in ("DISPLAY", "CATFLIX_PLAYER_DISPLAY", "XAUTHORITY", "CATFLIX_VLC_BIN", "CATFLIX_CHROMIUM_BIN"):
+            for key in ("DISPLAY", "CATFLIX_PLAYER_DISPLAY", "XAUTHORITY", "CATFLIX_MPV_BIN", "CATFLIX_VLC_BIN", "CATFLIX_CHROMIUM_BIN"):
                 env.pop(key, None)
             proc = subprocess.run(
                 ["bash", str(WRAPPER), "--version"], env=env,
@@ -103,6 +103,7 @@ class ProductionLauncherTests(unittest.TestCase):
             self.assertEqual(data["CATFLIX_PLAYER_DISPLAY"], ":0")
             self.assertEqual(data["XAUTHORITY"], "/home/matt/.Xauthority")
             self.assertIsNone(data["DISPLAY"])
+            self.assertEqual(data["CATFLIX_MPV_BIN"], str(vt_dir / "mpv"))
             self.assertEqual(data["CATFLIX_VLC_BIN"], str(vt_dir / "vlc"))
             self.assertEqual(data["CATFLIX_CHROMIUM_BIN"], str(vt_dir / "chromium"))
 

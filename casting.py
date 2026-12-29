@@ -19,13 +19,15 @@ import socket
 import time
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
+LOCAL_MPV = "local_mpv"
 LOCAL_ASCII = "local_ascii"
 LOCAL_VLC = "local_vlc"
 LOCAL_CHROMIUM = "local_chromium"
 BROWSER_PLAYER = "mattflix_browser"
 
-LOCAL_DESTINATIONS = (LOCAL_ASCII, LOCAL_VLC, LOCAL_CHROMIUM, BROWSER_PLAYER)
+LOCAL_DESTINATIONS = (LOCAL_MPV, LOCAL_ASCII, LOCAL_VLC, LOCAL_CHROMIUM, BROWSER_PLAYER)
 DESTINATION_MODE = {
+    LOCAL_MPV: "mpv",
     LOCAL_ASCII: "ascii",
     LOCAL_VLC: "vlc",
     LOCAL_CHROMIUM: "chromium",
@@ -33,7 +35,8 @@ DESTINATION_MODE = {
 }
 DESTINATION_LABELS = {
     "auto": "System default (playback mode)",
-    LOCAL_ASCII: "Local ASCII Theater",
+    LOCAL_MPV: "Local native mpv",
+    LOCAL_ASCII: "Local ASCII Theater (Experimental)",
     LOCAL_VLC: "Local VLC",
     LOCAL_CHROMIUM: "Local Chromium",
     BROWSER_PLAYER: "MattFlix browser player",
@@ -47,6 +50,7 @@ KIND_CAPABILITY = {
     "airplay": ("native_casting", "AIRPLAY RECEIVER"),
     "dlna": ("dlna_browsing", "DLNA BROWSING"),
     "screen_mirror": ("screen_mirroring", "SCREEN MIRRORING"),
+    LOCAL_MPV: ("local_playback", "LOCAL NATIVE MPV PLAYBACK"),
     LOCAL_ASCII: ("local_playback", "LOCAL ASCII PLAYBACK"),
     LOCAL_VLC: ("local_playback", "LOCAL VLC PLAYBACK"),
     LOCAL_CHROMIUM: ("local_playback", "LOCAL CHROMIUM PLAYBACK"),
@@ -521,5 +525,5 @@ class CastManager:
 __all__ = [
     "BROWSER_PLAYER", "CastDevice", "CastManager", "CastRegistry", "DESTINATION_LABELS",
     "DESTINATION_MODE", "KIND_CAPABILITY", "LOCAL_ASCII", "LOCAL_CHROMIUM", "LOCAL_DESTINATIONS",
-    "LOCAL_VLC", "capability_for", "default_cast_config_path", "normalize_kind", "ssdp_discover",
+    "LOCAL_MPV", "LOCAL_VLC", "capability_for", "default_cast_config_path", "normalize_kind", "ssdp_discover",
 ]

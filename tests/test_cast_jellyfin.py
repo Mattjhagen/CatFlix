@@ -28,7 +28,7 @@ from tests.test_cli import FakeScreen
 
 
 def avail(mode):
-    return SimpleNamespace(available=mode in ("ascii", "vlc", "chromium"), reason="not found")
+    return SimpleNamespace(available=mode in ("mpv", "ascii", "vlc", "chromium"), reason="not found")
 
 
 def movie(mid="m1", title="Action One"):
@@ -50,6 +50,7 @@ class CastModelTests(unittest.TestCase):
             manager = CastManager(registry, playback_availability=avail)
             rows = manager.available_devices()
             ids = [r["device_id"] for r in rows]
+            self.assertIn("local_mpv", ids)
             self.assertIn("local_ascii", ids)
             self.assertIn("local_vlc", ids)
             self.assertIn("local_chromium", ids)
@@ -194,7 +195,7 @@ class CastSettingsIntegrationTests(unittest.TestCase):
             self.assertIn("TRANSCODING LIMIT", text)
             app.home_settings_selected = 0
             app.handle_key(10)
-            self.assertEqual(store.load().default_destination, "local_ascii")
+            self.assertEqual(store.load().default_destination, "local_mpv")
             app.home_settings_selected = 1
             app.handle_key(10)
             self.assertEqual(store.load().preferred_quality, "original")

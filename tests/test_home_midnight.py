@@ -256,7 +256,7 @@ class HomeSettingsStartupTests(unittest.TestCase):
             self.assertIn("HOME SCREEN", text.upper())
             self.assertIn("PROGRAM GUIDE", text.upper())
             self.assertIn("LAST CHANNEL", text.upper())
-            self.assertIn("FULL SETTINGS HUB IS PLANNED", text.upper())
+            self.assertIn("NATIVE PLAYBACK NEVER FALLS BACK TO ASCII", text.upper())
             # Move to "Program guide" and apply.
             app.handle_key(curses.KEY_DOWN)
             app.handle_key(10)

@@ -20,6 +20,9 @@ fi
 export CATFLIX_PLAYER_DISPLAY="${CATFLIX_PLAYER_DISPLAY-:0}"
 export XAUTHORITY="${XAUTHORITY-/home/matt/.Xauthority}"
 PLAYER_VT_BIN="${CATFLIX_PLAYER_VT_DIR:-/home/matt/.local/libexec/catflix-vt}"
+if [[ -x "$PLAYER_VT_BIN/mpv" ]]; then
+    export CATFLIX_MPV_BIN="${CATFLIX_MPV_BIN:-$PLAYER_VT_BIN/mpv}"
+fi
 if [[ -x "$PLAYER_VT_BIN/vlc" ]]; then
     export CATFLIX_VLC_BIN="${CATFLIX_VLC_BIN:-$PLAYER_VT_BIN/vlc}"
 fi

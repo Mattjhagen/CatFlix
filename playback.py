@@ -1,28 +1,36 @@
-"""Shared playback modes and safe graphical-player integration for MattFlix.
+"""Shared native video playback for MattFlix 2.6.
 
-Milestone 3 keeps **ASCII Theater** as the built-in, display-free engine and
-adds two optional fullscreen players:
+Native fullscreen video is the default for every video-backed channel:
 
-* **Fullscreen VLC** through an existing VLC executable and graphical display.
-* **Fullscreen Chromium** through the installed Chromium kiosk mode.
+* **mpv** is the preferred engine.  It runs fullscreen on the physical display,
+  is controlled through a persistent JSON IPC socket, and detects hardware
+  decoding before enabling it.
+* **VLC** is the alternative fullscreen engine.
+* **Chromium** kiosk is used for official browser viewing pages and YouTube.
+* **ASCII** video conversion remains as an optional experimental setting for
+  original terminal output and synthetic test footage.  Native playback never
+  falls back to ASCII automatically.
 
-This module never starts an X server, changes display-manager/boot settings,
-or launches a graphical player as root.  When a graphical player or display
-is missing, callers keep the terminal-based ASCII Theater and show the real
-reason.  Player processes run in their own session and are always stopped and
-reaped by :class:`PlaybackSession`.
+Player processes run in their own session, never as root, and are always
+stopped and reaped.  Display selection and VT handoff remain the job of the
+existing player wrapper (``scripts/catflix-player-vt``).
 """
 
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
+import tempfile
+import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from engine import (
     DEFAULT,
@@ -37,28 +45,39 @@ from engine import (
     display_width,
 )
 
-PLAYBACK_MODES: Tuple[str, ...] = ("ascii", "vlc", "chromium")
-DEFAULT_PLAYBACK_MODE = "ascii"
+PLAYBACK_MODES: Tuple[str, ...] = ("mpv", "vlc", "chromium", "ascii")
+DEFAULT_PLAYBACK_MODE = "mpv"
 PLAYBACK_LABELS: Dict[str, str] = {
-    "ascii": "ASCII Theater",
+    "mpv": "Native mpv",
     "vlc": "Fullscreen VLC",
     "chromium": "Fullscreen Chromium",
+    "ascii": "ASCII Video (Experimental)",
 }
 PLAYBACK_SHORT_LABELS: Dict[str, str] = {
-    "ascii": "ASCII",
+    "mpv": "MPV",
     "vlc": "VLC",
     "chromium": "CHROMIUM",
+    "ascii": "ASCII",
 }
 PLAYBACK_DESCRIPTIONS: Dict[str, str] = {
-    "ascii": "Built-in terminal engine. No display or extra player needed.",
-    "vlc": "Fullscreen VLC on the graphical display. Private process.",
-    "chromium": "Fullscreen Chromium kiosk with a private profile.",
+    "mpv": "Native fullscreen video. IPC controls, hardware decoding when detected.",
+    "vlc": "Alternative fullscreen VLC. Private process, basic remote controls.",
+    "chromium": "Fullscreen Chromium kiosk for official browser streams and YouTube.",
+    "ascii": "Experimental terminal ASCII video. Never selected automatically.",
 }
+MPV_BIN_ENV = "CATFLIX_MPV_BIN"
 VLC_BIN_ENV = "CATFLIX_VLC_BIN"
 CHROMIUM_BIN_ENV = "CATFLIX_CHROMIUM_BIN"
 DISPLAY_ENV = "CATFLIX_PLAYER_DISPLAY"
 DEFAULT_CHROMIUM_PROFILE = "~/.cache/catflix/chromium-player"
+MPV_IPC_ENV = "CATFLIX_MPV_IPC_DIR"
+SSHFS_BIN_ENV = "CATFLIX_SSHFS_BIN"
+SSHFS_MOUNT_ENV = "CATFLIX_SSHFS_MOUNT_DIR"
+DRI_DIR_ENV = "CATFLIX_DRI_DIR"
 POLL_SECONDS = 0.05
+
+NATIVE_MODES: Tuple[str, ...] = ("mpv", "vlc", "chromium")
+_FAKE_IPC_ENV = "CATFLIX_PLAYER_TEST_NO_IPC"
 
 
 def valid_playback_mode(mode: Any) -> bool:
@@ -70,11 +89,52 @@ def normalize_playback_mode(mode: Any, default: str = DEFAULT_PLAYBACK_MODE) -> 
     return value if value in PLAYBACK_MODES else default
 
 
+def is_native_mode(mode: Any) -> bool:
+    return normalize_playback_mode(mode) in NATIVE_MODES
+
+
+def _truthy(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def detect_hardware_decode(
+    env: Optional[Mapping[str, str]] = None,
+    dri_dir: str = "/dev/dri",
+) -> bool:
+    """Detect an accessible DRM render node before enabling hardware decode.
+
+    Nothing is enabled from a guessed CPU/GPU name: only an accessible
+    ``renderD*`` node (or an explicit test override) enables ``hwdec``.
+    """
+    env_map = os.environ if env is None else env
+    if _truthy(env_map.get("CATFLIX_DISABLE_HWDEC")):
+        return False
+    override = str(env_map.get(DRI_DIR_ENV) or "").strip()
+    directory = os.path.expanduser(override) if override else dri_dir
+    try:
+        entries = sorted(os.listdir(directory))
+    except OSError:
+        return False
+    for entry in entries:
+        if not entry.startswith("renderD"):
+            continue
+        path = os.path.join(directory, entry)
+        if os.path.exists(path) and os.access(path, os.R_OK | os.W_OK):
+            return True
+    return False
+
+
+def hardware_decode_summary(env: Optional[Mapping[str, str]] = None) -> str:
+    return "hardware decode ON (DRM render node)" if detect_hardware_decode(env) else "software decode (no DRM render node)"
+
+
 @dataclasses.dataclass(frozen=True)
 class PlaybackMedia:
     """One item ready to hand to a playback backend."""
 
-    kind: str  # movie | live
+    kind: str  # movie | live | youtube | artwork | ...
     title: str
     source: str
     browser_source: str = ""
@@ -84,6 +144,11 @@ class PlaybackMedia:
     duration: float = 0.0
     source_label: str = ""
     skip_credits_at: float = 0.0
+    subtitle_file: str = ""
+    subtitle_off: bool = False
+    channel_key: str = ""
+    schedule_key: str = ""
+    seekable: bool = True
 
 
 @dataclasses.dataclass(frozen=True)
@@ -122,6 +187,8 @@ class PlaybackResult:
     finished: bool = False
     error: str = ""
     message: str = ""
+    action: str = ""  # "" | tune | home | guide | exit | start_over | go_live | last_channel
+    target: str = ""
 
     @property
     def ok(self) -> bool:
@@ -133,9 +200,12 @@ def _env_value(env: Mapping[str, str], name: str) -> str:
 
 
 def _find_executable(mode: str, env: Mapping[str, str]) -> str:
-    if mode == "vlc":
+    if mode == "mpv":
+        override = _env_value(env, MPV_BIN_ENV)
+        names: Sequence[str] = (override,) if override else ("mpv",)
+    elif mode == "vlc":
         override = _env_value(env, VLC_BIN_ENV)
-        names: Sequence[str] = (override,) if override else ("vlc",)
+        names = (override,) if override else ("vlc",)
     elif mode == "chromium":
         override = _env_value(env, CHROMIUM_BIN_ENV)
         names = (override,) if override else ("chromium", "chromium-browser", "google-chrome")
@@ -165,8 +235,6 @@ def _display_available(
     """Return (available, display, reason) without starting any display server."""
     display = _env_value(env, DISPLAY_ENV) or _env_value(env, "DISPLAY")
     if display:
-        # Local X11 displays use /tmp/.X11-unix/X<number>.  Remote/TCP display
-        # names (for example host:10.0) are accepted as supplied by the owner.
         number: Optional[str] = None
         if display.startswith("unix:"):
             display = display[5:]
@@ -175,7 +243,7 @@ def _display_available(
             if tail.isdigit():
                 number = tail
         elif display.split(".", 1)[0].endswith(":0"):
-            number = None  # remote display; cannot safely probe here
+            number = None
         if number is not None:
             socket_path = os.path.join(socket_dir, f"X{number}")
             if os.path.exists(socket_path):
@@ -211,7 +279,7 @@ def detect_player(
         return PlayerAvailability(mode, False, reason="ROOT LAUNCH BLOCKED")
     executable = _find_executable(mode, env_map)
     if not executable:
-        name = "VLC" if mode == "vlc" else "CHROMIUM"
+        name = {"mpv": "MPV", "vlc": "VLC", "chromium": "CHROMIUM"}.get(mode, mode.upper())
         return PlayerAvailability(mode, False, reason=f"{name} NOT FOUND")
     sockets = socket_dir or _env_value(env_map, "CATFLIX_X11_SOCKET_DIR") or "/tmp/.X11-unix"
     ok, display, reason = _display_available(env_map, sockets, effective_uid)
@@ -253,24 +321,113 @@ def _chromium_profile_dir(env: Mapping[str, str]) -> str:
     return os.path.abspath(os.path.expanduser(override or DEFAULT_CHROMIUM_PROFILE))
 
 
+def _mpv_ipc_dir(env: Mapping[str, str]) -> str:
+    override = _env_value(env, MPV_IPC_ENV)
+    if override:
+        path = os.path.abspath(os.path.expanduser(override))
+    else:
+        runtime = _env_value(env, "XDG_RUNTIME_DIR") or tempfile.gettempdir()
+        path = os.path.join(runtime, f"catflix-mpv-{os.getuid()}")
+    try:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+    except OSError:
+        pass
+    return path
+
+
+_IPC_COUNTER = 0
+_IPC_LOCK = threading.Lock()
+
+
+def _new_ipc_path(env: Mapping[str, str], tag: str = "mpv") -> str:
+    global _IPC_COUNTER
+    with _IPC_LOCK:
+        _IPC_COUNTER += 1
+        counter = _IPC_COUNTER
+    safe_tag = "".join(ch for ch in str(tag or "mpv") if ch.isalnum())[:12] or "mpv"
+    name = f"{safe_tag}-{os.getpid()}-{counter}.sock"
+    directory = _mpv_ipc_dir(env)
+    # Keep UNIX socket paths under the 108-byte limit.
+    candidate = os.path.join(directory, name)
+    if len(candidate.encode("utf-8")) > 100:
+        candidate = os.path.join(tempfile.gettempdir(), f"cf-{os.getpid()}-{counter}.sock")
+    return candidate
+
+
+def _mpv_common_args(env: Mapping[str, str], *, ipc_socket: str = "", idle: bool = False) -> List[str]:
+    args = [
+        "--fullscreen",
+        "--no-border",
+        "--no-osc",
+        "--force-window=yes",
+        "--keepaspect=yes",
+        "--background-color=#000000",
+        "--no-config",
+        "--no-input-terminal",
+        "--input-terminal=no",
+        "--input-default-bindings=no",
+        "--osd-level=1",
+        "--osd-duration=3000",
+        "--osd-font-size=34",
+        "--osd-align-x=left",
+        "--osd-align-y=top",
+        "--osd-margin-x=48",
+        "--osd-margin-y=40",
+        "--volume=100",
+        "--hwdec=" + ("auto-safe" if detect_hardware_decode(env) else "no"),
+    ]
+    if idle:
+        args[:0] = ["--idle=yes"]
+    if ipc_socket:
+        args.append(f"--input-ipc-server={ipc_socket}")
+    return args
+
+
+def _mpv_extra_args(media: PlaybackMedia) -> List[str]:
+    args: List[str] = []
+    if media.title:
+        args.append(f"--force-media-title={media.title}")
+    if media.kind in ("live", "youtube"):
+        args.extend(["--cache=yes", "--network-timeout=15"])
+    if not media.is_live and media.start_position >= 0.5 and media.seekable:
+        args.append(f"--start={float(media.start_position):.2f}")
+    if media.subtitle_file:
+        args.append(f"--sub-file={media.subtitle_file}")
+    elif media.subtitle_off:
+        args.append("--sid=no")
+    if media.kind == "movie" and not media.is_live:
+        args.append("--pause=no")
+    return args
+
+
 def build_command(
     media: PlaybackMedia,
     mode: str,
     availability: Optional[PlayerAvailability] = None,
     *,
     env: Optional[Mapping[str, str]] = None,
+    ipc_socket: str = "",
 ) -> list[str]:
-    """Build an argv list for VLC or Chromium; no shell is involved."""
+    """Build an argv list for mpv, VLC or Chromium; no shell is involved."""
     mode = normalize_playback_mode(mode)
     env_map = os.environ if env is None else env
+    if not valid_playback_mode(mode):
+        mode = DEFAULT_PLAYBACK_MODE
     if mode == "ascii":
-        raise ValueError("ASCII Theater uses the built-in terminal engine")
+        raise ValueError("ASCII video uses the built-in terminal engine")
     avail = availability or detect_player(mode, env=env_map)
     if not avail.available or not avail.executable:
         raise ValueError(avail.reason or f"{mode} is not available")
     if not media.source:
         raise ValueError("NO MEDIA SOURCE")
+    if mode == "mpv":
+        cmd = [avail.executable]
+        cmd.extend(_mpv_common_args(env_map, ipc_socket=ipc_socket, idle=False))
+        cmd.extend(_mpv_extra_args(media))
+        cmd.extend(["--", media.source])
+        return cmd
     if mode == "vlc":
+        # Keep VLC's native OSD for volume/pause/seek feedback.
         cmd = [
             avail.executable,
             "--fullscreen",
@@ -282,8 +439,12 @@ def build_command(
         ]
         if media.is_live:
             cmd.append("--network-caching=1000")
-        elif media.start_position >= 0.5:
+        elif media.start_position >= 0.5 and media.seekable:
             cmd.append(f"--start-time={int(round(media.start_position))}")
+        if media.subtitle_file:
+            cmd.append(f"--sub-file={media.subtitle_file}")
+        elif media.subtitle_off:
+            cmd.append("--no-sub-autodetect-file")
         cmd.append(media.source)
         return cmd
     # Chromium kiosk/fullscreen with an isolated private profile.
@@ -305,8 +466,194 @@ def build_command(
     return cmd
 
 
+# ---------------------------------------------------------------------------
+# mpv JSON IPC
+# ---------------------------------------------------------------------------
+
+
+class MpvIpc:
+    """One persistent JSON IPC connection to an mpv process."""
+
+    def __init__(self, socket_path: str, *, connect_timeout: float = 5.0) -> None:
+        self.socket_path = str(socket_path)
+        self.connect_timeout = max(0.05, float(connect_timeout))
+        self._sock: Optional[socket.socket] = None
+        self._reader: Optional[threading.Thread] = None
+        self._send_lock = threading.Lock()
+        self._lock = threading.Condition()
+        self._request_id = 0
+        self._responses: Dict[int, Dict[str, Any]] = {}
+        self._events: List[Dict[str, Any]] = []
+        self.properties: Dict[str, Any] = {}
+        self.closed = False
+        self.error = ""
+
+    def connect(self) -> bool:
+        deadline = time.monotonic() + self.connect_timeout
+        while time.monotonic() < deadline:
+            if os.path.exists(self.socket_path):
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                try:
+                    sock.settimeout(1.0)
+                    sock.connect(self.socket_path)
+                except OSError:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+                else:
+                    sock.settimeout(None)
+                    self._sock = sock
+                    self.closed = False
+                    self._reader = threading.Thread(
+                        target=self._read_loop, name="catflix-mpv-ipc", daemon=True,
+                    )
+                    self._reader.start()
+                    return True
+            time.sleep(0.04)
+        self.error = "MPV IPC SOCKET UNAVAILABLE"
+        return False
+
+    def _read_loop(self) -> None:
+        sock = self._sock
+        if sock is None:
+            return
+        buffer = b""
+        try:
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                buffer += chunk
+                while b"\n" in buffer:
+                    line, buffer = buffer.split(b"\n", 1)
+                    if not line.strip():
+                        continue
+                    try:
+                        message = json.loads(line.decode("utf-8", "replace"))
+                    except ValueError:
+                        continue
+                    self._handle_message(message)
+        except OSError:
+            pass
+        finally:
+            with self._lock:
+                self.closed = True
+                self._lock.notify_all()
+
+    def _handle_message(self, message: Dict[str, Any]) -> None:
+        with self._lock:
+            if "event" in message:
+                event = str(message.get("event") or "")
+                if event == "property-change" and message.get("name"):
+                    self.properties[str(message["name"])] = message.get("data")
+                else:
+                    self._events.append(message)
+            elif "request_id" in message:
+                try:
+                    request_id = int(message.get("request_id"))
+                except (TypeError, ValueError):
+                    request_id = 0
+                self._responses[request_id] = message
+            self._lock.notify_all()
+
+    def _send(self, payload: Dict[str, Any]) -> bool:
+        sock = self._sock
+        if sock is None or self.closed:
+            return False
+        try:
+            with self._send_lock:
+                sock.sendall((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+            return True
+        except OSError:
+            self.closed = True
+            return False
+
+    def send_command(self, *args: Any) -> bool:
+        """Send one command without waiting for the response."""
+        return self._send({"command": list(args)})
+
+    def command(self, *args: Any, timeout: float = 1.0) -> bool:
+        with self._lock:
+            self._request_id += 1
+            request_id = self._request_id
+        if not self._send({"command": list(args), "request_id": request_id}):
+            return False
+        deadline = time.monotonic() + max(0.02, float(timeout))
+        with self._lock:
+            while request_id not in self._responses:
+                if self.closed:
+                    return False
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._lock.wait(min(0.05, remaining))
+            response = self._responses.pop(request_id)
+        return str(response.get("error") or "") == "success"
+
+    def get_property(self, name: str, *, timeout: float = 0.35) -> Any:
+        with self._lock:
+            self._request_id += 1
+            request_id = self._request_id
+        if not self._send({"command": ["get_property", name], "request_id": request_id}):
+            return None
+        deadline = time.monotonic() + max(0.02, float(timeout))
+        with self._lock:
+            while request_id not in self._responses:
+                if self.closed:
+                    return None
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                self._lock.wait(min(0.05, remaining))
+            response = self._responses.pop(request_id)
+        if str(response.get("error") or "") != "success":
+            return None
+        return response.get("data")
+
+    def observe(self, property_name: str, observe_id: int) -> bool:
+        return self.send_command("observe_property", int(observe_id), property_name)
+
+    def show_text(self, text: str, duration_ms: int = 3000) -> bool:
+        clean = str(text or "").strip()
+        if not clean:
+            return False
+        return self.command("show-text", clean, int(duration_ms))
+
+    def drain_events(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            events = list(self._events)
+            self._events.clear()
+        return events
+
+    def close(self) -> None:
+        sock = self._sock
+        self._sock = None
+        self.closed = True
+        with self._lock:
+            self._lock.notify_all()
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+
+def _mpv_ctx_env(env: Mapping[str, str], display: str) -> Dict[str, str]:
+    child_env = dict(env)
+    if display.startswith("wayland:"):
+        child_env.setdefault("WAYLAND_DISPLAY", display.split(":", 1)[1])
+    elif display:
+        child_env["DISPLAY"] = display
+    return child_env
+
+
 class PlaybackSession:
-    """One owned external player process with resume/position tracking."""
+    """One owned external player process with IPC controls and position tracking."""
 
     def __init__(
         self,
@@ -328,16 +675,23 @@ class PlaybackSession:
         self.proc: Any = None
         self.command: list[str] = []
         self.error = ""
+        self.ipc: Optional[MpvIpc] = None
+        self.ipc_path = ""
         self._started_at: Optional[float] = None
         self._paused_at: Optional[float] = None
         self._paused_total = 0.0
         self._seek_adjust = 0.0
         self._stopped_by_user = False
         self._return_code: Optional[int] = None
+        self._volume = 100
+        self._muted = False
+        self._eof = False
+        self._ipc_error = ""
+        self._buffering = False
 
     def start(self) -> bool:
-        if self.mode == "ascii":
-            self.error = "ASCII THEATER USES THE TERMINAL ENGINE"
+        if not valid_playback_mode(self.mode) or self.mode == "ascii":
+            self.error = "ASCII VIDEO USES THE TERMINAL ENGINE"
             return False
         if os.geteuid() == 0:
             self.error = "ROOT LAUNCH BLOCKED"
@@ -345,17 +699,22 @@ class PlaybackSession:
         if not self.availability.available:
             self.error = self.availability.reason or "PLAYER UNAVAILABLE"
             return False
+        if self.mode == "mpv" and not _truthy(self.env.get(_FAKE_IPC_ENV)):
+            self.ipc_path = _new_ipc_path(self.env, "mpv")
+            try:
+                if os.path.exists(self.ipc_path):
+                    os.unlink(self.ipc_path)
+            except OSError:
+                pass
         try:
-            self.command = build_command(self.media, self.mode, self.availability, env=self.env)
+            self.command = build_command(
+                self.media, self.mode, self.availability, env=self.env,
+                ipc_socket=self.ipc_path,
+            )
         except Exception as exc:
             self.error = str(exc) or type(exc).__name__
             return False
-        child_env = dict(self.env)
-        display = self.availability.display
-        if display.startswith("wayland:"):
-            child_env.setdefault("WAYLAND_DISPLAY", display.split(":", 1)[1])
-        elif display:
-            child_env["DISPLAY"] = display
+        child_env = _mpv_ctx_env(self.env, self.availability.display)
         if self.mode == "chromium":
             try:
                 os.makedirs(_chromium_profile_dir(self.env), mode=0o700, exist_ok=True)
@@ -375,9 +734,70 @@ class PlaybackSession:
             self.error = f"{type(exc).__name__}: {exc}"
             return False
         self._started_at = float(self._clock())
+        if self.mode == "mpv" and self.ipc_path:
+            ipc = MpvIpc(self.ipc_path, connect_timeout=4.0)
+            # A fake/test executable may not create a socket; never fail start
+            # for that reason, simply keep process-exit based control.
+            try:
+                if ipc.connect():
+                    self.ipc = ipc
+                    for idx, name in enumerate(
+                        ("pause", "time-pos", "duration", "eof-reached", "paused-for-cache",
+                         "volume", "mute", "sid", "media-title", "core-idle"), start=1,
+                    ):
+                        ipc.observe(name, idx)
+                    self._poll_ipc_events()
+                    self.ipc.show_text(self._overlay_text(), 3200)
+            except Exception:
+                self.ipc = None
+                ipc.close()
         return True
 
+    def _overlay_text(self) -> str:
+        title = str(self.media.title or "").strip()
+        label = str(self.media.source_label or "").strip()
+        if not title:
+            return label
+        return f"{title}\n{label}" if label else title
+
+    def _poll_ipc_events(self) -> None:
+        ipc = self.ipc
+        if ipc is None:
+            return
+        for event in ipc.drain_events():
+            name = str(event.get("event") or "")
+            if name == "end-file":
+                reason = str(event.get("reason") or "")
+                if reason == "eof":
+                    self._eof = True
+                elif reason == "error":
+                    message = str(event.get("file_error") or event.get("error") or "PLAYBACK ERROR")
+                    self._ipc_error = message.upper() or "PLAYBACK ERROR"
+            elif name == "file-loaded":
+                self._eof = False
+                self._ipc_error = ""
+        props = ipc.properties
+        if "eof-reached" in props and props.get("eof-reached"):
+            self._eof = True
+        if "pause" in props:
+            paused = bool(props.get("pause"))
+            if paused and self._paused_at is None:
+                self._paused_at = float(self._clock())
+            elif not paused and self._paused_at is not None:
+                self._paused_total += max(0.0, float(self._clock()) - self._paused_at)
+                self._paused_at = None
+        if "volume" in props and props.get("volume") is not None:
+            try:
+                self._volume = int(round(float(props["volume"])))
+            except (TypeError, ValueError):
+                pass
+        if "mute" in props:
+            self._muted = bool(props.get("mute"))
+        if "paused-for-cache" in props:
+            self._buffering = bool(props.get("paused-for-cache"))
+
     def poll(self) -> Optional[int]:
+        self._poll_ipc_events()
         if self.proc is None:
             return self._return_code
         try:
@@ -398,17 +818,62 @@ class PlaybackSession:
             elapsed = max(0.0, now - self._started_at - self._paused_total)
         return elapsed
 
+    def _ipc_time_pos(self) -> Optional[float]:
+        ipc = self.ipc
+        if ipc is None:
+            return None
+        props = ipc.properties
+        value = props.get("time-pos")
+        if value is None:
+            return None
+        try:
+            return max(0.0, float(value))
+        except (TypeError, ValueError):
+            return None
+
     def position(self) -> float:
-        if self.media.is_live or self.media.kind != "movie":
-            return 0.0
-        value = max(0.0, float(self.media.start_position) + self._seek_adjust + self._active_seconds())
+        live_pos = self._ipc_time_pos()
+        if self.media.is_live:
+            return max(0.0, float(live_pos or 0.0))
+        if self.media.kind != "movie" and not self.media.duration:
+            return max(0.0, float(live_pos or 0.0))
+        if live_pos is not None and self.ipc is not None:
+            value = live_pos if not self.media.seekable else max(0.0, live_pos)
+        else:
+            value = max(0.0, float(self.media.start_position) + self._seek_adjust + self._active_seconds())
         duration = float(self.media.duration or 0.0)
         if duration > 0.0:
             value = min(value, duration)
         return max(0.0, value)
 
     def paused(self) -> bool:
+        ipc = self.ipc
+        if ipc is not None and "pause" in ipc.properties:
+            return bool(ipc.properties.get("pause"))
         return self._paused_at is not None
+
+    def buffering(self) -> bool:
+        return bool(self._buffering)
+
+    def volume(self) -> int:
+        return int(self._volume)
+
+    def muted(self) -> bool:
+        return bool(self._muted)
+
+    def subtitle_label(self) -> str:
+        ipc = self.ipc
+        if ipc is None:
+            return "SUBTITLES"
+        sid = ipc.properties.get("sid", None)
+        if sid in (None, "no", False):
+            return "SUBTITLES OFF"
+        return "SUBTITLES ON"
+
+    def show_overlay(self, text: str, duration_ms: int = 3000) -> bool:
+        if self.ipc is not None:
+            return self.ipc.show_text(text, duration_ms)
+        return False
 
     def _send_vlc(self, command: str) -> bool:
         if self.mode != "vlc" or self.proc is None:
@@ -433,7 +898,17 @@ class PlaybackSession:
         return False
 
     def toggle_pause(self) -> bool:
-        """Pause/resume VLC via its rc interface; Chromium is unsupported."""
+        """Pause/resume through mpv IPC or VLC rc."""
+        if self.mode == "mpv":
+            if self.ipc is not None:
+                ok = self.ipc.command("cycle", "pause")
+                if ok:
+                    # Keep immediate overlay feedback in sync before the next
+                    # asynchronous property-change event arrives.
+                    self.ipc.properties["pause"] = not bool(self.ipc.properties.get("pause"))
+                    self.ipc.show_text("PAUSED" if self.ipc.properties["pause"] else "PLAYING", 1400)
+                return ok
+            return False
         if self.mode != "vlc":
             return False
         now = float(self._clock())
@@ -446,8 +921,15 @@ class PlaybackSession:
         return True
 
     def seek_relative(self, delta: float) -> float:
-        """Seek a movie by seconds when the active player supports it."""
-        if self.mode != "vlc" or self.media.is_live or self.media.kind != "movie":
+        """Seek by seconds when the active player supports it."""
+        if self.media.is_live:
+            return self.position()
+        if self.mode == "mpv":
+            if self.ipc is not None:
+                self.ipc.command("seek", round(float(delta), 3), "relative")
+                return self.position()
+            return self.position()
+        if self.mode != "vlc" or self.media.kind != "movie":
             return self.position()
         current = self.position()
         duration = float(self.media.duration or 0.0)
@@ -458,8 +940,84 @@ class PlaybackSession:
         self._send_vlc(f"seek {int(round(max(0.0, float(delta))))}")
         return self.position()
 
+    def seek_absolute(self, target: float) -> float:
+        if self.media.is_live:
+            return self.position()
+        if self.mode == "mpv" and self.ipc is not None:
+            value = max(0.0, float(target))
+            if self.media.duration > 0:
+                value = min(value, max(0.0, float(self.media.duration) - 0.5))
+            self.ipc.command("seek", round(value, 3), "absolute")
+            return value
+        if self.mode == "vlc" and self.media.kind == "movie":
+            current = self.position()
+            return self.seek_relative(float(target) - current)
+        return self.position()
+
+    def adjust_volume(self, delta: int) -> int:
+        if self.mode == "mpv" and self.ipc is not None:
+            self.ipc.command("add", "volume", int(delta))
+            self._volume = max(0, min(130, self._volume + int(delta)))
+            self.ipc.show_text(f"VOLUME {self._volume}%", 1600)
+            return self._volume
+        if self.mode == "vlc":
+            self._volume = max(0, min(130, self._volume + int(delta)))
+            self._send_vlc(f"volume {self._volume}")
+        return self._volume
+
+    def toggle_mute(self) -> bool:
+        if self.mode == "mpv" and self.ipc is not None:
+            self.ipc.command("cycle", "mute")
+            self._muted = not self._muted
+            self.ipc.show_text("MUTED" if self._muted else "SOUND ON", 1600)
+            return self._muted
+        if self.mode == "vlc":
+            self._muted = not self._muted
+            self._send_vlc("volmute" if self._muted else "volmute")
+            return self._muted
+        return False
+
+    def cycle_subtitles(self) -> str:
+        if self.mode == "mpv" and self.ipc is not None:
+            self.ipc.command("cycle", "sub")
+            label = self._mpv_subtitle_text()
+            self.ipc.show_text(label, 1800)
+            return label
+        if self.mode == "vlc":
+            self._send_vlc("subtitle")
+            return "SUBTITLE TRACK CYCLED"
+        return "SUBTITLES UNAVAILABLE"
+
+    def _mpv_subtitle_text(self) -> str:
+        ipc = self.ipc
+        if ipc is None:
+            return "SUBTITLES"
+        try:
+            tracks = ipc.get_property("track-list", timeout=0.25) or []
+        except Exception:
+            tracks = []
+        sid = ipc.get_property("sid", timeout=0.25)
+        subtitles = [
+            track for track in tracks
+            if isinstance(track, dict) and track.get("type") == "sub"
+        ]
+        if sid in (None, "no", False) or not subtitles:
+            return "SUBTITLES OFF" if subtitles else "NO SUBTITLES"
+        selected = next((t for t in subtitles if t.get("selected")), None)
+        if selected is None:
+            return "SUBTITLES ON"
+        title = str(selected.get("title") or selected.get("lang") or "TRACK")
+        return f"SUBTITLES: {title.upper()}"
+
     def stop(self, timeout: float = 3.0) -> None:
         self._stopped_by_user = True
+        if self.ipc is not None:
+            try:
+                self.ipc.command("quit", timeout=0.5)
+            except Exception:
+                pass
+            self.ipc.close()
+            self.ipc = None
         proc = self.proc
         if proc is None:
             return
@@ -499,6 +1057,12 @@ class PlaybackSession:
                 except Exception:
                     pass
         self.poll()
+        if self.ipc_path:
+            try:
+                if os.path.exists(self.ipc_path):
+                    os.unlink(self.ipc_path)
+            except OSError:
+                pass
 
     def close(self) -> None:
         self.stop()
@@ -510,18 +1074,23 @@ class PlaybackSession:
                 pass
 
     def result(self, *, stopped_by_user: Optional[bool] = None) -> PlaybackResult:
-        """Return an honest result from the process state and elapsed time."""
+        """Return an honest result from process state, IPC state and position."""
         code = self.poll()
         stopped = self._stopped_by_user if stopped_by_user is None else bool(stopped_by_user)
         position = self.position()
         duration = float(self.media.duration or 0.0)
+        eof = bool(self._eof) or bool(self.ipc is not None and self.ipc.properties.get("eof-reached"))
         finished = bool(
-            self.media.kind == "movie" and not stopped and code == 0
-            and duration > 0.0 and position >= max(0.0, duration - 3.0)
+            self.media.kind == "movie" and not stopped
+            and ((code == 0 and eof) or (eof and code is None) or (code == 0 and duration > 0.0 and position >= max(0.0, duration - 3.0)))
         )
         if stopped:
-            status = "stopped"
+            # A natural EOF can arrive just before the user stops.
+            status = "completed" if (finished and eof and code in (0, None)) else "stopped"
             error = ""
+        elif self._ipc_error:
+            status = "failed"
+            error = self._ipc_error
         elif code is None:
             status = "failed"
             error = "PLAYER STILL RUNNING"
@@ -543,20 +1112,508 @@ class PlaybackSession:
         )
 
 
-def live_media_for_channel(channel: Any, mode: str = "vlc") -> Tuple[Optional[PlaybackMedia], str]:
-    """Return an external-playback media item for an authorized live channel.
+# ---------------------------------------------------------------------------
+# Persistent mpv host for television channel switching
+# ---------------------------------------------------------------------------
+
+
+class MpvHost:
+    """One long-lived idle mpv process reused for channel changes.
+
+    The host stays alive between channels with an empty black fullscreen
+    window.  Changing channels uses ``loadfile`` over the same IPC socket so
+    the player wrapper/VT handoff starts only once and decoding never overlaps.
+    """
+
+    def __init__(
+        self,
+        *,
+        env: Optional[Mapping[str, str]] = None,
+        availability: Optional[PlayerAvailability] = None,
+        socket_dir: Optional[str] = None,
+        popen: Any = None,
+        clock: Any = time.monotonic,
+    ) -> None:
+        self.env = dict(os.environ if env is None else env)
+        self.availability = availability or detect_player("mpv", env=self.env, socket_dir=socket_dir)
+        self._popen = popen or subprocess.Popen
+        self._clock = clock
+        self.proc: Any = None
+        self.ipc: Optional[MpvIpc] = None
+        self.ipc_path = ""
+        self.error = ""
+        self.media: Optional[PlaybackMedia] = None
+        self.command: list[str] = []
+        self._end_reason = ""
+        self._file_loaded = False
+        self._pending_overlay = ""
+        self._last_position = 0.0
+        self._loaded_at = 0.0
+        self._buffering = False
+        self._volume = 100
+        self._muted = False
+        self._sid = None
+        self._started_at: Optional[float] = None
+        self._paused_at: Optional[float] = None
+        self._paused = False
+        self._return_code: Optional[int] = None
+
+    def start(self) -> bool:
+        if os.geteuid() == 0:
+            self.error = "ROOT LAUNCH BLOCKED"
+            return False
+        if not self.availability.available or not self.availability.executable:
+            self.error = self.availability.reason or "MPV UNAVAILABLE"
+            return False
+        self.ipc_path = _new_ipc_path(self.env, "mpvhost")
+        try:
+            if os.path.exists(self.ipc_path):
+                os.unlink(self.ipc_path)
+        except OSError:
+            pass
+        self.command = [self.availability.executable]
+        self.command.extend(_mpv_common_args(self.env, ipc_socket=self.ipc_path, idle=True))
+        child_env = _mpv_ctx_env(self.env, self.availability.display)
+        try:
+            self.proc = self._popen(
+                self.command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                env=child_env,
+            )
+        except Exception as exc:
+            self.proc = None
+            self.error = f"{type(exc).__name__}: {exc}"
+            return False
+        ipc = MpvIpc(self.ipc_path, connect_timeout=5.0)
+        if not ipc.connect():
+            self.error = ipc.error or "MPV IPC CONNECTION FAILED"
+            # Keep process handle so close() can reap it.
+            self.terminate()
+            return False
+        self.ipc = ipc
+        for idx, name in enumerate(
+            ("pause", "time-pos", "duration", "eof-reached", "paused-for-cache",
+             "volume", "mute", "sid", "idle-active", "core-idle", "media-title"), start=1,
+        ):
+            ipc.observe(name, idx)
+        self._started_at = float(self._clock())
+        return True
+
+    def alive(self) -> bool:
+        if self.proc is None:
+            return False
+        try:
+            code = self.proc.poll()
+        except Exception:
+            code = None
+        if code is not None:
+            self._return_code = int(code)
+            return False
+        return True
+
+    def load(self, media: PlaybackMedia, *, overlay: str = "") -> bool:
+        """Switch the persistent host to one media item."""
+        ipc = self.ipc
+        if ipc is None or not self.alive():
+            return False
+        self.media = media
+        self._end_reason = ""
+        self._file_loaded = False
+        self._last_position = 0.0
+        self.error = ""
+        self._pending_overlay = ""
+        self._buffering = False
+        self._loaded_at = float(self._clock())
+        source = media.source
+        if not source:
+            self.error = "NO MEDIA SOURCE"
+            return False
+        options = ""
+        if not media.is_live and media.start_position >= 0.5 and media.seekable:
+            options = f"start={float(media.start_position):.2f}"
+        args: List[Any] = ["loadfile", source, "replace", -1]
+        if options:
+            args.append(options)
+        ok = ipc.command(*args, timeout=1.5)
+        if not ok:
+            self.error = "MPV LOADFILE FAILED"
+            return False
+        if media.subtitle_file:
+            ipc.send_command("sub-add", media.subtitle_file, "select")
+        elif media.subtitle_off:
+            ipc.send_command("set_property", "sid", "no")
+        ipc.send_command("set_property", "pause", False)
+        self._paused = False
+        if overlay:
+            self._pending_overlay = overlay
+            ipc.show_text(overlay, 3500)
+        return True
+
+    def stop_media(self) -> None:
+        """Stop decoding but keep the black fullscreen host window alive."""
+        if self.ipc is not None:
+            self.ipc.command("stop", timeout=0.8)
+        self.media = None
+        self._file_loaded = False
+        self._end_reason = "stop"
+
+    def drain_events(self) -> List[Dict[str, Any]]:
+        ipc = self.ipc
+        if ipc is None:
+            return []
+        events = ipc.drain_events()
+        for event in events:
+            if str(event.get("event") or "") == "end-file":
+                self._end_reason = str(event.get("reason") or "")
+                if self._end_reason == "error" and not self.error:
+                    self.error = "VIDEO PLAYBACK ERROR"
+            elif str(event.get("event") or "") in ("file-loaded", "playback-restart"):
+                self._file_loaded = True
+                if self._pending_overlay:
+                    ipc.show_text(self._pending_overlay, 3500)
+                    self._pending_overlay = ""
+        props = ipc.properties
+        raw_pos = props.get("time-pos")
+        if raw_pos is not None:
+            try:
+                self._last_position = max(0.0, float(raw_pos))
+            except (TypeError, ValueError):
+                pass
+        self._buffering = bool(props.get("paused-for-cache") or props.get("core-idle"))
+        if props.get("volume") is not None:
+            try:
+                self._volume = int(round(float(props.get("volume"))))
+            except (TypeError, ValueError):
+                pass
+        self._muted = bool(props.get("mute"))
+        if props.get("sid") is not None:
+            self._sid = props.get("sid")
+        if "pause" in props:
+            self._paused = bool(props.get("pause"))
+        return events
+
+    def end_reason(self) -> str:
+        self.drain_events()
+        if self._end_reason:
+            return self._end_reason
+        ipc = self.ipc
+        if ipc is not None and ipc.properties.get("eof-reached"):
+            return "eof"
+        if ipc is not None and ipc.properties.get("idle-active") and self.media is not None:
+            return "idle"
+        return ""
+
+    def is_idle(self) -> bool:
+        ipc = self.ipc
+        return bool(ipc is not None and ipc.properties.get("idle-active"))
+
+    def pending_eof(self) -> bool:
+        ipc = self.ipc
+        return bool(ipc is not None and ipc.properties.get("eof-reached"))
+
+    def position(self) -> float:
+        ipc = self.ipc
+        if ipc is None:
+            return 0.0
+        value = ipc.properties.get("time-pos")
+        if value is None:
+            return max(0.0, self._last_position)
+        try:
+            return max(0.0, float(value))
+        except (TypeError, ValueError):
+            return 0.0
+
+    def paused(self) -> bool:
+        ipc = self.ipc
+        if ipc is not None and "pause" in ipc.properties:
+            return bool(ipc.properties.get("pause"))
+        return bool(self._paused)
+
+    def buffering(self) -> bool:
+        self.drain_events()
+        return bool(self._buffering)
+
+    def volume(self) -> int:
+        return int(self._volume)
+
+    def muted(self) -> bool:
+        return bool(self._muted)
+
+    def toggle_pause(self) -> bool:
+        if self.ipc is None:
+            return False
+        ok = self.ipc.command("cycle", "pause")
+        if ok:
+            self._paused = not bool(self._paused)
+            self.ipc.properties["pause"] = self._paused
+            self.ipc.show_text("PAUSED" if self._paused else "PLAYING", 1400)
+        return ok
+
+    def seek_relative(self, delta: float) -> bool:
+        if self.ipc is None:
+            return False
+        return self.ipc.command("seek", round(float(delta), 3), "relative")
+
+    def seek_absolute(self, target: float) -> bool:
+        if self.ipc is None:
+            return False
+        return self.ipc.command("seek", round(max(0.0, float(target)), 3), "absolute")
+
+    def adjust_volume(self, delta: int) -> int:
+        if self.ipc is not None:
+            self.ipc.command("add", "volume", int(delta), timeout=0.5)
+            self._volume = max(0, min(130, self._volume + int(delta)))
+            self.ipc.show_text(f"VOLUME {self._volume}%", 1600)
+        return self._volume
+
+    def toggle_mute(self) -> bool:
+        if self.ipc is not None:
+            self.ipc.command("cycle", "mute", timeout=0.5)
+            self._muted = not self._muted
+            self.ipc.show_text("MUTED" if self._muted else "SOUND ON", 1600)
+        return self._muted
+
+    def cycle_subtitles(self) -> str:
+        if self.ipc is None:
+            return "SUBTITLES UNAVAILABLE"
+        self.ipc.command("cycle", "sub", timeout=0.5)
+        label = self._subtitle_text()
+        self.ipc.show_text(label, 1800)
+        return label
+
+    def _subtitle_text(self) -> str:
+        ipc = self.ipc
+        if ipc is None:
+            return "SUBTITLES"
+        tracks = ipc.get_property("track-list", timeout=0.25) or []
+        subtitles = [t for t in tracks if isinstance(t, dict) and t.get("type") == "sub"]
+        sid = ipc.properties.get("sid")
+        if not subtitles:
+            return "NO SUBTITLES"
+        if sid in (None, "no", False):
+            return "SUBTITLES OFF"
+        selected = next((t for t in subtitles if t.get("selected")), None)
+        if selected is None:
+            return "SUBTITLES ON"
+        title = str(selected.get("title") or selected.get("lang") or "TRACK")
+        return f"SUBTITLES: {title.upper()}"
+
+    def show_text(self, text: str, duration_ms: int = 3000) -> bool:
+        if self.ipc is None:
+            return False
+        return self.ipc.show_text(text, duration_ms)
+
+    def terminate(self) -> None:
+        proc = self.proc
+        if proc is not None and self.alive():
+            pid = getattr(proc, "pid", None)
+            try:
+                if pid:
+                    os.killpg(os.getpgid(int(pid)), signal.SIGTERM)
+                else:
+                    proc.terminate()
+            except (OSError, ProcessLookupError, AttributeError, TypeError, ValueError):
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+            try:
+                proc.wait(timeout=2.0)
+            except Exception:
+                try:
+                    if pid:
+                        os.killpg(os.getpgid(int(pid)), signal.SIGKILL)
+                    else:
+                        proc.kill()
+                except Exception:
+                    pass
+                try:
+                    proc.wait(timeout=1.0)
+                except Exception:
+                    pass
+
+    def close(self) -> None:
+        if self.ipc is not None:
+            try:
+                self.ipc.command("quit", timeout=0.5)
+            except Exception:
+                pass
+            self.ipc.close()
+            self.ipc = None
+        self.terminate()
+        if self.ipc_path:
+            try:
+                if os.path.exists(self.ipc_path):
+                    os.unlink(self.ipc_path)
+            except OSError:
+                pass
+
+
+# ---------------------------------------------------------------------------
+# Read-only SSHFS movie access (no full movie copy)
+# ---------------------------------------------------------------------------
+
+
+class SshfsMount:
+    """Read-only SSHFS mount of the R510 movie library.
+
+    Streaming a movie through a read-only FUSE mount lets mpv seek, read
+    subtitles and decode directly without copying the whole file to Kali.
+    """
+
+    def __init__(
+        self,
+        ssh_host: str,
+        remote_root: str,
+        *,
+        env: Optional[Mapping[str, str]] = None,
+        mount_root: str = "",
+        sshfs_bin: Optional[str] = None,
+        timeout: float = 12.0,
+    ) -> None:
+        self.host = str(ssh_host or "").strip()
+        self.remote_root = str(remote_root or "").strip() or "/"
+        self.env = dict(os.environ if env is None else env)
+        self.timeout = max(1.0, float(timeout))
+        self.mount_root = (
+            mount_root
+            or _env_value(self.env, SSHFS_MOUNT_ENV)
+            or os.path.join(os.path.expanduser("~"), ".cache", "catflix", "sshfs")
+        )
+        self.sshfs_bin = sshfs_bin or _env_value(self.env, SSHFS_BIN_ENV) or shutil.which("sshfs") or ""
+        digest = hashlib.sha1(f"{self.host}:{self.remote_root}".encode("utf-8")).hexdigest()[:10]
+        safe_host = "".join(ch for ch in self.host if ch.isalnum() or ch in "._-")[:24] or "r510"
+        self.mountpoint = os.path.join(
+            os.path.abspath(os.path.expanduser(self.mount_root)), f"{safe_host}-{digest}",
+        )
+        self.mounted = False
+        self.error = ""
+        self._we_mounted = False
+
+    def is_mounted(self) -> bool:
+        try:
+            with open("/proc/self/mountinfo", "r", encoding="utf-8", errors="replace") as handle:
+                target = os.path.abspath(self.mountpoint)
+                for line in handle:
+                    parts = line.split()
+                    if len(parts) > 4 and parts[4] == target:
+                        return True
+        except OSError:
+            return False
+        return False
+
+    def mount(self) -> str:
+        if not self.host or not self.sshfs_bin:
+            self.error = "SSHFS NOT AVAILABLE"
+            return ""
+        if self.is_mounted():
+            self.mounted = True
+            return self.mountpoint
+        try:
+            os.makedirs(self.mountpoint, mode=0o700, exist_ok=True)
+        except OSError as exc:
+            self.error = f"SSHFS MOUNT DIR FAILED: {type(exc).__name__}"
+            return ""
+        options = (
+            "BatchMode=yes,ConnectTimeout=8,ro,reconnect,ServerAliveInterval=15,"
+            "ServerAliveCountMax=3,StrictHostKeyChecking=yes,kernel_cache"
+        )
+        cmd = [self.sshfs_bin, f"{self.host}:{self.remote_root}", self.mountpoint, "-o", options]
+        child_env = dict(self.env)
+        try:
+            proc = subprocess.run(
+                cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                timeout=self.timeout, env=child_env, text=True,
+            )
+        except subprocess.TimeoutExpired:
+            self.error = "SSHFS MOUNT TIMED OUT"
+            self._cleanup_failed_mount()
+            return ""
+        except OSError as exc:
+            self.error = f"SSHFS FAILED: {type(exc).__name__}"
+            return ""
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+            self.error = "SSHFS MOUNT FAILED" + (f": {detail[-1][:80]}" if detail else "")
+            self._cleanup_failed_mount()
+            return ""
+        self.mounted = True
+        self._we_mounted = True
+        return self.mountpoint
+
+    def local_path(self, remote_path: str) -> str:
+        """Map one validated remote media path into the mounted library."""
+        root = os.path.abspath(os.path.normpath(self.remote_root))
+        target = os.path.abspath(os.path.normpath(str(remote_path or "")))
+        if target == root:
+            return self.mountpoint
+        prefix = root.rstrip("/") + "/"
+        if not target.startswith(prefix):
+            raise ValueError("Remote path is outside the mounted library")
+        relative = target[len(prefix):]
+        candidate = os.path.abspath(os.path.join(self.mountpoint, relative))
+        if not candidate.startswith(os.path.abspath(self.mountpoint) + os.sep):
+            raise ValueError("Remote path escaped the mount")
+        return candidate
+
+    def _cleanup_failed_mount(self) -> None:
+        try:
+            os.rmdir(self.mountpoint)
+        except OSError:
+            pass
+
+    def unmount(self) -> None:
+        if not self.mounted:
+            return
+        self.mounted = False
+        if not self._we_mounted:
+            return
+        self._we_mounted = False
+        for binary in ("fusermount3", "fusermount"):
+            found = shutil.which(binary)
+            if not found:
+                continue
+            try:
+                subprocess.run(
+                    [found, "-u", self.mountpoint], stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6.0,
+                )
+                if not self.is_mounted():
+                    return
+            except Exception:
+                continue
+        try:
+            subprocess.run(
+                ["umount", self.mountpoint], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6.0,
+            )
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------------
+# Native media helpers
+# ---------------------------------------------------------------------------
+
+
+def live_media_for_channel(channel: Any, mode: str = "mpv") -> Tuple[Optional[PlaybackMedia], str]:
+    """Return a native-playback media item for an authorized live channel.
 
     Only the verified public TV channels (CH 34-37) are supported.  CH 47
-    Aviation remains the authorized still-image ASCII camera and is never
-    replaced or remapped.  Synthetic test sources stay in ASCII Theater.
+    Aviation remains the authorized still-image camera and official viewing
+    pages, never remapped.  Synthetic test sources stay in ASCII mode because
+    they are not real media streams.
     """
     channel_id = str(getattr(channel, "id", "") or "")
     from channels import LIVE_KEYS
 
     if channel_id not in LIVE_KEYS:
         if channel_id == "aviation_live":
-            return None, "CH 47 AVIATION IS A STILL-IMAGE ASCII CAMERA; NO FULLSCREEN VIDEO SOURCE"
-        return None, "FULLSCREEN LIVE PLAYBACK IS AVAILABLE FOR CH 34-37 ONLY"
+            return None, "CH 47 AVIATION IS A STILL-IMAGE CAMERA; PRESS Y FOR OFFICIAL VIEWING PAGE"
+        return None, "NATIVE LIVE PLAYBACK IS AVAILABLE FOR CH 34-37 ONLY"
     source: Any = None
     player = getattr(channel, "_player", None)
     if player is not None:
@@ -579,10 +1636,10 @@ def live_media_for_channel(channel: Any, mode: str = "vlc") -> Tuple[Optional[Pl
     if source is None:
         return None, status or "NO AUTHORIZED LIVE SOURCE AVAILABLE"
     if getattr(source, "synthetic", False) or str(getattr(source, "url", "")).startswith("synthetic://"):
-        return None, "SYNTHETIC LIVE TEST SOURCE PLAYS IN ASCII THEATER"
+        return None, "SYNTHETIC LIVE TEST SOURCE IS ASCII VIDEO TEST MODE ONLY"
     url = str(getattr(source, "url", "") or "")
     if not url.lower().startswith(("http://", "https://")):
-        return None, "LIVE SOURCE DOES NOT SUPPORT FULLSCREEN PLAYBACK"
+        return None, "LIVE SOURCE DOES NOT SUPPORT NATIVE PLAYBACK"
     page = str(getattr(source, "source_page", "") or "")
     browser_source = page if page.lower().startswith(("http://", "https://")) else url
     name = str(getattr(channel, "name", channel_id) or channel_id)
@@ -595,6 +1652,8 @@ def live_media_for_channel(channel: Any, mode: str = "vlc") -> Tuple[Optional[Pl
             browser_source=browser_source,
             is_live=True,
             source_label=label,
+            channel_key=channel_id,
+            seekable=False,
         ),
         "",
     )
@@ -653,8 +1712,9 @@ def draw_playback_chooser(
             marker = ">" if idx == selected else " "
             frame.text(0, y, _clip(f"{marker}{PLAYBACK_SHORT_LABELS[mode]}", w), SELECT_BAR if idx == selected else WHITE)
         return
-    pw = min(68, max(28, w - 4))
-    ph = 15
+    pw = min(72, max(32, w - 4))
+    content_rows = 4 + total + 9  # header + modes + details/notes/hints
+    ph = min(max(15, content_rows), max(10, h - 2))
     px = max(0, (w - pw) // 2)
     py = max(0, (h - ph) // 2)
     px, py, pw, ph = min(px, max(0, w - pw)), min(py, max(0, h - ph)), min(pw, w), min(ph, h)
@@ -667,7 +1727,7 @@ def draw_playback_chooser(
             break
         info = avail_map.get(mode)
         if mode == "ascii":
-            status = "READY"
+            status = "READY (EXPERIMENTAL)"
         else:
             status = info.short_reason if info is not None else "CHECK"
         label = f"{PLAYBACK_LABELS[mode]}  ·  {status}"
@@ -688,21 +1748,27 @@ def draw_playback_chooser(
         detail = f"UNAVAILABLE - {chosen_info.reason}"
     else:
         detail = PLAYBACK_DESCRIPTIONS[chosen]
-    if py + 8 < py + ph - 2:
+    detail_y = current_y + 2
+    if detail_y < py + ph - 2:
         for offset, line in enumerate(_wrap_lines(detail, inner_w, 2)):
-            y = py + 8 + offset
-            if y >= py + ph - 2:
+            y = detail_y + offset
+            if y >= py + ph - 3:
                 break
             frame.text(px + 2, y, line, SKY, max_width=inner_w)
-    if py + 11 < py + ph - 2:
-        frame.text(px + 2, py + 11, _clip("PREFERENCE SAVED FOR MOVIES AND LIVE TV. FALLS BACK TO ASCII.", inner_w), DIM, max_width=inner_w)
+    note_y = py + ph - 4
+    if note_y > detail_y + 1:
+        frame.text(px + 2, note_y, _clip("PREFERENCE SAVED. NATIVE PLAYBACK NEVER FALLS BACK TO ASCII AUTOMATICALLY.", inner_w), DIM, max_width=inner_w)
     hint = "↑↓ CHOOSE  ENTER APPLY  ESC BACK" if not ascii_only else "^v CHOOSE  ENTER APPLY  ESC BACK"
-    if py + 13 < py + ph - 1:
-        frame.text(px + 2, py + 13, _clip(hint, inner_w), CYAN, max_width=inner_w)
+    if py + ph - 2 < py + ph:
+        frame.text(px + 2, py + ph - 2, _clip(hint, inner_w), CYAN, max_width=inner_w)
 
 
 __all__ = [
     "DEFAULT_PLAYBACK_MODE",
+    "MPV_BIN_ENV",
+    "MpvHost",
+    "MpvIpc",
+    "NATIVE_MODES",
     "PLAYBACK_DESCRIPTIONS",
     "PLAYBACK_LABELS",
     "PLAYBACK_MODES",
@@ -711,11 +1777,15 @@ __all__ = [
     "PlaybackResult",
     "PlaybackSession",
     "PlayerAvailability",
+    "SshfsMount",
     "browser_uri",
     "build_command",
     "detect_all_players",
+    "detect_hardware_decode",
     "detect_player",
     "draw_playback_chooser",
+    "hardware_decode_summary",
+    "is_native_mode",
     "live_media_for_channel",
     "normalize_playback_mode",
     "valid_playback_mode",
