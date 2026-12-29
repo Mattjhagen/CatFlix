@@ -99,15 +99,18 @@ from youtube_official import parse_youtube_target, youtube_search_url
 from youtube_service import YouTubeService
 from playback import (
     DEFAULT_PLAYBACK_MODE,
+    MpvHost,
     PLAYBACK_DESCRIPTIONS,
     PLAYBACK_LABELS,
     PLAYBACK_MODES,
     PlaybackMedia,
     PlaybackResult,
     PlaybackSession,
+    SshfsMount,
     detect_all_players,
     detect_player,
     draw_playback_chooser,
+    is_native_mode,
     live_media_for_channel,
     normalize_playback_mode,
     valid_playback_mode,
@@ -117,6 +120,7 @@ from channels.classics import EPISODES as CLASSICS_EPISODES
 from channels import (
     ALL_KEYS,
     CHANNELS,
+    LIVE_KEYS,
     MENU_ITEMS,
     SCRIPTED_KEYS,
     SHUFFLE_INFO,
@@ -2565,6 +2569,7 @@ class MattFlixApp:
         cast_manager: Any = None,
         jellyfin_client: Any = None,
         remote_manager: Any = None,
+        native_host_factory: Any = None,
     ) -> None:
         self.renderer = renderer
         self.stdscr = stdscr
@@ -2695,6 +2700,10 @@ class MattFlixApp:
         self.playback_chooser_selected = 0
         self.playback_chooser_context = "live"
         self.last_playback_result: Optional[PlaybackResult] = None
+        self._native_active = False
+        self._native_host_factory = native_host_factory
+        self._sshfs_mounts: List[Any] = []
+        self.last_native_action: Tuple[str, str] = ("exit", "")
         self.settings_store = settings_store if settings_store is not None else AppSettingsStore()
         try:
             self.app_settings = self.settings_store.load()
@@ -3548,28 +3557,46 @@ class MattFlixApp:
             self.controller.suspend()
             return
         if mode == "ascii":
-            self.notify("Playback: ASCII Theater", seconds=2.0)
+            self.notify("Playback: ASCII Video (Experimental)", seconds=2.0)
             return
         channel = self.controller.pending or self.controller.current
         if channel is None:
-            self.notify("NO CHANNEL SELECTED - STAYING IN ASCII THEATER", seconds=2.5)
+            self.notify("NO CHANNEL SELECTED - NATIVE PLAYBACK NOT STARTED", seconds=2.5)
+            return
+        key = str(getattr(channel, "id", "") or self.controller.channel_key)
+        if self._native_video_key(key):
+            self._maybe_auto_native(key)
             return
         media, error = live_media_for_channel(channel, mode)
         if media is None:
-            self.notify((error or "NO FULLSCREEN LIVE SOURCE") + " - STAYING IN ASCII THEATER", seconds=3.0)
+            self.notify(error or "NO NATIVE MEDIA AVAILABLE FOR THIS CHANNEL", seconds=3.0)
             return
         result = self._run_graphical_playback(media, mode)
         if result.status in ("failed", "fallback"):
-            self.notify((result.error or "FULLSCREEN PLAYER FAILED") + " - STAYING IN ASCII THEATER", seconds=3.0)
+            self.notify(result.error or "FULLSCREEN PLAYER FAILED", seconds=3.0)
         elif result.status == "stopped":
             self.notify("RETURNED TO MATTFLIX", seconds=2.0)
         else:
             self.notify("FULLSCREEN PLAYER CLOSED - RETURNED TO MATTFLIX", seconds=2.0)
 
+    def _stopped_playback_result(self, session: Any, action: str, target: str = "") -> PlaybackResult:
+        try:
+            session.stop()
+        except Exception:
+            pass
+        result = session.result(stopped_by_user=True)
+        result.action = str(action or "exit")
+        result.target = str(target or "")
+        return result
+
     def _monitor_playback_session(self, session: Any, media: PlaybackMedia) -> PlaybackResult:
-        """Wait for the player while Spotlight and keyboard can still return."""
+        """Wait for the player while remote and keyboard controls stay active."""
         interval = max(0.001, float(getattr(self, "_playback_poll_interval", 0.05)))
         skip_at = float(getattr(media, "skip_credits_at", 0.0) or 0.0)
+        key = str(getattr(media, "channel_key", "") or self.controller.channel_key or "")
+        state: Dict[str, Any] = {"start_over": False}
+        digits: Dict[str, Any] = {"buffer": None, "deadline": 0.0}
+        buffering_shown = False
         while True:
             code = session.poll()
             if code is not None:
@@ -3586,43 +3613,115 @@ class MattFlixApp:
                         status="completed", mode=getattr(session, "mode", ""),
                         position=float(media.duration or position), finished=True, error="",
                     )
-            key = -1
-            try:
-                key = self.stdscr.getch()
-            except Exception:
-                key = -1
-            if key not in (-1, None):
-                if key in (ord("q"), ord("Q"), 27):
-                    session.stop()
-                    return session.result(stopped_by_user=True)
-                if key == ord(" "):
-                    session.toggle_pause()
-                elif key == curses.KEY_RIGHT:
-                    session.seek_relative(10.0)
-                elif key == curses.KEY_LEFT:
-                    session.seek_relative(-10.0)
-            spot = self.spotlight
-            if spot is not None:
-                drainer = getattr(spot, "drain_actions", None)
-                actions: List[Any] = []
-                if callable(drainer):
+            resolved = self._native_resolve_digits(digits, session, force=False)
+            if resolved is not None:
+                name, value = resolved
+                return self._stopped_playback_result(session, name, value)
+            action: Optional[Tuple[str, str]] = None
+            for _ in range(32):
+                try:
+                    key_code = self._read_normalized_input()
+                except Exception:
+                    key_code = -1
+                if key_code in (-1, None):
+                    break
+                if key_code == curses.KEY_RESIZE:
                     try:
-                        actions = list(drainer() or [])
+                        self.handle_resize()
                     except Exception:
-                        actions = []
-                for action in actions:
-                    kind = str(getattr(action, "kind", "") or "")
-                    if kind == "pointer_double":
-                        # Double-press Top returns to MattFlix and restores the
-                        # previous menu/guide/browser selection.
-                        session.stop()
-                        return session.result(stopped_by_user=True)
-                    if kind == "pointer_single":
-                        session.toggle_pause()
-                    elif kind == "next":
-                        session.seek_relative(10.0)
-                    elif kind == "back":
-                        session.seek_relative(-10.0)
+                        pass
+                    continue
+                if self._spotlight_suppresses(key_code):
+                    continue
+                mapped = ""
+                if self.remote_manager is not None:
+                    try:
+                        translation = self.remote_manager.translate_key(key_code)
+                    except Exception:
+                        translation = None
+                    if translation is not None:
+                        if translation.suppressed:
+                            continue
+                        if translation.action:
+                            mapped = translation.action
+                if mapped:
+                    action = self._native_action(mapped, session, key, state, digits)
+                else:
+                    action = self._native_key(key_code, session, key, state, digits)
+                if action:
+                    break
+            if action is None:
+                spot = self.spotlight
+                if spot is not None:
+                    drainer = getattr(spot, "drain_actions", None)
+                    actions: List[Any] = []
+                    if callable(drainer):
+                        try:
+                            actions = list(drainer() or [])
+                        except Exception:
+                            actions = []
+                    for event in actions:
+                        kind = str(getattr(event, "kind", "") or "")
+                        mapped = ""
+                        if self.remote_manager is not None:
+                            try:
+                                translation = self.remote_manager.translate_spotlight(kind)
+                            except Exception:
+                                translation = None
+                            if translation is not None:
+                                if translation.suppressed:
+                                    continue
+                                if translation.action:
+                                    mapped = translation.action
+                        if mapped:
+                            action = self._native_action(mapped, session, key, state, digits)
+                        elif kind == "pointer_double":
+                            action = ("exit", "")
+                        elif kind == "pointer_single":
+                            action = self._native_action("play_pause", session, key, state, digits)
+                        elif kind == "next":
+                            action = self._native_action("fast_forward", session, key, state, digits)
+                        elif kind == "back":
+                            action = self._native_action("rewind", session, key, state, digits)
+                        if action:
+                            break
+            if action is not None:
+                name, value = action
+                if name == "tune":
+                    return self._stopped_playback_result(session, "tune", value)
+                if name == "home":
+                    return self._stopped_playback_result(session, "home", value)
+                if name == "guide":
+                    return self._stopped_playback_result(session, "guide", value)
+                if name == "last_channel":
+                    return self._stopped_playback_result(session, "last_channel", value)
+                if name in ("exit", "terminal"):
+                    return self._stopped_playback_result(session, "exit", value)
+            if state.pop("start_over_request", False):
+                if media.kind == "movie" and not media.is_live:
+                    try:
+                        session.seek_absolute(0.0)
+                    except Exception:
+                        pass
+                    self._control_show(session, "START OVER", 1400)
+                else:
+                    return self._stopped_playback_result(session, "start_over", "")
+            if state.pop("go_live_request", False):
+                if media.is_live:
+                    self._control_show(session, "LIVE", 1200)
+                else:
+                    return self._stopped_playback_result(session, "go_live", "")
+            buffering = False
+            try:
+                buf_fn = getattr(session, "buffering", None)
+                buffering = bool(buf_fn()) if callable(buf_fn) else False
+            except Exception:
+                buffering = False
+            if buffering and not buffering_shown:
+                buffering_shown = True
+                self._control_show(session, "BUFFERING...", 1600)
+            elif not buffering:
+                buffering_shown = False
             time.sleep(interval)
 
     def _save_playback_result(self, media: PlaybackMedia, result: PlaybackResult) -> None:
@@ -3668,6 +3767,11 @@ class MattFlixApp:
                 error = str(getattr(session, "error", "") or "PLAYER START FAILED")
                 result = PlaybackResult("failed", mode, position=start_pos, error=error)
             else:
+                if media.title:
+                    try:
+                        session.show_overlay(media.title, 3200)
+                    except Exception:
+                        pass
                 result = self._monitor_playback_session(session, media)
             self._save_playback_result(media, result)
             self.last_playback_result = result
@@ -4126,10 +4230,13 @@ class MattFlixApp:
                 return False
         mode = DESTINATION_MODE.get(dest, self.playback_mode)
         play_dest = dest if dest in DESTINATION_MODE else f"local_{mode}"
-        if movie is not None and mode in ("vlc", "chromium"):
+        if movie is not None and is_native_mode(mode):
             return self._play_movie_external(
                 movie, from_beginning=from_beginning, mode_override=mode, destination=play_dest,
             )
+        if movie is None:
+            self.notify("MOVIE NOT FOUND IN LOCAL CATALOG", seconds=2.4)
+            return False
         return self._play_cinema_movie_ascii(movie_id, from_beginning=from_beginning)
 
     def _play_movie_external(
@@ -4141,21 +4248,18 @@ class MattFlixApp:
         label = PLAYBACK_LABELS.get(mode, mode)
         availability = detect_player(mode, env=self._player_env, socket_dir=self._player_socket_dir)
         if not availability.available:
-            ok = self._play_cinema_movie_ascii(movie.movie_id, from_beginning=from_beginning)
-            self.notify(f"{label.upper()} UNAVAILABLE - {availability.reason} - ASCII THEATER", seconds=3.0)
-            return ok
-        if movie.source == "synthetic":
-            ok = self._play_cinema_movie_ascii(movie.movie_id, from_beginning=from_beginning)
-            self.notify("SYNTHETIC TEST MOVIE PLAYS IN ASCII THEATER", seconds=2.8)
-            return ok
-        try:
-            path = self.cinema_service.materialize_movie(movie)
-        except Exception:
-            path = None
-        if not path:
-            ok = self._play_cinema_movie_ascii(movie.movie_id, from_beginning=from_beginning)
-            self.notify("MOVIE FILE UNAVAILABLE - USING ASCII THEATER", seconds=2.8)
-            return ok
+            # Native playback never silently falls back to ASCII video.
+            self.notify(
+                f"{label.upper()} UNAVAILABLE - {availability.reason} - SELECT ASCII VIDEO (EXPERIMENTAL) TO CONVERT",
+                seconds=3.4,
+            )
+            return False
+        if str(getattr(movie, "source", "")) == "synthetic":
+            self.notify(
+                "SYNTHETIC TEST FOOTAGE HAS NO NATIVE FILE - SELECT ASCII VIDEO (EXPERIMENTAL)",
+                seconds=3.2,
+            )
+            return False
         start = self._movie_resume_start(movie, from_beginning=from_beginning)
         skip_credits_at = 0.0
         try:
@@ -4164,18 +4268,63 @@ class MattFlixApp:
                 skip_credits_at = float(markers.get("credits_start", 0.0) or 0.0)
         except Exception:
             skip_credits_at = 0.0
-        media = PlaybackMedia(
-            kind="movie", title=movie.title, source=str(path), browser_source=str(path),
-            movie_id=movie.movie_id, start_position=start, duration=movie.effective_duration,
-            skip_credits_at=skip_credits_at,
-        )
-        result = self._run_graphical_playback(media, mode)
-        if result.status in ("failed", "fallback"):
-            ok = self._play_cinema_movie_ascii(
-                movie.movie_id, from_beginning=(from_beginning and result.position <= 0.5),
+        try:
+            media, error = self._prepare_native_movie_media(
+                movie, start,
+                channel_key=str(getattr(self, "controller", None).channel_key if getattr(self, "controller", None) else ""),
             )
-            self.notify((result.error or "FULLSCREEN PLAYER FAILED") + " - USING ASCII THEATER", seconds=3.0)
-            return ok
+            if media is None:
+                self.notify(error or "MOVIE FILE UNAVAILABLE", seconds=3.0)
+                return False
+            media = PlaybackMedia(
+                kind=media.kind, title=media.title, source=media.source,
+                browser_source=media.browser_source, is_live=media.is_live,
+                movie_id=media.movie_id, start_position=start,
+                duration=media.duration, source_label=media.source_label,
+                skip_credits_at=skip_credits_at, subtitle_file=media.subtitle_file,
+                subtitle_off=media.subtitle_off, channel_key=media.channel_key,
+                schedule_key=media.schedule_key, seekable=media.seekable,
+            )
+            result = self._run_graphical_playback(media, mode)
+        finally:
+            self._release_remote_mounts()
+        action = str(getattr(result, "action", "") or "")
+        target = str(getattr(result, "target", "") or "")
+        if action == "tune" and target:
+            if self.media_detail is not None:
+                self.close_media_detail()
+            if self.cinema_browser is not None:
+                self.close_cinema_browser()
+            self._tune(target)
+            return True
+        if action == "last_channel" and self._previous_channel_key:
+            if self.media_detail is not None:
+                self.close_media_detail()
+            if self.cinema_browser is not None:
+                self.close_cinema_browser()
+            self.toggle_last_channel()
+            return True
+        if action == "home":
+            if self.media_detail is not None:
+                self.close_media_detail()
+            if self.cinema_browser is not None:
+                self.close_cinema_browser()
+            self.open_home()
+            return True
+        if action == "guide":
+            if self.media_detail is not None:
+                self.close_media_detail()
+            if self.cinema_browser is not None:
+                self.close_cinema_browser()
+            self.open_guide()
+            return True
+        if result.status in ("failed", "fallback"):
+            self.notify(
+                (result.error or "FULLSCREEN PLAYER FAILED")
+                + " - SELECT ASCII VIDEO (EXPERIMENTAL) TO CONVERT",
+                seconds=3.4,
+            )
+            return False
         if result.status == "completed":
             next_episode = self.cinema_service.next_episode(movie)
             is_episode = str(getattr(movie, "media_kind", "") or "") == "episode"
@@ -4403,6 +4552,1038 @@ class MattFlixApp:
             else:
                 self.ambient_mode = False
                 self.ambient_brand_timer = 0.0
+        if not self.cat_mode and not self._native_active:
+            self._maybe_auto_native(key)
+
+    # -- MattFlix 2.6 native fullscreen television -------------------------
+
+    def _native_video_key(self, key: str) -> bool:
+        return key in LIVE_KEYS or key in CINEMA_ACTIVE_KEYS
+
+    def _tune_in_native(self, key: str) -> bool:
+        """Tune a target channel while the native player loop is active."""
+        if key not in TUNABLE_KEYS:
+            return False
+        self._tune(key)
+        try:
+            self.controller.update(max(1.0, float(self.controller.TRANSITION_SECONDS) + 0.2))
+        except Exception:
+            pass
+        return True
+
+    def _maybe_auto_native(self, key: str) -> bool:
+        """Start native playback automatically for a video-backed channel."""
+        if self.cat_mode or self._native_active or not self._native_video_key(key):
+            return False
+        if not is_native_mode(self.playback_mode):
+            return False
+        if (
+            self.home_open or self.home_settings_open or self.guide_open
+            or self.playback_chooser_open or self.cinema_browser is not None
+            or self.media_detail is not None or self.youtube_app is not None
+        ):
+            return False
+        channel = self._current_channel()
+        if channel is None or str(getattr(channel, "id", "")) != key:
+            return False
+        availability = detect_player(self.playback_mode, env=self._player_env, socket_dir=self._player_socket_dir)
+        if not availability.available:
+            # Never let terminal ASCII conversion replace native video silently.
+            try:
+                channel.suspend()
+            except Exception:
+                pass
+            self.notify(
+                (availability.reason or "NATIVE PLAYER UNAVAILABLE")
+                + " - PRESS P TO CHOOSE ASCII VIDEO (EXPERIMENTAL) FOR TESTING",
+                seconds=3.6,
+            )
+            return False
+        if key in LIVE_KEYS:
+            media, _error = live_media_for_channel(channel, self.playback_mode)
+            if media is None:
+                # No authorized live source right now, or explicit synthetic
+                # test mode.  The channel shows its own offline slate; no
+                # terminal ASCII decoder is started for a real source.
+                message = _error or "NO AUTHORIZED LIVE SOURCE AVAILABLE"
+                if "SYNTHETIC" in message.upper():
+                    message += " - SELECT ASCII VIDEO (EXPERIMENTAL)"
+                self.notify(message + " - NATIVE PLAYBACK NOT STARTED", seconds=3.4)
+                return False
+        elif key in CINEMA_ACTIVE_KEYS:
+            service = getattr(channel, "service", self.cinema_service)
+            try:
+                slot = service.slot_at(time.time(), key)
+            except Exception:
+                slot = None
+            if slot is None:
+                try:
+                    status = service.virtual_channel_status(key, time.time()) if key in VIRTUAL_ACTIVE_KEYS else service.status
+                except Exception:
+                    status = ""
+                self.notify((status or "NO PROGRAM AVAILABLE") + " - NATIVE PLAYBACK NOT STARTED", seconds=3.0)
+                return False
+            if not bool(getattr(slot, "in_intermission", False)):
+                movie = getattr(slot, "movie", None)
+                if str(getattr(movie, "source", "")) == "synthetic":
+                    try:
+                        channel.suspend()
+                    except Exception:
+                        pass
+                    self.notify(
+                        "SYNTHETIC TEST FOOTAGE HAS NO NATIVE FILE - SELECT ASCII VIDEO (EXPERIMENTAL)",
+                        seconds=3.2,
+                    )
+                    return False
+        self._run_native_tv(self.playback_mode, key, availability=availability)
+        return True
+
+    def _current_channel(self) -> Any:
+        return self.controller.pending or self.controller.current
+
+    def _native_step_channel(self, current_key: str, step: int) -> str:
+        keys = [item["key"] for item in self._manual_navigation_items()]
+        if not keys:
+            return current_key
+        if current_key in keys:
+            return keys[(keys.index(current_key) + int(step)) % len(keys)]
+        return keys[0] if step > 0 else keys[-1]
+
+    def _native_overlay_text(
+        self, key: str, *, program_title: str = "", slot: Any = None, extra: str = "",
+    ) -> str:
+        try:
+            info = channel_info(key)
+        except KeyError:
+            info = {"number": "", "name": key}
+        number = str(info.get("number") or "").strip()
+        name = str(info.get("name") or key).upper()
+        lines = [f"CH {number:>2}  {name}"] if number else [name]
+        if program_title:
+            lines.append(program_title.upper())
+            if slot is not None:
+                try:
+                    start_t = time.strftime("%H:%M", time.localtime(float(slot.start_ts)))
+                    end_t = time.strftime("%H:%M", time.localtime(float(slot.feature_end_ts)))
+                    lines.append(f"{start_t}-{end_t}")
+                except Exception:
+                    pass
+        else:
+            try:
+                program = current_program(info, time.time(), provider=self.schedule_provider)
+                if program is not None:
+                    lines.append(f"{program.marker} {program.title}".strip())
+            except Exception:
+                pass
+        if extra:
+            lines.append(extra)
+        return "\n".join(line for line in lines if line)[:500]
+
+    def _control_show(self, control: Any, text: str, duration_ms: int = 2500) -> bool:
+        if control is None:
+            return False
+        for name in ("show_text", "show_overlay"):
+            fn = getattr(control, name, None)
+            if callable(fn):
+                try:
+                    return bool(fn(text, duration_ms))
+                except Exception:
+                    return False
+        return False
+
+    def _create_native_host(self, availability: Any) -> Any:
+        kwargs = {
+            "env": self._player_env,
+            "availability": availability,
+            "socket_dir": self._player_socket_dir,
+        }
+        if self._native_host_factory is not None:
+            return self._native_host_factory(**kwargs)
+        return MpvHost(**kwargs)
+
+    def _mount_remote_library(self, library: Any) -> Optional[Any]:
+        host = str(getattr(getattr(library, "ssh_client", None), "host", "") or "").strip()
+        remote_root = str(getattr(library, "remote_root", "") or "").strip() or "/"
+        if not host:
+            return None
+        for mount in self._sshfs_mounts:
+            if (
+                getattr(mount, "host", "") == host
+                and getattr(mount, "remote_root", "") == remote_root
+                and getattr(mount, "mounted", False)
+            ):
+                return mount
+        mount = SshfsMount(
+            host, remote_root,
+            env=self._player_env if self._player_env is not None else os.environ,
+        )
+        if not mount.mount():
+            return None
+        self._sshfs_mounts.append(mount)
+        return mount
+
+    def _release_remote_mount(self, mount: Any) -> None:
+        if mount is None:
+            return
+        try:
+            if mount in self._sshfs_mounts:
+                self._sshfs_mounts.remove(mount)
+        except Exception:
+            pass
+        try:
+            mount.unmount()
+        except Exception:
+            pass
+
+    def _release_remote_mounts(self) -> None:
+        mounts = list(self._sshfs_mounts)
+        self._sshfs_mounts = []
+        for mount in mounts:
+            try:
+                mount.unmount()
+            except Exception:
+                pass
+
+    def _native_subtitle_cache_path(self, movie: Any, track: Any, ext: str) -> str:
+        cache_dir = os.path.join(os.path.expanduser("~"), ".cache", "catflix", "native-subs")
+        try:
+            os.makedirs(cache_dir, mode=0o700, exist_ok=True)
+        except OSError:
+            return ""
+        safe_movie = "".join(ch for ch in str(getattr(movie, "movie_id", "movie")) if ch.isalnum() or ch in "_.-")[:48]
+        safe_track = "".join(ch for ch in str(getattr(track, "id", "sub")) if ch.isalnum() or ch in "_.-")[:32]
+        return os.path.join(cache_dir, f"{safe_movie}-{safe_track}{ext}")
+
+    def _prepare_native_subtitle(self, movie: Any, local_path: str) -> Tuple[str, bool]:
+        """Prepare the selected subtitle track as a small local file for mpv/VLC."""
+        service = self.cinema_service
+        try:
+            selected = service.subtitle_selection(movie)
+            tracks = service.subtitle_tracks(movie)
+        except Exception:
+            return "", True
+        if not tracks or selected == "off":
+            return "", True
+        try:
+            track = service.subtitle_track(movie, selected)
+        except Exception:
+            track = None
+        if track is None:
+            return "", True
+        if str(getattr(track, "kind", "")) == "synthetic":
+            return "", True
+        try:
+            if str(getattr(track, "kind", "")) == "sidecar":
+                library = getattr(service, "library", None)
+                if library is None:
+                    return "", True
+                raw = library.read_subtitle_bytes(movie, str(getattr(track, "path", "") or getattr(movie, "path", "")))
+                ext = os.path.splitext(str(getattr(track, "path", "") or ""))[1].lower()
+                if ext not in (".srt", ".vtt", ".ass", ".ssa", ".sub"):
+                    ext = ".srt"
+                dest = self._native_subtitle_cache_path(movie, track, ext)
+                if not dest:
+                    return "", True
+                with open(dest, "wb") as handle:
+                    handle.write(raw)
+                try:
+                    os.chmod(dest, 0o600)
+                except OSError:
+                    pass
+                return dest, False
+            if str(getattr(track, "kind", "")) == "embedded":
+                index = int(getattr(track, "stream_index", -1) or -1)
+                if index < 0:
+                    return "", True
+                library = getattr(service, "library", None)
+                raw = b""
+                if str(getattr(movie, "source", "")) == "ssh" and library is not None:
+                    raw = library.ssh_client.extract_subtitle(
+                        movie.path, index, ffmpeg=getattr(library, "remote_ffmpeg", "ffmpeg"),
+                    )
+                else:
+                    ffmpeg = getattr(library, "ffmpeg", None) if library is not None else None
+                    ffmpeg = ffmpeg or shutil.which("ffmpeg") or "ffmpeg"
+                    proc = subprocess.run(
+                        [
+                            str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error",
+                            "-i", local_path, "-map", f"0:{index}", "-vn", "-an", "-f", "srt", "pipe:1",
+                        ],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                        timeout=30.0,
+                    )
+                    raw = proc.stdout if proc.returncode == 0 else b""
+                if not raw:
+                    return "", True
+                dest = self._native_subtitle_cache_path(movie, track, ".srt")
+                if not dest:
+                    return "", True
+                with open(dest, "wb") as handle:
+                    handle.write(raw)
+                try:
+                    os.chmod(dest, 0o600)
+                except OSError:
+                    pass
+                return dest, False
+        except Exception:
+            return "", True
+        return "", True
+
+    def _prepare_native_movie_media(
+        self,
+        movie: Any,
+        start_position: float,
+        *,
+        channel_key: str = "",
+        schedule_key: str = "",
+        source_label: str = "",
+    ) -> Tuple[Optional[PlaybackMedia], str]:
+        if movie is None:
+            return None, "NO PROGRAM AVAILABLE"
+        source = str(getattr(movie, "source", "") or "")
+        if source == "synthetic":
+            return None, "SYNTHETIC TEST FOOTAGE HAS NO NATIVE FILE - SELECT ASCII VIDEO (EXPERIMENTAL)"
+        local_path = ""
+        mount: Any = None
+        if source == "local":
+            try:
+                local_path = str(self.cinema_service.materialize_movie(movie) or getattr(movie, "path", "") or "")
+            except Exception:
+                local_path = ""
+            if not local_path:
+                return None, "MOVIE FILE NOT FOUND"
+        elif source == "ssh":
+            library = getattr(self.cinema_service, "library", None)
+            if library is not None:
+                try:
+                    library.validate_remote_path(getattr(movie, "path", ""))
+                except Exception:
+                    return None, "REMOTE PATH REJECTED"
+                mount = self._mount_remote_library(library)
+                if mount is not None:
+                    try:
+                        local_path = mount.local_path(str(getattr(movie, "path", "")))
+                    except ValueError:
+                        local_path = ""
+            if not local_path or not os.path.isfile(local_path):
+                # Last resort only: SSHFS was unavailable or the mount failed.
+                if mount is not None:
+                    self._release_remote_mount(mount)
+                try:
+                    local_path = str(self.cinema_service.materialize_movie(movie) or "")
+                except Exception:
+                    local_path = ""
+            if not local_path or not os.path.isfile(local_path):
+                return None, "MOVIE FILE UNAVAILABLE OVER READ-ONLY SSH"
+        else:
+            return None, "MOVIE SOURCE NOT PLAYABLE"
+        subtitle_file, subtitle_off = self._prepare_native_subtitle(movie, local_path)
+        label = source_label or (
+            "READ-ONLY R510 STREAM (NO LOCAL COPY)" if source == "ssh" else "AUTHORIZED LOCAL MOVIE"
+        )
+        media = PlaybackMedia(
+            kind="movie",
+            title=str(getattr(movie, "title", "Movie") or "Movie"),
+            source=local_path,
+            browser_source=local_path,
+            movie_id=str(getattr(movie, "movie_id", "") or ""),
+            start_position=max(0.0, float(start_position or 0.0)),
+            duration=float(getattr(movie, "effective_duration", 0.0) or 0.0),
+            source_label=label,
+            subtitle_file=subtitle_file,
+            subtitle_off=subtitle_off,
+            channel_key=channel_key,
+            schedule_key=schedule_key,
+        )
+        return media, ""
+
+    def _suspend_native_channel(self, key: str) -> None:
+        channel = self._current_channel()
+        if channel is not None and str(getattr(channel, "id", "")) == key:
+            try:
+                channel.suspend()
+            except Exception:
+                pass
+
+    def _native_digit(self, key: str, digits: Dict[str, Any], control: Any, digit: str) -> Optional[Tuple[str, str]]:
+        if len(digit) != 1 or not digit.isdigit():
+            return None
+        current = digits.get("buffer") or ""
+        if len(current) < MAX_CHANNEL_DIGITS:
+            current += digit
+        digits["buffer"] = current
+        digits["deadline"] = time.monotonic() + float(self.channel_entry_timeout)
+        resolved = resolve_channel_number(current)
+        self._control_show(control, f"CH {current}\n" + (channel_name_for(current) if resolved else "ENTER OK  WAIT..."), 1400)
+        return None
+
+    def _native_resolve_digits(self, digits: Dict[str, Any], control: Any, *, force: bool = False) -> Optional[Tuple[str, str]]:
+        buffer = digits.get("buffer")
+        if not buffer:
+            return None
+        if not force and time.monotonic() < float(digits.get("deadline") or 0.0):
+            return None
+        digits["buffer"] = None
+        digits["deadline"] = 0.0
+        target = resolve_channel_number(buffer)
+        if not target:
+            self._control_show(control, "CHANNEL UNAVAILABLE", 1500)
+            return None
+        return ("tune", target)
+
+    def _native_action(
+        self,
+        action: str,
+        control: Any,
+        key: str,
+        state: Dict[str, Any],
+        digits: Dict[str, Any],
+    ) -> Optional[Tuple[str, str]]:
+        name = str(action or "").strip().lower()
+        if not name:
+            return None
+        if name.startswith("digit_") and name[6:].isdigit():
+            return self._native_digit(key, digits, control, name[6:])
+        if name in ("play_pause",):
+            try:
+                control.toggle_pause()
+                paused = bool(getattr(control, "paused", lambda: False)())
+                self._control_show(control, "PAUSED" if paused else "PLAYING", 1400)
+            except Exception:
+                pass
+            return None
+        if name == "volume_up":
+            try:
+                control.adjust_volume(5)
+                level = control.volume() if callable(getattr(control, "volume", None)) else ""
+                self._control_show(control, f"VOLUME {int(level)}" if level != "" else "VOLUME UP", 1200)
+            except Exception:
+                pass
+            return None
+        if name == "volume_down":
+            try:
+                control.adjust_volume(-5)
+                level = control.volume() if callable(getattr(control, "volume", None)) else ""
+                self._control_show(control, f"VOLUME {int(level)}" if level != "" else "VOLUME DOWN", 1200)
+            except Exception:
+                pass
+            return None
+        if name == "mute":
+            try:
+                control.toggle_mute()
+                muted_now = bool(control.muted()) if callable(getattr(control, "muted", None)) else False
+                self._control_show(control, "MUTED" if muted_now else "SOUND ON", 1400)
+            except Exception:
+                pass
+            return None
+        if name in ("rewind", "left"):
+            try:
+                ok = control.seek_relative(-10.0)
+                if ok is False:
+                    self._control_show(control, "REWIND NOT SUPPORTED ON THIS SOURCE", 1500)
+                else:
+                    self._control_show(control, "REWIND 10s", 1200)
+            except Exception:
+                pass
+            return None
+        if name in ("fast_forward", "right"):
+            try:
+                ok = control.seek_relative(30.0)
+                if ok is False:
+                    self._control_show(control, "FAST-FORWARD NOT SUPPORTED ON THIS SOURCE", 1500)
+                else:
+                    self._control_show(control, "FAST-FORWARD 30s", 1200)
+            except Exception:
+                pass
+            return None
+        if name == "subtitles":
+            try:
+                label = control.cycle_subtitles()
+                if label:
+                    self._control_show(control, str(label), 1600)
+            except Exception:
+                pass
+            return None
+        if name == "start_over":
+            state["start_over_request"] = True
+            return None
+        if name == "go_live":
+            state["go_live_request"] = True
+            return None
+        if name in ("exit", "back", "escape"):
+            return ("exit", "")
+        if name == "home":
+            return ("home", "")
+        if name == "guide":
+            return ("guide", "")
+        if name == "last_channel":
+            target = self._previous_channel_key
+            if target and target != key and target in TUNABLE_KEYS:
+                return ("tune", target)
+            self._control_show(control, "NO PREVIOUS CHANNEL", 1500)
+            return None
+        if name in ("channel_up", "up"):
+            target = self._native_step_channel(key, -1)
+            return ("tune", target) if target and target != key else None
+        if name in ("channel_down", "down"):
+            target = self._native_step_channel(key, 1)
+            return ("tune", target) if target and target != key else None
+        return None
+
+    def _native_key(
+        self,
+        key_code: int,
+        control: Any,
+        key: str,
+        state: Dict[str, Any],
+        digits: Dict[str, Any],
+    ) -> Optional[Tuple[str, str]]:
+        if ord("0") <= key_code <= ord("9"):
+            return self._native_digit(key, digits, control, chr(key_code))
+        if key_code in BACKSPACE_KEYS:
+            buffer = digits.get("buffer") or ""
+            digits["buffer"] = buffer[:-1] or None
+            return None
+        if key_code in ENTER_KEYS or key_code == getattr(curses, "KEY_ENTER", 343):
+            if digits.get("buffer"):
+                return self._native_resolve_digits(digits, control, force=True)
+            return None
+        if key_code in (curses.KEY_UP, curses.KEY_PPAGE, ord("k"), ord("K")):
+            return self._native_action("channel_up", control, key, state, digits)
+        if key_code in (curses.KEY_DOWN, curses.KEY_NPAGE, ord("j"), ord("J")):
+            return self._native_action("channel_down", control, key, state, digits)
+        if key_code in (curses.KEY_LEFT, ord(","), ord("<")):
+            return self._native_action("rewind", control, key, state, digits)
+        if key_code in (curses.KEY_RIGHT, ord("."), ord(">")):
+            return self._native_action("fast_forward", control, key, state, digits)
+        if key_code == ord(" "):
+            return self._native_action("play_pause", control, key, state, digits)
+        if key_code in (ord("+"), ord("=")):
+            return self._native_action("volume_up", control, key, state, digits)
+        if key_code in (ord("-"), ord("_")):
+            return self._native_action("volume_down", control, key, state, digits)
+        if key_code in (ord("m"), ord("M")):
+            return self._native_action("mute", control, key, state, digits)
+        if key_code in (ord("t"), ord("T")):
+            return self._native_action("subtitles", control, key, state, digits)
+        if key_code in (ord("r"), ord("R")):
+            return self._native_action("start_over", control, key, state, digits)
+        if key_code in (ord("v"), ord("V")):
+            return self._native_action("go_live", control, key, state, digits)
+        if key_code in (ord("z"), ord("Z")):
+            return self._native_action("last_channel", control, key, state, digits)
+        if key_code in (ord("g"), ord("G"), curses.KEY_HOME):
+            return ("home", "")
+        if key_code in (getattr(curses, "KEY_F1", -1001), ord("f"), ord("F")):
+            return ("guide", "")
+        if key_code in (ord("q"), ord("Q"), 27):
+            return ("exit", "")
+        return None
+
+    def _native_poll_input(
+        self,
+        control: Any,
+        key: str,
+        state: Dict[str, Any],
+        digits: Dict[str, Any],
+    ) -> Optional[Tuple[str, str]]:
+        resolved = self._native_resolve_digits(digits, control, force=False)
+        if resolved:
+            return resolved
+        for _ in range(32):
+            try:
+                raw = self._read_normalized_input()
+            except Exception:
+                raw = -1
+            if raw in (-1, None):
+                break
+            if raw == curses.KEY_RESIZE:
+                try:
+                    self.handle_resize()
+                except Exception:
+                    pass
+                continue
+            if self._spotlight_suppresses(raw):
+                continue
+            action = ""
+            if self.remote_manager is not None:
+                try:
+                    translation = self.remote_manager.translate_key(raw)
+                except Exception:
+                    translation = None
+                if translation is not None:
+                    if translation.suppressed:
+                        continue
+                    if translation.action:
+                        action = translation.action
+            if action:
+                result = self._native_action(action, control, key, state, digits)
+            else:
+                result = self._native_key(raw, control, key, state, digits)
+            if result:
+                return result
+        spot = self.spotlight
+        if spot is not None:
+            drainer = getattr(spot, "drain_actions", None)
+            if callable(drainer):
+                try:
+                    actions = list(drainer() or [])
+                except Exception:
+                    actions = []
+                for event in actions:
+                    kind = str(getattr(event, "kind", "") or "")
+                    mapped = ""
+                    if self.remote_manager is not None:
+                        try:
+                            translation = self.remote_manager.translate_spotlight(kind)
+                        except Exception:
+                            translation = None
+                        if translation is not None:
+                            if translation.suppressed:
+                                continue
+                            if translation.action:
+                                mapped = translation.action
+                    if mapped:
+                        result = self._native_action(mapped, control, key, state, digits)
+                    elif kind == "pointer_double":
+                        result = ("exit", "")
+                    elif kind == "pointer_single":
+                        result = self._native_action("play_pause", control, key, state, digits)
+                    elif kind == "next":
+                        result = self._native_action("fast_forward", control, key, state, digits)
+                    elif kind == "back":
+                        result = self._native_action("rewind", control, key, state, digits)
+                    else:
+                        result = None
+                    if result:
+                        return result
+        return None
+
+    def _native_apply_session_requests(self, control: Any, key: str, state: Dict[str, Any]) -> bool:
+        """Apply Start Over / Go Live requests for the current channel."""
+        if state.pop("start_over_request", False):
+            if key in VIRTUAL_ACTIVE_KEYS or key in CINEMA_ACTIVE_KEYS:
+                channel = self._current_channel()
+                service = getattr(channel, "service", self.cinema_service)
+                now = time.time()
+                slot = service.slot_at(now, key)
+                movie = getattr(slot, "movie", None) if slot is not None and not getattr(slot, "in_intermission", False) else state.get("movie")
+                if movie is not None:
+                    state["start_over"] = True
+                    state["start_over_movie"] = movie
+                    state["loaded_id"] = ""
+                    try:
+                        control.stop_media()
+                    except Exception:
+                        pass
+                    self._control_show(control, "START OVER", 1600)
+                    return True
+            self._control_show(control, "START OVER UNAVAILABLE", 1600)
+        if state.pop("go_live_request", False):
+            state["start_over"] = False
+            state["start_over_movie"] = None
+            state["loaded_id"] = ""
+            try:
+                control.stop_media()
+            except Exception:
+                pass
+            self._control_show(control, "GO LIVE", 1600)
+            return True
+        return False
+
+    def _native_wait_until(self, target_ts: float, control: Any, key: str, state: Dict[str, Any], digits: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+        while self.running and time.time() < target_ts:
+            action = self._native_poll_input(control, key, state, digits)
+            if action:
+                return action
+            if state.pop("start_over_request", False) or state.pop("go_live_request", False):
+                state["loaded_id"] = ""
+                return None
+            time.sleep(0.04)
+        return None
+
+    def _native_play_channel(self, host: Any, mode: str, key: str) -> Tuple[str, str]:
+        """Run native playback for one channel until the user navigates away."""
+        channel = self._current_channel()
+        if channel is not None:
+            try:
+                channel.suspend()
+            except Exception:
+                pass
+        state: Dict[str, Any] = {"loaded_id": "", "start_over": False, "start_over_movie": None, "movie": None}
+        digits: Dict[str, Any] = {"buffer": None, "deadline": 0.0}
+        live_retries = 0
+        cinema_retries = 0
+        buffering_shown = False
+        last_slot_key = ""
+        retry_slot_id = ""
+        while self.running:
+            now_ts = time.time()
+            # Resolve the current program or live source and load it.
+            intermission_until = 0.0
+            if key in LIVE_KEYS:
+                if state["loaded_id"] != key or getattr(host, "media", None) is None:
+                    media, err = live_media_for_channel(channel, mode)
+                    if media is None:
+                        return ("error", err or "NO AUTHORIZED LIVE SOURCE AVAILABLE")
+                    if not host.load(media, overlay=self._native_overlay_text(key)):
+                        return ("error", str(getattr(host, "error", "") or "PLAYER LOAD FAILED"))
+                    state["loaded_id"] = key
+                    state["start_over"] = False
+                    live_retries = 0
+            elif key in CINEMA_ACTIVE_KEYS:
+                channel = self._current_channel()
+                if channel is not None:
+                    try:
+                        channel.suspend()
+                    except Exception:
+                        pass
+                service = getattr(channel, "service", self.cinema_service)
+                virtual = key in VIRTUAL_ACTIVE_KEYS
+                if state.get("start_over") and state.get("start_over_movie") is not None:
+                    movie = state["start_over_movie"]
+                    wanted = f"{key}:startover:{getattr(movie, 'movie_id', '')}"
+                    if state["loaded_id"] != wanted:
+                        media, err = self._prepare_native_movie_media(
+                            movie, 0.0, channel_key=key, schedule_key=key if virtual else "",
+                        )
+                        if media is None:
+                            self.notify(err or "MOVIE UNAVAILABLE", seconds=3.0)
+                            state["start_over"] = False
+                            state["start_over_movie"] = None
+                            state["loaded_id"] = ""
+                        else:
+                            overlay = self._native_overlay_text(key, program_title=str(getattr(movie, "title", "")), extra="START OVER")
+                            if not host.load(media, overlay=overlay):
+                                return ("error", str(getattr(host, "error", "") or "PLAYER LOAD FAILED"))
+                            state["loaded_id"] = wanted
+                else:
+                    slot = service.slot_at(now_ts, key)
+                    if slot is None:
+                        status = (
+                            service.virtual_channel_status(key, now_ts) if virtual
+                            else (getattr(service, "status", "") or "NO AUTHORIZED MOVIES IN LIBRARY")
+                        )
+                        return ("error", status or "NO PROGRAM AVAILABLE")
+                    if bool(getattr(slot, "in_intermission", False)):
+                        intermission_until = float(getattr(slot, "end_ts", now_ts + 1.0))
+                        if host.media is not None:
+                            try:
+                                host.stop_media()
+                            except Exception:
+                                pass
+                        marker = f"{key}:intermission:{float(getattr(slot, 'end_ts', 0.0)):.2f}"
+                        if state["loaded_id"] != marker:
+                            state["loaded_id"] = marker
+                            upcoming = service.slot_at(intermission_until + 0.5, key)
+                            next_title = str(getattr(getattr(upcoming, "movie", None), "title", "UP NEXT"))
+                            self._control_show(
+                                host,
+                                self._native_overlay_text(key, extra=f"UP NEXT: {next_title}"),
+                                3000,
+                            )
+                    else:
+                        slot_id = f"{key}:{slot.movie.movie_id}:{float(slot.start_ts):.2f}"
+                        last_slot_key = slot_id
+                        if state["loaded_id"] != slot_id:
+                            media, err = self._prepare_native_movie_media(
+                                slot.movie, float(slot.offset),
+                                channel_key=key, schedule_key=key if virtual else "",
+                            )
+                            if media is None:
+                                return ("error", err or "MOVIE UNAVAILABLE")
+                            overlay = self._native_overlay_text(key, program_title=getattr(slot.movie, "title", ""), slot=slot)
+                            if not host.load(media, overlay=overlay):
+                                return ("error", str(getattr(host, "error", "") or "PLAYER LOAD FAILED"))
+                            state["loaded_id"] = slot_id
+                            state["movie"] = slot.movie
+                            if slot_id != retry_slot_id:
+                                retry_slot_id = slot_id
+                                cinema_retries = 0
+                            buffering_shown = False
+
+            # Poll player events and playback end/error states.
+            try:
+                if hasattr(host, "drain_events"):
+                    host.drain_events()
+            except Exception:
+                pass
+            end_reason = ""
+            try:
+                end_fn = getattr(host, "end_reason", None)
+                if callable(end_fn):
+                    end_reason = str(end_fn() or "")
+            except Exception:
+                end_reason = ""
+            alive_fn = getattr(host, "alive", None)
+            alive = bool(alive_fn()) if callable(alive_fn) else True
+            if not alive:
+                return ("error", "PLAYER STOPPED")
+            if key in LIVE_KEYS and end_reason in ("error", "eof"):
+                if live_retries < 3:
+                    live_retries += 1
+                    self._control_show(host, f"RECONNECTING ({live_retries}/3)...", 1800)
+                    state["loaded_id"] = ""
+                    time.sleep(0.4)
+                    continue
+                return ("error", "LIVE STREAM FAILED AFTER RECONNECT ATTEMPTS")
+            if key in CINEMA_ACTIVE_KEYS and intermission_until <= 0.0 and end_reason in ("eof", "error"):
+                if end_reason == "error":
+                    if cinema_retries >= 3:
+                        return ("error", "VIDEO PLAYBACK FAILED AFTER RECONNECT ATTEMPTS")
+                    cinema_retries += 1
+                    self._control_show(host, f"PLAYBACK ERROR - RECONNECTING ({cinema_retries}/3)", 1800)
+                    state["loaded_id"] = ""
+                    time.sleep(0.35)
+                    continue
+                if state.get("start_over"):
+                    self._control_show(host, "START OVER COMPLETE - RETURNING TO LIVE", 2200)
+                    state["start_over"] = False
+                    state["start_over_movie"] = None
+                    state["loaded_id"] = ""
+                    try:
+                        host.stop_media()
+                    except Exception:
+                        pass
+                    continue
+                try:
+                    host.stop_media()
+                except Exception:
+                    pass
+                state["loaded_id"] = ""
+                continue
+            # Show buffering/loading overlay once when the player reports it.
+            buffering = False
+            try:
+                buf_fn = getattr(host, "buffering", None)
+                buffering = bool(buf_fn()) if callable(buf_fn) else False
+            except Exception:
+                buffering = False
+            if buffering and not buffering_shown:
+                buffering_shown = True
+                self._control_show(host, "BUFFERING...", 1600)
+            elif not buffering:
+                buffering_shown = False
+
+            # Handle intermission (no decoder running) while keeping remote input alive.
+            if intermission_until > 0.0 and time.time() < intermission_until:
+                action = self._native_wait_until(intermission_until, host, key, state, digits)
+                if action:
+                    return self._dispatch_native_result(action, host, key, state, digits)
+                continue
+            if intermission_until > 0.0 and time.time() >= intermission_until:
+                state["loaded_id"] = ""
+
+            action = self._native_poll_input(host, key, state, digits)
+            if action:
+                return self._dispatch_native_result(action, host, key, state, digits)
+            if self._native_apply_session_requests(host, key, state):
+                continue
+            time.sleep(0.04)
+        return ("exit", "")
+
+    def _dispatch_native_result(
+        self,
+        action: Tuple[str, str],
+        control: Any,
+        key: str,
+        state: Dict[str, Any],
+        digits: Dict[str, Any],
+    ) -> Optional[Tuple[str, str]]:
+        name, value = action
+        if name == "tune":
+            return action
+        return action
+
+    def _run_native_tv(self, mode: str, initial_key: str, *, availability: Any = None) -> None:
+        mode = normalize_playback_mode(mode)
+        if self._native_active or self.cat_mode:
+            return
+        if not is_native_mode(mode):
+            return
+        availability = availability or detect_player(mode, env=self._player_env, socket_dir=self._player_socket_dir)
+        if not availability.available:
+            self._suspend_native_channel(initial_key)
+            self.notify((availability.reason or "NATIVE PLAYER UNAVAILABLE") + " - NATIVE PLAYBACK NOT STARTED", seconds=3.0)
+            return
+        self._native_active = True
+        host: Any = None
+        terminal_suspended = False
+        key = initial_key
+        final_action = ("exit", "")
+        try:
+            if mode == "mpv":
+                self.controller.suspend()
+                suspender = getattr(self.renderer, "suspend_terminal", None)
+                if callable(suspender):
+                    suspender()
+                    terminal_suspended = True
+                host = self._create_native_host(availability)
+                if host is None or not host.start():
+                    error = str(getattr(host, "error", "") or "MPV START FAILED")
+                    final_action = ("error", error)
+                    return
+                while self.running:
+                    action = self._native_play_channel(host, mode, key)
+                    name, value = action
+                    if name == "error":
+                        final_action = action
+                        break
+                    if name == "tune":
+                        target = value
+                        if not self._tune_in_native(target):
+                            final_action = ("exit", "")
+                            break
+                        key = target
+                        if not self._native_video_key(key):
+                            final_action = ("terminal", "")
+                            break
+                        continue
+                    final_action = action
+                    break
+            else:
+                # VLC/Chromium fallback: one owned session per media item.
+                while self.running:
+                    media, err, meta = self._native_media_for_key(mode, key)
+                    if meta and meta.get("intermission"):
+                        until = float(meta.get("until") or 0.0)
+                        self._suspend_native_channel(key)
+                        while self.running and time.time() < until:
+                            time.sleep(0.1)
+                        if not self.running:
+                            break
+                        continue
+                    if media is None:
+                        self.notify(err or "NO NATIVE MEDIA AVAILABLE", seconds=3.0)
+                        self._suspend_native_channel(key)
+                        break
+                    state: Dict[str, Any] = {"loaded_id": ""}
+                    digits: Dict[str, Any] = {"buffer": None, "deadline": 0.0}
+                    result = self._run_graphical_playback(media, mode)
+                    if result.status in ("failed", "fallback"):
+                        final_action = ("error", result.error or "FULLSCREEN PLAYER FAILED")
+                        break
+                    action = result.action
+                    if action == "tune" and result.target:
+                        target = result.target
+                        if not self._tune_in_native(target):
+                            break
+                        key = target
+                        if not self._native_video_key(key):
+                            break
+                        continue
+                    if action == "last_channel" and self._previous_channel_key:
+                        target = self._previous_channel_key
+                        if target != key and self._tune_in_native(target):
+                            key = target
+                            if not self._native_video_key(key):
+                                break
+                            continue
+                    if action == "start_over":
+                        channel = self._current_channel()
+                        try:
+                            if callable(getattr(channel, "start_over", None)):
+                                channel.start_over()
+                        except Exception:
+                            pass
+                        continue
+                    if action == "go_live":
+                        channel = self._current_channel()
+                        try:
+                            if callable(getattr(channel, "go_live", None)):
+                                channel.go_live()
+                        except Exception:
+                            pass
+                        continue
+                    final_action = (action or "exit", result.target)
+                    break
+        finally:
+            if host is not None:
+                try:
+                    host.close()
+                except Exception:
+                    pass
+            self._release_remote_mounts()
+            if terminal_suspended:
+                restorer = getattr(self.renderer, "restore_terminal", None)
+                if callable(restorer):
+                    try:
+                        restorer()
+                    except Exception:
+                        pass
+            self._native_active = False
+            self.last_native_action = final_action
+            name, _value = final_action
+            if name == "home":
+                self.open_home()
+            elif name == "guide":
+                self.open_guide()
+            elif name == "terminal":
+                self.controller.resume()
+            elif name == "tune" and _value:
+                self._tune(_value)
+            elif name == "error":
+                if self._native_video_key(key) and is_native_mode(self.playback_mode):
+                    self.controller.suspend()
+                self.notify((_value or "NATIVE PLAYBACK ERROR") + " - NATIVE PLAYBACK STOPPED", seconds=3.4)
+            else:
+                # Exiting native playback back to MattFlix: keep video-backed
+                # terminal conversion disabled in native mode.
+                if self._native_video_key(key) and is_native_mode(self.playback_mode):
+                    self.controller.suspend()
+                else:
+                    self.controller.resume()
+                if self.controller.channel_key:
+                    try:
+                        self.notify("RETURNED TO MATTFLIX", seconds=2.2)
+                    except Exception:
+                        pass
+
+    def _native_media_for_key(self, mode: str, key: str) -> Tuple[Optional[PlaybackMedia], str, Optional[Dict[str, Any]]]:
+        channel = self._current_channel()
+        if key in LIVE_KEYS:
+            media, err = live_media_for_channel(channel, mode)
+            return media, err, None
+        if key not in CINEMA_ACTIVE_KEYS:
+            return None, "CHANNEL IS NOT VIDEO-BACKED", None
+        service = getattr(channel, "service", self.cinema_service)
+        now = time.time()
+        slot = service.slot_at(now, key)
+        if slot is None:
+            status = (
+                service.virtual_channel_status(key, now) if key in VIRTUAL_ACTIVE_KEYS
+                else (getattr(service, "status", "") or "NO AUTHORIZED MOVIES IN LIBRARY")
+            )
+            return None, status or "NO PROGRAM AVAILABLE", None
+        if bool(getattr(slot, "in_intermission", False)):
+            return None, "", {"intermission": True, "until": float(getattr(slot, "end_ts", 0.0))}
+        media, err = self._prepare_native_movie_media(
+            slot.movie, float(slot.offset), channel_key=key,
+            schedule_key=key if key in VIRTUAL_ACTIVE_KEYS else "",
+        )
+        return media, err, None
+
+    def _auto_native_on_startup(self) -> bool:
+        if self.cat_mode or self._native_active:
+            return False
+        if not is_native_mode(self.playback_mode):
+            return False
+        if self.home_open or self.guide_open or self.playback_chooser_open:
+            return False
+        key = self.controller.channel_key
+        if not self._native_video_key(key):
+            return False
+        availability = detect_player(self.playback_mode, env=self._player_env, socket_dir=self._player_socket_dir)
+        if not availability.available:
+            self._suspend_native_channel(key)
+            self.notify(
+                (availability.reason or "NATIVE PLAYER UNAVAILABLE")
+                + " - PRESS P TO CHOOSE ASCII VIDEO (EXPERIMENTAL) FOR TESTING",
+                seconds=3.6,
+            )
+            return False
+        self._run_native_tv(self.playback_mode, key, availability=availability)
+        return True
 
     def toggle_ambient_mode(self, enabled: Optional[bool] = None) -> bool:
         """Toggle Ambient Mode; return the new state."""
@@ -5459,6 +6640,7 @@ class MattFlixApp:
         self._start_spotlight()
         self._start_battery()
         try:
+            self._auto_native_on_startup()
             while self.running:
                 now = time.monotonic()
                 raw_dt = max(0.0, now - last)
@@ -5554,7 +6736,8 @@ class MattFlixApp:
                 self._update_metrics()
                 self._pacer.wait()
         finally:
-            # Always stop live decoders, Whisper and resolver workers on exit.
+            # Always stop native players/extras, live decoders, Whisper and resolver workers on exit.
+            self._release_remote_mounts()
             self.controller.close()
             self._stop_spotlight()
             self._stop_battery()
@@ -5674,7 +6857,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vulnwatch-interactive-notice", type=float, default=0.0, metavar="SECONDS", help="Show a brief interactive-mode indicator for this many seconds when the guide opens.")
     parser.add_argument("--open-guide", action="store_true", help="Start with the channel guide open (used after VulnWatch detach).")
     parser.add_argument("--startup", choices=STARTUP_SCREENS, default=None, help="Startup screen when no channel is selected: home (default), guide or last channel. Also CATFLIX_STARTUP.")
-    parser.add_argument("--playback-mode", choices=PLAYBACK_MODES, default=None, help="Preferred playback mode: ascii (default), vlc or chromium. Also CATFLIX_PLAYBACK_MODE.")
+    parser.add_argument("--playback-mode", choices=PLAYBACK_MODES, default=None, help="Preferred playback mode: mpv (native fullscreen, default), vlc, chromium or ascii (experimental). Also CATFLIX_PLAYBACK_MODE.")
     parser.add_argument("--resume-last", action="store_true", help="Start on the last watched channel from the state file, or open the guide if none is saved.")
     parser.add_argument("--hud-diagnostics", action="store_true", help="Show measured FPS and estimated CPU use in the HUD telemetry.")
     parser.add_argument("--news-in-shuffle", action=argparse.BooleanOptionalAction, default=True, help="Include CH 18 MattFlix News Network in automatic shuffle (default: on). Use --no-news-in-shuffle to keep shuffle to CH 01-CH 17. CH 00 is never included.")
@@ -5752,7 +6935,7 @@ def list_channels_text() -> str:
     lines.append("  CH 47 is Aviation Live: silent authorized AviationWX.org airport camera images converted to ASCII with Pillow (FFmpeg not required); configurable with CATFLIX_AVIATION_FEED_URL or ~/.config/catflix/aviation_feeds.json; excluded from shuffle.")
     lines.append("  Shuffle is a mode, not a numbered channel: automatic shuffle rotates CH 01-CH 18 (CH 18 optional with --no-news-in-shuffle).")
     lines.append("  Home launcher is the default startup screen; choose home, guide or last channel with --startup or the Home Settings app (CATFLIX_STARTUP). G opens Home from playback or the guide; C cycles guide categories.")
-    lines.append("  Playback modes: ascii (built-in ASCII Theater, default), vlc or chromium (fullscreen on an existing graphical display via DISPLAY or CATFLIX_PLAYER_DISPLAY; never as root; falls back to ASCII when unavailable). P opens the playback-mode chooser; O in CH 38 opens the movie browser.")
+    lines.append("  Playback modes: mpv (native fullscreen video, default), vlc (fullscreen fallback), chromium (official browser pages/YouTube) or ascii (experimental terminal video conversion only). Native playback opens on the physical display via CATFLIX_PLAYER_DISPLAY and never falls back to ASCII automatically. P opens the playback-mode chooser; O in CH 38 opens the movie browser.")
     return "\n".join(lines)
 
 

@@ -393,15 +393,17 @@ class MovieBrowserIntegrationTests(unittest.TestCase):
             app.render(frame)
             text = frame.to_text()
             self.assertIn("PLAYBACK MODE", text)
-            self.assertIn("ASCII Theater", text)
+            self.assertIn("Native mpv", text)
             self.assertIn("Fullscreen VLC", text)
             self.assertIn("Fullscreen Chromium", text)
-            self.assertIn("CURRENT: ASCII Theater", text)
+            self.assertIn("ASCII Video (Experimental)", text)
+            self.assertIn("CURRENT: ASCII Video (Experimental)", text)
             self.assertIn(SELECT_BAR, frame.styles)
             for style in frame.styles:
                 self.assertNotEqual(style_background(style), curses.COLOR_BLUE)
-            # Down to Fullscreen VLC, apply; browser stays open at same selection.
-            app.handle_key(curses.KEY_DOWN)
+            # Up twice to Fullscreen VLC, apply; browser stays open at same selection.
+            app.handle_key(curses.KEY_UP)
+            app.handle_key(curses.KEY_UP)
             app.handle_key(10)
             self.assertFalse(app.playback_chooser_open)
             self.assertEqual(app.playback_mode, "vlc")
@@ -449,7 +451,7 @@ class MovieBrowserIntegrationTests(unittest.TestCase):
             app.handle_key(27)  # close browser
             ctrl.close()
 
-    def test_failed_player_falls_back_to_ascii_and_restores_terminal(self) -> None:
+    def test_failed_player_reports_error_without_ascii_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             service, movie = local_service(td)
             env, sock_dir = self._env_and_socket(td)
@@ -458,20 +460,19 @@ class MovieBrowserIntegrationTests(unittest.TestCase):
                 "mice", service=service, playback_mode="vlc", env=env, socket_dir=sock_dir,
             )
             app.open_cinema_browser()
-            app.cinema_browser.selected = 0
+            browser = app.cinema_browser
+            browser.selected = 0
             app.handle_key(10)
             self.assertEqual(len(FakeSession.instances), 1)
-            self.assertIsNone(app.cinema_browser)
-            self.assertEqual(ctrl.channel_key, "cinema")
-            target = ctrl.pending or ctrl.current
-            self.assertTrue(getattr(target, "on_demand", False))
+            self.assertIs(app.cinema_browser, browser)
+            self.assertEqual(ctrl.channel_key, "mice")
             self.assertEqual(renderer.terminal_restore_count, 1)
             self.assertFalse(renderer.terminal_suspended)
-            self.assertIn("ASCII THEATER", app.toast_text or "")
             self.assertIn("FAKE START FAILED", app.toast_text or "")
+            self.assertIn("SELECT ASCII VIDEO (EXPERIMENTAL)", app.toast_text or "")
             ctrl.close()
 
-    def test_missing_graphical_session_falls_back_to_ascii(self) -> None:
+    def test_missing_graphical_session_does_not_fall_back_to_ascii(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             service, _movie = local_service(td)
             app, ctrl, renderer, _screen = make_app(
@@ -479,17 +480,18 @@ class MovieBrowserIntegrationTests(unittest.TestCase):
                 env={"CATFLIX_VLC_BIN": "/bin/sh", "DISPLAY": ""}, socket_dir=os.path.join(td, "none"),
             )
             app.open_cinema_browser()
-            app.cinema_browser.selected = 0
+            browser = app.cinema_browser
+            browser.selected = 0
             app.handle_key(10)
             self.assertEqual(FakeSession.instances, [])
-            self.assertIsNone(app.cinema_browser)
-            self.assertEqual(ctrl.channel_key, "cinema")
+            self.assertIs(app.cinema_browser, browser)
+            self.assertEqual(ctrl.channel_key, "mice")
             self.assertIn("UNAVAILABLE", app.toast_text or "")
-            self.assertIn("ASCII THEATER", app.toast_text or "")
+            self.assertIn("SELECT ASCII VIDEO (EXPERIMENTAL)", app.toast_text or "")
             self.assertEqual(renderer.terminal_suspend_count, 0)
             ctrl.close()
 
-    def test_synthetic_movie_stays_in_ascii_when_graphical_preferred(self) -> None:
+    def test_synthetic_movie_is_not_silently_converted_to_ascii(self) -> None:
         from tests.test_cinema import temp_service
 
         with tempfile.TemporaryDirectory() as td:
@@ -505,9 +507,10 @@ class MovieBrowserIntegrationTests(unittest.TestCase):
             browser.selected = target
             app.handle_key(10)
             self.assertEqual(FakeSession.instances, [])
-            self.assertIsNone(app.cinema_browser)
-            self.assertEqual(ctrl.channel_key, "cinema")
-            self.assertIn("SYNTHETIC TEST MOVIE", (app.toast_text or "").upper())
+            self.assertIs(app.cinema_browser, browser)
+            self.assertEqual(ctrl.channel_key, "mice")
+            self.assertIn("SYNTHETIC TEST FOOTAGE", (app.toast_text or "").upper())
+            self.assertIn("SELECT ASCII VIDEO (EXPERIMENTAL)", app.toast_text or "")
             ctrl.close()
 
 
@@ -603,7 +606,8 @@ class LivePlaybackIntegrationTests(unittest.TestCase):
                 app.handle_key(10)
                 self.assertEqual(FakeSession.instances, [])
                 self.assertEqual(ctrl.channel_key, "capitol_live")
-                self.assertIn("STAYING IN ASCII THEATER", app.toast_text or "")
+                self.assertIn("SYNTHETIC LIVE TEST SOURCE", (app.toast_text or "").upper())
+                self.assertIn("SELECT ASCII VIDEO (EXPERIMENTAL)", app.toast_text or "")
             finally:
                 ctrl.current = old
                 ctrl.close()
@@ -627,7 +631,8 @@ class ModePreferenceAndRendererTests(unittest.TestCase):
             text = frame.to_text()
             self.assertIn("STARTUP SCREEN", text)
             self.assertIn("PLAYBACK MODE", text)
-            self.assertIn("CURRENT PLAYBACK: ASCII Theater", text)
+            self.assertIn("CURRENT PLAYBACK: ASCII Video (Experimental)", text)
+            self.assertIn("Native mpv", text)
             self.assertIn("Fullscreen VLC", text)
             self.assertIn("Fullscreen Chromium", text)
             # Home settings rows: 3 startup + 3 playback. Move to VLC (index 4).
@@ -652,7 +657,7 @@ class ModePreferenceAndRendererTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CATFLIX_PLAYBACK_MODE": "chromium"}, clear=False):
             self.assertEqual(catflix.parse_args([]).playback_mode, "chromium")
         args = catflix.parse_args([])
-        self.assertEqual(catflix.resolve_playback_mode(args, {}), "ascii")
+        self.assertEqual(catflix.resolve_playback_mode(args, {}), "mpv")
         self.assertEqual(catflix.resolve_playback_mode(args, {"playback_mode": "vlc"}), "vlc")
         explicit = catflix.parse_args(["--playback-mode", "chromium"])
         self.assertEqual(catflix.resolve_playback_mode(explicit, {"playback_mode": "vlc"}), "chromium")

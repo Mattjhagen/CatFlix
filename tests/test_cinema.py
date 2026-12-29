@@ -99,13 +99,14 @@ def write_exe(path: str, body: str) -> str:
 def make_app(
     start: str = "mice", service: CinemaService | None = None,
     w: int = 80, h: int = 30, guide_open: bool = False,
+    playback_mode: str | None = None,
 ):
     screen = FakeScreen(w, h)
     renderer = HeadlessRenderer(w, h)
     app = catflix.MattFlixApp(
         renderer, screen, cat_mode=False, mode="single", start_channel=start,
         duration_seconds=None, fps=12, seed=2, cinema_service=service,
-        open_guide=guide_open,
+        open_guide=guide_open, playback_mode=playback_mode,
     )
     return app, app.controller, renderer, screen
 
@@ -1145,7 +1146,7 @@ class CinemaBrowserIntegrationTests(unittest.TestCase):
     def test_app_guide_o_opens_browser_and_play_enters_on_demand_cinema(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             service = temp_service(td)
-            app, ctrl, renderer, _ = make_app("mice", service=service, guide_open=True)
+            app, ctrl, renderer, _ = make_app("mice", service=service, guide_open=True, playback_mode="ascii")
             items = app.guide_items()
             app.guide_selected = next(i for i, item in enumerate(items) if item["key"] == "cinema")
             frame = renderer.frame
@@ -1191,7 +1192,7 @@ class CinemaBrowserIntegrationTests(unittest.TestCase):
     def test_spotlight_browser_navigation_selects_and_plays_movie(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             service = temp_service(td)
-            app, ctrl, renderer, _ = make_app("mice", service=service)
+            app, ctrl, renderer, _ = make_app("mice", service=service, playback_mode="ascii")
             app.open_cinema_browser()
             self.assertIsNotNone(app.cinema_browser)
             app._handle_spotlight_action(SimpleNamespace(kind="next"))
