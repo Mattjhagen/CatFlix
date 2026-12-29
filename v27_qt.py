@@ -133,6 +133,7 @@ class PrototypeWindow(QWidget):
         self._remote_dedupe_seconds = 0.25
         self._remote_long_seconds = 0.65
         self._remote_dedupe_count = 0
+        self._native_control_sync: Dict[str, Any] = {"session": None}
         self._mouse_press_at = 0.0
         self._mouse_press_handled = False
         self._preview = NativeGuidePreview(self, state)
@@ -158,6 +159,7 @@ class PrototypeWindow(QWidget):
     def _tick(self) -> None:
         self._poll_spotlight()
         self.state.tick()
+        self._sync_native_controls()
         if self.state.notice and time.monotonic() - self.state.notice_at > 2.8:
             self.state.clear_notice()
         self._sync_timer()
@@ -425,10 +427,66 @@ class PrototypeWindow(QWidget):
             self.state.notice_at = time.monotonic()
         if self.state.overlay == "guide":
             self._playback_controls_visible = False
-        elif self.state.overlay == "playback":
+        elif self.state.overlay in ("playback", "control_menu"):
             self._playback_controls_visible = bool(self.state.playback.get("controls_visible", False))
         self._sync_preview()
+        self._sync_native_controls()
         self.update()
+
+    def _sync_native_controls(self) -> None:
+        """Keep native mpv mute/volume/captions aligned with playback state."""
+        state = self.state
+        preview = self._preview
+        session = preview.session
+        if (
+            session is None
+            or state.overlay not in ("playback", "control_menu")
+            or not state.playback
+        ):
+            self._native_control_sync["session"] = None
+            return
+        sync = self._native_control_sync
+        if sync.get("session") is not session:
+            muted = bool(session.muted())
+            volume = int(session.volume() or 100)
+            label = session.subtitle_label()
+            captions_on = bool(label) and "NO SUBTITLES" not in label and "SUBTITLES OFF" not in label
+            self._native_control_sync = {
+                "session": session,
+                "muted": muted,
+                "volume": volume,
+                "subtitles": captions_on,
+            }
+            state.playback["muted"] = muted
+            state.playback["volume"] = volume
+            state.playback["subtitles"] = captions_on
+            return
+        desired_muted = bool(state.playback.get("muted", False))
+        if desired_muted != bool(sync["muted"]):
+            if preview.set_muted(desired_muted):
+                sync["muted"] = desired_muted
+            else:
+                state.playback["muted"] = bool(sync["muted"])
+        desired_volume = int(state.playback.get("volume", sync["volume"]))
+        if desired_volume != int(sync["volume"]):
+            if preview.set_volume(desired_volume):
+                sync["volume"] = desired_volume
+            else:
+                state.playback["volume"] = int(sync["volume"])
+        desired_subtitles = bool(state.playback.get("subtitles", False))
+        if desired_subtitles != bool(sync["subtitles"]):
+            label = preview.cycle_subtitles()
+            if "NO SUBTITLES" in label or "UNAVAILABLE" in label:
+                actual = False
+                state._notify(label or "NO SUBTITLES")
+            elif "SUBTITLES OFF" in label:
+                actual = False
+                state._notify("CAPTIONS OFF")
+            else:
+                actual = True
+                state._notify(label or "CAPTIONS ON")
+            state.playback["subtitles"] = actual
+            sync["subtitles"] = actual
 
     def _playback_stage_rect(self) -> QRect:
         w, h = self.width(), self.height()
@@ -461,6 +519,13 @@ class PrototypeWindow(QWidget):
                 program_start=self._guide_preview_program_start,
                 program_end=self._guide_preview_program_end,
             )
+            return
+        if state.overlay == "control_menu" and state.playback and (self._preview.engaged or self._preview.session is not None):
+            # Keep the single active decoder alive while the remote control
+            # menu covers it.  Hide only the native video surface so the
+            # painted menu is not obscured; Back restores the same session.
+            self._preview.set_paused(bool(state.playback.get("paused", False)))
+            self._preview.surface.hide()
             return
         if state.overlay == "playback" and self._preview.engaged:
             key = str(state.playback.get("channel_key") or "")

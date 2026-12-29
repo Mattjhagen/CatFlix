@@ -1,0 +1,724 @@
+#!/usr/bin/env python3
+"""Validate the Midnight Elite Guide 2.0 integration milestone.
+
+Three isolated phases run against real data and real processes:
+
+* local-captions: native embedded mpv with a generated local clip that has an
+  embedded subtitle track (pause, mute, volume, captions).
+* guide-live: isolated copy of the authorized R510 read-only config/catalog and
+  real Virtual TV schedule, real guide screens, live channel previews,
+  preview switching, fullscreen and return, and control-menu continuity.
+* physical-display: short owner-visible launch on the real Kali :0 display at
+  1920x1200 without taking the production Spotlight pointer grab.
+
+No production state, R510 service, tty4 session, XRDP or VulnWatch service is
+modified.  Real screenshots and JSON results go to the requested output folder.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import types
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+LAUNCHER = ROOT / "scripts" / "midnight-elite-sandbox"
+DEFAULT_OUTPUT = ROOT / "artifacts" / "midnight-elite" / "guide2-milestone"
+
+
+def _load_launcher():
+    loader = importlib.machinery.SourceFileLoader("midnight_elite_sandbox", str(LAUNCHER))
+    spec = importlib.util.spec_from_loader("midnight_elite_sandbox", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def _select_python() -> str:
+    venv = ROOT / ".venv" / "bin" / "python"
+    if venv.is_file() and os.access(venv, os.X_OK):
+        return str(venv)
+    return sys.executable
+
+
+def _processes(pattern: str):
+    result = subprocess.run(["pgrep", "-af", pattern], capture_output=True, text=True, check=False)
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def _copy_real_sandbox_state(sandbox) -> dict:
+    home = Path.home()
+    config = home / ".config" / "catflix" / "cinema.json"
+    state_dir = home / ".config" / "catflix" / "cinema"
+    copied = {}
+    if not config.is_file():
+        raise RuntimeError(f"real R510 cinema config not found: {config}")
+    target_config = sandbox.path / "config" / "catflix" / "cinema.json"
+    shutil.copy2(config, target_config)
+    os.chmod(target_config, 0o600)
+    copied["config"] = str(target_config)
+    for name in ("cinema.sqlite3", "virtual_tv_schedule.json"):
+        source = state_dir / name
+        if not source.is_file():
+            raise RuntimeError(f"real cached cinema file not found: {source}")
+        destination = sandbox.path / "state" / "cinema" / name
+        shutil.copy2(source, destination)
+        os.chmod(destination, 0o600)
+        copied[name] = str(destination)
+    return copied
+
+
+def _real_launch_env(sandbox_module, sandbox, *, display: str, physical: bool) -> dict:
+    env = sandbox_module.build_environment(sandbox)
+    env.pop("CATFLIX_CINEMA_TEST_SOURCE", None)
+    env.pop("CATFLIX_CINEMA_LOCAL_DIR", None)
+    env.pop("CATFLIX_AVIATION_OFFLINE", None)
+    env["CATFLIX_DISABLE_SPOTLIGHT"] = "1"
+    env["DISPLAY"] = display
+    if physical:
+        xauthority = Path.home() / ".Xauthority"
+        if xauthority.is_file() and not env.get("XAUTHORITY"):
+            env["XAUTHORITY"] = str(xauthority)
+    else:
+        env["CATFLIX_PLAYER_DISPLAY"] = display
+    return env
+
+
+def _generate_video(path: Path) -> Path:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg is required to generate the local test video")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    srt = path.with_suffix(".srt")
+    srt.write_text(
+        "1\n00:00:00,000 --> 00:00:30,000\nLOCAL MPV CAPTION TEST\n",
+        encoding="utf-8",
+    )
+    command = [
+        ffmpeg, "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=30",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=30",
+        "-i", str(srt),
+        "-map", "0:v", "-map", "1:a", "-map", "2:s",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast",
+        "-c:a", "aac", "-c:s", "mov_text",
+        "-metadata:s:s:0", "language=eng", "-metadata:s:s:0", "title=English",
+        "-shortest", "-y", str(path),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=120)
+    if result.returncode != 0 or not path.is_file() or path.stat().st_size == 0:
+        raise RuntimeError(f"FFmpeg test video generation failed: {result.stderr.strip()[-500:]}")
+    return path
+
+
+def _run_child(phase: str, env: dict, *, output: Path, video: str = "", timeout: float = 90.0):
+    command = [
+        _select_python(), str(Path(__file__).resolve()), "--child", "--phase", phase,
+        "--screenshots-dir", str(output),
+    ]
+    if video:
+        command.extend(["--video", video])
+    completed = subprocess.run(
+        command, cwd=str(ROOT), env=env, text=True, capture_output=True,
+        timeout=timeout, check=False,
+    )
+    if completed.stderr.strip():
+        print(f"[{phase}] child stderr: {completed.stderr.strip()[-2500:]}", file=sys.stderr)
+    match = re.search(r"RESULTS_JSON_START\n(.*?)\nRESULTS_JSON_END", completed.stdout, re.S)
+    if not match:
+        print(f"[{phase}] child did not return validation JSON", file=sys.stderr)
+        print(completed.stdout[-2500:], file=sys.stderr)
+        return None
+    result = json.loads(match.group(1))
+    result["child_returncode"] = completed.returncode
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Parent orchestration
+# ---------------------------------------------------------------------------
+
+def _parent(args: argparse.Namespace) -> int:
+    output = Path(args.screenshots_dir).expanduser().resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    sandbox_module = _load_launcher()
+    all_results = {}
+    overall = True
+
+    before_mpv = _processes("mpv")
+    before_xvfb = _processes("Xvfb")
+
+    # Phase 1: local native mpv clip with captions.
+    temp_media = Path(tempfile.mkdtemp(prefix="midnight-elite-milestone-media-"))
+    video = _generate_video(temp_media / "native-caption-test.mp4")
+    sandbox_root = Path(tempfile.mkdtemp(prefix="midnight-elite-milestone-local-"))
+    xvfb = None
+    sandbox = sandbox_module.Sandbox(sandbox_root / "sandbox", explicit=True, keep=True)
+    try:
+        sandbox.create()
+        env = sandbox_module.build_environment(sandbox)
+        xvfb = sandbox_module.XvfbDisplay(args.width, args.height, env)
+        display = xvfb.start()
+        env["DISPLAY"] = display
+        env["CATFLIX_PLAYER_DISPLAY"] = display
+        result = _run_child("local-captions", env, output=output, video=str(video), timeout=args.timeout)
+        all_results["local-captions"] = result
+        print(f"[local-captions] {'PASS' if result and result.get('all_passed') else 'FAIL'}", flush=True)
+    finally:
+        if xvfb is not None:
+            xvfb.stop()
+        sandbox.cleanup()
+        shutil.rmtree(sandbox_root, ignore_errors=True)
+        shutil.rmtree(temp_media, ignore_errors=True)
+
+    # Phase 2: isolated real R510 catalog/schedule + real live previews.
+    sandbox_root = Path(tempfile.mkdtemp(prefix="midnight-elite-milestone-real-"))
+    xvfb = None
+    sandbox = sandbox_module.Sandbox(sandbox_root / "sandbox", explicit=True, keep=True)
+    try:
+        sandbox.create()
+        copied = _copy_real_sandbox_state(sandbox)
+        env = _real_launch_env(sandbox_module, sandbox, display=":99", physical=False)
+        xvfb = sandbox_module.XvfbDisplay(args.width, args.height, env)
+        display = xvfb.start()
+        env = _real_launch_env(sandbox_module, sandbox, display=display, physical=False)
+        result = _run_child("guide-live", env, output=output, timeout=args.timeout)
+        if result is not None:
+            result["isolated_state_copies"] = copied
+        all_results["guide-live"] = result
+        print(f"[guide-live] {'PASS' if result and result.get('all_passed') else 'FAIL'}", flush=True)
+    finally:
+        if xvfb is not None:
+            xvfb.stop()
+        sandbox.cleanup()
+        shutil.rmtree(sandbox_root, ignore_errors=True)
+
+    # Phase 3: short launch on physical :0 at 1920x1200 (no pointer grab).
+    if args.skip_physical:
+        all_results["physical-display"] = {"skipped": True}
+    else:
+        sandbox_root = Path(tempfile.mkdtemp(prefix="midnight-elite-milestone-physical-"))
+        sandbox = sandbox_module.Sandbox(sandbox_root / "sandbox", explicit=True, keep=True)
+        try:
+            sandbox.create()
+            copied = _copy_real_sandbox_state(sandbox)
+            env = _real_launch_env(sandbox_module, sandbox, display=":0", physical=True)
+            result = _run_child("physical-display", env, output=output, timeout=min(args.timeout, 45.0))
+            if result is not None:
+                result["isolated_state_copies"] = copied
+            all_results["physical-display"] = result
+            print(f"[physical-display] {'PASS' if result and result.get('all_passed') else 'FAIL'}", flush=True)
+        finally:
+            sandbox.cleanup()
+            shutil.rmtree(sandbox_root, ignore_errors=True)
+
+    time.sleep(0.6)
+    after_mpv = _processes("mpv")
+    after_xvfb = _processes("Xvfb")
+    leftover_mpv = [line for line in after_mpv if line not in before_mpv]
+    leftover_xvfb = [line for line in after_xvfb if line not in before_xvfb]
+
+    for phase, result in all_results.items():
+        if isinstance(result, dict) and result.get("skipped"):
+            continue
+        if not isinstance(result, dict):
+            overall = False
+            continue
+        checks = list(result.get("checks", []))
+        if phase == "guide-live":
+            checks.append({
+                "name": "no_orphaned_mpv_after_all_phases",
+                "ok": not leftover_mpv,
+                "detail": json.dumps(leftover_mpv),
+            })
+            checks.append({
+                "name": "no_orphaned_xvfb_after_all_phases",
+                "ok": not leftover_xvfb,
+                "detail": json.dumps(leftover_xvfb),
+            })
+        result["checks"] = checks
+        result["all_passed"] = all(item["ok"] for item in checks)
+        overall = overall and bool(result["all_passed"])
+
+    summary = {
+        "all_passed": overall,
+        "output": str(output),
+        "before_mpv": before_mpv,
+        "after_mpv": after_mpv,
+        "before_xvfb": before_xvfb,
+        "after_xvfb": after_xvfb,
+        "leftover_mpv": leftover_mpv,
+        "leftover_xvfb": leftover_xvfb,
+        "results": all_results,
+        "screenshots": sorted(str(path) for path in output.glob("*.png")),
+    }
+    summary_path = output / "milestone-results.json"
+    summary_path.write_text(json.dumps(summary, indent=2, default=str) + "\n", encoding="utf-8")
+    print(json.dumps(summary, indent=2, default=str))
+    return 0 if overall else 1
+
+
+# ---------------------------------------------------------------------------
+# Child validation phases
+# ---------------------------------------------------------------------------
+
+def _common_helpers(app, display: str, output: Path, checks: list, results: dict):
+    import time as _time
+
+    def check(name: str, ok: bool, detail: str = "") -> None:
+        checks.append({"name": name, "ok": bool(ok), "detail": detail})
+        results["CHECK_" + name] = {"ok": bool(ok), "detail": detail}
+
+    def pump(seconds: float, step: float = 0.05) -> None:
+        end = _time.monotonic() + seconds
+        while _time.monotonic() < end:
+            app.processEvents()
+            _time.sleep(min(step, max(0.0, end - _time.monotonic())))
+
+    def wait_until(predicate, timeout: float = 8.0, poll: float = 0.05) -> bool:
+        end = _time.monotonic() + timeout
+        while _time.monotonic() < end:
+            app.processEvents()
+            if predicate():
+                return True
+            _time.sleep(poll)
+        app.processEvents()
+        return bool(predicate())
+
+    def shot(name: str) -> Path:
+        path = output / name
+        subprocess.run(
+            ["import", "-display", display, "-window", "root", str(path)],
+            check=True, timeout=20,
+        )
+        return path
+
+    def finish() -> int:
+        summary = {
+            "all_passed": all(item["ok"] for item in checks),
+            "checks": checks,
+            "results": results,
+        }
+        print("RESULTS_JSON_START")
+        print(json.dumps(summary, indent=2, default=str))
+        print("RESULTS_JSON_END")
+        return 0
+
+    return check, pump, wait_until, shot, finish
+
+
+def _child_local_captions(args: argparse.Namespace) -> int:
+    sys.path.insert(0, str(ROOT))
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtWidgets import QApplication, QWidget
+
+    from playback import PlaybackMedia, PlaybackSession
+
+    output = Path(args.screenshots_dir).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    display = os.environ.get("DISPLAY", "")
+    video = Path(args.video).resolve()
+    app = QApplication(["midnight-elite-local-captions"])
+    checks: list[dict] = []
+    results: dict = {}
+    check, pump, wait_until, shot, finish = _common_helpers(app, display, output, checks, results)
+    host = QWidget()
+    host.setWindowTitle("Midnight Elite local MPV caption test")
+    host.setStyleSheet("background: black;")
+    host.resize(960, 540)
+    host.move(0, 0)
+    host.show()
+    host.setFocus()
+    pump(0.3)
+    session = None
+    try:
+        media = PlaybackMedia(
+            kind="movie", title="Local MPV Caption Test", source=str(video),
+            duration=30.0, movie_id="local-caption-test",
+        )
+        session = PlaybackSession(
+            media, "mpv", env=os.environ, embed_window_id=int(host.winId()),
+            muted=True,
+        )
+        started = session.start()
+        check("native_mpv_started_local_video", bool(started) and session.proc is not None, f"started={started} error={session.error}")
+        if not started:
+            raise RuntimeError(f"mpv failed to start: {session.error}")
+        command_text = " ".join(session.command)
+        check("native_mpv_embedded_arguments", "--wid=" in command_text and "--no-fullscreen" in command_text, command_text)
+        check("native_mpv_muted_by_default", session.muted() is True and "--mute=yes" in session.command, f"muted={session.muted()}")
+        wait_until(lambda: session.ipc is not None or session.connect_ipc(0.2), 6.0)
+        check("native_mpv_ipc_connected", session.ipc is not None, f"ipc={session.ipc_path}")
+        wait_until(lambda: bool(session.ipc and session.ipc.get_property("video-params")), 10.0)
+        params = session.ipc.get_property("video-params") if session.ipc else None
+        results["video_params"] = params
+        check("native_mpv_local_video_decoded", bool(params) and int(params.get("w") or 0) > 0 and int(params.get("h") or 0) > 0, str(params))
+
+        # Pause/resume controls.
+        check("pause_control_sets_mpv_pause", session.set_paused(True) and wait_until(lambda: session.paused() is True, 2.0), f"paused={session.paused()}")
+        pump(0.3)
+        check("resume_control_clears_mpv_pause", session.set_paused(False) and wait_until(lambda: session.paused() is False, 2.0), f"paused={session.paused()}")
+
+        # Audio routing: unmute and mute the embedded player, plus volume set.
+        check("unmute_routes_to_mpv", session.set_muted(False) and wait_until(lambda: bool(session.ipc and session.ipc.get_property("mute") is False), 2.0), f"mute={session.ipc.get_property('mute') if session.ipc else None}")
+        check("mute_routes_to_mpv", session.set_muted(True) and wait_until(lambda: bool(session.ipc and session.ipc.get_property("mute") is True), 2.0), f"mute={session.ipc.get_property('mute') if session.ipc else None}")
+        check("volume_control_routes_to_mpv", session.set_volume(85) and wait_until(lambda: bool(session.ipc and abs(float(session.ipc.get_property("volume") or 0) - 85.0) < 0.5), 2.0), f"volume={session.ipc.get_property('volume') if session.ipc else None}")
+
+        # Captions from the embedded mov_text track.
+        wait_until(lambda: bool(session.list_subtitle_tracks()), 5.0)
+        tracks = session.list_subtitle_tracks()
+        results["subtitle_tracks"] = tracks
+        check("embedded_subtitle_track_present", len(tracks) >= 1, json.dumps(tracks))
+        sid_before = session.ipc.get_property("sid") if session.ipc else None
+        label = session.cycle_subtitles()
+        wait_until(lambda: session.ipc.get_property("sid") != sid_before, 2.0)
+        sid_after = session.ipc.get_property("sid") if session.ipc else None
+        results["caption_cycle"] = {"before": sid_before, "after": sid_after, "label": label}
+        check("caption_control_cycles_mpv_subtitle_track", label != "NO SUBTITLES" and label != "SUBTITLES UNAVAILABLE" and sid_after != sid_before, f"{label} sid {sid_before}->{sid_after}")
+        # Ensure a caption track is selected for the screenshot.
+        if sid_after in (None, "no", False):
+            label_on = session.cycle_subtitles()
+            wait_until(lambda: session.ipc.get_property("sid") not in (None, "no", False), 2.0)
+            results["caption_reenable"] = {"label": label_on, "sid": session.ipc.get_property("sid") if session.ipc else None}
+        pump(1.2)
+        caption_shot = shot("local-mpv-captions.png")
+        results["caption_screenshot"] = str(caption_shot)
+        check("local_caption_screenshot_captured", caption_shot.is_file() and caption_shot.stat().st_size > 1000, str(caption_shot))
+    finally:
+        if session is not None:
+            pid = session.proc.pid if session.proc is not None else None
+            session.stop()
+            pump(0.6)
+            dead = pid is None or session.poll() is not None
+            check("local_mpv_stopped_cleanly", dead, f"pid={pid} poll={session.poll()}")
+            try:
+                session.close()
+            except Exception:
+                pass
+        host.close()
+        pump(0.3)
+    return finish()
+
+
+def _child_guide_live(args: argparse.Namespace) -> int:
+    sys.path.insert(0, str(ROOT))
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QApplication
+
+    import channels
+    from v27_state import PrototypeState
+    from v27_qt import PrototypeWindow
+    from youtube_service import YouTubeService
+
+    output = Path(args.screenshots_dir).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    display = os.environ.get("DISPLAY", "")
+    app = QApplication(["midnight-elite-guide-live"])
+    checks: list[dict] = []
+    results: dict = {}
+    check, pump, wait_until, shot, finish = _common_helpers(app, display, output, checks, results)
+
+    tmp = Path(os.environ["HOME"]) / "youtube-fixture"
+    youtube = YouTubeService(
+        fixture=True, config_dir=str(tmp), state_dir=str(tmp / "state"),
+        config_path=str(tmp / "youtube.json"),
+        token_path=str(tmp / "state" / "token.json"),
+        bookmarks_path=str(tmp / "state" / "bookmarks.json"),
+    )
+    state = PrototypeState(env=os.environ, youtube=youtube, allow_service_writes=False)
+    service = state._cinema
+    check("real_cinema_state_has_no_synthetic_flag", not os.environ.get("CATFLIX_CINEMA_TEST_SOURCE"), f"CATFLIX_CINEMA_TEST_SOURCE={os.environ.get('CATFLIX_CINEMA_TEST_SOURCE')!r}")
+    check("isolated_cinema_service_loaded", service is not None, f"service={type(service).__name__ if service else None} catalog_error={state.catalog_error}")
+    if service is None:
+        return finish()
+    library = service.library
+    summary_text = str(service.source_summary or "")
+    results["library"] = {
+        "mode": library.mode, "ssh_host": library.ssh_client.host, "remote_root": library.remote_root,
+        "summary": summary_text, "catalog_error": state.catalog_error,
+    }
+    check("r510_read_only_ssh_mode_configured", library.mode == "ssh" and library.ssh_client.host == "r510" and library.remote_root == "/srv/storage/MBMovies/MBDownload", json.dumps(results["library"]))
+    check("r510_source_summary_real_library", "R510" in summary_text and "SYNTHETIC" not in summary_text.upper(), summary_text)
+    movies = service.movies()
+    results["catalog_counts"] = {"total": len(movies), "movies": len(state.movies), "series": len(state.series)}
+    check("real_catalog_loaded", len(movies) >= 100 and len(state.movies) >= 10 and len(state.series) >= 5, str(results["catalog_counts"]))
+    check("catalog_items_are_ssh_source", bool(movies) and all(getattr(movie, "source", "") == "ssh" for movie in movies), f"sources={sorted({getattr(m, 'source', '') for m in movies})}")
+    now = time.time()
+    schedules = {}
+    for key in ("cinema", "cinema_comedy", "cinema_series"):
+        slot = service.slot_at(now, key)
+        schedules[key] = None if slot is None else {
+            "title": slot.movie.title, "source": slot.movie.source,
+            "movie_id": slot.movie.movie_id, "start": slot.start_ts, "end": slot.end_ts,
+        }
+        check(
+            f"real_schedule_{key}",
+            slot is not None and bool(slot.movie.title) and slot.movie.source == "ssh",
+            json.dumps(schedules[key], default=str),
+        )
+    results["schedules"] = schedules
+    guide_schedule = state.guide_schedule(now, slot_count=8)
+    guide_programs = guide_schedule.get("programs", {}) if isinstance(guide_schedule, dict) else {}
+    results["guide_schedule_keys"] = sorted(str(key) for key in guide_programs)[:30]
+    results["guide_schedule_current"] = {}
+    for key in ("cinema", "cinema_comedy", "cinema_series"):
+        row_programs = guide_programs.get(key) or []
+        current_program = row_programs[0] if row_programs else None
+        info = None if current_program is None else {
+            "title": str(getattr(current_program, "title", "")),
+            "actual": bool(getattr(current_program, "actual", False)),
+            "status": str(getattr(current_program, "status", "")),
+            "description": str(getattr(current_program, "description", ""))[:120],
+        }
+        results["guide_schedule_current"][key] = info
+        check(
+            f"guide_schedule_{key}_verified_real_program",
+            info is not None and info["actual"] is True and bool(info["title"]) and "MattFlix" not in info["title"],
+            json.dumps(info),
+        )
+
+    rows = state.guide_rows()
+    key_to_index = {str(row.extra.get("key") or ""): index for index, row in enumerate(rows)}
+    results["guide_rows"] = len(rows)
+    for key in ("cinema", "cinema_comedy", "cinema_series"):
+        row = rows[key_to_index[key]] if key in key_to_index else None
+        selected = state.guide_selected_program(row) if row is not None else None
+        title = str(getattr(selected, "title", "")) if selected is not None else ""
+        actual = bool(getattr(selected, "actual", False)) if selected is not None else False
+        meta = str(row.meta) if row is not None else ""
+        check(
+            f"guide_row_{key}_shows_verified_real_program",
+            row is not None and "NOW:" in meta and "No program" not in meta and "Unavailable" not in meta
+            and actual and bool(title) and "MattFlix" not in title,
+            f"row_meta={meta}; selected_title={title!r}; actual={actual}",
+        )
+
+    ascii_index = key_to_index["mice"]
+    earth_index = key_to_index["earth_from_space"]
+    wildlife_index = key_to_index["wildlife_live"]
+    cinema_index = key_to_index["cinema"]
+    state.tuned_channel = "mice"
+    state.open_guide()
+    state.guide_index = ascii_index
+    state.guide_focus_zone = "channels"
+
+    window = PrototypeWindow(state, screenshot_mode=False)
+    window.resize(args.width, args.height)
+    window.move(0, 0)
+    window.show()
+    window.setFocus()
+    pump(0.4)
+    preview = window._preview
+    results["window_rect"] = list(window.rect().getRect())
+    check("guide_launches_at_1920x1200", window.width() == 1920 and window.height() == 1200 and list(window.rect().getRect()) == [0, 0, 1920, 1200], str(results["window_rect"]))
+    guide_shot = shot("guide-real-library.png")
+    check("guide_real_library_screenshot", guide_shot.is_file() and guide_shot.stat().st_size > 2000, str(guide_shot))
+
+    # Select a real cinema channel but capture before the 800 ms SSH preview
+    # dwell starts; the program title comes from the real R510 catalog.
+    state.guide_index = cinema_index
+    window.update()
+    pump(0.22)
+    cinema_shot = shot("guide-real-cinema-selected.png")
+    results["cinema_selected_meta"] = str(rows[cinema_index].meta)
+    cinema_program = state.guide_selected_program(rows[cinema_index])
+    results["cinema_selected_program"] = str(getattr(cinema_program, "title", "")) if cinema_program is not None else ""
+    check("guide_real_cinema_selected_screenshot", cinema_shot.is_file() and cinema_shot.stat().st_size > 2000 and bool(results["cinema_selected_program"]), str(cinema_shot))
+    # Move away before any R510 SSH fetch is attempted (auth is blocked on this host).
+    state.guide_index = earth_index
+    window.update()
+    pump(0.1)
+
+    try:
+        # Real live preview: Earth from Space.
+        preview.changed_at = time.monotonic()
+        window._after_key()
+        wait_until(lambda: preview.session is not None and preview.session_key == "earth_from_space", 25.0, poll=0.1)
+        earth_session = preview.session
+        earth_pid = earth_session.proc.pid if earth_session and earth_session.proc else None
+        results["earth_pid"] = earth_pid
+        check("live_earth_preview_session_started", earth_session is not None and preview.session_key == "earth_from_space", f"key={preview.session_key} status={preview.surface._status if hasattr(preview.surface, '_status') else ''}")
+        if earth_session is not None:
+            wait_until(lambda: earth_session.ipc is not None, 6.0)
+            wait_until(lambda: bool(earth_session.ipc and earth_session.ipc.get_property("video-params")), 15.0, poll=0.15)
+            params = earth_session.ipc.get_property("video-params") if earth_session.ipc else None
+            results["earth_video_params"] = params
+            check("live_earth_real_video_decoded", bool(params) and (int(params.get("w") or 0) > 0 or int(params.get("dw") or 0) > 0), str(params))
+            pump(2.0)
+            earth_shot = shot("guide-live-earth-from-space.png")
+            check("live_earth_screenshot", earth_shot.is_file() and earth_shot.stat().st_size > 2000, str(earth_shot))
+            # Switch channel while the old stream is still playing.
+            state.guide_index = wildlife_index
+            window.update()
+            window._after_key()
+            pump(0.35)
+            check("live_channel_change_closes_old_player", earth_session.poll() is not None and preview.session is None, f"old_poll={earth_session.poll()} session={preview.session_key!r}")
+            check("live_channel_change_targets_new_channel", preview.session is None and preview.target_key == "wildlife_live", f"pending={preview.pending} target={preview.target_key}")
+            wait_until(lambda: preview.session is not None and preview.session_key == "wildlife_live", 25.0, poll=0.1)
+            wildlife_session = preview.session
+            results["wildlife_pid"] = wildlife_session.proc.pid if wildlife_session and wildlife_session.proc else None
+            check("live_wildlife_preview_session_started", wildlife_session is not None and wildlife_session is not earth_session and preview.session_key == "wildlife_live", f"key={preview.session_key}")
+            if wildlife_session is not None:
+                wait_until(lambda: wildlife_session.ipc is not None, 6.0)
+                wait_until(lambda: bool(wildlife_session.ipc and wildlife_session.ipc.get_property("video-params")), 15.0, poll=0.15)
+                params2 = wildlife_session.ipc.get_property("video-params") if wildlife_session.ipc else None
+                results["wildlife_video_params"] = params2
+                check("live_wildlife_real_video_decoded", bool(params2) and (int(params2.get("w") or 0) > 0 or int(params2.get("dw") or 0) > 0), str(params2))
+                check("live_earth_player_dead_after_switch", earth_session.poll() is not None, f"old_poll={earth_session.poll()}")
+                pump(2.0)
+                wildlife_shot = shot("guide-live-wildlife.png")
+                check("live_wildlife_screenshot", wildlife_shot.is_file() and wildlife_shot.stat().st_size > 2000, str(wildlife_shot))
+
+                # Preview -> fullscreen playback, same decoder and position.
+                pos_before = wildlife_session.ipc.get_property("time-pos") if wildlife_session.ipc else None
+                QTest.keyClick(window, Qt.Key.Key_Return)
+                pump(0.5)
+                check("guide_to_fullscreen_playback", state.overlay == "playback" and preview.session is wildlife_session, f"overlay={state.overlay} session_same={preview.session is wildlife_session}")
+                check("fullscreen_uses_full_1920x1200_surface", list(preview.surface.geometry().getRect()) == [0, 0, 1920, 1200], str(list(preview.surface.geometry().getRect())))
+                pump(1.5)
+                pos_after = wildlife_session.ipc.get_property("time-pos") if wildlife_session.ipc else None
+                results["fullscreen_positions"] = {"before": pos_before, "after": pos_after}
+                check("fullscreen_same_live_position_continues", pos_before is not None and pos_after is not None and preview.session is wildlife_session, f"{pos_before} -> {pos_after}")
+                full_shot = shot("playback-fullscreen-live.png")
+                check("playback_fullscreen_screenshot", full_shot.is_file() and full_shot.stat().st_size > 2000, str(full_shot))
+
+                # Playback controls menu must keep the single decoder alive.
+                QTest.keyClick(window, Qt.Key.Key_M)  # unmute through wired control
+                pump(0.4)
+                check("playback_mute_control_routes_to_live_mpv", bool(wildlife_session.ipc and wildlife_session.ipc.get_property("mute") is False) and bool(state.playback.get("muted")) is False, f"mute={wildlife_session.ipc.get_property('mute') if wildlife_session.ipc else None} state={state.playback.get('muted')}")
+                state.apply_remote_button("top")  # physical Spotlight Top short opens control menu
+                window._after_key()
+                pump(0.5)
+                check("top_short_opens_playback_control_menu", state.overlay == "control_menu" and preview.session is wildlife_session and not preview.surface.isVisible(), f"overlay={state.overlay} session_same={preview.session is wildlife_session}")
+                menu_shot = shot("playback-control-menu.png")
+                check("playback_control_menu_screenshot", menu_shot.is_file() and menu_shot.stat().st_size > 2000, str(menu_shot))
+                # esc/back from control menu restores same live playback.
+                QTest.keyClick(window, Qt.Key.Key_Escape)
+                pump(0.5)
+                check("control_menu_returns_to_same_playback", state.overlay == "playback" and preview.session is wildlife_session and preview.surface.isVisible(), f"overlay={state.overlay} same={preview.session is wildlife_session} visible={preview.surface.isVisible()}")
+                # Pause overlay, then return to guide with Back.
+                QTest.keyClick(window, Qt.Key.Key_Space)
+                pump(0.5)
+                check("space_pauses_live_playback_controls", bool(state.playback.get("paused")) and bool(wildlife_session.ipc and wildlife_session.ipc.get_property("pause") is True), f"paused={wildlife_session.ipc.get_property('pause') if wildlife_session.ipc else None}")
+                controls_shot = shot("playback-controls-live.png")
+                check("playback_controls_overlay_screenshot", controls_shot.is_file() and controls_shot.stat().st_size > 2000, str(controls_shot))
+                QTest.keyClick(window, Qt.Key.Key_Space)
+                pump(0.4)
+                # Back to guide with same session and preview geometry.
+                QTest.keyClick(window, Qt.Key.Key_Escape)
+                pump(0.7)
+                guide_rect = list(window._guide_preview_rect.getRect())
+                check("fullscreen_back_returns_to_guide_same_decoder", state.overlay == "guide" and preview.session is wildlife_session and list(preview.surface.geometry().getRect()) == guide_rect, f"overlay={state.overlay} same={preview.session is wildlife_session} geom={list(preview.surface.geometry().getRect())} guide={guide_rect}")
+                return_shot = shot("guide-live-after-return.png")
+                check("guide_after_return_screenshot", return_shot.is_file() and return_shot.stat().st_size > 2000, str(return_shot))
+    finally:
+        session_before_close = preview.session
+        window.close()
+        pump(0.7)
+        check("window_close_stops_live_player", preview.session is None and (session_before_close is None or session_before_close.poll() is not None), f"session={preview.session} old_poll={session_before_close.poll() if session_before_close else None}")
+    return finish()
+
+
+def _child_physical(args: argparse.Namespace) -> int:
+    sys.path.insert(0, str(ROOT))
+    from PyQt6.QtWidgets import QApplication
+
+    from v27_state import PrototypeState
+    from v27_qt import PrototypeWindow
+    from youtube_service import YouTubeService
+
+    output = Path(args.screenshots_dir).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    display = os.environ.get("DISPLAY", ":0")
+    app = QApplication(["midnight-elite-physical-display"])
+    checks: list[dict] = []
+    results: dict = {}
+    check, pump, wait_until, shot, finish = _common_helpers(app, display, output, checks, results)
+    screen = app.primaryScreen()
+    size = screen.size() if screen is not None else None
+    results["screen"] = [size.width(), size.height()] if size is not None else None
+    check("physical_display_is_1920x1200", bool(size) and size.width() == 1920 and size.height() == 1200, str(results["screen"]))
+    tmp = Path(os.environ["HOME"]) / "youtube-fixture"
+    youtube = YouTubeService(
+        fixture=True, config_dir=str(tmp), state_dir=str(tmp / "state"),
+        config_path=str(tmp / "youtube.json"),
+        token_path=str(tmp / "state" / "token.json"),
+        bookmarks_path=str(tmp / "state" / "bookmarks.json"),
+    )
+    state = PrototypeState(env=os.environ, youtube=youtube, allow_service_writes=False)
+    service = state._cinema
+    check("physical_launch_uses_real_r510_catalog", service is not None and service.library.mode == "ssh" and "R510" in str(service.source_summary or ""), str(service.source_summary if service else state.catalog_error))
+    rows = state.guide_rows()
+    key_to_index = {str(row.extra.get("key") or ""): index for index, row in enumerate(rows)}
+    cinema_index = key_to_index.get("cinema")
+    check("physical_launch_guide_has_real_titles", cinema_index is not None and "NOW:" in str(rows[cinema_index].meta), str(rows[cinema_index].meta) if cinema_index is not None else "")
+    state.tuned_channel = "mice"
+    state.open_guide()
+    state.guide_index = key_to_index.get("mice", 0)
+    window = PrototypeWindow(state, screenshot_mode=False)
+    window.resize(1920, 1200)
+    window.move(0, 0)
+    window.showFullScreen()
+    window.raise_()
+    window.activateWindow()
+    window.setFocus()
+    pump(0.6)
+    results["window_rect"] = list(window.rect().getRect())
+    check("guide_window_full_1920x1200_on_display_zero", window.width() == 1920 and window.height() == 1200 and list(window.rect().getRect()) == [0, 0, 1920, 1200], str(results["window_rect"]))
+    check("spotlight_grab_disabled_for_owner_visible_launch", os.environ.get("CATFLIX_DISABLE_SPOTLIGHT") == "1", os.environ.get("CATFLIX_DISABLE_SPOTLIGHT", ""))
+    if cinema_index is not None:
+        state.guide_index = cinema_index
+        window.update()
+        pump(0.22)
+        results["selected_row_meta"] = str(rows[cinema_index].meta)
+    photo = shot("physical-display-guide-1920x1200.png")
+    check("physical_display_real_data_screenshot", photo.is_file() and photo.stat().st_size > 3000, str(photo))
+    window.close()
+    pump(0.5)
+    check("physical_launch_window_closed_cleanly", not window.isVisible(), f"visible={window.isVisible()}")
+    return finish()
+
+
+def _child(args: argparse.Namespace) -> int:
+    if args.phase == "local-captions":
+        return _child_local_captions(args)
+    if args.phase == "guide-live":
+        return _child_guide_live(args)
+    if args.phase == "physical-display":
+        return _child_physical(args)
+    raise RuntimeError(f"unknown phase: {args.phase}")
+
+
+def _parse_args(argv=None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Validate Midnight Elite Guide 2.0 integration milestone.")
+    parser.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--phase", default="", choices=("", "local-captions", "guide-live", "physical-display"))
+    parser.add_argument("--video", default="")
+    parser.add_argument("--screenshots-dir", default=str(DEFAULT_OUTPUT))
+    parser.add_argument("--width", type=int, default=1920)
+    parser.add_argument("--height", type=int, default=1200)
+    parser.add_argument("--timeout", type=float, default=120.0)
+    parser.add_argument("--skip-physical", action="store_true")
+    return parser.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    args = _parse_args(argv)
+    if args.child:
+        return _child(args)
+    return _parent(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

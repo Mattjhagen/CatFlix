@@ -212,6 +212,35 @@ class NativeGuidePreview:
             except Exception:
                 pass
 
+    def set_muted(self, muted: bool) -> bool:
+        """Route the playback mute control to the embedded player."""
+        if self.session is not None:
+            try:
+                return bool(self.session.set_muted(bool(muted)))
+            except Exception:
+                return False
+        return False
+
+    def set_volume(self, volume: int) -> bool:
+        """Route the playback volume control to the embedded player."""
+        if self.session is not None:
+            try:
+                setter = getattr(self.session, "set_volume", None)
+                if callable(setter):
+                    return bool(setter(int(volume)))
+            except Exception:
+                return False
+        return False
+
+    def cycle_subtitles(self) -> str:
+        """Cycle embedded captions and return the player's track label."""
+        if self.session is not None:
+            try:
+                return str(self.session.cycle_subtitles())
+            except Exception:
+                return "SUBTITLES UNAVAILABLE"
+        return "NO SUBTITLES"
+
     def cycle_mode(self) -> None:
         order = ("off", "live_muted", "live_audio")
         self._save_mode(order[(order.index(self.mode) + 1) % len(order)])

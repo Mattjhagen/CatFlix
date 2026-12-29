@@ -1,0 +1,846 @@
+{
+  "all_passed": true,
+  "output": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone",
+  "before_mpv": [
+    "1264720 bash -c cd /home/matt/CatFlix-midnight-elite && scripts/validate-midnight-elite-guide2-milestone --timeout 110 > /tmp/milestone-run3.json 2> /tmp/milestone-run3.err; echo RC=$?; cat /tmp/milestone-run3.err; .venv/bin/python - <<'PY' import json s=open('/tmp/milestone-run3.json').read(); d=json.loads(s[s.find('{'):]) print('ALL', d['all_passed'], 'leftover', d['leftover_mpv'], d['leftover_xvfb']) for phase,r in d['results'].items():     print('\\nPHASE', phase)     if not r: print('NONE'); continue     for c in r.get('checks',[]):         if not c['ok']: print('FAIL ', c['name'], ':', c['detail'][:500])     print('passed', sum(1 for c in r.get('checks',[]) if c['ok']), '/', len(r.get('checks',[]))) print('screenshots', len(d['screenshots'])) PY"
+  ],
+  "after_mpv": [
+    "1264720 bash -c cd /home/matt/CatFlix-midnight-elite && scripts/validate-midnight-elite-guide2-milestone --timeout 110 > /tmp/milestone-run3.json 2> /tmp/milestone-run3.err; echo RC=$?; cat /tmp/milestone-run3.err; .venv/bin/python - <<'PY' import json s=open('/tmp/milestone-run3.json').read(); d=json.loads(s[s.find('{'):]) print('ALL', d['all_passed'], 'leftover', d['leftover_mpv'], d['leftover_xvfb']) for phase,r in d['results'].items():     print('\\nPHASE', phase)     if not r: print('NONE'); continue     for c in r.get('checks',[]):         if not c['ok']: print('FAIL ', c['name'], ':', c['detail'][:500])     print('passed', sum(1 for c in r.get('checks',[]) if c['ok']), '/', len(r.get('checks',[]))) print('screenshots', len(d['screenshots'])) PY"
+  ],
+  "before_xvfb": [],
+  "after_xvfb": [],
+  "leftover_mpv": [],
+  "leftover_xvfb": [],
+  "results": {
+    "local-captions": {
+      "all_passed": true,
+      "checks": [
+        {
+          "name": "native_mpv_started_local_video",
+          "ok": true,
+          "detail": "started=True error="
+        },
+        {
+          "name": "native_mpv_embedded_arguments",
+          "ok": true,
+          "detail": "/usr/bin/mpv --fullscreen --no-border --no-osc --force-window=yes --keepaspect=yes --background-color=#000000 --no-config --no-input-terminal --input-terminal=no --input-default-bindings=no --osd-level=1 --osd-duration=3000 --osd-font-size=34 --osd-align-x=left --osd-align-y=top --osd-margin-x=48 --osd-margin-y=40 --volume=100 --hwdec=auto-safe --input-ipc-server=/tmp/midnight-elite-milestone-local-mlsu7vq4/sandbox/runtime/mpv/mpv-1264788-1.sock --force-media-title=Local MPV Caption Test --pause=no --wid=2097159 --no-fullscreen --mute=yes -- /tmp/midnight-elite-milestone-media-6vxpn336/native-caption-test.mp4"
+        },
+        {
+          "name": "native_mpv_muted_by_default",
+          "ok": true,
+          "detail": "muted=True"
+        },
+        {
+          "name": "native_mpv_ipc_connected",
+          "ok": true,
+          "detail": "ipc=/tmp/midnight-elite-milestone-local-mlsu7vq4/sandbox/runtime/mpv/mpv-1264788-1.sock"
+        },
+        {
+          "name": "native_mpv_local_video_decoded",
+          "ok": true,
+          "detail": "{'pixelformat': 'yuv420p', 'average-bpp': 12, 'w': 640, 'h': 360, 'dw': 640, 'dh': 360, 'crop-x': 0, 'crop-y': 0, 'crop-w': 640, 'crop-h': 360, 'aspect': 1.777778, 'aspect-name': '16:9', 'par': 1.0, 'sar': 1.777778, 'sar-name': '16:9', 'colormatrix': 'bt.601', 'colorlevels': 'limited', 'primaries': 'bt.709', 'gamma': 'bt.1886', 'sig-peak': 0.0, 'light': 'display', 'chroma-location': 'mpeg2/4/h264', 'stereo-in': 'mono', 'rotate': 0, 'alpha': 'none'}"
+        },
+        {
+          "name": "pause_control_sets_mpv_pause",
+          "ok": true,
+          "detail": "paused=True"
+        },
+        {
+          "name": "resume_control_clears_mpv_pause",
+          "ok": true,
+          "detail": "paused=False"
+        },
+        {
+          "name": "unmute_routes_to_mpv",
+          "ok": true,
+          "detail": "mute=False"
+        },
+        {
+          "name": "mute_routes_to_mpv",
+          "ok": true,
+          "detail": "mute=True"
+        },
+        {
+          "name": "volume_control_routes_to_mpv",
+          "ok": true,
+          "detail": "volume=85.0"
+        },
+        {
+          "name": "embedded_subtitle_track_present",
+          "ok": true,
+          "detail": "[{\"id\": \"off\", \"label\": \"Captions Off\", \"selected\": false}, {\"id\": 1, \"label\": \"ENG\", \"lang\": \"eng\", \"forced\": false, \"selected\": false}, {\"id\": 2, \"label\": \"srt\", \"lang\": \"\", \"forced\": false, \"selected\": true}]"
+        },
+        {
+          "name": "caption_control_cycles_mpv_subtitle_track",
+          "ok": true,
+          "detail": "SUBTITLES OFF sid 2->False"
+        },
+        {
+          "name": "local_caption_screenshot_captured",
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/local-mpv-captions.png"
+        },
+        {
+          "name": "local_mpv_stopped_cleanly",
+          "ok": true,
+          "detail": "pid=1264815 poll=-15"
+        }
+      ],
+      "results": {
+        "CHECK_native_mpv_started_local_video": {
+          "ok": true,
+          "detail": "started=True error="
+        },
+        "CHECK_native_mpv_embedded_arguments": {
+          "ok": true,
+          "detail": "/usr/bin/mpv --fullscreen --no-border --no-osc --force-window=yes --keepaspect=yes --background-color=#000000 --no-config --no-input-terminal --input-terminal=no --input-default-bindings=no --osd-level=1 --osd-duration=3000 --osd-font-size=34 --osd-align-x=left --osd-align-y=top --osd-margin-x=48 --osd-margin-y=40 --volume=100 --hwdec=auto-safe --input-ipc-server=/tmp/midnight-elite-milestone-local-mlsu7vq4/sandbox/runtime/mpv/mpv-1264788-1.sock --force-media-title=Local MPV Caption Test --pause=no --wid=2097159 --no-fullscreen --mute=yes -- /tmp/midnight-elite-milestone-media-6vxpn336/native-caption-test.mp4"
+        },
+        "CHECK_native_mpv_muted_by_default": {
+          "ok": true,
+          "detail": "muted=True"
+        },
+        "CHECK_native_mpv_ipc_connected": {
+          "ok": true,
+          "detail": "ipc=/tmp/midnight-elite-milestone-local-mlsu7vq4/sandbox/runtime/mpv/mpv-1264788-1.sock"
+        },
+        "video_params": {
+          "pixelformat": "yuv420p",
+          "average-bpp": 12,
+          "w": 640,
+          "h": 360,
+          "dw": 640,
+          "dh": 360,
+          "crop-x": 0,
+          "crop-y": 0,
+          "crop-w": 640,
+          "crop-h": 360,
+          "aspect": 1.777778,
+          "aspect-name": "16:9",
+          "par": 1.0,
+          "sar": 1.777778,
+          "sar-name": "16:9",
+          "colormatrix": "bt.601",
+          "colorlevels": "limited",
+          "primaries": "bt.709",
+          "gamma": "bt.1886",
+          "sig-peak": 0.0,
+          "light": "display",
+          "chroma-location": "mpeg2/4/h264",
+          "stereo-in": "mono",
+          "rotate": 0,
+          "alpha": "none"
+        },
+        "CHECK_native_mpv_local_video_decoded": {
+          "ok": true,
+          "detail": "{'pixelformat': 'yuv420p', 'average-bpp': 12, 'w': 640, 'h': 360, 'dw': 640, 'dh': 360, 'crop-x': 0, 'crop-y': 0, 'crop-w': 640, 'crop-h': 360, 'aspect': 1.777778, 'aspect-name': '16:9', 'par': 1.0, 'sar': 1.777778, 'sar-name': '16:9', 'colormatrix': 'bt.601', 'colorlevels': 'limited', 'primaries': 'bt.709', 'gamma': 'bt.1886', 'sig-peak': 0.0, 'light': 'display', 'chroma-location': 'mpeg2/4/h264', 'stereo-in': 'mono', 'rotate': 0, 'alpha': 'none'}"
+        },
+        "CHECK_pause_control_sets_mpv_pause": {
+          "ok": true,
+          "detail": "paused=True"
+        },
+        "CHECK_resume_control_clears_mpv_pause": {
+          "ok": true,
+          "detail": "paused=False"
+        },
+        "CHECK_unmute_routes_to_mpv": {
+          "ok": true,
+          "detail": "mute=False"
+        },
+        "CHECK_mute_routes_to_mpv": {
+          "ok": true,
+          "detail": "mute=True"
+        },
+        "CHECK_volume_control_routes_to_mpv": {
+          "ok": true,
+          "detail": "volume=85.0"
+        },
+        "subtitle_tracks": [
+          {
+            "id": "off",
+            "label": "Captions Off",
+            "selected": false
+          },
+          {
+            "id": 1,
+            "label": "ENG",
+            "lang": "eng",
+            "forced": false,
+            "selected": false
+          },
+          {
+            "id": 2,
+            "label": "srt",
+            "lang": "",
+            "forced": false,
+            "selected": true
+          }
+        ],
+        "CHECK_embedded_subtitle_track_present": {
+          "ok": true,
+          "detail": "[{\"id\": \"off\", \"label\": \"Captions Off\", \"selected\": false}, {\"id\": 1, \"label\": \"ENG\", \"lang\": \"eng\", \"forced\": false, \"selected\": false}, {\"id\": 2, \"label\": \"srt\", \"lang\": \"\", \"forced\": false, \"selected\": true}]"
+        },
+        "caption_cycle": {
+          "before": 2,
+          "after": false,
+          "label": "SUBTITLES OFF"
+        },
+        "CHECK_caption_control_cycles_mpv_subtitle_track": {
+          "ok": true,
+          "detail": "SUBTITLES OFF sid 2->False"
+        },
+        "caption_reenable": {
+          "label": "SUBTITLES: ENG",
+          "sid": 1
+        },
+        "caption_screenshot": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/local-mpv-captions.png",
+        "CHECK_local_caption_screenshot_captured": {
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/local-mpv-captions.png"
+        },
+        "CHECK_local_mpv_stopped_cleanly": {
+          "ok": true,
+          "detail": "pid=1264815 poll=-15"
+        }
+      },
+      "child_returncode": 0
+    },
+    "guide-live": {
+      "all_passed": true,
+      "checks": [
+        {
+          "name": "real_cinema_state_has_no_synthetic_flag",
+          "ok": true,
+          "detail": "CATFLIX_CINEMA_TEST_SOURCE=None"
+        },
+        {
+          "name": "isolated_cinema_service_loaded",
+          "ok": true,
+          "detail": "service=CinemaService catalog_error="
+        },
+        {
+          "name": "r510_read_only_ssh_mode_configured",
+          "ok": true,
+          "detail": "{\"mode\": \"ssh\", \"ssh_host\": \"r510\", \"remote_root\": \"/srv/storage/MBMovies/MBDownload\", \"summary\": \"R510 READ-ONLY SSH LIBRARY (r510)\", \"catalog_error\": \"\"}"
+        },
+        {
+          "name": "r510_source_summary_real_library",
+          "ok": true,
+          "detail": "R510 READ-ONLY SSH LIBRARY (r510)"
+        },
+        {
+          "name": "real_catalog_loaded",
+          "ok": true,
+          "detail": "{'total': 760, 'movies': 68, 'series': 11}"
+        },
+        {
+          "name": "catalog_items_are_ssh_source",
+          "ok": true,
+          "detail": "sources=['ssh']"
+        },
+        {
+          "name": "real_schedule_cinema",
+          "ok": true,
+          "detail": "{\"title\": \"Family Guy 3 S05E02\", \"source\": \"ssh\", \"movie_id\": \"mv-918b48a04a59\", \"start\": 1798580979.806753, \"end\": 1798582319.5022528}"
+        },
+        {
+          "name": "real_schedule_cinema_comedy",
+          "ok": true,
+          "detail": "{\"title\": \"2001\\uf022 A Space Travesty 60699 360p\", \"source\": \"ssh\", \"movie_id\": \"mv-87ce9f3e88fe\", \"start\": 1798581823.2846363, \"end\": 1798587494.7566361}"
+        },
+        {
+          "name": "real_schedule_cinema_series",
+          "ok": true,
+          "detail": "{\"title\": \"House 119 S08E15\", \"source\": \"ssh\", \"movie_id\": \"mv-963838524a6a\", \"start\": 1798581439.38183, \"end\": 1798584065.340163}"
+        },
+        {
+          "name": "guide_schedule_cinema_verified_real_program",
+          "ok": true,
+          "detail": "{\"title\": \"Family Guy 3 S05E02\", \"actual\": true, \"status\": \"3:49 PM-4:11 PM\", \"description\": \"Movie: Family Guy 3 S05E02. Series: Family Guy 3 S05E02. Airing 3:49 PM - 4:11 PM (22 min). A 30-second original station\"}"
+        },
+        {
+          "name": "guide_schedule_cinema_comedy_verified_real_program",
+          "ok": true,
+          "detail": "{\"title\": \"10 Things I Hate About You 4857 360p\", \"actual\": true, \"status\": \"2:25 PM-4:03 PM\", \"description\": \"Program: 10 Things I Hate About You 4857 360p. Airing 2:25 PM - 4:03 PM (98 min). Verified genres: Comedy, Drama, Romanc\"}"
+        },
+        {
+          "name": "guide_schedule_cinema_series_verified_real_program",
+          "ok": true,
+          "detail": "{\"title\": \"House 119 S08E15\", \"actual\": true, \"status\": \"3:57 PM-4:40 PM\", \"description\": \"Program: House 119 S08E15. Series: House 119 S08E15. Airing 3:57 PM - 4:40 PM (43 min). Verified genres: Drama. A 30-sec\"}"
+        },
+        {
+          "name": "guide_row_cinema_shows_verified_real_program",
+          "ok": true,
+          "detail": "row_meta=NOW: More MattFlix Cinema; selected_title='Family Guy 3 S05E02'; actual=True"
+        },
+        {
+          "name": "guide_row_cinema_comedy_shows_verified_real_program",
+          "ok": true,
+          "detail": "row_meta=NOW: More MattFlix Comedy; selected_title='2001\\uf022 A Space Travesty 60699 360p'; actual=True"
+        },
+        {
+          "name": "guide_row_cinema_series_shows_verified_real_program",
+          "ok": true,
+          "detail": "row_meta=NOW: The MattFlix Series Show; selected_title='House 119 S08E15'; actual=True"
+        },
+        {
+          "name": "guide_launches_at_1920x1200",
+          "ok": true,
+          "detail": "[0, 0, 1920, 1200]"
+        },
+        {
+          "name": "guide_real_library_screenshot",
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/guide-real-library.png"
+        },
+        {
+          "name": "guide_real_cinema_selected_screenshot",
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/guide-real-cinema-selected.png"
+        },
+        {
+          "name": "live_earth_preview_session_started",
+          "ok": true,
+          "detail": "key=earth_from_space status="
+        },
+        {
+          "name": "live_earth_real_video_decoded",
+          "ok": true,
+          "detail": "{'pixelformat': 'yuv420p', 'average-bpp': 12, 'w': 1920, 'h': 1080, 'dw': 1920, 'dh': 1080, 'crop-x': 0, 'crop-y': 0, 'crop-w': 1920, 'crop-h': 1080, 'aspect': 1.777778, 'aspect-name': '16:9', 'par': 1.0, 'sar': 1.777778, 'sar-name': '16:9', 'colormatrix': 'bt.2020-ncl', 'colorlevels': 'limited', 'primaries': 'bt.709', 'gamma': 'bt.1886', 'sig-peak': 0.0, 'light': 'display', 'chroma-location': 'mpeg2/4/h264', 'stereo-in': 'mono', 'rotate': 0, 'alpha': 'none'}"
+        },
+        {
+          "name": "live_earth_screenshot",
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/guide-live-earth-from-space.png"
+        },
+        {
+          "name": "live_channel_change_closes_old_player",
+          "ok": true,
+          "detail": "old_poll=-15 session=''"
+        },
+        {
+          "name": "live_channel_change_targets_new_channel",
+          "ok": true,
+          "detail": "pending=False target=wildlife_live"
+        },
+        {
+          "name": "live_wildlife_preview_session_started",
+          "ok": true,
+          "detail": "key=wildlife_live"
+        },
+        {
+          "name": "live_wildlife_real_video_decoded",
+          "ok": true,
+          "detail": "{'pixelformat': 'yuv420p', 'average-bpp': 12, 'w': 2560, 'h': 1440, 'dw': 2560, 'dh': 1440, 'crop-x': 0, 'crop-y': 0, 'crop-w': 2560, 'crop-h': 1440, 'aspect': 1.777778, 'aspect-name': '16:9', 'par': 1.0, 'sar': 1.777778, 'sar-name': '16:9', 'colormatrix': 'bt.709', 'colorlevels': 'limited', 'primaries': 'bt.709', 'gamma': 'bt.1886', 'sig-peak': 0.0, 'light': 'display', 'chroma-location': 'mpeg2/4/h264', 'stereo-in': 'mono', 'rotate': 0, 'alpha': 'none'}"
+        },
+        {
+          "name": "live_earth_player_dead_after_switch",
+          "ok": true,
+          "detail": "old_poll=-15"
+        },
+        {
+          "name": "live_wildlife_screenshot",
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/guide-live-wildlife.png"
+        },
+        {
+          "name": "guide_to_fullscreen_playback",
+          "ok": true,
+          "detail": "overlay=playback session_same=True"
+        },
+        {
+          "name": "fullscreen_uses_full_1920x1200_surface",
+          "ok": true,
+          "detail": "[0, 0, 1920, 1200]"
+        },
+        {
+          "name": "fullscreen_same_live_position_continues",
+          "ok": true,
+          "detail": "2.534 -> 4.535"
+        },
+        {
+          "name": "playback_fullscreen_screenshot",
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/playback-fullscreen-live.png"
+        },
+        {
+          "name": "playback_mute_control_routes_to_live_mpv",
+          "ok": true,
+          "detail": "mute=False state=False"
+        },
+        {
+          "name": "top_short_opens_playback_control_menu",
+          "ok": true,
+          "detail": "overlay=control_menu session_same=True"
+        },
+        {
+          "name": "playback_control_menu_screenshot",
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/playback-control-menu.png"
+        },
+        {
+          "name": "control_menu_returns_to_same_playback",
+          "ok": true,
+          "detail": "overlay=playback same=True visible=True"
+        },
+        {
+          "name": "space_pauses_live_playback_controls",
+          "ok": true,
+          "detail": "paused=True"
+        },
+        {
+          "name": "playback_controls_overlay_screenshot",
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/playback-controls-live.png"
+        },
+        {
+          "name": "fullscreen_back_returns_to_guide_same_decoder",
+          "ok": true,
+          "detail": "overlay=guide same=True geom=[1189, 115, 615, 345] guide=[1189, 115, 615, 345]"
+        },
+        {
+          "name": "guide_after_return_screenshot",
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/guide-live-after-return.png"
+        },
+        {
+          "name": "window_close_stops_live_player",
+          "ok": true,
+          "detail": "session=None old_poll=-15"
+        },
+        {
+          "name": "no_orphaned_mpv_after_all_phases",
+          "ok": true,
+          "detail": "[]"
+        },
+        {
+          "name": "no_orphaned_xvfb_after_all_phases",
+          "ok": true,
+          "detail": "[]"
+        }
+      ],
+      "results": {
+        "CHECK_real_cinema_state_has_no_synthetic_flag": {
+          "ok": true,
+          "detail": "CATFLIX_CINEMA_TEST_SOURCE=None"
+        },
+        "CHECK_isolated_cinema_service_loaded": {
+          "ok": true,
+          "detail": "service=CinemaService catalog_error="
+        },
+        "library": {
+          "mode": "ssh",
+          "ssh_host": "r510",
+          "remote_root": "/srv/storage/MBMovies/MBDownload",
+          "summary": "R510 READ-ONLY SSH LIBRARY (r510)",
+          "catalog_error": ""
+        },
+        "CHECK_r510_read_only_ssh_mode_configured": {
+          "ok": true,
+          "detail": "{\"mode\": \"ssh\", \"ssh_host\": \"r510\", \"remote_root\": \"/srv/storage/MBMovies/MBDownload\", \"summary\": \"R510 READ-ONLY SSH LIBRARY (r510)\", \"catalog_error\": \"\"}"
+        },
+        "CHECK_r510_source_summary_real_library": {
+          "ok": true,
+          "detail": "R510 READ-ONLY SSH LIBRARY (r510)"
+        },
+        "catalog_counts": {
+          "total": 760,
+          "movies": 68,
+          "series": 11
+        },
+        "CHECK_real_catalog_loaded": {
+          "ok": true,
+          "detail": "{'total': 760, 'movies': 68, 'series': 11}"
+        },
+        "CHECK_catalog_items_are_ssh_source": {
+          "ok": true,
+          "detail": "sources=['ssh']"
+        },
+        "CHECK_real_schedule_cinema": {
+          "ok": true,
+          "detail": "{\"title\": \"Family Guy 3 S05E02\", \"source\": \"ssh\", \"movie_id\": \"mv-918b48a04a59\", \"start\": 1798580979.806753, \"end\": 1798582319.5022528}"
+        },
+        "CHECK_real_schedule_cinema_comedy": {
+          "ok": true,
+          "detail": "{\"title\": \"2001\\uf022 A Space Travesty 60699 360p\", \"source\": \"ssh\", \"movie_id\": \"mv-87ce9f3e88fe\", \"start\": 1798581823.2846363, \"end\": 1798587494.7566361}"
+        },
+        "CHECK_real_schedule_cinema_series": {
+          "ok": true,
+          "detail": "{\"title\": \"House 119 S08E15\", \"source\": \"ssh\", \"movie_id\": \"mv-963838524a6a\", \"start\": 1798581439.38183, \"end\": 1798584065.340163}"
+        },
+        "schedules": {
+          "cinema": {
+            "title": "Family Guy 3 S05E02",
+            "source": "ssh",
+            "movie_id": "mv-918b48a04a59",
+            "start": 1798580979.806753,
+            "end": 1798582319.5022528
+          },
+          "cinema_comedy": {
+            "title": "2001\uf022 A Space Travesty 60699 360p",
+            "source": "ssh",
+            "movie_id": "mv-87ce9f3e88fe",
+            "start": 1798581823.2846363,
+            "end": 1798587494.7566361
+          },
+          "cinema_series": {
+            "title": "House 119 S08E15",
+            "source": "ssh",
+            "movie_id": "mv-963838524a6a",
+            "start": 1798581439.38183,
+            "end": 1798584065.340163
+          }
+        },
+        "guide_schedule_keys": [
+          "aquarium",
+          "arcade",
+          "aviation_live",
+          "back_to_2002",
+          "bible",
+          "birds",
+          "bugs",
+          "capitol_live",
+          "cinema",
+          "cinema_action_live",
+          "cinema_animation",
+          "cinema_classics",
+          "cinema_comedy",
+          "cinema_documentary",
+          "cinema_drama",
+          "cinema_family",
+          "cinema_late_night",
+          "cinema_scifi",
+          "cinema_series",
+          "cinema_shorts",
+          "cinema_thriller",
+          "city",
+          "classics",
+          "customerinfo",
+          "dailybrief",
+          "deepsea",
+          "dinosaur",
+          "duckpond",
+          "earth_from_space",
+          "farm"
+        ],
+        "guide_schedule_current": {
+          "cinema": {
+            "title": "Family Guy 3 S05E02",
+            "actual": true,
+            "status": "3:49 PM-4:11 PM",
+            "description": "Movie: Family Guy 3 S05E02. Series: Family Guy 3 S05E02. Airing 3:49 PM - 4:11 PM (22 min). A 30-second original station"
+          },
+          "cinema_comedy": {
+            "title": "10 Things I Hate About You 4857 360p",
+            "actual": true,
+            "status": "2:25 PM-4:03 PM",
+            "description": "Program: 10 Things I Hate About You 4857 360p. Airing 2:25 PM - 4:03 PM (98 min). Verified genres: Comedy, Drama, Romanc"
+          },
+          "cinema_series": {
+            "title": "House 119 S08E15",
+            "actual": true,
+            "status": "3:57 PM-4:40 PM",
+            "description": "Program: House 119 S08E15. Series: House 119 S08E15. Airing 3:57 PM - 4:40 PM (43 min). Verified genres: Drama. A 30-sec"
+          }
+        },
+        "CHECK_guide_schedule_cinema_verified_real_program": {
+          "ok": true,
+          "detail": "{\"title\": \"Family Guy 3 S05E02\", \"actual\": true, \"status\": \"3:49 PM-4:11 PM\", \"description\": \"Movie: Family Guy 3 S05E02. Series: Family Guy 3 S05E02. Airing 3:49 PM - 4:11 PM (22 min). A 30-second original station\"}"
+        },
+        "CHECK_guide_schedule_cinema_comedy_verified_real_program": {
+          "ok": true,
+          "detail": "{\"title\": \"10 Things I Hate About You 4857 360p\", \"actual\": true, \"status\": \"2:25 PM-4:03 PM\", \"description\": \"Program: 10 Things I Hate About You 4857 360p. Airing 2:25 PM - 4:03 PM (98 min). Verified genres: Comedy, Drama, Romanc\"}"
+        },
+        "CHECK_guide_schedule_cinema_series_verified_real_program": {
+          "ok": true,
+          "detail": "{\"title\": \"House 119 S08E15\", \"actual\": true, \"status\": \"3:57 PM-4:40 PM\", \"description\": \"Program: House 119 S08E15. Series: House 119 S08E15. Airing 3:57 PM - 4:40 PM (43 min). Verified genres: Drama. A 30-sec\"}"
+        },
+        "guide_rows": 55,
+        "CHECK_guide_row_cinema_shows_verified_real_program": {
+          "ok": true,
+          "detail": "row_meta=NOW: More MattFlix Cinema; selected_title='Family Guy 3 S05E02'; actual=True"
+        },
+        "CHECK_guide_row_cinema_comedy_shows_verified_real_program": {
+          "ok": true,
+          "detail": "row_meta=NOW: More MattFlix Comedy; selected_title='2001\\uf022 A Space Travesty 60699 360p'; actual=True"
+        },
+        "CHECK_guide_row_cinema_series_shows_verified_real_program": {
+          "ok": true,
+          "detail": "row_meta=NOW: The MattFlix Series Show; selected_title='House 119 S08E15'; actual=True"
+        },
+        "window_rect": [
+          0,
+          0,
+          1920,
+          1200
+        ],
+        "CHECK_guide_launches_at_1920x1200": {
+          "ok": true,
+          "detail": "[0, 0, 1920, 1200]"
+        },
+        "CHECK_guide_real_library_screenshot": {
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/guide-real-library.png"
+        },
+        "cinema_selected_meta": "NOW: More MattFlix Cinema",
+        "cinema_selected_program": "Family Guy 3 S05E02",
+        "CHECK_guide_real_cinema_selected_screenshot": {
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/guide-real-cinema-selected.png"
+        },
+        "earth_pid": 1265124,
+        "CHECK_live_earth_preview_session_started": {
+          "ok": true,
+          "detail": "key=earth_from_space status="
+        },
+        "earth_video_params": {
+          "pixelformat": "yuv420p",
+          "average-bpp": 12,
+          "w": 1920,
+          "h": 1080,
+          "dw": 1920,
+          "dh": 1080,
+          "crop-x": 0,
+          "crop-y": 0,
+          "crop-w": 1920,
+          "crop-h": 1080,
+          "aspect": 1.777778,
+          "aspect-name": "16:9",
+          "par": 1.0,
+          "sar": 1.777778,
+          "sar-name": "16:9",
+          "colormatrix": "bt.2020-ncl",
+          "colorlevels": "limited",
+          "primaries": "bt.709",
+          "gamma": "bt.1886",
+          "sig-peak": 0.0,
+          "light": "display",
+          "chroma-location": "mpeg2/4/h264",
+          "stereo-in": "mono",
+          "rotate": 0,
+          "alpha": "none"
+        },
+        "CHECK_live_earth_real_video_decoded": {
+          "ok": true,
+          "detail": "{'pixelformat': 'yuv420p', 'average-bpp': 12, 'w': 1920, 'h': 1080, 'dw': 1920, 'dh': 1080, 'crop-x': 0, 'crop-y': 0, 'crop-w': 1920, 'crop-h': 1080, 'aspect': 1.777778, 'aspect-name': '16:9', 'par': 1.0, 'sar': 1.777778, 'sar-name': '16:9', 'colormatrix': 'bt.2020-ncl', 'colorlevels': 'limited', 'primaries': 'bt.709', 'gamma': 'bt.1886', 'sig-peak': 0.0, 'light': 'display', 'chroma-location': 'mpeg2/4/h264', 'stereo-in': 'mono', 'rotate': 0, 'alpha': 'none'}"
+        },
+        "CHECK_live_earth_screenshot": {
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/guide-live-earth-from-space.png"
+        },
+        "CHECK_live_channel_change_closes_old_player": {
+          "ok": true,
+          "detail": "old_poll=-15 session=''"
+        },
+        "CHECK_live_channel_change_targets_new_channel": {
+          "ok": true,
+          "detail": "pending=False target=wildlife_live"
+        },
+        "wildlife_pid": 1265346,
+        "CHECK_live_wildlife_preview_session_started": {
+          "ok": true,
+          "detail": "key=wildlife_live"
+        },
+        "wildlife_video_params": {
+          "pixelformat": "yuv420p",
+          "average-bpp": 12,
+          "w": 2560,
+          "h": 1440,
+          "dw": 2560,
+          "dh": 1440,
+          "crop-x": 0,
+          "crop-y": 0,
+          "crop-w": 2560,
+          "crop-h": 1440,
+          "aspect": 1.777778,
+          "aspect-name": "16:9",
+          "par": 1.0,
+          "sar": 1.777778,
+          "sar-name": "16:9",
+          "colormatrix": "bt.709",
+          "colorlevels": "limited",
+          "primaries": "bt.709",
+          "gamma": "bt.1886",
+          "sig-peak": 0.0,
+          "light": "display",
+          "chroma-location": "mpeg2/4/h264",
+          "stereo-in": "mono",
+          "rotate": 0,
+          "alpha": "none"
+        },
+        "CHECK_live_wildlife_real_video_decoded": {
+          "ok": true,
+          "detail": "{'pixelformat': 'yuv420p', 'average-bpp': 12, 'w': 2560, 'h': 1440, 'dw': 2560, 'dh': 1440, 'crop-x': 0, 'crop-y': 0, 'crop-w': 2560, 'crop-h': 1440, 'aspect': 1.777778, 'aspect-name': '16:9', 'par': 1.0, 'sar': 1.777778, 'sar-name': '16:9', 'colormatrix': 'bt.709', 'colorlevels': 'limited', 'primaries': 'bt.709', 'gamma': 'bt.1886', 'sig-peak': 0.0, 'light': 'display', 'chroma-location': 'mpeg2/4/h264', 'stereo-in': 'mono', 'rotate': 0, 'alpha': 'none'}"
+        },
+        "CHECK_live_earth_player_dead_after_switch": {
+          "ok": true,
+          "detail": "old_poll=-15"
+        },
+        "CHECK_live_wildlife_screenshot": {
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/guide-live-wildlife.png"
+        },
+        "CHECK_guide_to_fullscreen_playback": {
+          "ok": true,
+          "detail": "overlay=playback session_same=True"
+        },
+        "CHECK_fullscreen_uses_full_1920x1200_surface": {
+          "ok": true,
+          "detail": "[0, 0, 1920, 1200]"
+        },
+        "fullscreen_positions": {
+          "before": 2.534,
+          "after": 4.535
+        },
+        "CHECK_fullscreen_same_live_position_continues": {
+          "ok": true,
+          "detail": "2.534 -> 4.535"
+        },
+        "CHECK_playback_fullscreen_screenshot": {
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/playback-fullscreen-live.png"
+        },
+        "CHECK_playback_mute_control_routes_to_live_mpv": {
+          "ok": true,
+          "detail": "mute=False state=False"
+        },
+        "CHECK_top_short_opens_playback_control_menu": {
+          "ok": true,
+          "detail": "overlay=control_menu session_same=True"
+        },
+        "CHECK_playback_control_menu_screenshot": {
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/playback-control-menu.png"
+        },
+        "CHECK_control_menu_returns_to_same_playback": {
+          "ok": true,
+          "detail": "overlay=playback same=True visible=True"
+        },
+        "CHECK_space_pauses_live_playback_controls": {
+          "ok": true,
+          "detail": "paused=True"
+        },
+        "CHECK_playback_controls_overlay_screenshot": {
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/playback-controls-live.png"
+        },
+        "CHECK_fullscreen_back_returns_to_guide_same_decoder": {
+          "ok": true,
+          "detail": "overlay=guide same=True geom=[1189, 115, 615, 345] guide=[1189, 115, 615, 345]"
+        },
+        "CHECK_guide_after_return_screenshot": {
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/guide-live-after-return.png"
+        },
+        "CHECK_window_close_stops_live_player": {
+          "ok": true,
+          "detail": "session=None old_poll=-15"
+        }
+      },
+      "child_returncode": 0,
+      "isolated_state_copies": {
+        "config": "/tmp/midnight-elite-milestone-real-h97d664n/sandbox/config/catflix/cinema.json",
+        "cinema.sqlite3": "/tmp/midnight-elite-milestone-real-h97d664n/sandbox/state/cinema/cinema.sqlite3",
+        "virtual_tv_schedule.json": "/tmp/midnight-elite-milestone-real-h97d664n/sandbox/state/cinema/virtual_tv_schedule.json"
+      }
+    },
+    "physical-display": {
+      "all_passed": true,
+      "checks": [
+        {
+          "name": "physical_display_is_1920x1200",
+          "ok": true,
+          "detail": "[1920, 1200]"
+        },
+        {
+          "name": "physical_launch_uses_real_r510_catalog",
+          "ok": true,
+          "detail": "R510 READ-ONLY SSH LIBRARY (r510)"
+        },
+        {
+          "name": "physical_launch_guide_has_real_titles",
+          "ok": true,
+          "detail": "NOW: More MattFlix Cinema"
+        },
+        {
+          "name": "guide_window_full_1920x1200_on_display_zero",
+          "ok": true,
+          "detail": "[0, 0, 1920, 1200]"
+        },
+        {
+          "name": "spotlight_grab_disabled_for_owner_visible_launch",
+          "ok": true,
+          "detail": "1"
+        },
+        {
+          "name": "physical_display_real_data_screenshot",
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/physical-display-guide-1920x1200.png"
+        },
+        {
+          "name": "physical_launch_window_closed_cleanly",
+          "ok": true,
+          "detail": "visible=False"
+        }
+      ],
+      "results": {
+        "screen": [
+          1920,
+          1200
+        ],
+        "CHECK_physical_display_is_1920x1200": {
+          "ok": true,
+          "detail": "[1920, 1200]"
+        },
+        "CHECK_physical_launch_uses_real_r510_catalog": {
+          "ok": true,
+          "detail": "R510 READ-ONLY SSH LIBRARY (r510)"
+        },
+        "CHECK_physical_launch_guide_has_real_titles": {
+          "ok": true,
+          "detail": "NOW: More MattFlix Cinema"
+        },
+        "window_rect": [
+          0,
+          0,
+          1920,
+          1200
+        ],
+        "CHECK_guide_window_full_1920x1200_on_display_zero": {
+          "ok": true,
+          "detail": "[0, 0, 1920, 1200]"
+        },
+        "CHECK_spotlight_grab_disabled_for_owner_visible_launch": {
+          "ok": true,
+          "detail": "1"
+        },
+        "selected_row_meta": "NOW: More MattFlix Cinema",
+        "CHECK_physical_display_real_data_screenshot": {
+          "ok": true,
+          "detail": "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/physical-display-guide-1920x1200.png"
+        },
+        "CHECK_physical_launch_window_closed_cleanly": {
+          "ok": true,
+          "detail": "visible=False"
+        }
+      },
+      "child_returncode": 0,
+      "isolated_state_copies": {
+        "config": "/tmp/midnight-elite-milestone-physical-pbgrqg8r/sandbox/config/catflix/cinema.json",
+        "cinema.sqlite3": "/tmp/midnight-elite-milestone-physical-pbgrqg8r/sandbox/state/cinema/cinema.sqlite3",
+        "virtual_tv_schedule.json": "/tmp/midnight-elite-milestone-physical-pbgrqg8r/sandbox/state/cinema/virtual_tv_schedule.json"
+      }
+    }
+  },
+  "screenshots": [
+    "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/guide-live-after-return.png",
+    "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/guide-live-earth-from-space.png",
+    "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/guide-live-wildlife.png",
+    "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/guide-real-cinema-selected.png",
+    "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/guide-real-library.png",
+    "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/local-mpv-captions.png",
+    "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/physical-display-guide-1920x1200.png",
+    "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/playback-control-menu.png",
+    "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/playback-controls-live.png",
+    "/home/matt/CatFlix-midnight-elite/artifacts/midnight-elite/guide2-milestone/playback-fullscreen-live.png"
+  ]
+}

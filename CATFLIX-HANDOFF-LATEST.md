@@ -1,5 +1,87 @@
 # MattFlix — Development Handoff (Latest)
 
+## Midnight Elite Guide 2.0 integration milestone (2026-12-29)
+
+- Worktree `/home/matt/CatFlix-midnight-elite`, branch
+  `feature/mattflix-v2.7-midnight-elite`. GUI checkpoint `94f4231` was already
+  an ancestor of pushed `607d67b`; no newer origin commits existed and no local
+  work was discarded or force-pushed. Worktree keeps only the untracked
+  root-owned `my-wifi-lab-01.*` capture files, which were not staged or
+  committed.
+- Completed native playback control wiring in this milestone: `playback.py`
+  gained explicit `set_volume()`; `v27_preview.py` exposes `set_muted()`,
+  `set_volume()` and `cycle_subtitles()` to the embedded session; `v27_qt.py`
+  syncs playback mute/volume/captions state to mpv through
+  `_sync_native_controls()` and keeps the single decoder alive while the
+  playback control menu is open (only the native surface is hidden, then the
+  same session is restored on Back). Added Qt coverage in
+  `tests/test_v27_remote_qt.py`.
+- Isolated read-only R510 configuration validation: copied the owner's private
+  `~/.config/catflix/cinema.json` and real cached `cinema.sqlite3` plus
+  `virtual_tv_schedule.json` into temporary sandboxes (never modified the
+  originals). Confirmed `mode=ssh`, host `r510`, root
+  `/srv/storage/MBMovies/MBDownload`, source `R510 READ-ONLY SSH LIBRARY (r510)`,
+  760 catalog rows (68 movies, 11 series), all `source=ssh` and no synthetic
+  source flag. Live `ssh r510` is still blocked by Tailscale interactive auth
+  (`Tailscale SSH requires an additional check`), so direct remote transfer
+  and live R510 probing were not possible and R510 was left untouched.
+- Verified actual schedule providers in the isolated real catalog: Cinema HTML
+  `Family Guy 3 S05E02`, Virtual TV Comedy `10 Things I Hate About You 4857
+  360p`, and Virtual TV Series `House 119 S08E15`; guide schedule programs
+  reported `actual=true` and the Guide 2.0 detail pane showed the real Cinema
+  title. No synthetic Cinema fixtures were used for the new screenshots.
+- Verified real live previews: `earth_from_space` decoded 1920x1080 and
+  `wildlife_live` decoded 2560x1440 through embedded mpv; changing selection
+  stopped the old player (`poll=-15`), resolved the new channel and started a
+  distinct player. Entering fullscreen kept the same live session with
+  position advancing, Top-short opened the playback control menu without
+  killing the session and Back restored it, Space paused/resumed, and Back to
+  Guide restored the same decoder in the guide preview rect.
+- Local native embedded MPV validation passed with a generated H.264/AAC clip
+  and embedded `mov_text` caption track: 14/14 local checks (pause/resume,
+  mute/unmute, volume 85, subtitle track cycling and visible
+  `LOCAL MPV CAPTION TEST`), and existing
+  `scripts/validate-midnight-elite-native-video --timeout 100` passed 46/46
+  checks with 6 screenshots.
+- Physical display `:0` launch: verified primary screen 1920x1200 and a
+  fullscreen Guide 2.0 window at `[0,0,1920,1200]` using isolated sandbox
+  state, real R510 catalog titles and `CATFLIX_DISABLE_SPOTLIGHT=1` so no
+  production Spotlight lock or pointer grab was touched. Production
+  QuickLaunch PID `1069509` and `/run/user/1000/catflix-spotlight.lock` remained
+  unchanged. No production, main, tty4, XRDP, VulnWatch or R510 service was
+  modified.
+- Physical Logitech Spotlight caveat: during this milestone `/dev/input` only
+  exposed `event0`–`event14` and no `SPOTLIGHT` device was present, so physical
+  button presses could not be generated or claimed. The category-cycling
+  navigation fix from `607d67b` and the new playback control routing were
+  verified by unit/Qt tests (`test_spotlight`, `test_v27_remote`,
+  `test_v27_remote_qt`, `test_v27_midnight_guide`, `test_v27_preview_qt` -> 60
+  tests OK; `test_native_playback`, `test_playback` -> 40 tests OK), not by
+  physical acceptance. Owner must reconnect the Spotlight and confirm physical
+  Middle/Bottom/Top navigation after relaunch.
+- Added `scripts/validate-midnight-elite-guide2-milestone` with three isolated
+  phases: local captions 14/14, real R510 catalog/live guide 42/42, physical
+  display launch 7/7 (63/63 total, no leftover mpv/Xvfb). Real screenshots are
+  in `artifacts/midnight-elite/guide2-milestone/`:
+  `guide-real-library.png`, `guide-real-cinema-selected.png`,
+  `guide-live-earth-from-space.png`, `guide-live-wildlife.png`,
+  `playback-fullscreen-live.png`, `playback-controls-live.png`,
+  `playback-control-menu.png`, `guide-live-after-return.png`,
+  `local-mpv-captions.png`, `physical-display-guide-1920x1200.png`, plus
+  `native-video-validation/` from the existing 46-check script and
+  `milestone-results.json`.
+- Isolated full regression suite (private temporary HOME/XDG/TMP and private
+  Xvfb, only `CATFLIX_PLAYER_DISPLAY=:54321` override): **Ran 739 tests in
+  138.147s, 3 failures, 0 errors**. The same three pre-existing stale-label
+  failures remain outside changed files (`test_customer_info`,
+  `test_guide_satellite`, `test_story_v24`). No orphaned mpv, Xvfb or unittest
+  process remained.
+- Limits: audio was verified through mpv mute/volume properties and the
+  embedded test clip, not by listening to speakers; live streaming tested
+  `earth_from_space` and `wildlife_live` (other live sources were not retested
+  in this milestone); hardware decoding was not tested; live R510 SSH and
+  physical Spotlight button acceptance remain owner confirmation items.
+
 ## Midnight Elite physical Spotlight remote navigation fixes (2026-12-29)
 
 - Worktree `/home/matt/CatFlix-midnight-elite`, branch

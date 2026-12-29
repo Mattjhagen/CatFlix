@@ -124,6 +124,110 @@ class MidnightRemoteQtTests(unittest.TestCase):
         self.assertEqual(preview.surface._mode, "status")
         self.assertFalse(preview.surface.isVisible())
 
+    def test_native_playback_controls_route_to_session_and_menu_keeps_decoder(self):
+        class FakeSession:
+            ipc = None
+
+            def __init__(self):
+                self._muted = True
+                self._volume = 100
+                self.paused_value = False
+                self.cycle_calls = 0
+                self.stopped = False
+                self.closed = False
+
+            def connect_ipc(self, _timeout=0.0):
+                return False
+
+            def poll(self):
+                return None
+
+            def buffering(self):
+                return False
+
+            def muted(self):
+                return self._muted
+
+            def volume(self):
+                return self._volume
+
+            def subtitle_label(self):
+                return "SUBTITLES OFF"
+
+            def set_muted(self, value):
+                self._muted = bool(value)
+                return True
+
+            def set_volume(self, value):
+                self._volume = int(value)
+                return True
+
+            def set_paused(self, value):
+                self.paused_value = bool(value)
+                return True
+
+            def cycle_subtitles(self):
+                self.cycle_calls += 1
+                return "SUBTITLES: ENGLISH"
+
+            def stop(self):
+                self.stopped = True
+
+            def close(self):
+                self.closed = True
+
+        state = self.state
+        state.open_guide()
+        state.playback = {
+            "kind": "channel", "channel_key": "mice", "channel_number": "27",
+            "volume": 70, "muted": False, "subtitles": False, "paused": False,
+            "controls_visible": False,
+        }
+        state.overlay = "playback"
+        self.window.show()
+        self.app.processEvents()
+        preview = self.window._preview
+        fake = FakeSession()
+        preview.engaged = True
+        preview.target_key = "mice"
+        preview.session_key = "mice"
+        preview.session = fake
+        preview.surface.setGeometry(QRect(0, 0, 640, 360))
+        preview.surface.show()
+
+        self.window._after_key()
+        self.assertTrue(state.playback["muted"])
+        self.assertEqual(state.playback["volume"], 100)
+
+        state.toggle_mute()
+        self.window._after_key()
+        self.assertFalse(state.playback["muted"])
+        self.assertFalse(fake.muted())
+
+        state.adjust_volume(-10)
+        self.window._after_key()
+        self.assertEqual(state.playback["volume"], 90)
+        self.assertEqual(fake.volume(), 90)
+
+        state.toggle_subtitles()
+        self.window._after_key()
+        self.assertEqual(fake.cycle_calls, 1)
+        self.assertTrue(state.playback["subtitles"])
+
+        state._playback_top_short()
+        self.window._after_key()
+        self.assertEqual(state.overlay, "control_menu")
+        self.assertIs(preview.session, fake)
+        self.assertFalse(fake.stopped)
+        self.assertFalse(fake.closed)
+        self.assertFalse(preview.surface.isVisible())
+
+        state.back()
+        self.window._after_key()
+        self.assertEqual(state.overlay, "playback")
+        self.assertIs(preview.session, fake)
+        self.assertTrue(preview.surface.isVisible())
+
     def test_control_menu_and_remote_map_paint_without_error(self):
         state = self.state
         state.open_guide()

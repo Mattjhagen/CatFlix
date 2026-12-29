@@ -1014,6 +1014,20 @@ class PlaybackSession:
             return self.seek_relative(float(target) - current)
         return self.position()
 
+    def set_volume(self, volume: int) -> bool:
+        """Set the embedded player volume explicitly."""
+        value = max(0, min(130, int(volume)))
+        if self.mode == "mpv" and self.ipc is not None:
+            ok = self.ipc.command("set_property", "volume", value)
+            if ok:
+                self._volume = value
+            return ok
+        if self.mode == "vlc":
+            self._volume = value
+            self._send_vlc(f"volume {value}")
+            return True
+        return False
+
     def adjust_volume(self, delta: int) -> int:
         if self.mode == "mpv" and self.ipc is not None:
             self.ipc.command("add", "volume", int(delta))
