@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Fullscreen player wrapper for MattFlix on the physical tty4 console.
+#
+# When the physical LightDM X11 session (:0, VT7) is not active, briefly
+# activate it for the player and return to the original tty4 session when the
+# player exits. This keeps graphical playback on the physical monitor instead
+# of the XRDP session (:10). When already on the target VT, or when the target
+# is not a local seat0 :0 session, run the real player without switching.
+set -u
+
+name="$(basename "$0")"
+if [[ -n ${CATFLIX_PLAYER_VT_REAL:-} ]]; then
+    real="${CATFLIX_PLAYER_VT_REAL}"
+elif [[ "$name" == vlc* ]]; then
+    real="/usr/bin/vlc"
+elif [[ "$name" == chromium* ]]; then
+    real="/usr/bin/chromium"
+else
+    echo "catflix-player-vt: invoke through vlc or chromium symlink" >&2
+    exit 2
+fi
+if [[ ! -x "$real" ]]; then
+    echo "catflix-player-vt: player not found: $real" >&2
+    exit 127
+fi
+
+display="${CATFLIX_PLAYER_DISPLAY:-${DISPLAY:-}}"
+case "$display" in
+    :0|:0.*) ;;
+    *) exec "$real" "$@" ;;
+esac
+
+active_file="/sys/class/tty/tty0/active"
+if [[ ! -r "$active_file" ]]; then
+    exec "$real" "$@"
+fi
+current_vt="$(cat "$active_file" 2>/dev/null || true)"
+if [[ ! "$current_vt" =~ ^tty[0-9]+$ ]]; then
+    exec "$real" "$@"
+fi
+
+target_session=""
+target_vt=""
+while read -r sid; do
+    [[ -n "$sid" ]] || continue
+    seat="$(loginctl show-session "$sid" -p Seat --value 2>/dev/null || true)"
+    [[ "$seat" == "seat0" ]] || continue
+    remote="$(loginctl show-session "$sid" -p Remote --value 2>/dev/null || true)"
+    [[ "$remote" == "no" ]] || continue
+    vt="$(loginctl show-session "$sid" -p VTNr --value 2>/dev/null || true)"
+    [[ "$vt" =~ ^[0-9]+$ && "$vt" -gt 0 ]] || continue
+    disp="$(loginctl show-session "$sid" -p Display --value 2>/dev/null || true)"
+    if [[ "$disp" == ":0" || "$disp" == ":0."* ]]; then
+        target_session="$sid"
+        target_vt="$vt"
+        break
+    fi
+done < <(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}')
+
+if [[ -z "$target_session" || -z "$target_vt" || "$current_vt" == "tty$target_vt" ]]; then
+    exec "$real" "$@"
+fi
+
+source_session=""
+while read -r sid; do
+    [[ -n "$sid" ]] || continue
+    seat="$(loginctl show-session "$sid" -p Seat --value 2>/dev/null || true)"
+    [[ "$seat" == "seat0" ]] || continue
+    tty="$(loginctl show-session "$sid" -p TTY --value 2>/dev/null || true)"
+    if [[ "$tty" == "$current_vt" ]]; then
+        source_session="$sid"
+        break
+    fi
+done < <(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}')
+
+if [[ -z "$source_session" ]]; then
+    echo "catflix-player-vt: no local session owns $current_vt; refusing hidden playback" >&2
+    exit 1
+fi
+
+switched=0
+restore_vt() {
+    if [[ "$switched" -eq 1 ]]; then
+        switched=0
+        loginctl activate "$source_session" >/dev/null 2>&1 || true
+        for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+            [[ "$(cat "$active_file" 2>/dev/null || true)" == "$current_vt" ]] && break
+            sleep 0.1
+        done
+    fi
+}
+trap restore_vt EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
+
+if ! loginctl activate "$target_session" >/dev/null 2>&1; then
+    echo "catflix-player-vt: could not activate physical display session $target_session" >&2
+    exit 1
+fi
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    [[ "$(cat "$active_file" 2>/dev/null || true)" == "tty$target_vt" ]] && break
+    sleep 0.1
+done
+if [[ "$(cat "$active_file" 2>/dev/null || true)" != "tty$target_vt" ]]; then
+    echo "catflix-player-vt: physical display VT$target_vt did not become active" >&2
+    exit 1
+fi
+switched=1
+
+"$real" "$@"
+rc=$?
+exit "$rc"

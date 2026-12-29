@@ -15,6 +15,18 @@ if [[ ! -f "$RELEASE_ROOT/catflix.py" ]]; then
     exit 2
 fi
 
+# Target the physical LightDM X11 display (:0, DP-3) for fullscreen players.
+# Do not set DISPLAY globally and never select the XRDP display (:10).
+export CATFLIX_PLAYER_DISPLAY="${CATFLIX_PLAYER_DISPLAY-:0}"
+export XAUTHORITY="${XAUTHORITY-/home/matt/.Xauthority}"
+PLAYER_VT_BIN="${CATFLIX_PLAYER_VT_DIR:-/home/matt/.local/libexec/catflix-vt}"
+if [[ -x "$PLAYER_VT_BIN/vlc" ]]; then
+    export CATFLIX_VLC_BIN="${CATFLIX_VLC_BIN:-$PLAYER_VT_BIN/vlc}"
+fi
+if [[ -x "$PLAYER_VT_BIN/chromium" ]]; then
+    export CATFLIX_CHROMIUM_BIN="${CATFLIX_CHROMIUM_BIN:-$PLAYER_VT_BIN/chromium}"
+fi
+
 if [[ "$#" -gt 0 ]]; then
     exec python3 "$RELEASE_ROOT/catflix.py" "$@"
 fi
