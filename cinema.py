@@ -215,9 +215,11 @@ def _clean_title(value: str) -> str:
     text = text.replace(".", " ").replace("_", " ")
     # Drop technical filename/release clutter from fallback titles while keeping
     # the original media path intact elsewhere.
-    text = re.sub(r"[\[\(].*?[\]\)]", " ", text)
+    # Keep a parenthetical year such as "(2021)" before stripping numeric ids.
+    text = re.sub(r"[\[\(](?!\s*(?:19|20)\d{2}\s*[\]\)]).*?[\]\)]", " ", text)
     text = _DISPLAY_TITLE_JUNK_RE.sub(" ", text)
-    text = _DISPLAY_TITLE_ID_RE.sub(" ", text)
+    # Four-digit years are not media ids; only longer numeric ids are stripped.
+    text = re.sub(r"(?<![\d.])\d{5,}(?![\d.])", " ", text)
     text = " ".join(text.replace("\r", " ").replace("\n", " ").split())
     text = re.sub(r"\s*-\s*$", "", text).strip()
     text = re.sub(r"\s{2,}", " ", text)

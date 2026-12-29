@@ -182,7 +182,7 @@ class CastSettingsIntegrationTests(unittest.TestCase):
             app.home_settings_selected = len(home.STARTUP_OPTIONS) + len(catflix.PLAYBACK_MODES)
             app.handle_key(10)
             self.assertEqual(app.home_settings_page, 1)
-            app.home_settings_selected = 6  # CAST & DEVICE SETTINGS nav row
+            app.home_settings_selected = len(catflix.SETTING_ROWS)  # CAST & DEVICE SETTINGS nav row
             app.handle_key(10)
             self.assertEqual(app.home_settings_page, 2)
             frame = renderer.frame

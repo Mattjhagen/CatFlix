@@ -487,7 +487,7 @@ def draw_home_settings(
             else:
                 frame.text(px + 2, nav_y, _clip(f"  {nav_line}", inner_w), WHITE, max_width=inner_w)
         note = "Markers are used only when owner-verified; timestamps are never guessed."
-        frame.text(px + 2, py + 13, _clip(note, inner_w), SKY, max_width=inner_w)
+        frame.text(px + 2, py + 14, _clip(note, inner_w), SKY, max_width=inner_w)
         hint = "↑↓ CHOOSE  ENTER CHANGE  TAB PAGE  ESC BACK" if not ascii_only else "^v CHOOSE  ENTER CHANGE  TAB PAGE  ESC BACK"
         frame.text(px + 2, py + ph - 2, _clip(hint, inner_w), CYAN, max_width=inner_w)
         return

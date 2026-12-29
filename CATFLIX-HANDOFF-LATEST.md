@@ -767,3 +767,32 @@ python3 -m catflix
 - Settings page 1 now has a YOUTUBE ACCOUNT row that opens the account page.
 - Isolated YouTube tests: 28 pass. Native playback and playback suites: 20 and 17 pass.
 - Full suite: 673 tests, 80 failures, mostly PTY smoke tests blocked by a stale runtime lock.
+
+## Regression Fixes — Settings Page 1 and Title Cleanup (2026-12-29)
+- Fixed settings page 1 navigation after the YouTube rows were added to `SETTING_ROWS`:
+  - `_home_settings_total()` for page 1 is now `len(SETTING_ROWS) + 3` (the settings rows plus CAST & DEVICE, REMOTES and METADATA REVIEW nav rows).
+  - Removed the duplicate hidden `len(SETTING_ROWS) + 3` -> page 4 mapping; the visible `_youtube_account_nav` row opens page 4.
+  - Back from the YouTube account page now selects the visible `_youtube_account_nav` row.
+  - The page-1 note line moved down one row so it no longer overlaps the METADATA REVIEW nav row.
+  - `_youtube_account_nav` formats as `PRESS ENTER` instead of `None`.
+- `cinema._clean_title` now keeps parenthetical years such as `(2021)` and strips only 5+ digit media ids.
+- Updated two stale hardcoded row indexes in tests to use live lookups:
+  `tests/test_cast_jellyfin.py` (CAST nav row at `len(SETTING_ROWS)`) and
+  `tests/test_youtube.py` (YouTube account row located by field name). Assertions are unchanged.
+- The earlier 80 full-suite failures were caused by the live production MattFlix instance
+  owning the real single-instance lock. No production lock, state, or process was touched.
+  Run the suite with isolated temporary lock/state files:
+  ```bash
+  TMPD=$(mktemp -d /tmp/catflix-regression-XXXXXX)
+  CATFLIX_INSTANCE_LOCK_FILE=$TMPD/instance.lock \
+  CATFLIX_SPOTLIGHT_LOCK_FILE=$TMPD/spotlight.lock \
+  CATFLIX_QUICKLAUNCH_LOCK_FILE=$TMPD/quicklaunch.lock \
+  CATFLIX_STATE_FILE=$TMPD/state.json \
+  python3 -m unittest discover -s tests -p 'test_*.py'
+  ```
+- Result: **673 tests OK** in 164.2 s. Focused `test_cast_jellyfin`, `test_youtube`,
+  `test_metadata_matching`, `test_remotes`: **64 tests OK**.
+- On-screen keyboard search integration (Movie, TV, On Demand), directional layout control
+  and numeric-tuning suppression during text entry were not part of this regression-only session
+  and remain to be completed.
+- No deploy, no merge to main, no Midnight Elite changes.
