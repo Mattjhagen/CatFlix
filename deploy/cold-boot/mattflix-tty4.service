@@ -35,8 +35,8 @@ TTYPath=/dev/tty4
 TTYReset=yes
 TTYVHangup=yes
 TTYVTDisallocate=no
-TTYRows=30
-TTYColumns=80
+# Do not force TTYRows/TTYColumns. MattFlix calibrates the console from the
+# framebuffer and font (or uses 80x30 only when explicitly selected).
 ExecStart=@TARGET_HOME@/.local/libexec/catflix-boot/catflix-tty4-session
 Restart=no
 TimeoutStopSec=20

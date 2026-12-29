@@ -13,6 +13,13 @@ import os
 import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from display_geometry import (
+    DISPLAY_CELL_SIZE_OPTIONS,
+    DISPLAY_GEOMETRY_MODES,
+    normalize_cell_size,
+    normalize_geometry_mode,
+)
+
 AUTOPLAY_COUNTDOWN_OPTIONS = (5, 10, 15, 30)
 STILL_WATCHING_OPTIONS = (0, 2, 4, 6)
 SLEEP_TIMER_OPTIONS = (0, 30, 60, 90, 120)
@@ -41,6 +48,8 @@ class AppSettings:
     personalized_recommendations: bool = True
     youtube_playback_provider: str = "yout-ube-redirect"
     guide_preview_mode: str = "live_muted"
+    display_geometry_mode: str = "auto"
+    display_cell_size: str = "auto"
 
     def to_dict(self) -> Dict[str, Any]:
         return dataclasses.asdict(self)
@@ -100,6 +109,8 @@ class AppSettings:
             personalized_recommendations=_bool("personalized_recommendations"),
             youtube_playback_provider=provider,
             guide_preview_mode=preview_mode,
+            display_geometry_mode=normalize_geometry_mode(raw.get("display_geometry_mode", base.display_geometry_mode)),
+            display_cell_size=normalize_cell_size(raw.get("display_cell_size", base.display_cell_size)),
         )
 
 
@@ -144,6 +155,11 @@ def format_setting(settings: AppSettings, field: str) -> str:
             "live_muted": "LIVE PREVIEW (MUTED)",
             "live_audio": "LIVE PREVIEW WITH AUDIO",
         }.get(str(value), "LIVE PREVIEW (MUTED)")
+    if field == "display_geometry_mode":
+        labels = {"auto": "AUTO (DETECTED)", "80x30": "80X30 COMPATIBLE"}
+        return labels.get(str(value), str(value).upper())
+    if field == "display_cell_size":
+        return "AUTO" if str(value) == "auto" else str(value).upper()
     return str(value)
 
 
@@ -152,6 +168,18 @@ def cycle_setting(settings: AppSettings, field: str) -> AppSettings:
     current = getattr(settings, field)
     if field in ("autoplay_next", "skip_intro", "skip_credits"):
         setattr(settings, field, not bool(current))
+        return settings
+    if field == "display_geometry_mode":
+        options = DISPLAY_GEOMETRY_MODES
+        current_text = normalize_geometry_mode(current)
+        nxt = options[(options.index(current_text) + 1) % len(options)]
+        setattr(settings, field, nxt)
+        return settings
+    if field == "display_cell_size":
+        options = DISPLAY_CELL_SIZE_OPTIONS
+        current_text = normalize_cell_size(current)
+        nxt = options[(options.index(current_text) + 1) % len(options)]
+        setattr(settings, field, nxt)
         return settings
     options_map = {
         "autoplay_countdown": AUTOPLAY_COUNTDOWN_OPTIONS,

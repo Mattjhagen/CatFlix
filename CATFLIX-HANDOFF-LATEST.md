@@ -1,5 +1,27 @@
 # MattFlix — Development Handoff (Latest)
 
+## Unified display calibration merge into Midnight Elite (2026-12-29)
+
+- Fetched `feature/catflix-v2.7-unified` at `56d401e` and merged it into the
+  existing Midnight Elite branch without rebasing or recreating either branch.
+- Retained display geometry detection, safe TTY resize/redraw, display settings,
+  tests, and service template changes, along with Midnight guide-preview
+  settings and notes. `app_settings.py` keeps both preview and display fields;
+  the settings view keeps both the preview notes and Display navigation.
+- Focused merged verification passed: **63 tests** across display geometry,
+  Midnight guide state, guide preview, channels, and home settings. Python
+  compilation across top-level and channel modules passed.
+- A prior broader focused run failed only in the existing synthetic cinema
+  player's close-state assertion (`live` rather than `closed`). Full cloud
+  regression was not repeated during this merge; Kali reported **698 tests
+  passing** at unified commit `56d401e`.
+- A workspace-local `.venv` now contains PyQt6 6.12.2. To run Qt in this stripped
+  cloud image, several Ubuntu runtime `.deb` libraries and DejaVu fonts were
+  extracted under `.venv/native-libs` only; no host packages were installed.
+  Offscreen rendering succeeded and generated
+  `artifacts/midnight-elite/guide-1920x1200.png`. This is an actual screenshot
+  of the current Qt guide, but it does not show a live video preview yet.
+
 ## Midnight Elite native guide — schedule layout milestone (2026-12-29)
 
 - Continued on the existing Qt prototype in `v27_qt.py` and state adapter in
@@ -80,6 +102,55 @@ Branch: `feature/mattflix-v2.7-midnight-elite`, based on remote
 - Next: implement native embedded video with the graphical guide in Milestone
   7. The terminal audio/graphical limitations remain open and must not be
   treated as completed requirements.
+## Automatic display calibration and console geometry (2026-12-29)
+
+Branch: `feature/catflix-v2.7-unified` (no `main` merge, no Midnight Elite change,
+no production deployment). The owner changed monitors and tty4 was forced to
+80x30; the temporary fix was `sudo stty -F /dev/tty4 rows 48 cols 128`. The
+current hardware reports a 1024x768 framebuffer with an 8x16 console font.
+
+- Added `display_geometry.py` (standard library only). On a local physical
+  Linux console it reads the framebuffer virtual size (`/sys/class/graphics/fb0/virtual_size`)
+  and the console font cell (`KDFONTOP` GET) to detect the real grid (1024/8 x
+  768/16 = 128x48). If the kernel TTY size differs, it applies the same
+  unprivileged `TIOCSWINSZ` resize as the temporary `stty` fix. If that resize
+  is refused, it keeps the kernel size so drawing cannot exceed the console.
+- Remote sessions (SSH, tmux, XRDP, X11/Wayland) keep their own `TIOCGWINSZ`
+  size; the host framebuffer is never applied to them. XRDP, VulnWatch and
+  native fullscreen playback paths were preserved.
+- `CursesRenderer.force_redraw()` invalidates cell caches and requests a clean
+  full repaint. Startup calibration runs before the logo; monitor/font/TTY
+  changes are detected by `KEY_RESIZE` plus a one-second background probe,
+  which resizes the renderer/controller and forces a clean redraw. A monitor
+  change from 1024x768 to 1920x1200 updates the viewport to 240x75.
+- `80x30` is no longer forced. The cold-boot unit template
+  `deploy/cold-boot/mattflix-tty4.service` no longer sets `TTYRows`/`TTYColumns`
+  (template only; no live unit was changed). 80x30 layouts remain supported,
+  and 80x30 is an explicit compatibility setting.
+- Added **Home → Settings → Display & Console** (page 5, reachable with
+  keyboard, remote actions and Spotlight): geometry mode (Auto detected or
+  80x30 compatible), console cell-size override, detected framebuffer/font/
+  geometry, active viewport, and **Recalibrate Display Now**. Settings persist
+  in `app_settings.json` (`display_geometry_mode`, `display_cell_size`).
+- Added CLI/env controls: `--display-mode auto|80x30`
+  (`CATFLIX_DISPLAY_MODE`), `--display-cell-size WxH|auto`
+  (`CATFLIX_DISPLAY_CELL_SIZE`), and `--recalibrate-display` for a one-shot
+  remote/SSH calibration report. `--diagnostics` now includes a display
+  calibration section.
+- Regression tests: new `tests/test_display_geometry.py` (16 tests) covers
+  framebuffer/font detection over stale 80x30, refused-resize safety, XRDP
+  isolation, explicit 80x30 compatibility, cell-size override, clean redraw/
+  cache invalidation, startup calibration, monitor-change recalibration,
+  remote settings navigation/persistence and CLI/diagnostics. Updated
+  `tests/test_cold_boot.py` to require the unit does not force 80x30.
+- Validation: focused display/cold-boot/home/CLI/cast/metadata/remotes/YouTube
+  tests passed; full isolated regression suite **698 tests OK** in 164.3 s;
+  `py_compile` passed. Real tty4 read-only detection reported: physical Linux
+  console `/dev/tty4`, framebuffer 1024x768, console font 8x16, detected
+  geometry 128x48. No GRUB, graphics driver, boot parameter, live systemd unit,
+  privileged configuration, production files or `main` were changed. Physical
+  monitor/VT/XRDP acceptance remains an owner check.
+
 ## Unified b793ba8 integration and search verification (2026-12-29)
 
 Branch: `feature/catflix-v2.7-unified`. The working tree was clean at `388ee6b`
