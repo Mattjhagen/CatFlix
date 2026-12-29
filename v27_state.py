@@ -48,11 +48,16 @@ YT_TABS: Tuple[Tuple[str, str], ...] = (
 GUIDE_CATEGORIES: Tuple[Tuple[str, str], ...] = (
     ("all", "ALL CHANNELS"),
     ("favorites", "FAVORITES"),
+    ("recent", "RECENTLY WATCHED"),
     ("live", "LIVE TV"),
-    ("ambient", "AMBIENT / ASCII"),
-    ("movies", "CINEMA"),
-    ("story", "STORIES"),
-    ("utility", "UTILITY"),
+    ("virtual", "VIRTUAL TV"),
+    ("movies", "MOVIES"),
+    ("series", "SERIES"),
+    ("news", "NEWS"),
+    ("documentary", "DOCUMENTARY"),
+    ("family", "FAMILY"),
+    ("animation", "ANIMATION"),
+    ("ambient", "AMBIENT & ASCII"),
 )
 
 SCREENSAVER_SCENES: Tuple[Tuple[str, str, str], ...] = (
@@ -210,6 +215,7 @@ class PrototypeState:
         # Channel tuning and live state.
         self.tuned_channel = "mice"
         self.previous_channel = ""
+        self.recent_channels: List[str] = []
         self.digit_buffer = ""
         self._digit_changed_at = 0.0
 
@@ -218,9 +224,20 @@ class PrototypeState:
         self.playback: Dict[str, Any] = {}
         self.keyboard: Dict[str, Any] = {}
         self.guide_category = 0
+        self._guide_settings_store: Any = None
+        self.guide_filter_key = "all"
+        try:
+            from app_settings import AppSettingsStore
+
+            settings_path = self.env.get("CATFLIX_APP_SETTINGS") or self.env.get("MATTFLIX_APP_SETTINGS")
+            self._guide_settings_store = AppSettingsStore(path=settings_path)
+            self.guide_filter_key = self._guide_settings_store.load().guide_filter
+        except Exception:
+            self._guide_settings_store = None
         self.guide_index = 0
         self.guide_focus_zone = "channels"  # channels | filter | actions
         self.guide_action_index = 0
+        self.guide_program_index = 0
         self.guide_time_offset = 0
         self.guide_start_over = False
         self.guide_preview_audio = False
@@ -1424,6 +1441,8 @@ class PrototypeState:
         item = self._channel_by_key.get(key)
         if item is None:
             return
+        self.recent_channels = [key] + [value for value in self.recent_channels if value != key]
+        self.recent_channels = self.recent_channels[:32]
         self.previous_channel = self.tuned_channel if self.tuned_channel != key else self.previous_channel
         self.tuned_channel = key
         self.digit_buffer = ""
@@ -1573,6 +1592,8 @@ class PrototypeState:
         self.overlay = "guide"
         self.guide_focus_zone = "channels"
         self.guide_action_index = 0
+        options = self.guide_category_options()
+        self.guide_category = next((index for index, option in enumerate(options) if option[0] == self.guide_filter_key), 0)
         self.guide_index = 0
         rows = self.guide_rows()
         for index, item in enumerate(rows):
@@ -1584,11 +1605,29 @@ class PrototypeState:
     def guide_rows(self) -> List[UIItem]:
         import channels
 
-        key, _label = GUIDE_CATEGORIES[_wrap_index(self.guide_category, len(GUIDE_CATEGORIES))]
-        category = None if key in ("all", "favorites") else key
-        rows = channels.guide_items(False, category) if category else channels.guide_items(False)
+        options = self.guide_category_options()
+        key, _label = options[_wrap_index(self.guide_category, len(options))]
+        rows = channels.guide_items(False)
         if key == "favorites":
             rows = [item for item in rows if f"guide:{item.get('key', '')}" in self.favorites]
+        elif key == "recent":
+            recent = {value: index for index, value in enumerate(self.recent_channels)}
+            rows = [item for item in rows if item.get("key") in recent]
+            rows.sort(key=lambda item: recent.get(item.get("key", ""), 999))
+        elif key == "live":
+            rows = [item for item in rows if item.get("category") == "live"]
+        elif key == "virtual":
+            rows = [item for item in rows if item.get("category") == "cinema" and item.get("linear") == "1"]
+        elif key == "movies":
+            rows = [item for item in rows if item.get("category") == "cinema" and "series" not in str(item.get("genres", "")).lower()]
+        elif key == "series":
+            rows = [item for item in rows if "series" in str(item.get("genres", "")).lower()]
+        elif key == "news":
+            rows = [item for item in rows if item.get("key") == "news"]
+        elif key in ("documentary", "family", "animation"):
+            rows = [item for item in rows if key in str(item.get("genres", "")).lower()]
+        elif key == "ambient":
+            rows = [item for item in rows if item.get("category") == "ambient" or item.get("key") in channels.AMBIENT_ALL_KEYS]
         result: List[UIItem] = []
         for item in rows:
             info = dict(item)
@@ -1603,6 +1642,29 @@ class PrototypeState:
                 extra={"key": key_name, "raw": info},
             ))
         return result
+
+    def guide_category_options(self) -> Tuple[Tuple[str, str], ...]:
+        """Expose only guide filters backed by registered metadata."""
+        import channels
+
+        registry = channels.guide_items(False)
+        keys = {str(item.get("key") or "") for item in registry}
+        genres = " ".join(str(item.get("genres") or "").lower() for item in registry)
+        available = {
+            "all": True,
+            "favorites": True,
+            "recent": True,
+            "live": any(item.get("category") == "live" for item in registry),
+            "virtual": any(item.get("category") == "cinema" and item.get("linear") == "1" for item in registry),
+            "movies": any(item.get("category") == "cinema" for item in registry),
+            "series": "series" in genres,
+            "news": "news" in keys,
+            "documentary": "documentary" in genres,
+            "family": "family" in genres,
+            "animation": "animation" in genres,
+            "ambient": bool(channels.AMBIENT_ALL_KEYS),
+        }
+        return tuple(pair for pair in GUIDE_CATEGORIES if available.get(pair[0], False))
 
     def guide_schedule(self, now_ts: Optional[float] = None, slot_count: int = 12) -> Dict[str, Any]:
         """Build the guide from the shared channel registry and schedule engine.
@@ -1637,7 +1699,88 @@ class PrototypeState:
         return built
 
     def guide_category_label(self) -> str:
-        return GUIDE_CATEGORIES[_wrap_index(self.guide_category, len(GUIDE_CATEGORIES))][1]
+        options = self.guide_category_options()
+        return options[_wrap_index(self.guide_category, len(options))][1]
+
+    def _persist_guide_filter(self) -> None:
+        options = self.guide_category_options()
+        self.guide_category = _wrap_index(self.guide_category, len(options))
+        self.guide_filter_key = options[self.guide_category][0]
+        if self._guide_settings_store is None:
+            return
+        try:
+            settings = self._guide_settings_store.load()
+            settings.guide_filter = self.guide_filter_key
+            self._guide_settings_store.save(settings)
+        except Exception:
+            pass
+
+    def guide_action_count(self) -> int:
+        """Return the actions supported by the currently selected movie."""
+        rows = self.guide_rows()
+        if not rows:
+            return 4
+        item = rows[_wrap_index(self.guide_index, len(rows))]
+        if str(item.extra.get("raw", {}).get("category") or "") != "cinema":
+            return 4
+        service = self._service("cinema", self._make_cinema)
+        if service is None:
+            return 4
+        try:
+            candidate = self.guide_selected_program(item)
+            title = clean_title(getattr(candidate, "title", "")) if candidate is not None else ""
+            if title and any(clean_title(getattr(movie, "title", "")) == title for movie in service.movies()):
+                return 5
+        except Exception:
+            pass
+        return 4
+
+    def guide_selected_program(self, item: Optional[UIItem] = None) -> Any:
+        rows = self.guide_rows()
+        if not rows:
+            return None
+        chosen = item or rows[_wrap_index(self.guide_index, len(rows))]
+        key = str(chosen.extra.get("key") or "")
+        now = time.time() + float(self.guide_time_offset) * 3600.0
+        schedule = self.guide_schedule(now_ts=now, slot_count=12)
+        slots = schedule.get("slots", [])
+        entries = []
+        seen = set()
+        for index, candidate in enumerate(schedule.get("programs", {}).get(key, [])):
+            slot = float(slots[index]) if index < len(slots) else now
+            start = float(getattr(candidate, "start_ts", 0) or slot)
+            end = float(getattr(candidate, "end_ts", 0) or (slot + float(getattr(candidate, "duration_minutes", 30) or 30) * 60))
+            identity = (str(getattr(candidate, "title", "")), round(start), round(end))
+            if identity not in seen:
+                seen.add(identity)
+                entries.append((start, end, candidate))
+        if not entries:
+            return None
+        if self.guide_focus_zone == "programs":
+            return entries[_wrap_index(self.guide_program_index, len(entries))][2]
+        current = next((entry for entry in entries if entry[0] <= now < entry[1]), None)
+        return (current or entries[0])[2]
+
+    def guide_toggle_watch_later(self) -> bool:
+        rows = self.guide_rows()
+        if not rows:
+            return False
+        item = rows[_wrap_index(self.guide_index, len(rows))]
+        service = self._service("cinema", self._make_cinema)
+        if service is None:
+            return False
+        try:
+            candidate = self.guide_selected_program(item)
+            title = clean_title(getattr(candidate, "title", "")) if candidate is not None else ""
+            movie = next((value for value in service.movies() if clean_title(getattr(value, "title", "")) == title), None)
+            if movie is not None:
+                active = bool(service.toggle_watchlist(movie))
+                self._notify("ADDED TO WATCH LATER" if active else "REMOVED FROM WATCH LATER")
+                return active
+        except Exception:
+            pass
+        self._notify("WATCH LATER UNAVAILABLE")
+        return False
 
     def _key_guide(self, key: str) -> None:
         if key in ("back", "escape", "guide"):
@@ -1651,33 +1794,38 @@ class PrototypeState:
             if self.guide_focus_zone == "channels":
                 self.guide_index = _wrap_index(self.guide_index - 1, len(rows)) if rows else 0
             elif self.guide_focus_zone == "filter":
-                self.guide_category = _wrap_index(self.guide_category - 1, len(GUIDE_CATEGORIES))
-                self.guide_index = 0
+                self.guide_focus_zone = "programs"
+            elif self.guide_focus_zone == "programs":
+                self.guide_index = _wrap_index(self.guide_index - 1, len(rows)) if rows else 0
             else:
                 self.guide_focus_zone = "filter"
         elif key == "down":
-            if self.guide_focus_zone == "channels":
+            if self.guide_focus_zone in ("channels", "programs"):
                 self.guide_index = _wrap_index(self.guide_index + 1, len(rows)) if rows else 0
             elif self.guide_focus_zone == "filter":
                 self.guide_focus_zone = "actions"
             else:
-                self.guide_focus_zone = "channels"
+                self.guide_focus_zone = "programs"
         elif key == "left":
             if self.guide_focus_zone == "channels":
                 self.guide_focus_zone = "actions"
             elif self.guide_focus_zone == "filter":
-                self.guide_category = _wrap_index(self.guide_category - 1, len(GUIDE_CATEGORIES))
-                self.guide_index = 0
+                self.guide_focus_zone = "channels"
+            elif self.guide_focus_zone == "programs":
+                self.guide_program_index = max(0, self.guide_program_index - 1)
             else:
-                self.guide_action_index = _wrap_index(self.guide_action_index - 1, 4)
+                self.guide_action_index = _wrap_index(self.guide_action_index - 1, self.guide_action_count())
         elif key == "right":
             if self.guide_focus_zone == "channels":
-                self.guide_focus_zone = "filter"
+                self.guide_focus_zone = "programs"
             elif self.guide_focus_zone == "filter":
-                self.guide_category = _wrap_index(self.guide_category + 1, len(GUIDE_CATEGORIES))
+                self.guide_category = _wrap_index(self.guide_category + 1, len(self.guide_category_options()))
                 self.guide_index = 0
+                self._persist_guide_filter()
+            elif self.guide_focus_zone == "programs":
+                self.guide_program_index += 1
             else:
-                self.guide_action_index = _wrap_index(self.guide_action_index + 1, 4)
+                self.guide_action_index = _wrap_index(self.guide_action_index + 1, self.guide_action_count())
         elif key in ("channel_up", "channel_down"):
             # Remote channel-up/down keys browse the timeline in four-hour steps.
             self.guide_time_offset = getattr(self, "guide_time_offset", 0) + (-4 if key == "channel_up" else 4)
@@ -1700,6 +1848,8 @@ class PrototypeState:
             elif self.guide_focus_zone == "actions" and self.guide_action_index == 3:
                 self.guide_preview_enabled = not self.guide_preview_enabled
                 self._notify("LIVE PREVIEW ON" if self.guide_preview_enabled else "LIVE PREVIEW OFF")
+            elif self.guide_focus_zone == "actions" and self.guide_action_index == 4:
+                self.guide_toggle_watch_later()
             else:
                 self._select_guide_channel(start_over=self.guide_focus_zone == "actions" and self.guide_action_index == 1)
         elif key == "home":

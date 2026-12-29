@@ -48,6 +48,7 @@ class AppSettings:
     personalized_recommendations: bool = True
     youtube_playback_provider: str = "yout-ube-redirect"
     guide_preview_mode: str = "live_muted"
+    guide_filter: str = "all"
     display_geometry_mode: str = "auto"
     display_cell_size: str = "auto"
 
@@ -91,6 +92,9 @@ class AppSettings:
         preview_mode = str(raw.get("guide_preview_mode") or base.guide_preview_mode).strip().lower()[:20]
         if preview_mode not in GUIDE_PREVIEW_OPTIONS:
             preview_mode = base.guide_preview_mode
+        guide_filter = str(raw.get("guide_filter") or base.guide_filter).strip().lower()[:32]
+        if guide_filter not in ("all", "favorites", "recent", "live", "virtual", "movies", "series", "news", "documentary", "family", "animation", "ambient"):
+            guide_filter = base.guide_filter
         try:
             max_transcodes = int(raw.get("max_transcodes", base.max_transcodes))
         except (TypeError, ValueError):
@@ -109,6 +113,7 @@ class AppSettings:
             personalized_recommendations=_bool("personalized_recommendations"),
             youtube_playback_provider=provider,
             guide_preview_mode=preview_mode,
+            guide_filter=guide_filter,
             display_geometry_mode=normalize_geometry_mode(raw.get("display_geometry_mode", base.display_geometry_mode)),
             display_cell_size=normalize_cell_size(raw.get("display_cell_size", base.display_cell_size)),
         )

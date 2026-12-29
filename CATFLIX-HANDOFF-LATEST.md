@@ -7,7 +7,15 @@
   launcher, tests, `.gitignore` and documentation as `a638ed4`, fetched the
   published GUI checkpoint and merged it without discarding either side. The
   only conflict was `CATFLIX-HANDOFF-LATEST.md`; both sections were kept. Merge
-  commit: `be110a9` (parents `a638ed4` and `7abcd24`).
+  commit: `be110a9` (parents `a638ed4` and `7abcd24`). Local native-video fixes
+  and screenshots were committed as `cc87d55`.
+- While pushing, the remote had advanced to `94f4231` (`Build Midnight Elite
+  Guide 2.0`). Merged it into the local branch, preserving both sets of changes;
+  the only conflict was again `CATFLIX-HANDOFF-LATEST.md` (both sections kept).
+  `v27_qt.py` and `v27_preview.py` auto-merged with Guide 2.0's expanded
+  two/three/four-hour timeline, filters, focus zones and metadata details while
+  retaining the embedded preview synchronization, pause/IPC and controls-overlay
+  fixes. The refreshed validation below was run on the merged code.
 - Inspected the integrated Qt implementation (`v27_preview.py`, `v27_qt.py`,
   `playback.py`). Embedded preview uses the installed native `/usr/bin/mpv`
   with `--wid=<Qt surface>` and `--no-fullscreen`; it does **not** use
@@ -27,45 +35,54 @@
   the isolated sandbox on a private Xvfb display with a local generated FFmpeg
   H.264/AAC test clip (`testsrc2` + sine, 640x360), drives real key events and
   checks actual decoded video, IPC state and X11 windows.
-- Actual runtime validation: `scripts/validate-midnight-elite-native-video
-  --timeout 80` passed **49 checks (RC=0)**. Observed: preview starts after the
-  roughly 1.0-1.5 s selection dwell; mpv runs with `--wid`, `--no-fullscreen`
-  and `--mute=yes`; IPC connects, `video-params` reports 640x360 yuv420p and
-  `mute=True`; video pixels appear inside the upper-right guide preview rect
-  `(797,178,398,187)`; Enter expands the same playback session to fullscreen
-  `(0,0,1280,720)`; pause/resume via IPC reports `true` then `false`; controls
-  overlay shows over the stage `(243,133,794,447)`; PageUp/PageDown replace the
-  player and the old process closes (poll returns `-15`); Back returns to the
-  same guide session with playback position continuing; switching to an ASCII
+- Actual runtime validation on the merged Guide 2.0 code:
+  `scripts/validate-midnight-elite-native-video --timeout 80` passed **all 46
+  checks (RC=0)**. Observed: preview starts 1.845 s after selection; mpv runs
+  with `--wid`, `--no-fullscreen` and `--mute=yes`; IPC connects, `video-params`
+  reports 640x360 yuv420p and `mute=True`; video pixels appear inside the
+  upper-right guide preview rect `(797,73,403,226)` (Guide 2.0 layout); Enter
+  expands the same playback session to fullscreen `(0,0,1280,720)` with
+  position continuing `9.12 -> 10.16 -> 11.08`; pause/resume via IPC reports
+  `true` then `false`; controls overlay shows over the stage
+  `(243,133,794,447)`; PageUp/PageDown replace the player and the old process
+  closes (poll returns `-15`); Back returns to the same guide session with
+  playback position continuing `8.0 -> 8.72 -> 9.44`; switching to an ASCII
   preview closes mpv; no top-level mpv desktop window exists (`xwininfo` shows
   a nested `("x11" "mpv")` child inside the MattFlix window); and no mpv or
   Xvfb process remains after exit.
-- Captured and visually inspected real X11 screenshots in
-  `artifacts/midnight-elite/native-video-validation/`:
+- Captured, refreshed after the Guide 2.0 merge, and visually inspected real
+  X11 screenshots in `artifacts/midnight-elite/native-video-validation/`:
   `guide-preview.png` (live testsrc video in the upper-right preview),
   `fullscreen.png` (full testsrc video), `playback-controls.png` (paused video
   stage with controls overlay showing PAUSED), `guide-after-return.png` (video
   back in the upper-right preview), plus `fullscreen-channel-up.png` and
   `guide-ascii-preview.png`.
-- Focused checks passed: `xvfb-run -a .venv/bin/python -m unittest
-  tests.test_v27_preview_qt tests.test_playback
+- Focused checks passed after the Guide 2.0 merge: `xvfb-run -a .venv/bin/python
+  -m unittest tests.test_v27_preview_qt tests.test_playback
   tests.test_midnight_elite_sandbox tests.test_v27_midnight_guide
-  tests.test_guide_preview -q` -> **38 tests OK**; compile and `git diff
-  --check` passed; sandbox `--check` passed with optional QtMultimedia/libmpv.
-- Full isolated regression suite (private temporary HOME/XDG/TMP and private
-  Xvfb, no `CATFLIX_*` overrides except `CATFLIX_PLAYER_DISPLAY=:54321` to keep
-  the non-interactive navigation test from entering the interactive native mpv
-  loop on this mpv/Xvfb host): **Ran 721 tests in 138.279s, 3 failures, 0
-  errors, 0 skipped**. All three are existing stale-label expectations outside
-  the changed files: `test_customer_info` expected `PLACEHOLDER PROGRAMMING`
-  (actual `Estimated schedule`), `test_story_v24` expected `PLACEHOLDER`
-  (actual `Estimated schedule`), and `test_guide_satellite` expected
-  `12:30 PM`/`2:30 PM` while the rendered schedule shows `6:30 AM`-`8:30 AM`.
-  No mpv, Xvfb or unittest process remained afterward. Without that display
-  override, `test_navigation_v24.test_every_registered_channel_tunes_by_number_and_in_guide`
+  tests.test_guide_preview -q` -> **41 tests OK** (pre-merge focused run was 38
+  tests OK); compile and `git diff --check` passed; sandbox `--check` passed
+  with optional QtMultimedia/libmpv.
+- Full isolated regression suite before the Guide 2.0 merge (private temporary
+  HOME/XDG/TMP and private Xvfb, no `CATFLIX_*` overrides except
+  `CATFLIX_PLAYER_DISPLAY=:54321` to keep the non-interactive navigation test
+  from entering the interactive native mpv loop on this mpv/Xvfb host):
+  **Ran 721 tests in 138.279s, 3 failures, 0 errors, 0 skipped**. All three are
+  existing stale-label expectations outside the changed files:
+  `test_customer_info` expected `PLACEHOLDER PROGRAMMING` (actual `Estimated
+  schedule`), `test_story_v24` expected `PLACEHOLDER` (actual `Estimated
+  schedule`), and `test_guide_satellite` expected `12:30 PM`/`2:30 PM` while
+  the rendered schedule shows `6:30 AM`-`8:30 AM`. No mpv, Xvfb or unittest
+  process remained afterward. Without that display override,
+  `test_navigation_v24.test_every_registered_channel_tunes_by_number_and_in_guide`
   enters `_run_native_tv()` and loops in `_native_play_channel()` because Kali
   has both mpv and an X display; this is existing native-playback behavior in
   the merged branch and not caused by the embedded preview changes.
+- Full isolated regression suite after the Guide 2.0 merge: **Ran 724 tests in
+  137.725s, 3 failures, 0 errors, 0 skipped**. The same three pre-existing
+  stale-label tests failed (`test_customer_info`, `test_guide_satellite`,
+  `test_story_v24`); all other merged tests passed and no mpv, Xvfb or unittest
+  process remained afterward.
 - Limits: validation used a synthetic `FakeCinema` service pointing one guide
   channel at the generated local clip. Physical `:0`, real live streams,
   audio output through speakers, hardware decoding, real R510 media,
@@ -94,6 +111,49 @@
   `tests/test_midnight_elite_sandbox.py`; focused sandbox and Midnight guide
   tests passed (**7 tests**). Physical `:0` interactive launch and embedded
   Qt/libmpv video remain unverified. Committed locally as `a638ed4`.
+
+## Midnight Elite Guide 2.0 (2026-12-29)
+
+- Continued from the preserved `7abcd24` checkpoint on
+  `feature/mattflix-v2.7-midnight-elite`; the existing PyQt6 guide, channel
+  registry, schedule engine, native MPV preview controller, and playback
+  controller remain in use.
+- Reworked the guide for a two-hour visible timeline at 1280×720, expanding to
+  three hours at 1920×1080 and four hours at 1920×1200. Program blocks remain
+  duration-scaled; unavailable Cinema entries collapse into one readable state
+  instead of repeated technical placeholder titles. The current-time line is
+  independent from the focused program, which receives a gold fill and outline.
+- Rebuilt channel rows with larger station marks and readable original channel
+  numbers. The focused title scrolls after a delay only while program focus is
+  active. The guide now uses the full graphical viewport without the duplicate
+  app header/navigation, and its footer describes remote navigation.
+- Added metadata-backed filters for All Channels, Favorites, Recently Watched,
+  Live TV, Virtual TV, Movies, Series, News, Documentary, Family, Animation,
+  and Ambient & ASCII. Category filters only appear when registered channel
+  metadata supports them, and the active filter persists in the existing app
+  settings store. Program focus and action controls are traversable with
+  directional input, OK, and Back; the Cinema Watch Later action appears only
+  when a matching local program is available.
+- Expanded program details with the real embedded channel surface, full title,
+  available description, schedule timing/progress, Now/Next, runtime, and
+  available episode/genre/captions metadata. No rating is shown because the
+  current local Cinema metadata model does not provide one. Raw local-library
+  configuration details are replaced by a clean unavailable state.
+- Rendered six screenshots from the running Qt application under
+  `artifacts/midnight-elite/guide-2.0/`: animated Mouse Hunt and Cinema
+  selection at 1280×720, 1920×1080, and 1920×1200. The Mouse Hunt images show
+  its actual original ASCII animation. Cinema images have the visible label
+  “Synthetic fixture · no media”: the cloud VM has no configured
+  authorized movie library or MPV binary, so they show the real unavailable
+  state and do not claim video playback. Native embedded video still requires
+  Kali validation with authorized local media.
+- Focused tests passed: **83 tests** across the guide, preview, display
+  calibration, on-screen keyboard, Spotlight and Virtual TV suites; one
+  Spotlight ownership recording test skipped because Pillow is absent. All
+  **3 Qt preview tests** passed under the isolated project venv. Python compile
+  and `git diff --check` passed. The full regression suite was not run for this
+  milestone.
+
 ## Native Qt guide preview implementation checkpoint (2026-12-29)
 
 - Added `v27_preview.py` to the existing `v27_qt.py` prototype. It uses one

@@ -405,15 +405,16 @@ class PrototypeWindow(QWidget):
             painter.end()
             return
 
-        self._draw_header(painter, w, h)
-        self._draw_nav(painter, w, h)
+        if state.overlay != "guide":
+            self._draw_header(painter, w, h)
+            self._draw_nav(painter, w, h)
 
         margin = max(18, int(w * 0.024))
         header_h = int(h * 0.085)
         nav_h = int(h * 0.06)
         footer_h = int(h * 0.062)
-        top = header_h + nav_h + max(10, int(h * 0.018))
-        bottom = h - footer_h - max(8, int(h * 0.012))
+        top = max(10, int(h * 0.018)) if state.overlay == "guide" else header_h + nav_h + max(10, int(h * 0.018))
+        bottom = h - footer_h - max(6, int(h * 0.008)) if state.overlay == "guide" else h - footer_h - max(8, int(h * 0.012))
         content = QRectF(margin, top, w - margin * 2, max(100, bottom - top))
 
         if state.overlay == "playback":
@@ -697,11 +698,13 @@ class PrototypeWindow(QWidget):
         margin = max(18, int(w * 0.024))
         if self.state.overlay == "guide":
             if self.state.guide_focus_zone == "filter":
-                hint = "LEFT/RIGHT FILTER · UP/DOWN CATEGORIES · DOWN ACTIONS · BACK CLOSE"
+                hint = "LEFT CHANNELS · RIGHT FILTER · DOWN ACTIONS · OK APPLY · BACK CLOSE"
             elif self.state.guide_focus_zone == "actions":
-                hint = "LEFT/RIGHT ACTION · UP FILTER · DOWN CHANNELS · OK APPLY · BACK CLOSE"
+                hint = "LEFT/RIGHT ACTION · UP FILTER · DOWN PROGRAMS · OK SELECT · BACK CLOSE"
+            elif self.state.guide_focus_zone == "programs":
+                hint = "LEFT/RIGHT PROGRAM · UP/DOWN CHANNEL · OK WATCH LIVE · BACK CLOSE"
             else:
-                hint = "UP/DOWN CHANNELS · LEFT ACTIONS · RIGHT FILTER · CH± TIMELINE · F FAVORITE · OK WATCH"
+                hint = "UP/DOWN CHANNELS · RIGHT PROGRAMS · LEFT ACTIONS · CH± TIME · F FAVORITE · OK WATCH"
         else:
             hint = self.state.help_hints()
         font = self._font(max(9, h * 0.0165), bold=False)
@@ -709,7 +712,7 @@ class PrototypeWindow(QWidget):
         self._text(p, rect, hint, font, IVORY, elide=True)
         # Small amber accent at the right edge if room remains.
         metrics = QFontMetrics(font)
-        if metrics.horizontalAdvance(hint) + 190 < rect.width():
+        if self.state.overlay != "guide" and metrics.horizontalAdvance(hint) + 190 < rect.width():
             badge = "SPOTLIGHT READY" if self.state.remote_enabled.get("spotlight", True) else "SPOTLIGHT OFF"
             self._text(p, QRectF(rect.right() - 170, y, 170, footer_h), badge, self._font(max(9, h * 0.015), bold=True), AMBER, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), elide=False)
 
@@ -1618,18 +1621,21 @@ class PrototypeWindow(QWidget):
         p.fillRect(content, C("#0D0D0F"))
         outer = content.adjusted(content.width() * 0.018, 0, -content.width() * 0.018, 0)
         self._panel(p, outer, fill="#0D0D0F", border="", radius=16, width=0)
-        pad = max(14, outer.width() * 0.018)
-        header_h = max(42, outer.height() * 0.09)
+        pad = max(12, outer.width() * 0.014)
+        header_h = max(42, outer.height() * 0.075)
         title_font = self._font(max(15, outer.height() * 0.034), bold=True)
-        self._text(p, QRectF(outer.left() + pad, outer.top() + 4, 155, header_h - 5), "MattFlix", title_font, "#E4B35B")
-        self._text(p, QRectF(outer.left() + pad + 165, outer.top() + 7, 180, header_h - 7), "MIDNIGHT ELITE", self._font(max(9, outer.height() * 0.021), bold=True), "#A3A3A7")
-        filter_rect = QRectF(outer.right() - min(270, outer.width() * 0.32), outer.top() + 8, min(255, outer.width() * 0.30), 32)
+        self._text(p, QRectF(outer.left() + pad, outer.top() + 4, 155, header_h - 5), "Guide", title_font, "#E4B35B")
+        filter_w = min(300, outer.width() * 0.28)
+        filter_rect = QRectF(outer.right() - filter_w - pad, outer.top() + 5, filter_w, header_h - 10)
         filter_fill = "#3A2A12" if state.guide_focus_zone == "filter" else "#19191C"
-        self._pill(p, filter_rect, f"‹  {state.guide_category_label().title()}  ›", self._font(max(9, outer.height() * 0.023), bold=True), fill=filter_fill, fg="#E4B35B", border="")
+        self._pill(p, filter_rect, f"‹  {state.guide_category_label().title()}  ›", self._font(max(10, outer.height() * 0.024), bold=True), fill=filter_fill, fg="#E4B35B", border="")
+        fixture_label = str(getattr(state, "guide_screenshot_fixture", "") or "")
+        if fixture_label:
+            self._pill(p, QRectF(outer.left() + pad + 150, outer.top() + 7, min(outer.width() * 0.45, 380), header_h - 14), fixture_label, self._font(max(8, outer.height() * 0.018), bold=True), fill="#19191C", fg="#E4B35B", border="")
 
         rows = state.guide_rows()
         focus = wrap_index(state.guide_index, len(rows)) if rows else 0
-        left_w = outer.width() * 0.60
+        left_w = outer.width() * 0.605
         gap = max(10, pad * 0.7)
         grid = QRectF(outer.left() + pad, outer.top() + header_h, left_w - pad * 0.4, outer.height() - header_h - pad)
         info = QRectF(grid.right() + gap, grid.top(), outer.right() - pad - (grid.right() + gap), grid.height())
@@ -1639,24 +1645,28 @@ class PrototypeWindow(QWidget):
             self._text(p, grid.adjusted(18, 18, -18, -18), "No channels in this filter", self._font(16, bold=True), "#A3A3A7")
             return
 
-        # Four hours of schedule in a continuous, duration-scaled timeline.
+        # At 1280 pixels the guide shows two hours; larger screens reveal
+        # additional schedule without shrinking typography.
         now = time.time()
         timeline_start = math.floor(now / 1800.0) * 1800.0 + float(state.guide_time_offset) * 3600.0
-        timeline_end = timeline_start + 4.0 * 3600.0
-        channel_w = max(112, min(170, grid.width() * 0.25))
+        timeline_hours = 2 if self.width() < 1600 else (3 if self.width() < 1900 else 4)
+        timeline_end = timeline_start + timeline_hours * 3600.0
+        channel_w = max(126, min(204, grid.width() * 0.27))
         time_left = grid.left() + channel_w
         time_w = grid.right() - time_left - 10
         header_y = grid.top() + 7
         head_h = max(30, grid.height() * 0.07)
         self._text(p, QRectF(grid.left() + 12, header_y, channel_w - 14, head_h), "CHANNEL", self._font(max(8, head_h * 0.31), bold=True), "#A3A3A7")
-        schedule = state.guide_schedule(timeline_start, slot_count=12)
-        for tick in range(9):
-            x = time_left + time_w * tick / 8.0
+        schedule = state.guide_schedule(timeline_start, slot_count=timeline_hours * 2)
+        for tick in range(timeline_hours * 2 + 1):
+            x = time_left + time_w * tick / (timeline_hours * 2)
             stamp = time.strftime("%I:%M", time.localtime(timeline_start + tick * 1800)).lstrip("0")
             self._text(p, QRectF(x - 30, header_y, 60, head_h), stamp, self._font(max(8, head_h * 0.29)), "#A3A3A7", align=int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter))
         body_top = header_y + head_h + 2
-        row_h = (grid.bottom() - body_top - 8) / min(9, max(1, len(rows)))
-        visible = max(1, min(9, int((grid.bottom() - body_top - 8) / max(1, row_h))))
+        body_height = grid.bottom() - body_top - 8
+        target_row_h = max(48, min(72, self.height() * 0.06))
+        visible = max(1, min(len(rows), int(body_height / target_row_h)))
+        row_h = body_height / visible
         first = max(0, min(focus - visible // 2, len(rows) - visible))
         for slot in range(visible):
             idx = first + slot
@@ -1668,7 +1678,7 @@ class PrototypeWindow(QWidget):
                 self._panel(p, row_rect, fill="#28282B", border="", radius=7, width=0)
                 p.fillRect(QRectF(row_rect.left(), row_rect.top() + 5, 3, row_rect.height() - 10), C("#E4B35B"))
             # Original station identity: a compact monogram built from registry data.
-            logo_d = min(26, row_rect.height() * 0.60)
+            logo_d = min(36, row_rect.height() * 0.62)
             logo = QRectF(row_rect.left() + 9, row_rect.center().y() - logo_d / 2, logo_d, logo_d)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QBrush(C("#3A2A12" if selected else "#28282B")))
@@ -1677,9 +1687,10 @@ class PrototypeWindow(QWidget):
             self._text(p, logo, station[:2], self._font(max(7, logo_d * 0.34), bold=True), "#E4B35B", align=int(Qt.AlignmentFlag.AlignCenter), elide=False)
             label_x = logo.right() + 7
             number = str(item.number or "").zfill(2)
-            self._text(p, QRectF(label_x, row_rect.top(), 34, row_rect.height()), number, self._font(max(8, row_rect.height() * 0.27), bold=True), "#E4B35B")
+            number_w = max(34, row_rect.height() * 0.72)
+            self._text(p, QRectF(label_x, row_rect.top(), number_w, row_rect.height()), number, self._font(max(10, row_rect.height() * 0.27), bold=True), "#E4B35B", elide=False)
             favorite_mark = "★ " if item.id in state.favorites else ""
-            self._text(p, QRectF(label_x + 34, row_rect.top(), max(10, time_left - label_x - 40), row_rect.height()), favorite_mark + item.title, self._font(max(8, row_rect.height() * 0.25), bold=selected), "#F4F4F5" if selected else "#A3A3A7")
+            self._text(p, QRectF(label_x + number_w, row_rect.top(), max(10, time_left - label_x - number_w - 6), row_rect.height()), favorite_mark + item.title, self._font(max(10, row_rect.height() * 0.23), bold=selected), "#F4F4F5" if selected else "#A3A3A7")
 
             programs = schedule.get("programs", {}).get(str(item.extra.get("key") or ""), [])
             segments = []
@@ -1695,15 +1706,25 @@ class PrototypeWindow(QWidget):
                     continue
                 seen.add(identity)
                 segments.append((start_ts, end_ts, program))
-            for start_ts, end_ts, program in segments:
+            if segments and all(str(getattr(seg[2], "source", "")) in ("cinema-empty", "virtual-unavailable") for seg in segments):
+                first_start = min(seg[0] for seg in segments)
+                last_end = max(seg[1] for seg in segments)
+                segments = [(first_start, last_end, segments[0][2])]
+            current_segment = next((n for n, (st, en, _pr) in enumerate(segments) if st <= now < en), 0)
+            chosen_segment = max(0, min(len(segments) - 1, state.guide_program_index)) if segments else -1
+            for segment_index, (start_ts, end_ts, program) in enumerate(segments):
                 clipped_start = max(timeline_start, start_ts)
                 clipped_end = min(timeline_end, end_ts)
                 x = time_left + time_w * (clipped_start - timeline_start) / (timeline_end - timeline_start)
                 right = time_left + time_w * (clipped_end - timeline_start) / (timeline_end - timeline_start)
                 block = QRectF(x + 1, row_rect.top() + 3, max(2, right - x - 2), max(1, row_rect.height() - 6))
-                is_current = start_ts <= now < end_ts
-                self._panel(p, block, fill="#5A421E" if is_current else "#28282B", border="", radius=5, width=0)
-                self._text(p, block.adjusted(7, 0, -5, 0), str(getattr(program, "title", "Program")), self._font(max(7, row_rect.height() * 0.24), bold=is_current), "#F4F4F5", elide=True)
+                is_focused = selected and state.guide_focus_zone == "programs" and segment_index == chosen_segment
+                if selected and state.guide_focus_zone != "programs" and segment_index == current_segment:
+                    state.guide_program_index = current_segment
+                self._panel(p, block, fill="#503817" if is_focused else "#28282B", border="#E4B35B" if is_focused else "", radius=5, width=2 if is_focused else 0)
+                text_rect = block.adjusted(8 if is_focused else 7, 0, -5, 0)
+                label = "Schedule unavailable" if str(getattr(program, "source", "")) in ("cinema-empty", "virtual-unavailable") else str(getattr(program, "title", "Program"))
+                self._text(p, text_rect, label, self._font(max(9, row_rect.height() * 0.27), bold=is_focused or (selected and segment_index == current_segment)), "#F4F4F5", elide=True)
             now_x = time_left + time_w * (now - timeline_start) / (timeline_end - timeline_start)
             if time_left <= now_x <= time_left + time_w:
                 p.setPen(QPen(C("#E4B35B", 220), 1.5))
@@ -1711,25 +1732,42 @@ class PrototypeWindow(QWidget):
 
         chosen = rows[focus]
         key = str(chosen.extra.get("key") or "")
-        if key != self._guide_marquee_key:
-            self._guide_marquee_key = key
-            self._guide_marquee_since = time.monotonic()
         selected_programs = schedule.get("programs", {}).get(key, [])
-        program = None
-        program_slot_ts = float(schedule.get("slots", [timeline_start])[0]) if schedule.get("slots") else timeline_start
+        entries = []
+        seen_programs = set()
         for pindex, candidate in enumerate(selected_programs):
             slot_ts = float(schedule.get("slots", [timeline_start] * len(selected_programs))[pindex])
             start_candidate = float(getattr(candidate, "start_ts", 0) or slot_ts)
             end_candidate = float(getattr(candidate, "end_ts", 0) or (slot_ts + float(getattr(candidate, "duration_minutes", 30) or 30) * 60))
-            if start_candidate <= now < end_candidate:
-                program = candidate
-                program_slot_ts = slot_ts
-                break
-        if program is None and selected_programs:
-            program = selected_programs[0]
-            program_slot_ts = float(schedule.get("slots", [timeline_start])[0])
-        title = str(getattr(program, "title", "") or chosen.title)
-        desc = str(getattr(program, "description", "") or chosen.description or chosen.extra.get("raw", {}).get("tagline", ""))
+            identity = (str(getattr(candidate, "title", "")), round(start_candidate), round(end_candidate))
+            if identity not in seen_programs and end_candidate > timeline_start and start_candidate < timeline_end:
+                seen_programs.add(identity)
+                entries.append((start_candidate, end_candidate, candidate, slot_ts))
+        current_entry = next((entry for entry in entries if entry[0] <= now < entry[1]), None)
+        if state.guide_focus_zone == "programs" and entries:
+            state.guide_program_index = max(0, min(len(entries) - 1, state.guide_program_index))
+            program_start, program_end, program, program_slot_ts = entries[state.guide_program_index]
+        elif current_entry is not None:
+            program_start, program_end, program, program_slot_ts = current_entry
+            state.guide_program_index = entries.index(current_entry)
+        elif entries:
+            program_start, program_end, program, program_slot_ts = entries[0]
+            state.guide_program_index = 0
+        else:
+            program, program_start, program_end = None, timeline_start, timeline_start + 1800
+            program_slot_ts = timeline_start
+        unavailable = bool(program and str(getattr(program, "source", "")) in ("cinema-empty", "virtual-unavailable"))
+        title = chosen.title if unavailable else str(getattr(program, "title", "") or chosen.title)
+        marquee_key = f"{key}|{title}"
+        if marquee_key != self._guide_marquee_key:
+            self._guide_marquee_key = marquee_key
+            self._guide_marquee_since = time.monotonic()
+        if unavailable:
+            desc = "Program information is unavailable right now."
+        elif program and str(getattr(program, "source", "")) == "placeholder":
+            desc = str(chosen.extra.get("raw", {}).get("tagline") or chosen.description or "")
+        else:
+            desc = str(getattr(program, "description", "") or chosen.description or chosen.extra.get("raw", {}).get("tagline", ""))
         artwork = QPixmap()
         # Reuse only already-cached metadata artwork; guide painting never starts network work.
         service = getattr(state, "_cinema", None)
@@ -1761,34 +1799,66 @@ class PrototypeWindow(QWidget):
         title_width = metrics.horizontalAdvance(title)
         p.save(); p.setClipRect(title_rect)
         p.setPen(C("#F4F4F5")); p.setFont(title_font)
-        if title_width > title_rect.width():
+        if title_width > title_rect.width() and state.guide_focus_zone == "programs":
             delay = max(0.0, time.monotonic() - self._guide_marquee_since - 1.5)
             offset = (delay * 34) % (title_width + 36)
             p.drawText(QPointF(title_rect.left() - offset, title_rect.center().y() + metrics.ascent() * 0.35), title)
             p.drawText(QPointF(title_rect.left() - offset + title_width + 36, title_rect.center().y() + metrics.ascent() * 0.35), title)
         else:
-            p.drawText(title_rect, int(Qt.AlignmentFlag.AlignVCenter), title)
+            p.drawText(title_rect, int(Qt.AlignmentFlag.AlignVCenter), metrics.elidedText(title, Qt.TextElideMode.ElideRight, int(title_rect.width())))
         p.restore()
         body_top = title_rect.bottom() + 4
-        synopsis = QRectF(info.left() + 14, body_top, info.width() - 28, info.height() * 0.24)
+        synopsis = QRectF(info.left() + 14, body_top, info.width() - 28, max(66, min(112, info.height() * 0.16)))
         self._wrapped(p, synopsis, desc, self._font(max(9, info.height() * 0.022)), "#A3A3A7")
-        start_ts = float(getattr(program, "start_ts", 0) or program_slot_ts)
-        end_ts = float(getattr(program, "end_ts", 0) or (start_ts + float(getattr(program, "duration_minutes", 30) or 30) * 60))
+        start_ts = float(program_start)
+        end_ts = float(program_end)
         timing = f"{time.strftime('%I:%M %p', time.localtime(start_ts)).lstrip('0')} – {time.strftime('%I:%M %p', time.localtime(end_ts)).lstrip('0')}"
-        remaining = max(0, int((end_ts - now) / 60)) if program else 0
+        remaining = max(0, int((end_ts - now) / 60)) if program and not unavailable else 0
         self._guide_preview_program_start = start_ts
         self._guide_preview_program_end = end_ts
         info_y = synopsis.bottom() + 4
-        self._text(p, QRectF(info.left() + 14, info_y, info.width() - 28, 24), f"{timing}   ·   {remaining} min remaining", self._font(max(8, info.height() * 0.021), bold=True), "#E4B35B")
+        timing_text = "Program schedule unavailable" if unavailable else f"{timing}   ·   {remaining} min left"
+        self._text(p, QRectF(info.left() + 14, info_y, info.width() - 28, 24), timing_text, self._font(max(9, info.height() * 0.022), bold=True), "#E4B35B")
+        duration_min = max(1, int((end_ts - start_ts) / 60))
+        elapsed = max(0.0, min(1.0, (now - start_ts) / max(1.0, end_ts - start_ts))) if start_ts <= now < end_ts and not unavailable else 0.0
+        progress_rect = QRectF(info.left() + 14, info_y + 26, info.width() - 28, 5)
+        self._panel(p, progress_rect, fill="#38383B", border="", radius=3, width=0)
+        if elapsed > 0:
+            self._panel(p, QRectF(progress_rect.left(), progress_rect.top(), progress_rect.width() * elapsed, progress_rect.height()), fill="#E4B35B", border="", radius=3, width=0)
+        now_entry = next((entry for entry in entries if entry[0] <= now < entry[1]), None)
+        upcoming_entry = next((entry for entry in entries if entry[0] >= (now_entry[1] if now_entry else now) and str(getattr(entry[2], "source", "")) not in ("cinema-empty", "virtual-unavailable")), None)
+        now_title = (chosen.title if unavailable else str(getattr(now_entry[2], "title", "") or chosen.title)) if now_entry else "Schedule unavailable"
+        next_program = upcoming_entry[2] if upcoming_entry else None
+        next_text = "Next · " + str(getattr(next_program, "title", "")) if next_program else "Next · Schedule unavailable"
+        self._text(p, QRectF(info.left() + 14, info_y + 36, info.width() - 28, 19), "Now · " + now_title, self._font(max(8, info.height() * 0.018), bold=True), "#F4F4F5", elide=True)
+        self._text(p, QRectF(info.left() + 14, info_y + 55, info.width() - 28, 19), next_text, self._font(max(8, info.height() * 0.018)), "#A3A3A7", elide=True)
         verified = "Verified schedule" if bool(getattr(program, "actual", False)) else "Estimated schedule"
-        self._text(p, QRectF(info.left() + 14, info_y + 23, info.width() - 28, 20), verified, self._font(max(8, info.height() * 0.019)), "#A3A3A7")
-        buttons_y = info.bottom() - 64
-        button_gap_x, button_gap_y = 8, 5
-        button_w = (info.width() - 24 - button_gap_x) / 2
-        button_h = 27
-        action_labels = ("Watch Live", "Start Over", "Audio On" if self._preview.mode == "live_audio" else "Audio Muted", "Preview Off" if self._preview.mode != "off" else "Preview Live")
+        self._text(p, QRectF(info.left() + 14, info_y + 74, info.width() - 28, 18), "Unavailable" if unavailable else f"{duration_min} min  ·  {verified}", self._font(max(8, info.height() * 0.017)), "#A3A3A7")
+        details = []
+        media_entry = None
+        if service is not None:
+            try:
+                media_entry = next((movie for movie in service.movies() if clean_title(getattr(movie, "title", "")) == clean_title(title)), None)
+            except Exception:
+                media_entry = None
+        if media_entry is not None:
+            if getattr(media_entry, "series", "") and getattr(media_entry, "season", 0) and getattr(media_entry, "episode", 0):
+                details.append(f"S{int(media_entry.season):02d} E{int(media_entry.episode):02d}")
+            details.extend(str(genre).title() for genre in getattr(media_entry, "genres", ())[:2])
+            if getattr(media_entry, "subtitle_tracks", ()):
+                details.append("Captions")
+        if details:
+            self._text(p, QRectF(info.left() + 14, info_y + 94, info.width() - 28, 18), "  ·  ".join(details), self._font(max(8, info.height() * 0.017)), "#A3A3A7", elide=True)
+        action_labels = ["Watch Live", "Start Over", "Audio On" if self._preview.mode == "live_audio" else "Audio Muted", "Preview Off" if self._preview.mode != "off" else "Preview Live"]
+        if media_entry is not None:
+            action_labels.append("Watch Later")
+        action_cols = 3 if len(action_labels) > 4 else 2
+        buttons_y = info.bottom() - (104 if action_cols == 3 else 78)
+        button_gap_x, button_gap_y = 8, 7
+        button_w = (info.width() - 24 - button_gap_x * (action_cols - 1)) / action_cols
+        button_h = 34
         for action_index, label in enumerate(action_labels):
-            col, row = action_index % 2, action_index // 2
+            col, row = action_index % action_cols, action_index // action_cols
             button = QRectF(info.left() + 12 + col * (button_w + button_gap_x), buttons_y + row * (button_h + button_gap_y), button_w, button_h)
             selected_action = state.guide_focus_zone == "actions" and state.guide_action_index == action_index
             selected_channel = state.guide_focus_zone == "channels" and action_index == 0
@@ -1985,6 +2055,9 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--overlay", choices=("guide", "keyboard", "remotes", "screensaver", "playback"), default="")
     parser.add_argument("--query", default="", help="YouTube search query for the prototype")
     parser.add_argument("--focus", type=int, default=0, help="Initial focus index in the selected section")
+    parser.add_argument("--guide-channel", default="", help="Select this registered channel in a guide screenshot")
+    parser.add_argument("--guide-focus", choices=("channels", "programs", "filter", "actions"), default="channels", help="Initial guide focus for visual validation")
+    parser.add_argument("--synthetic-fixture-label", default="", help="Label a screenshot-only synthetic fixture")
     parser.add_argument("--fixture", action="store_true", help="Use fictional YouTube fixture data (no credentials, no network)")
     parser.add_argument("--screenshot", default="", help="Render one PNG and exit")
     parser.add_argument("--screenshot-delay-ms", type=int, default=350, help="Wait for live UI state before screenshot")
@@ -2024,6 +2097,11 @@ def build_state(args: argparse.Namespace) -> PrototypeState:
             state.setting_index = max(0, args.focus)
     if args.overlay == "guide":
         state.open_guide()
+        if args.guide_channel:
+            rows = state.guide_rows()
+            state.guide_index = next((index for index, item in enumerate(rows) if item.extra.get("key") == args.guide_channel), 0)
+        state.guide_focus_zone = args.guide_focus
+        state.guide_screenshot_fixture = args.synthetic_fixture_label
     elif args.overlay == "keyboard":
         state.open_keyboard("youtube" if args.section == "youtube" else "live")
     elif args.overlay == "remotes":
