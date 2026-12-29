@@ -446,10 +446,10 @@ def draw_home_settings(
         return
     if int(page or 0) == 1:
         from app_settings import SETTING_ROWS, format_setting
-        total = len(SETTING_ROWS)
+        total = len(SETTING_ROWS) + 4
         selected = max(0, min(total - 1, int(selected)))
         pw = min(64, max(26, w - 4))
-        ph = 18
+        ph = 20
         px, py = max(0, (w - pw) // 2), max(0, (h - ph) // 2)
         px, py, pw, ph = min(px, max(0, w - pw)), min(py, max(0, h - ph)), min(pw, w), min(ph, h)
         frame.fill(px, py, pw, ph, " ", DEFAULT)
@@ -474,6 +474,7 @@ def draw_home_settings(
             (nav_idx, "CAST & DEVICE SETTINGS"),
             (nav_idx + 1, "REMOTES - DISCOVER, TEST & ASSIGN"),
             (nav_idx + 2, "METADATA REVIEW - CONFIRM SUGGESTIONS"),
+            (nav_idx + 3, "DISPLAY & CONSOLE - RECALIBRATE"),
         )
         # The YouTube account entry lives on settings page 1; it is not
         # repeated on this page, which covers playback and device options.
@@ -487,7 +488,7 @@ def draw_home_settings(
             else:
                 frame.text(px + 2, nav_y, _clip(f"  {nav_line}", inner_w), WHITE, max_width=inner_w)
         note = "Markers are used only when owner-verified; timestamps are never guessed."
-        frame.text(px + 2, py + 14, _clip(note, inner_w), SKY, max_width=inner_w)
+        frame.text(px + 2, py + 15, _clip(note, inner_w), SKY, max_width=inner_w)
         hint = "↑↓ CHOOSE  ENTER CHANGE  TAB PAGE  ESC BACK" if not ascii_only else "^v CHOOSE  ENTER CHANGE  TAB PAGE  ESC BACK"
         frame.text(px + 2, py + ph - 2, _clip(hint, inner_w), CYAN, max_width=inner_w)
         return

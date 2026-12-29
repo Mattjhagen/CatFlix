@@ -83,6 +83,16 @@ from app_settings import (
     format_setting,
     verified_skip_markers,
 )
+from display_geometry import (
+    DISPLAY_CELL_SIZE_OPTIONS,
+    DISPLAY_GEOMETRY_MODES,
+    DisplayGeometry,
+    detect_geometry,
+    format_geometry,
+    geometry_report,
+    normalize_cell_size,
+    normalize_geometry_mode,
+)
 from up_next import UpNextController
 from metadata_review import MetadataReviewScreen, MetadataReviewService
 from remotes import RemoteManager
@@ -2571,6 +2581,9 @@ class MattFlixApp:
         jellyfin_client: Any = None,
         remote_manager: Any = None,
         native_host_factory: Any = None,
+        display_probe: Any = None,
+        display_mode: Optional[str] = None,
+        display_cell_size: Optional[str] = None,
     ) -> None:
         self.renderer = renderer
         self.stdscr = stdscr
@@ -2713,6 +2726,19 @@ class MattFlixApp:
         if self.app_settings is None:
             from app_settings import AppSettings
             self.app_settings = AppSettings()
+        self._display_probe = display_probe
+        self._display_mode_override = (
+            normalize_geometry_mode(display_mode) if display_mode is not None else ""
+        )
+        _cell = normalize_cell_size(display_cell_size)
+        self._display_cell_override = _cell if display_cell_size is not None and _cell != "auto" else ""
+        self._display_calibration_enabled = bool(
+            isinstance(renderer, CursesRenderer) or display_probe is not None
+        )
+        self.display_geometry: Optional[DisplayGeometry] = None
+        self._display_signature: Optional[Tuple[Any, ...]] = None
+        self._display_probe_interval = 1.0
+        self._last_display_probe = -1e9
         self.up_next = UpNextController()
         self._up_next_source_movie_id = ""
         self._still_watching_next_movie: Any = None
@@ -2743,6 +2769,11 @@ class MattFlixApp:
         self.home_from_startup = bool(open_home and not self.cat_mode)
         self._home_shelves_cache: Optional[Dict[str, str]] = None
         self._pacer = FramePacer(self.fps)
+        if self._display_calibration_enabled:
+            try:
+                self.recalibrate_display(reason="startup", notify=False)
+            except Exception:
+                pass
         self._measured_fps = 0.0
         self._cpu_percent = 0.0
         self._cpu_last_wall = time.monotonic()
@@ -3207,6 +3238,168 @@ class MattFlixApp:
         minutes = int(getattr(self.app_settings, "sleep_timer_minutes", 0) or 0)
         self.sleep_timer_deadline = time.monotonic() + minutes * 60.0 if minutes > 0 else None
 
+    # -- display calibration -------------------------------------------------
+    def _effective_display_mode(self) -> str:
+        return self._display_mode_override or normalize_geometry_mode(
+            getattr(self.app_settings, "display_geometry_mode", "auto")
+        )
+
+    def _effective_display_cell_size(self) -> str:
+        return self._display_cell_override or normalize_cell_size(
+            getattr(self.app_settings, "display_cell_size", "auto")
+        )
+
+    def _probe_display_geometry(self) -> Optional[DisplayGeometry]:
+        mode = self._effective_display_mode()
+        cell = self._effective_display_cell_size()
+        probe = self._display_probe
+        if probe is not None:
+            try:
+                return probe(mode=mode, cell_size=cell)
+            except TypeError:
+                try:
+                    return probe(mode, cell)
+                except TypeError:
+                    return probe()
+        return detect_geometry(mode=mode, cell_size=cell, apply_size=True)
+
+    def _apply_display_geometry(self, geometry: DisplayGeometry, *, force_redraw: bool = False) -> bool:
+        changed = False
+        target = (geometry.cols, geometry.rows)
+        if (self.renderer.w, self.renderer.h) != target:
+            self.renderer.resize(target[0], target[1])
+            changed = True
+        if (self.controller.w, self.controller.h) != (self.renderer.w, self.renderer.h):
+            self.controller.resize(self.renderer.w, self.renderer.h)
+            changed = True
+        sync = getattr(self.renderer, "sync_size", None)
+        if callable(sync):
+            try:
+                if sync(self.stdscr):
+                    changed = True
+                    if (self.controller.w, self.controller.h) != (self.renderer.w, self.renderer.h):
+                        self.controller.resize(self.renderer.w, self.renderer.h)
+            except Exception:
+                pass
+        if changed or force_redraw:
+            redraw = getattr(self.renderer, "force_redraw", None)
+            if callable(redraw):
+                try:
+                    redraw()
+                except Exception:
+                    pass
+        return changed
+
+    def recalibrate_display(
+        self, *, reason: str = "manual", notify: bool = True, force_redraw: bool = False,
+    ) -> bool:
+        """Detect the current monitor/console geometry and repaint cleanly."""
+        if self._display_probe is None and not isinstance(self.renderer, CursesRenderer):
+            return False
+        try:
+            geometry = self._probe_display_geometry()
+        except Exception:
+            geometry = None
+        if geometry is None:
+            return False
+        self.display_geometry = geometry
+        self._display_signature = geometry.signature
+        self._last_display_probe = time.monotonic()
+        clean = force_redraw or reason in ("manual", "recalibrate", "monitor-change", "settings")
+        changed = self._apply_display_geometry(geometry, force_redraw=clean)
+        if notify:
+            self.notify(f"DISPLAY RECALIBRATED: {geometry.label}", 2.0)
+        return changed
+
+    def check_display_calibration(self, *, force: bool = False) -> bool:
+        """Poll for monitor/font/TTY changes without blocking rendering."""
+        if self._display_probe is None and not isinstance(self.renderer, CursesRenderer):
+            return False
+        now = time.monotonic()
+        if not force and (now - self._last_display_probe) < self._display_probe_interval:
+            return False
+        self._last_display_probe = now
+        try:
+            geometry = self._probe_display_geometry()
+        except Exception:
+            geometry = None
+        if geometry is None:
+            return False
+        changed = False
+        if geometry.signature != self._display_signature or (
+            (self.renderer.w, self.renderer.h) != (geometry.cols, geometry.rows)
+        ):
+            self.display_geometry = geometry
+            self._display_signature = geometry.signature
+            changed = self._apply_display_geometry(geometry, force_redraw=True)
+            if changed:
+                self.notify(f"DISPLAY RECALIBRATED: {geometry.label}", 2.0)
+        return changed
+
+    def _settings_display_rows(self) -> List[Any]:
+        geo = self.display_geometry
+        mode = format_setting(self.app_settings, "display_geometry_mode")
+        cell = format_setting(self.app_settings, "display_cell_size")
+        if geo is not None:
+            monitor = (
+                f"{geo.framebuffer[0]}x{geo.framebuffer[1]} FRAMEBUFFER"
+                if geo.framebuffer else f"{geo.label} TERMINAL"
+            )
+            font = (
+                f"{geo.font_cell[0]}x{geo.font_cell[1]} CELL"
+                if geo.font_cell else "AUTO"
+            )
+            detected = format_geometry(geo)
+        else:
+            monitor = "PRESS RECALIBRATE TO DETECT"
+            font = "AUTO"
+            detected = "NOT DETECTED YET"
+        rows: List[Any] = [
+            ("CONSOLE GEOMETRY MODE", mode),
+            ("CONSOLE CELL SIZE OVERRIDE", cell),
+            ("DISPLAY / FRAMEBUFFER", monitor),
+            ("CONSOLE FONT", font),
+            ("DETECTED GEOMETRY", detected),
+            ("ACTIVE VIEWPORT", f"{self.renderer.w}x{self.renderer.h}"),
+            ("RECALIBRATE DISPLAY NOW", "PRESS ENTER"),
+            ("BACK TO AUTOPLAY SETTINGS", "PRESS ENTER"),
+        ]
+        return rows
+
+    def _apply_display_setting(self, index: int) -> None:
+        if index == 0:
+            cycle_setting(self.app_settings, "display_geometry_mode")
+            self._save_app_settings()
+            self.recalibrate_display(reason="settings", notify=False)
+            self.notify(
+                "CONSOLE GEOMETRY: " + format_setting(self.app_settings, "display_geometry_mode"),
+                seconds=2.2,
+            )
+            return
+        if index == 1:
+            cycle_setting(self.app_settings, "display_cell_size")
+            self._save_app_settings()
+            self.recalibrate_display(reason="settings", notify=False)
+            self.notify(
+                "CONSOLE CELL SIZE: " + format_setting(self.app_settings, "display_cell_size"),
+                seconds=2.2,
+            )
+            return
+        if index in (2, 3, 4, 5, 6):
+            changed = self.recalibrate_display(reason="recalibrate", notify=False)
+            geo = self.display_geometry
+            if geo is None:
+                self.notify("DISPLAY GEOMETRY UNAVAILABLE", seconds=2.2)
+            else:
+                self.notify(
+                    ("DISPLAY RECALIBRATED: " if changed else "DISPLAY READY: ") + geo.label,
+                    seconds=2.2,
+                )
+            return
+        if index == 7:
+            self._set_settings_page(1)
+            return
+
     def _settings_cast_rows(self) -> List[Any]:
         return [
             ("DEFAULT DESTINATION", self._destination_label()),
@@ -3261,17 +3454,19 @@ class MattFlixApp:
 
     def _home_settings_total(self) -> int:
         if self.home_settings_page == 1:
-            return len(SETTING_ROWS) + 3
+            return len(SETTING_ROWS) + 4
         if self.home_settings_page == 2:
             return len(self._settings_cast_rows())
         if self.home_settings_page == 3:
             return len(self._settings_device_rows())
         if self.home_settings_page == 4:
             return len(self._settings_youtube_rows())
+        if self.home_settings_page == 5:
+            return len(self._settings_display_rows())
         return len(STARTUP_OPTIONS) + len(PLAYBACK_MODES) + 1
 
     def _set_settings_page(self, page: int) -> None:
-        self.home_settings_page = max(0, min(4, int(page)))
+        self.home_settings_page = max(0, min(5, int(page)))
         self.home_settings_selected = 0
         self._settings_clear_confirm = False
         self._youtube_config_input = None
@@ -3296,9 +3491,14 @@ class MattFlixApp:
                 self.open_remote_wizard()
             elif index == len(SETTING_ROWS) + 2:
                 self.open_metadata_review()
+            elif index == len(SETTING_ROWS) + 3:
+                self._set_settings_page(5)
             return
         if page == 4:
             self._apply_youtube_account_setting(index)
+            return
+        if page == 5:
+            self._apply_display_setting(index)
             return
         if page == 2:
             if index == 0:
@@ -3446,7 +3646,7 @@ class MattFlixApp:
         total = self._home_settings_total()
         if key in (9, curses.KEY_BTAB):
             step = -1 if key == curses.KEY_BTAB else 1
-            self._set_settings_page((self.home_settings_page + step) % 5)
+            self._set_settings_page((self.home_settings_page + step) % 6)
             return
         if key in (curses.KEY_UP, ord("k"), ord("K")):
             self.home_settings_selected = (self.home_settings_selected - 1) % total
@@ -3467,6 +3667,11 @@ class MattFlixApp:
                     (i for i, row in enumerate(SETTING_ROWS) if row[0] == "_youtube_account_nav"),
                     len(SETTING_ROWS) - 1,
                 )
+                return
+            if self.home_settings_page == 5:
+                # Back from Display & Console selects its nav row on page 1.
+                self.home_settings_page = 1
+                self.home_settings_selected = len(SETTING_ROWS) + 3
                 return
             if self.home_settings_page > 0:
                 self._set_settings_page(self.home_settings_page - 1)
@@ -7126,26 +7331,33 @@ class MattFlixApp:
         self._handle_live_key(key)
 
     def handle_resize(self) -> bool:
+        changed = False
         sync = getattr(self.renderer, "sync_size", None)
         if callable(sync):
             try:
                 changed = bool(sync(self.stdscr))
             except curses.error:
                 changed = False
-            if (self.controller.w, self.controller.h) != (self.renderer.w, self.renderer.h):
-                self.controller.resize(self.renderer.w, self.renderer.h)
-                return True
-            return changed
-        try:
-            h, w = self.stdscr.getmaxyx()
-        except curses.error:
-            return False
-        w, h = max(1, int(w)), max(1, int(h))
-        if (w, h) != (self.renderer.w, self.renderer.h):
-            self.renderer.resize(w, h)
-            self.controller.resize(w, h)
-            return True
-        return False
+        else:
+            try:
+                h, w = self.stdscr.getmaxyx()
+            except curses.error:
+                w, h = 0, 0
+            if w and h:
+                w, h = max(1, int(w)), max(1, int(h))
+                if (w, h) != (self.renderer.w, self.renderer.h):
+                    self.renderer.resize(w, h)
+                    changed = True
+        if (self.controller.w, self.controller.h) != (self.renderer.w, self.renderer.h):
+            self.controller.resize(self.renderer.w, self.renderer.h)
+            changed = True
+        if self._display_calibration_enabled:
+            try:
+                if self.check_display_calibration():
+                    changed = True
+            except Exception:
+                pass
+        return changed
 
     # -- rendering -----------------------------------------------------------
 
@@ -7234,6 +7446,9 @@ class MattFlixApp:
                 elif self.home_settings_page == 4:
                     extra_rows = self._settings_youtube_rows()
                     extra_title = "SETTINGS · YOUTUBE ACCOUNT"
+                elif self.home_settings_page == 5:
+                    extra_rows = self._settings_display_rows()
+                    extra_title = "SETTINGS · DISPLAY & CONSOLE"
                 draw_home_settings(
                     frame, self.home_settings_selected, self.startup_screen,
                     time.monotonic(),
@@ -7666,6 +7881,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--open-guide", action="store_true", help="Start with the channel guide open (used after VulnWatch detach).")
     parser.add_argument("--startup", choices=STARTUP_SCREENS, default=None, help="Startup screen when no channel is selected: home (default), guide or last channel. Also CATFLIX_STARTUP.")
     parser.add_argument("--playback-mode", choices=PLAYBACK_MODES, default=None, help="Preferred playback mode: mpv (native fullscreen, default), vlc, chromium or ascii (experimental). Also CATFLIX_PLAYBACK_MODE.")
+    parser.add_argument("--display-mode", choices=DISPLAY_GEOMETRY_MODES, default=None, help="Console geometry mode: auto (detect framebuffer/font, default) or 80x30 compatibility. Also CATFLIX_DISPLAY_MODE.")
+    parser.add_argument("--display-cell-size", choices=DISPLAY_CELL_SIZE_OPTIONS, default=None, help="Override the detected console font cell size (WxH) or auto. Also CATFLIX_DISPLAY_CELL_SIZE.")
+    parser.add_argument("--recalibrate-display", action="store_true", help="Detect console geometry, resize the current TTY unprivileged when needed, print the calibration report and exit.")
     parser.add_argument("--resume-last", action="store_true", help="Start on the last watched channel from the state file, or open the guide if none is saved.")
     parser.add_argument("--hud-diagnostics", action="store_true", help="Show measured FPS and estimated CPU use in the HUD telemetry.")
     parser.add_argument("--news-in-shuffle", action=argparse.BooleanOptionalAction, default=True, help="Include CH 18 MattFlix News Network in automatic shuffle (default: on). Use --no-news-in-shuffle to keep shuffle to CH 01-CH 17. CH 00 is never included.")
@@ -7722,6 +7940,12 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     if getattr(args, "playback_mode", None) is None:
         raw_playback = (os.environ.get("CATFLIX_PLAYBACK_MODE") or "").strip().lower()
         args.playback_mode = raw_playback if raw_playback in PLAYBACK_MODES else None
+    if getattr(args, "display_mode", None) is None:
+        raw_display = normalize_geometry_mode(os.environ.get("CATFLIX_DISPLAY_MODE") or "")
+        args.display_mode = raw_display if (os.environ.get("CATFLIX_DISPLAY_MODE") or "").strip() else None
+    if getattr(args, "display_cell_size", None) is None:
+        raw_cell = normalize_cell_size(os.environ.get("CATFLIX_DISPLAY_CELL_SIZE") or "")
+        args.display_cell_size = raw_cell if raw_cell in DISPLAY_CELL_SIZE_OPTIONS and raw_cell != "auto" else None
     args.channel_key = key
     return args
 
@@ -7861,6 +8085,15 @@ def _diagnostics_report(args: argparse.Namespace) -> str:
         ),
         f"HUD diagnostics flag: {'on' if args.hud_diagnostics else 'off'}",
     ]
+    try:
+        _geo_mode = getattr(args, "display_mode", None) or "auto"
+        _geo_cell = getattr(args, "display_cell_size", None) or "auto"
+        _geo = detect_geometry(mode=_geo_mode, cell_size=_geo_cell, apply_size=False)
+        _geo_lines = geometry_report(_geo, mode=_geo_mode).splitlines()
+    except Exception as exc:
+        _geo_lines = [f"display calibration unavailable: {exc}"]
+    lines.append("display calibration:")
+    lines.extend(f"  {line}" for line in _geo_lines)
     lines.extend(
         spotlight_diagnostics_lines(
             double_click_ms=int(getattr(args, "spotlight_double_click_ms", DEFAULT_DOUBLE_CLICK_MS)),
@@ -7873,6 +8106,24 @@ def _diagnostics_report(args: argparse.Namespace) -> str:
 
 def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> None:
     renderer = CursesRenderer(stdscr, ascii_only=bool(args.ascii))
+    _display_mode_arg = getattr(args, "display_mode", None)
+    _display_cell_arg = getattr(args, "display_cell_size", None)
+    try:
+        _saved_display = AppSettingsStore().load()
+    except Exception:
+        _saved_display = None
+    _startup_mode = _display_mode_arg or getattr(_saved_display, "display_geometry_mode", "auto")
+    _startup_cell = _display_cell_arg or getattr(_saved_display, "display_cell_size", "auto")
+    try:
+        _startup_geo = detect_geometry(mode=_startup_mode, cell_size=_startup_cell, apply_size=True)
+    except Exception:
+        _startup_geo = None
+    if _startup_geo is not None:
+        renderer.resize(_startup_geo.cols, _startup_geo.rows)
+        try:
+            renderer.sync_size(stdscr)
+        except Exception:
+            pass
     profile, fps = resolve_performance(args)
     news_service = NewsService(network_enabled=not bool(getattr(args, "news_offline", False)))
     vulnwatch_feed = feed_from_args(args)
@@ -7890,6 +8141,8 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
             news_service=news_service,
             news_in_shuffle=bool(getattr(args, "news_in_shuffle", True)),
             ci_in_shuffle=bool(getattr(args, "ci_in_shuffle", False)),
+            display_mode=_display_mode_arg,
+            display_cell_size=_display_cell_arg,
         )
         app.run()
         setattr(args, "return_to_vulnwatch", False)
@@ -7964,6 +8217,8 @@ def _run_curses(stdscr: Any, args: argparse.Namespace, key: Optional[str]) -> No
         ci_in_shuffle=bool(getattr(args, "ci_in_shuffle", False)),
         ambient_mode=bool(getattr(args, "ambient_mode", False)),
         ambient_rotate_minutes=int(getattr(args, "ambient_rotate_minutes", 30)),
+        display_mode=_display_mode_arg,
+        display_cell_size=_display_cell_arg,
     )
     app.run()
     setattr(args, "return_to_vulnwatch", bool(app.return_to_vulnwatch))
@@ -7980,6 +8235,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         setattr(args, "effective_profile", profile)
         setattr(args, "effective_fps", fps)
         print(_diagnostics_report(args))
+        return 0
+    if args.recalibrate_display:
+        try:
+            _saved = AppSettingsStore().load()
+        except Exception:
+            _saved = None
+        _mode = args.display_mode or getattr(_saved, "display_geometry_mode", "auto")
+        _cell = args.display_cell_size or getattr(_saved, "display_cell_size", "auto")
+        _geo = detect_geometry(mode=_mode, cell_size=_cell, apply_size=True)
+        print(f"MattFlix {VERSION} display recalibration")
+        print(geometry_report(_geo, mode=_mode))
         return 0
     if os.geteuid() == 0:
         print("MattFlix must run as a normal user, not root.", file=sys.stderr)
