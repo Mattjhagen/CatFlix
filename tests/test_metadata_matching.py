@@ -327,7 +327,10 @@ class BulkReviewTests(unittest.TestCase):
             screen.handle_key(10)
             self.assertEqual(screen.current().status, "confirmed")
             self.assertTrue(meta.match_for(screen.current().movie)["manual"])
-            # Filter to confirmed and back to all.
+            # Filter through pending, needs-review and confirmed back to all.
+            screen.handle_key(ord("f"))
+            self.assertEqual(screen.filter, "pending")
+            self.assertTrue(all(item.status not in ("confirmed", "auto") for item in screen._visible_items()))
             screen.handle_key(ord("f"))
             self.assertEqual(screen.filter, "review")
             screen.handle_key(ord("f"))
@@ -346,6 +349,30 @@ class BulkReviewTests(unittest.TestCase):
             self.assertEqual(screen.handle_spotlight("pointer_double"), {"action": "close"})
             screen.render(frame)
             self.assertIn("METADATA REVIEW", frame.to_text())
+
+    def test_pending_filter_excludes_auto_and_batch_uses_visible_items(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            movies = [
+                movie_entry("m1", "Fixture Film", os.path.join(td, "Fixture Film (2021).mkv")),
+                movie_entry("m2", "Second Film", os.path.join(td, "Second Film (2020).mkv")),
+            ]
+            meta = meta_service(td)
+            # Save one high-confidence auto match before opening review.
+            self.assertEqual(meta.lookup(movies[0]).status, "matched")
+            service = MetadataReviewService(FakeCinema(movies), meta)
+            screen = MetadataReviewScreen(service)
+            self.assertEqual(service.summary()["auto"], 1)
+            screen.set_filter("pending")
+            visible = screen._visible_items()
+            self.assertEqual(len(visible), 1)
+            self.assertEqual(visible[0].movie.movie_id, "m2")
+            screen.handle_key(ord("a"))
+            self.assertIn(visible[0].status, ("suggested", "uncertain"))
+            self.assertTrue(visible[0].candidates)
+            self.assertEqual(screen.last_batch, 1)
+            self.assertIsNone(meta.match_for(visible[0].movie))
+            auto_item = next(item for item in service.items if item.movie.movie_id == "m1")
+            self.assertEqual(auto_item.status, "auto")
 
     def test_cycling_candidates_confirms_owner_correction(self) -> None:
         with tempfile.TemporaryDirectory() as td:

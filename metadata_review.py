@@ -178,12 +178,21 @@ class MetadataReviewService:
             item.status = "uncertain"
         return item
 
-    def fetch_suggestions(self, *, limit: Optional[int] = None, include_confirmed: bool = False) -> int:
+    def fetch_suggestions(
+        self,
+        *,
+        limit: Optional[int] = None,
+        include_confirmed: bool = False,
+        items: Optional[Sequence[ReviewItem]] = None,
+    ) -> int:
         fetched = 0
-        for item in self.items:
+        source = self.items if items is None else items
+        for item in source:
             if limit is not None and fetched >= max(0, int(limit)):
                 break
-            if not include_confirmed and item.status in ("confirmed", "suggested", "uncertain"):
+            if not include_confirmed and (
+                item.status in ("confirmed", "suggested", "uncertain") or item.suggestion_checked
+            ):
                 continue
             self.fetch_suggestion(item)
             fetched += 1
@@ -276,9 +285,10 @@ class MetadataReviewService:
         return True
 
 
-FILTERS: Tuple[str, ...] = ("all", "review", "confirmed")
+FILTERS: Tuple[str, ...] = ("all", "pending", "review", "confirmed")
 FILTER_LABELS: Dict[str, str] = {
     "all": "ALL",
+    "pending": "PENDING",
     "review": "NEEDS REVIEW",
     "confirmed": "CONFIRMED",
 }
@@ -299,6 +309,8 @@ class MetadataReviewScreen:
 
     # -- helpers -------------------------------------------------------------
     def _visible_items(self) -> List[ReviewItem]:
+        if self.filter == "pending":
+            return [item for item in self.service.items if item.status not in ("confirmed", "auto")]
         if self.filter == "review":
             return [item for item in self.service.items if item.status != "confirmed"]
         if self.filter == "confirmed":
@@ -392,7 +404,7 @@ class MetadataReviewScreen:
                 self.message = item.message or "SUGGESTION UPDATED"
             return None
         if key in (ord("a"), ord("A")):
-            self.last_batch = self.service.fetch_suggestions(limit=10)
+            self.last_batch = self.service.fetch_suggestions(limit=10, items=self._visible_items())
             self.message = f"FETCHED {self.last_batch} SUGGESTION(S) - REVIEW AND CONFIRM"
             return None
         if key in (ord("x"), ord("X"), curses.KEY_BACKSPACE, 127, 8):
@@ -438,9 +450,12 @@ class MetadataReviewScreen:
         frame.text(x + 2, 0, "METADATA REVIEW", CYAN, max_width=max(1, w - x - 3))
         frame.hline(1, 1, w - 2, "=" if ascii_only else "─", DIM)
         summary = self.service.summary()
+        pending_work = sum(
+            1 for item in self.service.items if item.status not in ("confirmed", "auto")
+        )
         stats = (
-            f"TOTAL {summary['total']}  CONFIRMED {summary['confirmed']}  "
-            f"REVIEW {summary['needs_review']}  FILTER {FILTER_LABELS[self.filter]}"
+            f"TOTAL {summary['total']}  AUTO {summary['auto']}  PENDING {pending_work}  "
+            f"CONFIRMED {summary['confirmed']}  FILTER {FILTER_LABELS[self.filter]}"
         )
         frame.text(2, 2, _fit(stats, w - 4), SKY, max_width=max(1, w - 4))
         items = self._visible_items()
