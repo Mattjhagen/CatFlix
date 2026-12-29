@@ -201,9 +201,36 @@ def _env_truthy(name: str, env: Optional[Mapping[str, str]] = None) -> bool:
     return str(source.get(name, "")).strip().lower() in ("1", "true", "yes", "on")
 
 
+_DISPLAY_TITLE_JUNK_RE = re.compile(
+    r"\b(?:360|480|576|720|1080|1440|2160)p\b|\b(?:4k|uhd|hdr|brrip|bluray|webrip|web-dl|x264|x265|h264|h265|yts|rarbg)\b",
+    re.IGNORECASE,
+)
+_DISPLAY_TITLE_ID_RE = re.compile(r"(?<!\d)\d{4,}(?!\d)")
+
+
 def _clean_title(value: str) -> str:
     text = _CONTROL_RE.sub("", str(value or ""))
-    return " ".join(text.replace("\r", " ").replace("\n", " ").split())[:120]
+    # Remove a trailing file extension before separator normalization.
+    text = re.sub(r"\.[A-Za-z0-9]{2,4}$", "", text.strip())
+    text = text.replace(".", " ").replace("_", " ")
+    # Drop technical filename/release clutter from fallback titles while keeping
+    # the original media path intact elsewhere.
+    text = re.sub(r"[\[\(].*?[\]\)]", " ", text)
+    text = _DISPLAY_TITLE_JUNK_RE.sub(" ", text)
+    text = _DISPLAY_TITLE_ID_RE.sub(" ", text)
+    text = " ".join(text.replace("\r", " ").replace("\n", " ").split())
+    text = re.sub(r"\s*-\s*$", "", text).strip()
+    text = re.sub(r"\s{2,}", " ", text)
+    return text[:120]
+
+
+def clean_display_title(value: str) -> str:
+    """Public helper used by guide/UI code and tests."""
+    return _clean_title(value)
+
+
+def display_title(value: str) -> str:
+    return clean_display_title(value)
 
 
 def title_from_filename(filename: str) -> str:

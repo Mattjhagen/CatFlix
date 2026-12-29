@@ -1734,3 +1734,68 @@ class ShowController:
                         closer()
                     except Exception:
                         pass
+
+
+def truncate_text(text: Any, width: int) -> str:
+    """Truncate text to a cell width, adding an ellipsis when needed."""
+    text = str(text or "")
+    width = max(0, int(width or 0))
+    if display_width(text) <= width:
+        return text
+    if width <= 1:
+        return text[:width]
+    out = ""
+    for ch in text:
+        if display_width(out + ch + "…") > width:
+            break
+        out += ch
+    return out + ("…" if out else "")
+
+
+def marquee_text(
+    text: Any,
+    width: int,
+    now: float,
+    *,
+    start_time: Optional[float] = None,
+    delay: float = 1.0,
+    speed: float = 0.12,
+    pause: float = 1.0,
+    reduced_motion: bool = False,
+) -> str:
+    """Return a non-blocking horizontal marquee slice for highlighted text."""
+    text = str(text or "")
+    width = max(0, int(width or 0))
+    if width <= 0:
+        return ""
+    if reduced_motion or display_width(text) <= width:
+        return truncate_text(text, width)
+    if start_time is None:
+        start_time = now
+    chars = list(text)
+    elapsed = max(0.0, float(now) - float(start_time))
+    cycle = max(0.001, float(delay) + len(chars) * float(speed) + float(pause))
+    pos = elapsed % cycle
+    if pos < delay:
+        start_char = 0
+    elif pos < delay + len(chars) * speed:
+        start_char = int((pos - delay) / max(0.001, speed))
+    else:
+        start_char = max(0, len(chars) - 1)
+    start_char = max(0, min(start_char, len(chars) - 1))
+    out = ""
+    for ch in chars[start_char:]:
+        if display_width(out + ch) > width:
+            break
+        out += ch
+    if not out and chars:
+        out = chars[start_char]
+    return out
+
+
+# Compatibility aliases.
+def marquee(*args, **kwargs):
+    return marquee_text(*args, **kwargs)
+
+def scroll_text(*args, **kwargs):
+    return marquee_text(*args, **kwargs)
