@@ -738,3 +738,12 @@ Nested v2 project (preserved, unchanged):
 cd /home/matt/CatFlix/MattFlix
 python3 -m catflix
 ```
+
+## Native Fullscreen Channel Surfing Checkpoint
+- Branch: feature/catflix-v2.7-unified
+- Commit: 1485728
+- Tag: native-playback-checkpoint
+- Native playback keeps the parent MattFlix app active, supports channel up/down, numeric tuning, last channel via L, guide/home/escape, and seamless tune returns.
+- Added C/B quick handlers for cast and Bluetooth audio.
+- Tests: tests.test_native_playback (20) and tests.test_playback (17) passed.
+- Physical tty4, remote, Bluetooth, and real stream acceptance remain unverified.
