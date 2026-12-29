@@ -5,8 +5,11 @@ from __future__ import annotations
 import curses
 import os
 import random
+import shutil
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -175,6 +178,28 @@ class BlackBackgroundStyleTests(unittest.TestCase):
 
 
 class PlaybackChannelBlackBackgroundTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.mkdtemp(prefix="catflix-bg-tests-")
+        cls._env_patch = mock.patch.dict(os.environ, {
+            "CATFLIX_CINEMA_TEST_SOURCE": "1",
+            "CATFLIX_CINEMA_CONFIG": os.path.join(cls._tmp, "no-cinema-config.json"),
+            "CATFLIX_CINEMA_STATE_DIR": os.path.join(cls._tmp, "cinema"),
+            "CATFLIX_CINEMA_CACHE_DIR": os.path.join(cls._tmp, "cache"),
+            "CATFLIX_STATE_FILE": os.path.join(cls._tmp, "state.json"),
+            "CATFLIX_LIVE_TEST_SOURCE": "1",
+            "CATFLIX_NEWS_OFFLINE": "1",
+            "CATFLIX_AVIATION_OFFLINE": "1",
+            "CATFLIX_DISABLE_SPOTLIGHT": "1",
+            "CATFLIX_DISABLE_BATTERY": "1",
+        })
+        cls._env_patch.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._env_patch.stop()
+        shutil.rmtree(cls._tmp, ignore_errors=True)
+
     def _assert_frame_black(self, key: str, frame: Frame) -> None:
         for style in set(frame.styles):
             with self.subTest(key=key, style=style):
@@ -205,12 +230,15 @@ class PlaybackChannelBlackBackgroundTests(unittest.TestCase):
                     80, 30, ascii_only=True, rng=random.Random(7),
                     start_channel=key,
                 )
-                frame = Frame(80, 30, True)
-                for dt in (0.2, 0.6, 1.4):
-                    ctrl.update(dt)
-                    ctrl.render(frame)
-                    self.assertGreater(frame.nonblank(), 0)
-                    self._assert_frame_black(key, frame)
+                try:
+                    frame = Frame(80, 30, True)
+                    for dt in (0.2, 0.6, 1.4):
+                        ctrl.update(dt)
+                        ctrl.render(frame)
+                        self.assertGreater(frame.nonblank(), 0)
+                        self._assert_frame_black(key, frame)
+                finally:
+                    ctrl.close()
 
     def test_all_channels_resize_ascii_and_unicode_frames(self) -> None:
         for key in manual_channel_keys():
@@ -221,13 +249,16 @@ class PlaybackChannelBlackBackgroundTests(unittest.TestCase):
                             w, h, ascii_only=ascii_only, rng=random.Random(11),
                             start_channel=key,
                         )
-                        frame = Frame(w, h, ascii_only)
-                        for dt in (0.2, 0.9):
-                            ctrl.update(dt)
-                            ctrl.render(frame)
-                        if frame.bg_style is not None:
-                            self.assertNotEqual(style_background(frame.bg_style), curses.COLOR_BLUE)
-                        self._assert_frame_black(key, frame)
+                        try:
+                            frame = Frame(w, h, ascii_only)
+                            for dt in (0.2, 0.9):
+                                ctrl.update(dt)
+                                ctrl.render(frame)
+                            if frame.bg_style is not None:
+                                self.assertNotEqual(style_background(frame.bg_style), curses.COLOR_BLUE)
+                            self._assert_frame_black(key, frame)
+                        finally:
+                            ctrl.close()
 
     def test_dailybrief_all_segments_use_explicit_black_field(self) -> None:
         channel = create_channel("dailybrief", 80, 30, ascii_only=False)
