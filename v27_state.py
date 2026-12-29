@@ -8,6 +8,7 @@ The PyQt6 view is in ``v27_qt.py``.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
@@ -218,7 +219,13 @@ class PrototypeState:
         self.keyboard: Dict[str, Any] = {}
         self.guide_category = 0
         self.guide_index = 0
-        self._guide_schedule_cache: Tuple[float, Dict[str, Any]] = (0.0, {})
+        self.guide_focus_zone = "channels"  # channels | filter | actions
+        self.guide_action_index = 0
+        self.guide_time_offset = 0
+        self.guide_start_over = False
+        self.guide_preview_audio = False
+        self.guide_preview_enabled = True
+        self._guide_schedule_cache: Dict[Tuple[int, int], Dict[str, Any]] = {}
         self._guide_return_overlay: Optional[str] = None
         self.remotes_index = 0
         self.remote_enabled: Dict[str, bool] = {}
@@ -1564,6 +1571,8 @@ class PrototypeState:
             return
         self._guide_return_overlay = self.overlay
         self.overlay = "guide"
+        self.guide_focus_zone = "channels"
+        self.guide_action_index = 0
         self.guide_index = 0
         rows = self.guide_rows()
         for index, item in enumerate(rows):
@@ -1606,8 +1615,9 @@ class PrototypeState:
         import schedule
 
         current = time.time() if now_ts is None else float(now_ts)
-        cached_at, cached = self._guide_schedule_cache
-        if now_ts is None and cached and current - cached_at < 20.0:
+        cache_key = (int(math.floor(current / 1800.0)), max(1, int(slot_count)))
+        cached = self._guide_schedule_cache.get(cache_key)
+        if cached is not None:
             return cached
 
         rows = channels.guide_items(False)
@@ -1621,8 +1631,9 @@ class PrototypeState:
             except Exception:
                 provider = None
         built = schedule.build_guide_schedule(rows, slot_count, current, provider=provider)
-        if now_ts is None:
-            self._guide_schedule_cache = (current, built)
+        self._guide_schedule_cache[cache_key] = built
+        while len(self._guide_schedule_cache) > 8:
+            self._guide_schedule_cache.pop(next(iter(self._guide_schedule_cache)))
         return built
 
     def guide_category_label(self) -> str:
@@ -1637,17 +1648,39 @@ class PrototypeState:
             return
         rows = self.guide_rows()
         if key == "up":
-            self.guide_index = _wrap_index(self.guide_index - 1, len(rows)) if rows else 0
+            if self.guide_focus_zone == "channels":
+                self.guide_index = _wrap_index(self.guide_index - 1, len(rows)) if rows else 0
+            elif self.guide_focus_zone == "filter":
+                self.guide_category = _wrap_index(self.guide_category - 1, len(GUIDE_CATEGORIES))
+                self.guide_index = 0
+            else:
+                self.guide_focus_zone = "filter"
         elif key == "down":
-            self.guide_index = _wrap_index(self.guide_index + 1, len(rows)) if rows else 0
+            if self.guide_focus_zone == "channels":
+                self.guide_index = _wrap_index(self.guide_index + 1, len(rows)) if rows else 0
+            elif self.guide_focus_zone == "filter":
+                self.guide_focus_zone = "actions"
+            else:
+                self.guide_focus_zone = "channels"
         elif key == "left":
-            self.guide_category = _wrap_index(self.guide_category - 1, len(GUIDE_CATEGORIES))
-            self.guide_index = 0
-            self._notify(f"GUIDE · {self.guide_category_label()}")
+            if self.guide_focus_zone == "channels":
+                self.guide_focus_zone = "actions"
+            elif self.guide_focus_zone == "filter":
+                self.guide_category = _wrap_index(self.guide_category - 1, len(GUIDE_CATEGORIES))
+                self.guide_index = 0
+            else:
+                self.guide_action_index = _wrap_index(self.guide_action_index - 1, 4)
         elif key == "right":
-            self.guide_category = _wrap_index(self.guide_category + 1, len(GUIDE_CATEGORIES))
-            self.guide_index = 0
-            self._notify(f"GUIDE · {self.guide_category_label()}")
+            if self.guide_focus_zone == "channels":
+                self.guide_focus_zone = "filter"
+            elif self.guide_focus_zone == "filter":
+                self.guide_category = _wrap_index(self.guide_category + 1, len(GUIDE_CATEGORIES))
+                self.guide_index = 0
+            else:
+                self.guide_action_index = _wrap_index(self.guide_action_index + 1, 4)
+        elif key in ("channel_up", "channel_down"):
+            # Remote channel-up/down keys browse the timeline in four-hour steps.
+            self.guide_time_offset = getattr(self, "guide_time_offset", 0) + (-4 if key == "channel_up" else 4)
         elif key == "favorite":
             rows = self.guide_rows()
             if rows:
@@ -1659,18 +1692,26 @@ class PrototypeState:
                 else:
                     self.favorites.add(item_id)
                     self._notify("ADDED TO FAVORITES")
-                self._guide_schedule_cache = (0.0, {})
+                self._guide_schedule_cache.clear()
         elif key in ("select", "enter"):
-            self._select_guide_channel()
+            if self.guide_focus_zone == "actions" and self.guide_action_index == 2:
+                self.guide_preview_audio = not self.guide_preview_audio
+                self._notify("PREVIEW AUDIO ON" if self.guide_preview_audio else "PREVIEW AUDIO MUTED")
+            elif self.guide_focus_zone == "actions" and self.guide_action_index == 3:
+                self.guide_preview_enabled = not self.guide_preview_enabled
+                self._notify("LIVE PREVIEW ON" if self.guide_preview_enabled else "LIVE PREVIEW OFF")
+            else:
+                self._select_guide_channel(start_over=self.guide_focus_zone == "actions" and self.guide_action_index == 1)
         elif key == "home":
             self.home()
 
-    def _select_guide_channel(self) -> None:
+    def _select_guide_channel(self, *, start_over: bool = False) -> None:
         rows = self.guide_rows()
         if not rows:
             return
         item = rows[_wrap_index(self.guide_index, len(rows))]
         key = str(item.extra.get("key") or "")
+        self.guide_start_over = bool(start_over)
         self._guide_return_overlay = None
         self.overlay = None
         if key:

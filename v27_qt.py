@@ -59,6 +59,7 @@ from v27_state import (
     format_clock,
     format_duration,
 )
+from v27_preview import NativeGuidePreview
 
 BLACK = "#000000"
 WHITE = "#FFFFFF"
@@ -109,6 +110,10 @@ class PrototypeWindow(QWidget):
         self._last_animate = 0.0
         self._guide_marquee_key = ""
         self._guide_marquee_since = time.monotonic()
+        self._guide_preview_rect = QRect()
+        self._guide_preview_program_start = 0.0
+        self._guide_preview_program_end = 0.0
+        self._preview = NativeGuidePreview(self, state)
         self._shot_path = ""
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
@@ -120,6 +125,8 @@ class PrototypeWindow(QWidget):
     def _sync_timer(self) -> None:
         if self.state.overlay == "screensaver":
             interval = 400 if self.state.eco_mode else 80
+        elif self.state.overlay == "guide" and self._preview.mode != "off":
+            interval = 100
         elif self.state.eco_mode:
             interval = 250
         else:
@@ -159,6 +166,8 @@ class PrototypeWindow(QWidget):
         content = self._content_rect(w, h)
         if state.overlay == "screensaver":
             return QRect(0, 0, w, h)
+        if state.overlay == "guide" and not self._guide_preview_rect.isEmpty():
+            return self._guide_preview_rect.adjusted(-2, -2, 2, 2)
         if state.overlay is None and state.section == "live":
             left_w = content.width() * 0.44
             gap = max(16, content.width() * 0.018)
@@ -189,6 +198,36 @@ class PrototypeWindow(QWidget):
         mods = event.modifiers()
         text = event.text() or ""
         state = self.state
+
+        if state.overlay == "playback" and self._preview.engaged and key in (
+            Qt.Key.Key_Escape, Qt.Key.Key_Backspace, getattr(Qt.Key, "Key_Back", Qt.Key.Key_Escape),
+        ):
+            # The preview player remains attached to its Qt host; Back returns
+            # to the guide and restores the exact selection/timeline viewport.
+            state.open_guide()
+            self._after_key()
+            return
+
+        if state.overlay == "guide" and key == Qt.Key.Key_M:
+            self._preview.toggle_audio()
+            state.guide_preview_audio = self._preview.mode == "live_audio"
+            self._after_key()
+            return
+        if state.overlay == "guide" and key == Qt.Key.Key_P:
+            self._preview.cycle_mode()
+            self._after_key()
+            return
+        if state.overlay == "guide" and key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and state.guide_focus_zone == "actions":
+            action = state.guide_action_index
+            if action == 2:
+                self._preview.toggle_audio()
+                state.guide_preview_audio = self._preview.mode == "live_audio"
+            elif action == 3:
+                self._preview.cycle_mode()
+            else:
+                state.key("select")
+            self._after_key()
+            return
 
         if state.overlay == "keyboard":
             if key == Qt.Key.Key_Escape:
@@ -302,6 +341,7 @@ class PrototypeWindow(QWidget):
         state = self.state
 
         if state.overlay == "screensaver":
+            self._preview.update(visible=False)
             self._draw_screensaver(painter, QRectF(0, 0, w, h), t)
             painter.end()
             return
@@ -322,6 +362,15 @@ class PrototypeWindow(QWidget):
             self._draw_footer(painter, w, h)
             self._draw_notice(painter, w, h)
             painter.end()
+            key = str(state.playback.get("channel_key") or "")
+            if self._preview.engaged and key:
+                self._preview.update(
+                    visible=True, key=key, rect=self.rect(), fullscreen=True,
+                    program_start=self._guide_preview_program_start,
+                    program_end=self._guide_preview_program_end,
+                )
+            else:
+                self._preview.update(visible=False)
             return
 
         dispatch = {
@@ -349,6 +398,21 @@ class PrototypeWindow(QWidget):
         self._draw_footer(painter, w, h)
         self._draw_notice(painter, w, h)
         painter.end()
+        if state.overlay == "guide":
+            rows = state.guide_rows()
+            focus = wrap_index(state.guide_index, len(rows)) if rows else 0
+            key = str(rows[focus].extra.get("key") or "") if rows else ""
+            self._preview.update(
+                visible=True, key=key, rect=self._guide_preview_rect, fullscreen=False,
+                program_start=self._guide_preview_program_start,
+                program_end=self._guide_preview_program_end,
+            )
+        else:
+            self._preview.update(visible=False)
+
+    def closeEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        self._preview.close()
+        super().closeEvent(event)
 
     # ------------------------------------------------------------------ helpers
     def _font(self, px: float, *, bold: bool = False) -> QFont:
@@ -590,7 +654,15 @@ class PrototypeWindow(QWidget):
         p.setPen(QPen(C(AMBER, 110), 1))
         p.drawLine(0, y, w, y)
         margin = max(18, int(w * 0.024))
-        hint = self.state.help_hints()
+        if self.state.overlay == "guide":
+            if self.state.guide_focus_zone == "filter":
+                hint = "LEFT/RIGHT FILTER · UP/DOWN CATEGORIES · DOWN ACTIONS · BACK CLOSE"
+            elif self.state.guide_focus_zone == "actions":
+                hint = "LEFT/RIGHT ACTION · UP FILTER · DOWN CHANNELS · OK APPLY · BACK CLOSE"
+            else:
+                hint = "UP/DOWN CHANNELS · LEFT ACTIONS · RIGHT FILTER · CH± TIMELINE · F FAVORITE · OK WATCH"
+        else:
+            hint = self.state.help_hints()
         font = self._font(max(9, h * 0.0165), bold=False)
         rect = QRectF(margin, y, w - margin * 2, footer_h)
         self._text(p, rect, hint, font, IVORY, elide=True)
@@ -1502,15 +1574,17 @@ class PrototypeWindow(QWidget):
     def _draw_guide(self, p: QPainter, content: QRectF) -> None:
         """Midnight Elite schedule view, backed by the production registries."""
         state = self.state
+        p.fillRect(content, C("#0D0D0F"))
         outer = content.adjusted(content.width() * 0.018, 0, -content.width() * 0.018, 0)
         self._panel(p, outer, fill="#0D0D0F", border="", radius=16, width=0)
         pad = max(14, outer.width() * 0.018)
         header_h = max(42, outer.height() * 0.09)
-        title_font = self._font(max(15, outer.height() * 0.046), bold=True)
-        self._text(p, QRectF(outer.left() + pad, outer.top() + 4, outer.width() * 0.38, header_h - 5), "MattFlix", title_font, "#E4B35B")
-        self._text(p, QRectF(outer.left() + pad + 112, outer.top() + 7, 180, header_h - 7), "MIDNIGHT ELITE", self._font(max(9, outer.height() * 0.021), bold=True), "#A3A3A7")
+        title_font = self._font(max(15, outer.height() * 0.034), bold=True)
+        self._text(p, QRectF(outer.left() + pad, outer.top() + 4, 155, header_h - 5), "MattFlix", title_font, "#E4B35B")
+        self._text(p, QRectF(outer.left() + pad + 165, outer.top() + 7, 180, header_h - 7), "MIDNIGHT ELITE", self._font(max(9, outer.height() * 0.021), bold=True), "#A3A3A7")
         filter_rect = QRectF(outer.right() - min(270, outer.width() * 0.32), outer.top() + 8, min(255, outer.width() * 0.30), 32)
-        self._pill(p, filter_rect, f"‹  {state.guide_category_label().title()}  ›", self._font(max(9, outer.height() * 0.023), bold=True), fill="#19191C", fg="#E4B35B", border="")
+        filter_fill = "#3A2A12" if state.guide_focus_zone == "filter" else "#19191C"
+        self._pill(p, filter_rect, f"‹  {state.guide_category_label().title()}  ›", self._font(max(9, outer.height() * 0.023), bold=True), fill=filter_fill, fg="#E4B35B", border="")
 
         rows = state.guide_rows()
         focus = wrap_index(state.guide_index, len(rows)) if rows else 0
@@ -1526,7 +1600,7 @@ class PrototypeWindow(QWidget):
 
         # Four hours of schedule in a continuous, duration-scaled timeline.
         now = time.time()
-        timeline_start = math.floor(now / 1800.0) * 1800.0
+        timeline_start = math.floor(now / 1800.0) * 1800.0 + float(state.guide_time_offset) * 3600.0
         timeline_end = timeline_start + 4.0 * 3600.0
         channel_w = max(112, min(170, grid.width() * 0.25))
         time_left = grid.left() + channel_w
@@ -1534,7 +1608,7 @@ class PrototypeWindow(QWidget):
         header_y = grid.top() + 7
         head_h = max(30, grid.height() * 0.07)
         self._text(p, QRectF(grid.left() + 12, header_y, channel_w - 14, head_h), "CHANNEL", self._font(max(8, head_h * 0.31), bold=True), "#A3A3A7")
-        schedule = state.guide_schedule(slot_count=12)
+        schedule = state.guide_schedule(timeline_start, slot_count=12)
         for tick in range(9):
             x = time_left + time_w * tick / 8.0
             stamp = time.strftime("%I:%M", time.localtime(timeline_start + tick * 1800)).lstrip("0")
@@ -1599,7 +1673,20 @@ class PrototypeWindow(QWidget):
         if key != self._guide_marquee_key:
             self._guide_marquee_key = key
             self._guide_marquee_since = time.monotonic()
-        program = schedule.get("programs", {}).get(key, [None])[0]
+        selected_programs = schedule.get("programs", {}).get(key, [])
+        program = None
+        program_slot_ts = float(schedule.get("slots", [timeline_start])[0]) if schedule.get("slots") else timeline_start
+        for pindex, candidate in enumerate(selected_programs):
+            slot_ts = float(schedule.get("slots", [timeline_start] * len(selected_programs))[pindex])
+            start_candidate = float(getattr(candidate, "start_ts", 0) or slot_ts)
+            end_candidate = float(getattr(candidate, "end_ts", 0) or (slot_ts + float(getattr(candidate, "duration_minutes", 30) or 30) * 60))
+            if start_candidate <= now < end_candidate:
+                program = candidate
+                program_slot_ts = slot_ts
+                break
+        if program is None and selected_programs:
+            program = selected_programs[0]
+            program_slot_ts = float(schedule.get("slots", [timeline_start])[0])
         title = str(getattr(program, "title", "") or chosen.title)
         desc = str(getattr(program, "description", "") or chosen.description or chosen.extra.get("raw", {}).get("tagline", ""))
         artwork = QPixmap()
@@ -1617,6 +1704,7 @@ class PrototypeWindow(QWidget):
             except Exception:
                 pass
         art_rect = QRectF(info.left() + 12, info.top() + 12, info.width() - 24, min(info.height() * 0.39, (info.width() - 24) * 0.56))
+        self._guide_preview_rect = art_rect.toRect()
         if not artwork.isNull():
             scaled = artwork.scaled(int(art_rect.width()), int(art_rect.height()), Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
             p.save(); p.setClipRect(art_rect); p.drawPixmap(art_rect.toRect(), scaled, QRect(0, 0, scaled.width(), scaled.height())); p.restore()
@@ -1643,18 +1731,29 @@ class PrototypeWindow(QWidget):
         body_top = title_rect.bottom() + 4
         synopsis = QRectF(info.left() + 14, body_top, info.width() - 28, info.height() * 0.24)
         self._wrapped(p, synopsis, desc, self._font(max(9, info.height() * 0.022)), "#A3A3A7")
-        start_ts = float(getattr(program, "start_ts", 0) or math.floor(now / 1800) * 1800)
+        start_ts = float(getattr(program, "start_ts", 0) or program_slot_ts)
         end_ts = float(getattr(program, "end_ts", 0) or (start_ts + float(getattr(program, "duration_minutes", 30) or 30) * 60))
         timing = f"{time.strftime('%I:%M %p', time.localtime(start_ts)).lstrip('0')} – {time.strftime('%I:%M %p', time.localtime(end_ts)).lstrip('0')}"
         remaining = max(0, int((end_ts - now) / 60)) if program else 0
+        self._guide_preview_program_start = start_ts
+        self._guide_preview_program_end = end_ts
         info_y = synopsis.bottom() + 4
         self._text(p, QRectF(info.left() + 14, info_y, info.width() - 28, 24), f"{timing}   ·   {remaining} min remaining", self._font(max(8, info.height() * 0.021), bold=True), "#E4B35B")
         verified = "Verified schedule" if bool(getattr(program, "actual", False)) else "Estimated schedule"
         self._text(p, QRectF(info.left() + 14, info_y + 23, info.width() - 28, 20), verified, self._font(max(8, info.height() * 0.019)), "#A3A3A7")
-        buttons_y = info.bottom() - 43
-        button_w = (info.width() - 38) / 2
-        self._pill(p, QRectF(info.left() + 12, buttons_y, button_w, 34), "Watch Live  ·  OK", self._font(max(8, info.height() * 0.021), bold=True), fill="#E4B35B", fg="#0D0D0F", border="")
-        self._pill(p, QRectF(info.left() + 26 + button_w, buttons_y, button_w, 34), "Start Over", self._font(max(8, info.height() * 0.021), bold=True), fill="#28282B", fg="#F4F4F5", border="")
+        buttons_y = info.bottom() - 64
+        button_gap_x, button_gap_y = 8, 5
+        button_w = (info.width() - 24 - button_gap_x) / 2
+        button_h = 27
+        action_labels = ("Watch Live", "Start Over", "Audio On" if self._preview.mode == "live_audio" else "Audio Muted", "Preview Off" if self._preview.mode != "off" else "Preview Live")
+        for action_index, label in enumerate(action_labels):
+            col, row = action_index % 2, action_index // 2
+            button = QRectF(info.left() + 12 + col * (button_w + button_gap_x), buttons_y + row * (button_h + button_gap_y), button_w, button_h)
+            selected_action = state.guide_focus_zone == "actions" and state.guide_action_index == action_index
+            selected_channel = state.guide_focus_zone == "channels" and action_index == 0
+            fill = "#E4B35B" if selected_action or selected_channel else "#28282B"
+            fg = "#0D0D0F" if selected_action or selected_channel else "#F4F4F5"
+            self._pill(p, button, label, self._font(max(8, info.height() * 0.018), bold=True), fill=fill, fg=fg, border="")
 
     def _draw_keyboard(self, p: QPainter, content: QRectF) -> None:
         state = self.state
@@ -1847,6 +1946,7 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--focus", type=int, default=0, help="Initial focus index in the selected section")
     parser.add_argument("--fixture", action="store_true", help="Use fictional YouTube fixture data (no credentials, no network)")
     parser.add_argument("--screenshot", default="", help="Render one PNG and exit")
+    parser.add_argument("--screenshot-delay-ms", type=int, default=350, help="Wait for live UI state before screenshot")
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--windowed", action="store_true")
@@ -1917,7 +2017,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             ok = pixmap.save(str(target), "PNG")
             print(("SCREENSHOT " if ok else "SCREENSHOT FAILED ") + str(target))
             app.quit()
-        QTimer.singleShot(350, _grab)
+        QTimer.singleShot(max(0, min(10000, int(args.screenshot_delay_ms))), _grab)
     elif args.windowed:
         window.show()
     else:

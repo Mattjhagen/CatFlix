@@ -149,6 +149,7 @@ class PlaybackMedia:
     channel_key: str = ""
     schedule_key: str = ""
     seekable: bool = True
+    http_headers: Tuple[Tuple[str, str], ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -389,6 +390,9 @@ def _mpv_extra_args(media: PlaybackMedia) -> List[str]:
         args.append(f"--force-media-title={media.title}")
     if media.kind in ("live", "youtube"):
         args.extend(["--cache=yes", "--network-timeout=15"])
+    headers = [f"{str(name).strip()}: {str(value).strip()}" for name, value in media.http_headers if str(name).strip()]
+    if headers:
+        args.append("--http-header-fields=" + ",".join(headers))
     if not media.is_live and media.start_position >= 0.5 and media.seekable:
         args.append(f"--start={float(media.start_position):.2f}")
     if media.subtitle_file:
@@ -665,6 +669,9 @@ class PlaybackSession:
         socket_dir: Optional[str] = None,
         popen: Any = None,
         clock: Any = time.monotonic,
+        embed_window_id: int = 0,
+        muted: bool = False,
+        ipc_connect_timeout: float = 4.0,
     ) -> None:
         self.media = media
         self.mode = normalize_playback_mode(mode)
@@ -672,6 +679,8 @@ class PlaybackSession:
         self.availability = availability or detect_player(self.mode, env=self.env, socket_dir=socket_dir)
         self._popen = popen or subprocess.Popen
         self._clock = clock
+        self.embed_window_id = max(0, int(embed_window_id or 0))
+        self.ipc_connect_timeout = max(0.05, float(ipc_connect_timeout))
         self.proc: Any = None
         self.command: list[str] = []
         self.error = ""
@@ -684,7 +693,7 @@ class PlaybackSession:
         self._stopped_by_user = False
         self._return_code: Optional[int] = None
         self._volume = 100
-        self._muted = False
+        self._muted = bool(muted)
         self._eof = False
         self._ipc_error = ""
         self._buffering = False
@@ -711,6 +720,12 @@ class PlaybackSession:
                 self.media, self.mode, self.availability, env=self.env,
                 ipc_socket=self.ipc_path,
             )
+            if self.mode == "mpv" and self.embed_window_id:
+                insertion = self.command.index("--") if "--" in self.command else len(self.command)
+                embedded_args = [f"--wid={self.embed_window_id}", "--no-fullscreen"]
+                if self._muted:
+                    embedded_args.append("--mute=yes")
+                self.command[insertion:insertion] = embedded_args
         except Exception as exc:
             self.error = str(exc) or type(exc).__name__
             return False
@@ -735,7 +750,7 @@ class PlaybackSession:
             return False
         self._started_at = float(self._clock())
         if self.mode == "mpv" and self.ipc_path:
-            ipc = MpvIpc(self.ipc_path, connect_timeout=4.0)
+            ipc = MpvIpc(self.ipc_path, connect_timeout=self.ipc_connect_timeout)
             # A fake/test executable may not create a socket; never fail start
             # for that reason, simply keep process-exit based control.
             try:
@@ -1006,6 +1021,21 @@ class PlaybackSession:
             self._muted = not self._muted
             self._send_vlc("volmute" if self._muted else "volmute")
             return self._muted
+        return False
+
+    def set_muted(self, muted: bool) -> bool:
+        """Set audio state explicitly for embedded preview sessions."""
+        value = bool(muted)
+        if self.mode == "mpv" and self.ipc is not None:
+            ok = self.ipc.command("set_property", "mute", value)
+            if ok:
+                self._muted = value
+            return ok
+        if self.mode == "vlc":
+            if value != self._muted:
+                self._send_vlc("volmute")
+            self._muted = value
+            return True
         return False
 
     def cycle_subtitles(self) -> str:

@@ -691,6 +691,19 @@ class CursesRenderer:
         self._prev_chars = None
         self._prev_styles = None
 
+    def force_redraw(self) -> None:
+        """Invalidate every cached cell and request a clean full repaint."""
+        self._need_clear = True
+        self._bg_style = _UNSET_BG
+        self._prev_chars = None
+        self._prev_styles = None
+        try:
+            clearok = getattr(self.stdscr, "clearok", None)
+            if callable(clearok):
+                clearok(True)
+        except curses.error:
+            pass
+
     def _attr_for_style(self, style: int, *, allow_guide_background: bool) -> int:
         """Return the terminal attribute for a style (guide styles are Midnight too)."""
         if not allow_guide_background and style in PLAYBACK_STYLE_FALLBACK:
@@ -804,6 +817,7 @@ class HeadlessRenderer:
     def __init__(self, w: int = 100, h: int = 30, ascii_only: bool = False) -> None:
         self.ascii_only = bool(ascii_only)
         self.frames = 0
+        self.force_redraw_count = 0
         self.terminal_suspended = False
         self.terminal_suspend_count = 0
         self.terminal_restore_count = 0
@@ -822,6 +836,9 @@ class HeadlessRenderer:
         self.h = max(1, int(h))
         self.viewport = Viewport(self.w, self.h)
         self.frame = Frame(self.w, self.h, self.ascii_only)
+
+    def force_redraw(self) -> None:
+        self.force_redraw_count += 1
 
     def present(self, frame: Frame) -> None:
         self.frames += 1
