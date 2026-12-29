@@ -217,6 +217,29 @@ class AvailabilityTests(unittest.TestCase):
 
 
 class CommandTests(unittest.TestCase):
+    def test_embedded_mpv_session_uses_widget_and_mutes_by_default(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            script = write_exe(os.path.join(td, "fake-mpv"), "#!/bin/sh\nexec sleep 30\n")
+            media = playback.PlaybackMedia(
+                kind="live", title="Preview", source="https://example.test/live.m3u8",
+                is_live=True, channel_key="wildlife_live",
+            )
+            avail = playback.PlayerAvailability("mpv", True, executable=script, display=":0")
+            session = playback.PlaybackSession(
+                media, "mpv", availability=avail,
+                env={"CATFLIX_PLAYER_TEST_NO_IPC": "1"},
+                embed_window_id=4242, muted=True,
+            )
+            try:
+                self.assertTrue(session.start())
+                self.assertIn("--wid=4242", session.command)
+                self.assertIn("--no-fullscreen", session.command)
+                self.assertIn("--mute=yes", session.command)
+                self.assertLess(session.command.index("--mute=yes"), session.command.index("--"))
+            finally:
+                session.stop()
+                session.close()
+
     def test_vlc_command_uses_fullscreen_resume_and_rc_without_shell(self) -> None:
         media = playback.PlaybackMedia(
             kind="movie", title="Reel", source="/tmp/My Reel.mp4",

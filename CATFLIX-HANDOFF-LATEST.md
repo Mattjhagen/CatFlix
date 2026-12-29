@@ -1,5 +1,50 @@
 # MattFlix — Development Handoff (Latest)
 
+## Native Qt guide preview implementation checkpoint (2026-12-29)
+
+- Added `v27_preview.py` to the existing `v27_qt.py` prototype. It uses one
+  `PlaybackSession` and embeds MPV in a native Qt-owned child window using
+  `--wid` and `--no-fullscreen`; fullscreen expands that same surface, and Back
+  returns it to the guide rect without replacing the session. No player window
+  is exposed on the Linux desktop. Preview selection is debounced for 800 ms,
+  starts muted, supports remote-operable audio/mode actions, and stops obsolete
+  sessions. MPV buffering/end/unavailable states are surfaced in the preview.
+- Cinema/Virtual TV media is selected through the existing CinemaService
+  schedule and starts at the current slot offset. Start Over seeks the same
+  embedded session to zero. Future schedule entries show their airtime and do
+  not tune early. Original channels use `channels.create_channel()` and their
+  existing animation classes rendered into the Qt surface without a video
+  decoder.
+- Extended `PlaybackSession` with optional embedded-window, muted-start, and
+  short IPC-connect settings. Existing fullscreen callers retain their
+  defaults. Added a fake-process test for the widget ID, no-fullscreen, and
+  muted command arguments.
+- The isolated `.venv` uses PyQt6 6.12.2. Qt’s missing native dependencies and
+  DejaVu Sans fonts were extracted into `.venv/native-libs`; no host package was
+  installed. Offscreen application renders produced
+  `artifacts/midnight-elite/guide-1280x720.png` and
+  `artifacts/midnight-elite/guide-1920x1200.png`. Both show the actual running
+  application and its animated Mouse Hunt channel preview.
+- Focused validation passed: **71 tests** across playback, guide state,
+  display calibration, guide preview and channel registry under the system
+  Python (3 Qt tests skipped because that interpreter has no PyQt6), then all
+  **3 Qt preview tests** under the isolated venv. They cover the shared
+  playback controller, real channel-animation rendering, scheduled local-media
+  offset/Start Over behavior, and no early tuning of a future program. Compile
+  and `git diff --check` passed.
+- Native video remains unverified in this VM: `DISPLAY` and `WAYLAND_DISPLAY`
+  are unset and MPV is absent. The offscreen Qt render cannot attach an MPV
+  child window, so no actual live or local video screenshot is claimed. Kali
+  acceptance should run this guide inside the normal X11 session with MPV
+  available, tune an authorized live channel, test a local authorized file on
+  a Virtual TV channel, try audio/mute, Start Over, fullscreen, and Back, and
+  verify that one MPV process remains and no separate desktop window appears.
+- Full regression was not rerun after this preview implementation. The latest
+  full cloud run before this milestone was **686 tests, 8 failures, 5 errors,
+  3 skipped**; failures were attributed to missing Pillow/zsh plus existing
+  PTY and stale-placeholder expectations. Unified reported **698 tests OK**
+  on Kali at `56d401e`.
+
 ## Unified display calibration merge into Midnight Elite (2026-12-29)
 
 - Fetched `feature/catflix-v2.7-unified` at `56d401e` and merged it into the

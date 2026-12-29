@@ -1,0 +1,431 @@
+"""Native Qt guide preview adapter for the existing MattFlix engines.
+
+MPV is embedded in one Qt-owned native widget through the shared
+``PlaybackSession`` controller. Original ASCII channels use their existing
+``channels.create_channel`` animation classes and never start a decoder.
+"""
+
+from __future__ import annotations
+
+import os
+import queue
+import threading
+import time
+from typing import Any, Dict, Optional, Tuple
+
+from PyQt6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
+from PyQt6.QtGui import QColor, QFont, QPainter, QPen
+from PyQt6.QtWidgets import QWidget
+
+from engine import Frame
+from theme import style_hex
+
+
+class PreviewSurface(QWidget):
+    """Aspect-preserving MPV target and renderer for original ASCII channels."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+        self._mode = "status"
+        self._status = "Preview is tuning"
+        self._channel: Any = None
+        self._last_tick = time.monotonic()
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._advance)
+        self._timer.start(80)
+
+    def set_status(self, message: str) -> None:
+        self._mode = "status"
+        self._status = str(message or "Preview unavailable")
+        self.update()
+
+    def set_video(self) -> None:
+        self._mode = "video"
+        self._status = ""
+        self.update()
+
+    def set_channel(self, channel: Any) -> None:
+        if self._channel is not None and self._channel is not channel:
+            try:
+                self._channel.close()
+            except Exception:
+                pass
+        self._channel = channel
+        self._mode = "ascii" if channel is not None else "status"
+        self._last_tick = time.monotonic()
+        self.update()
+
+    def _advance(self) -> None:
+        if self._mode != "ascii" or self._channel is None:
+            return
+        now = time.monotonic()
+        dt = min(0.2, max(0.0, now - self._last_tick))
+        self._last_tick = now
+        try:
+            self._channel.update(dt)
+        except Exception:
+            self._mode = "status"
+            self._status = "Channel animation unavailable"
+        self.update()
+
+    def paintEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        if self._mode == "video":
+            # MPV paints directly into this native child window.
+            return
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#111113"))
+        if self._mode == "ascii" and self._channel is not None:
+            frame = Frame(96, 34, ascii_only=False)
+            try:
+                self._channel.draw(frame)
+            except Exception:
+                self._mode = "status"
+                self._status = "Channel animation unavailable"
+            else:
+                pixel = max(7, min(13, int(min(self.width() / frame.w, self.height() / frame.h))))
+                font = QFont("DejaVu Sans Mono")
+                font.setPixelSize(pixel)
+                painter.setFont(font)
+                metrics = painter.fontMetrics()
+                cell_w = max(1, metrics.horizontalAdvance("M"))
+                cell_h = max(pixel, metrics.height())
+                x0 = max(0, (self.width() - cell_w * frame.w) / 2)
+                y0 = max(0, (self.height() - cell_h * frame.h) / 2)
+                for row in range(frame.h):
+                    base = row * frame.w
+                    start = 0
+                    while start < frame.w:
+                        style = frame.styles[base + start]
+                        end = start + 1
+                        while end < frame.w and frame.styles[base + end] == style:
+                            end += 1
+                        text = "".join(frame.chars[base + start:base + end])
+                        painter.setPen(QPen(QColor(style_hex(style))))
+                        painter.drawText(
+                            QPointF(x0 + start * cell_w, y0 + (row + 1) * cell_h - metrics.descent()),
+                            text,
+                        )
+                        start = end
+                painter.end()
+                return
+        painter.setPen(QPen(QColor("#E4B35B")))
+        font = QFont("DejaVu Sans")
+        font.setPixelSize(max(12, min(22, int(self.height() * 0.075))))
+        font.setBold(True)
+        painter.setFont(font)
+        painter.drawText(
+            self.rect().adjusted(18, 14, -18, -14),
+            int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap),
+            self._status,
+        )
+        painter.end()
+
+
+class NativeGuidePreview:
+    """Debounced preview owner; there is at most one active PlaybackSession."""
+
+    def __init__(self, parent: QWidget, state: Any) -> None:
+        self.parent = parent
+        self.state = state
+        self.surface = PreviewSurface(parent)
+        self.surface.hide()
+        self.target_key = ""
+        self.target_program_start = 0.0
+        self.target_program_end = 0.0
+        self.session_key = ""
+        self.session: Any = None
+        self.changed_at = 0.0
+        self.generation = 0
+        self.failed_key = ""
+        self.retry_after = 0.0
+        self.pending_key = ""
+        self.pending = False
+        self.results: "queue.Queue[Tuple[int, str, Dict[str, Any]]]" = queue.Queue()
+        self.engaged = False
+        self._last_status = ""
+        self._start_over = False
+        self._resolve_thread: Optional[threading.Thread] = None
+        self._settings_store: Any = None
+        self.settings: Any = None
+        self._load_settings()
+
+    def _load_settings(self) -> None:
+        try:
+            from app_settings import AppSettingsStore
+
+            path = self.state.env.get("CATFLIX_APP_SETTINGS") if isinstance(self.state.env, dict) else None
+            self._settings_store = AppSettingsStore(path=path)
+            self.settings = self._settings_store.load()
+            self.state.guide_preview_audio = self.settings.guide_preview_mode == "live_audio"
+            self.state.guide_preview_enabled = self.settings.guide_preview_mode != "off"
+        except Exception:
+            self.settings = None
+
+    @property
+    def mode(self) -> str:
+        return str(getattr(self.settings, "guide_preview_mode", "live_muted") or "live_muted")
+
+    def _save_mode(self, value: str) -> None:
+        if self.settings is not None:
+            self.settings.guide_preview_mode = value
+            if self._settings_store is not None:
+                self._settings_store.save(self.settings)
+        self.state.guide_preview_audio = value == "live_audio"
+
+    def toggle_audio(self) -> None:
+        if self.mode == "off":
+            self._save_mode("live_muted")
+        else:
+            self._save_mode("live_muted" if self.mode == "live_audio" else "live_audio")
+        if self.session is not None:
+            try:
+                self.session.set_muted(self.mode != "live_audio")
+            except Exception:
+                pass
+        self._set_status("Preview audio on" if self.mode == "live_audio" else "Preview muted")
+
+    def set_audio(self, enabled: bool) -> None:
+        mode = "live_audio" if enabled else "live_muted"
+        if self.mode == "off" and not enabled:
+            return
+        self._save_mode(mode)
+        if self.session is not None:
+            try:
+                self.session.set_muted(not enabled)
+            except Exception:
+                pass
+        self._set_status("Preview audio on" if enabled else "Preview muted")
+
+    def cycle_mode(self) -> None:
+        order = ("off", "live_muted", "live_audio")
+        self._save_mode(order[(order.index(self.mode) + 1) % len(order)])
+        self.state.guide_preview_enabled = self.mode != "off"
+        if self.mode == "off":
+            self._stop_player()
+            self.surface.set_status("Live preview is off")
+        elif self.session is not None:
+            self.session.set_muted(self.mode != "live_audio")
+        self._set_status({"off": "Preview off", "live_muted": "Preview muted", "live_audio": "Preview audio on"}[self.mode])
+
+    def _set_status(self, value: str) -> None:
+        self._last_status = str(value)
+        if self.surface.isVisible() and self.session is None and self.surface._mode != "ascii":
+            self.surface.set_status(self._last_status)
+
+    def _stop_player(self) -> None:
+        session = self.session
+        self.session = None
+        self.session_key = ""
+        if session is not None:
+            try:
+                session.stop()
+            finally:
+                session.close()
+
+    def close(self) -> None:
+        self._stop_player()
+        self.surface.set_channel(None)
+        self.surface.hide()
+
+    def update(
+        self, *, visible: bool, key: str = "", rect: Optional[QRect] = None,
+        fullscreen: bool = False, program_start: float = 0.0, program_end: float = 0.0,
+    ) -> None:
+        if not visible or self.mode == "off":
+            self.engaged = False if not visible else self.engaged
+            self.surface.hide()
+            if not visible:
+                self._stop_player()
+                self.target_key = ""
+            return
+        self.engaged = True
+        if rect is not None:
+            self.surface.setGeometry(rect)
+        self.surface.show()
+        self._drain_results()
+
+        if key and (key != self.target_key or round(float(program_start)) != round(self.target_program_start)):
+            self.target_key = key
+            self.target_program_start = float(program_start or 0.0)
+            self.target_program_end = float(program_end or 0.0)
+            self.changed_at = time.monotonic()
+            self.failed_key = ""
+            self._start_over = bool(getattr(self.state, "guide_start_over", False))
+            self.state.guide_start_over = False
+
+        if key and bool(getattr(self.state, "guide_start_over", False)):
+            self._start_over = True
+            if self.session is not None and self.session_key == key:
+                try:
+                    self.session.seek_absolute(0.0)
+                except Exception:
+                    pass
+                self.state.guide_start_over = False
+
+        is_future = bool(program_start and float(program_start) > time.time() + 1.0)
+        if is_future and time.monotonic() - self.changed_at >= 0.8:
+            self._stop_player()
+            start_label = time.strftime("%I:%M %p", time.localtime(float(program_start))).lstrip("0")
+            self._fail(key, f"Upcoming program · starts at {start_label}")
+            self.retry_after = float(program_start)
+            return
+        if program_end and float(program_end) < time.time() - 1.0 and not self._start_over:
+            if time.monotonic() - self.changed_at >= 0.8:
+                self._stop_player()
+                self._fail(key, "Program has ended")
+                self.retry_after = time.time() + 30.0
+            return
+
+        if self.session is not None:
+            try:
+                if self.session.poll() is not None:
+                    self._stop_player()
+                    self._fail(key, "Stream ended or unavailable")
+                elif self.session.buffering():
+                    self._set_status("Buffering live preview…")
+                elif self.session_key == self.target_key:
+                    self.surface.set_video()
+            except Exception:
+                self._stop_player()
+                self._fail(key, "Playback unavailable")
+
+        can_retry = self.failed_key != key or time.monotonic() >= self.retry_after
+        if key and not self.pending and self.session_key != key and can_retry and time.monotonic() - self.changed_at >= 0.8:
+            self._start_target(key, self._start_over)
+
+        if fullscreen and self.session_key == key:
+            self.surface.setGeometry(self.parent.rect())
+            if self.session is not None:
+                self.surface.set_video()
+
+    def _drain_results(self) -> None:
+        while True:
+            try:
+                generation, key, result = self.results.get_nowait()
+            except queue.Empty:
+                return
+            self.pending = False
+            self.pending_key = ""
+            if generation != self.generation or key != self.target_key:
+                continue
+            if result.get("kind") == "ascii":
+                self._stop_player()
+                self.surface.set_channel(result.get("channel"))
+                self.session_key = key
+                continue
+            if result.get("status"):
+                self._fail(key, str(result["status"]))
+                continue
+            media = result.get("media")
+            if media is None:
+                self._fail(key, "Program unavailable")
+                continue
+            self._launch_player(key, media)
+
+    def _fail(self, key: str, message: str) -> None:
+        self.failed_key = key
+        self.retry_after = time.monotonic() + 15.0
+        self.surface.set_status(message)
+
+    def _start_target(self, key: str, start_over: bool) -> None:
+        if self.pending:
+            return
+        self._stop_player()
+        self.surface.set_channel(None)
+        self.surface.set_status("Tuning selected channel…")
+        self.pending = True
+        self.pending_key = key
+        self.generation += 1
+        generation = self.generation
+        worker = threading.Thread(
+            target=self._resolve_worker,
+            args=(generation, key, start_over),
+            name="mattflix-guide-preview-resolver",
+            daemon=True,
+        )
+        self._resolve_thread = worker
+        worker.start()
+
+    def _resolve_worker(self, generation: int, key: str, start_over: bool) -> None:
+        try:
+            result = self._resolve(key, start_over)
+        except Exception as exc:
+            result = {"status": f"Preview unavailable ({type(exc).__name__})"}
+        self.results.put((generation, key, result))
+
+    def _resolve(self, key: str, start_over: bool) -> Dict[str, Any]:
+        import channels
+
+        from channels import CINEMA_KEYS, LIVE_KEYS
+        if key in LIVE_KEYS:
+            from live_sources import resolve_channel_sources
+
+            resolution = resolve_channel_sources(key)
+            if not resolution.sources:
+                return {"status": getattr(resolution, "status", "Live source unavailable") or "Live source unavailable"}
+            source = resolution.sources[0]
+            from playback import PlaybackMedia
+
+            return {"media": PlaybackMedia(
+                kind="live", title=source.label or channels.channel_info(key)["name"],
+                source=source.url, is_live=True, seekable=False, channel_key=key,
+                http_headers=tuple(getattr(source, "headers", ()) or ()),
+            )}
+        if key in CINEMA_KEYS:
+            service = getattr(self.state, "_cinema", None)
+            if service is None:
+                return {"status": "Cinema library unavailable"}
+            slot = service.slot_at(time.time(), key)
+            if slot is None:
+                return {"status": service.virtual_channel_status(key, time.time())}
+            movie = slot.movie
+            position = 0.0 if start_over else max(0.0, float(slot.offset))
+            duration = float(getattr(movie, "effective_duration", 0.0) or 0.0)
+            if not start_over and duration > 0 and position >= duration:
+                return {"status": "Scheduled intermission"}
+            path = service.materialize_movie(movie)
+            if not path or not os.path.isfile(path):
+                return {"status": "Scheduled program unavailable"}
+            from playback import PlaybackMedia
+
+            return {"media": PlaybackMedia(
+                kind="movie", title=str(getattr(movie, "title", "Program")),
+                source=str(path), start_position=position, duration=duration,
+                movie_id=str(getattr(movie, "movie_id", "")),
+                channel_key=key, schedule_key=key,
+            )}
+        try:
+            channel = channels.create_channel(key, 96, 34, ui_visible=False, cinema_service=getattr(self.state, "_cinema", None))
+        except Exception as exc:
+            return {"status": f"Channel animation unavailable ({type(exc).__name__})"}
+        return {"kind": "ascii", "channel": channel}
+
+    def _launch_player(self, key: str, media: Any) -> None:
+        from playback import PlaybackSession, detect_player
+
+        player = detect_player("mpv", env=os.environ)
+        if not player.available:
+            self._fail(key, player.reason or "Embedded MPV unavailable")
+            return
+        try:
+            window_id = int(self.surface.winId())
+            session = PlaybackSession(
+                media, "mpv", availability=player, env=os.environ,
+                embed_window_id=window_id, muted=self.mode != "live_audio",
+                ipc_connect_timeout=0.3,
+            )
+            if not session.start():
+                self._fail(key, session.error or "Embedded playback unavailable")
+                session.close()
+                return
+        except Exception as exc:
+            self._fail(key, f"Embedded playback unavailable ({type(exc).__name__})")
+            return
+        self.session = session
+        self.session_key = key
+        self.failed_key = ""
+        self.surface.set_video()
+

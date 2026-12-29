@@ -57,6 +57,27 @@ class MidnightGuideTests(unittest.TestCase):
 
         self.assertEqual(state.overlay, "playback")
 
+    def test_remote_zones_reach_filters_actions_and_timeline(self):
+        state = self.state
+        state.open_guide()
+        state.key("right")
+        self.assertEqual(state.guide_focus_zone, "filter")
+        state.key("right")
+        self.assertEqual(state.guide_category_label(), "FAVORITES")
+        state.key("left")
+        self.assertEqual(state.guide_category_label(), "ALL CHANNELS")
+        state.key("down")
+        self.assertEqual(state.guide_focus_zone, "actions")
+        state.key("right")
+        self.assertEqual(state.guide_action_index, 1)
+        state.key("select")
+        self.assertEqual(state.overlay, "playback")
+        self.assertTrue(state.guide_start_over)
+
+        state.open_guide()
+        state.key("channel_down")
+        self.assertEqual(state.guide_time_offset, 4)
+
 
 if __name__ == "__main__":
     unittest.main()
