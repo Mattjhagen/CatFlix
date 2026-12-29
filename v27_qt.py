@@ -1,0 +1,1804 @@
+"""PyQt6 fullscreen view for the MattFlix 2.7 interactive prototype.
+
+Run ``python3 v27_prototype.py`` for fullscreen television, or use the
+``--screenshot`` option to render a validation image.  The view uses custom
+QPainter drawing only: true black Midnight background, amber focus, white
+text, real local artwork and lightweight vector previews with no continuous
+video decoding.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+try:
+    from PyQt6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
+    from PyQt6.QtGui import (
+        QBrush,
+        QColor,
+        QFont,
+        QFontMetrics,
+        QLinearGradient,
+        QPainter,
+        QPainterPath,
+        QPen,
+        QPixmap,
+        QPolygonF,
+        QRadialGradient,
+    )
+    from PyQt6.QtWidgets import QApplication, QWidget
+except Exception as exc:  # pragma: no cover - import guard
+    raise SystemExit(
+        "MattFlix 2.7 prototype needs PyQt6 (python3-pyqt6). "
+        f"Import failed: {type(exc).__name__}: {exc}"
+    )
+
+try:
+    import theme as midnight_theme
+except Exception:
+    midnight_theme = None
+
+from v27_state import (
+    BACKDROP_PATH,
+    GUIDE_CATEGORIES,
+    POSTER_PATH,
+    SCREENSAVER_SCENES,
+    SECTIONS,
+    VERSION,
+    YT_TABS,
+    PrototypeState,
+    UIItem,
+    clean_title,
+    format_clock,
+    format_duration,
+)
+
+BLACK = "#000000"
+WHITE = "#FFFFFF"
+AMBER = getattr(midnight_theme, "AMBER", "#E7AD58")
+IVORY = getattr(midnight_theme, "IVORY", "#E8E8E8")
+MUTED = "#A9A9A9"
+DIM = "#757575"
+PANEL = "#0D0D0D"
+CARD = "#151515"
+CARD_HOVER = "#1D1D1D"
+BORDER = "#2E2E2E"
+ALERT = getattr(midnight_theme, "ALERT", "#E06C75")
+SAGE = getattr(midnight_theme, "SAGE", "#83C9A0")
+GLACIER = getattr(midnight_theme, "GLACIER", "#83B5DE")
+AMBER_SOFT = "#3A2A12"
+LIVE = "#D9534F"
+
+
+def C(value: str, alpha: int = 255) -> QColor:
+    color = QColor(value)
+    color.setAlpha(alpha)
+    return color
+
+
+def clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+def wrap_index(index: int, count: int) -> int:
+    return 0 if count <= 0 else index % count
+
+
+class PrototypeWindow(QWidget):
+    """One fullscreen MattFlix television surface."""
+
+    def __init__(self, state: PrototypeState, *, screenshot_mode: bool = False) -> None:
+        super().__init__()
+        self.state = state
+        self.screenshot_mode = screenshot_mode
+        self.setWindowTitle("MattFlix 2.7 Prototype")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMinimumSize(800, 600)
+        self.setAutoFillBackground(False)
+        self._poster = QPixmap(str(POSTER_PATH))
+        self._backdrop = QPixmap(str(BACKDROP_PATH))
+        self._nav_rects: List[Tuple[str, QRectF]] = []
+        self._frame = 0
+        self._last_animate = 0.0
+        self._shot_path = ""
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._sync_timer()
+        self._timer.start()
+        self._started = time.monotonic()
+
+    # ------------------------------------------------------------------ timers
+    def _sync_timer(self) -> None:
+        if self.state.overlay == "screensaver":
+            interval = 400 if self.state.eco_mode else 80
+        elif self.state.eco_mode:
+            interval = 250
+        else:
+            interval = 100
+        self._timer.setInterval(interval)
+
+    def _tick(self) -> None:
+        self.state.tick()
+        if self.state.notice and time.monotonic() - self.state.notice_at > 2.8:
+            self.state.clear_notice()
+        self._sync_timer()
+        now = time.monotonic()
+        # Animate only the painted preview region where possible.
+        dirty = self._animation_rect()
+        if dirty is not None:
+            self._last_animate = now
+            self._frame += 1
+            self.update(dirty)
+        elif now - self._last_animate > 1.0:
+            self._last_animate = now
+            self._frame += 1
+            self.update()
+
+    def _content_rect(self, w: float, h: float) -> QRectF:
+        margin = max(18, int(w * 0.024))
+        header_h = int(h * 0.085)
+        nav_h = int(h * 0.06)
+        footer_h = int(h * 0.062)
+        top = header_h + nav_h + max(10, int(h * 0.018))
+        bottom = h - footer_h - max(8, int(h * 0.012))
+        return QRectF(margin, top, w - margin * 2, max(100, bottom - top))
+
+    def _animation_rect(self) -> Optional[QRect]:
+        """Return only the region with lightweight vector animation."""
+        state = self.state
+        w, h = self.width(), self.height()
+        content = self._content_rect(w, h)
+        if state.overlay == "screensaver":
+            return QRect(0, 0, w, h)
+        if state.overlay is None and state.section == "live":
+            left_w = content.width() * 0.44
+            gap = max(16, content.width() * 0.018)
+            right_x = content.left() + left_w + gap
+            right_w = content.width() - left_w - gap
+            preview_w = right_w - 28
+            preview_h = min(preview_w * 9 / 16, content.height() * 0.44)
+            return QRect(int(right_x + 14), int(content.top() + 14), int(preview_w + 2), int(preview_h + 2))
+        if state.overlay is None and state.section == "screensavers":
+            left_w = content.width() * 0.36
+            gap = max(16, content.width() * 0.018)
+            right_x = content.left() + left_w + gap
+            right_w = content.width() - left_w - gap
+            preview = QRectF(right_x + 14, content.top() + 14, right_w - 28, min(content.height() * 0.64, (right_w - 28) * 9 / 16))
+            return QRect(int(preview.left()), int(preview.top()), int(preview.width() + 2), int(preview.height() + 2))
+        if state.overlay == "playback" and state.playback.get("kind") == "channel":
+            margin = max(18, int(w * 0.024))
+            header_h = int(h * 0.085)
+            stage_h = min(h * 0.62, (w - margin * 2) * 9 / 16)
+            stage_w = min(w - margin * 2, stage_h * 16 / 9)
+            stage = QRectF((w - stage_w) / 2, header_h + (h - header_h - stage_h) * 0.34, stage_w, stage_h)
+            return QRect(int(stage.left()), int(stage.top()), int(stage.width() + 2), int(stage.height() + 2))
+        return None
+
+    # ------------------------------------------------------------------- inputs
+    def keyPressEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        key = event.key()
+        mods = event.modifiers()
+        text = event.text() or ""
+        state = self.state
+
+        if state.overlay == "keyboard":
+            if key == Qt.Key.Key_Escape:
+                state.key("back")
+            elif key == Qt.Key.Key_Backspace:
+                state.key("backspace")
+            elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Tab):
+                state.key("select")
+            elif key == Qt.Key.Key_Up:
+                state.key("up")
+            elif key == Qt.Key.Key_Down:
+                state.key("down")
+            elif key == Qt.Key.Key_Left:
+                state.key("left")
+            elif key == Qt.Key.Key_Right:
+                state.key("right")
+            elif len(text) == 1 and 32 <= ord(text) < 127:
+                state.type_char(text.upper() if text.isalpha() else text)
+            else:
+                super().keyPressEvent(event)
+                return
+            self._after_key()
+            return
+
+        mapping: Dict[int, str] = {
+            Qt.Key.Key_Up: "up",
+            Qt.Key.Key_Down: "down",
+            Qt.Key.Key_Left: "left",
+            Qt.Key.Key_Right: "right",
+            Qt.Key.Key_Return: "select",
+            Qt.Key.Key_Enter: "select",
+            Qt.Key.Key_Backspace: "back",
+            Qt.Key.Key_Escape: "back",
+            Qt.Key.Key_Home: "home",
+            Qt.Key.Key_F1: "guide",
+            Qt.Key.Key_G: "guide",
+            Qt.Key.Key_Slash: "search",
+            Qt.Key.Key_F5: "search",
+            Qt.Key.Key_PageUp: "channel_up",
+            Qt.Key.Key_PageDown: "channel_down",
+            Qt.Key.Key_Z: "last_channel",
+            Qt.Key.Key_M: "mute",
+            Qt.Key.Key_Plus: "volume_up",
+            Qt.Key.Key_Equal: "volume_up",
+            Qt.Key.Key_Minus: "volume_down",
+            Qt.Key.Key_Underscore: "volume_down",
+            Qt.Key.Key_T: "subtitles",
+            Qt.Key.Key_F: "favorite",
+            Qt.Key.Key_B: "bookmark",
+            Qt.Key.Key_R: "refresh",
+            Qt.Key.Key_E: "toggle_eco",
+            Qt.Key.Key_P: "play_pause",
+            Qt.Key.Key_Space: "play_pause" if state.overlay == "screensaver" else (
+                "space" if False else "play_pause"
+            ),
+            Qt.Key.Key_Question: "guide",
+        }
+        for attr, logical in (
+            ("Key_MediaPlay", "play_pause"),
+            ("Key_MediaTogglePlayPause", "play_pause"),
+            ("Key_VolumeUp", "volume_up"),
+            ("Key_VolumeDown", "volume_down"),
+            ("Key_VolumeMute", "mute"),
+            ("Key_ChannelUp", "channel_up"),
+            ("Key_ChannelDown", "channel_down"),
+            ("Key_Back", "back"),
+        ):
+            qt_key = getattr(Qt.Key, attr, None)
+            if qt_key is not None:
+                mapping[qt_key] = logical
+
+        if key == Qt.Key.Key_Tab:
+            state.key("prev_section" if mods & Qt.KeyboardModifier.ShiftModifier else "next_section")
+        elif key == Qt.Key.Key_Backtab:
+            state.key("prev_section")
+        elif Qt.Key.Key_0 <= key <= Qt.Key.Key_9:
+            state.key(f"digit:{key - Qt.Key.Key_0}")
+        elif key in mapping:
+            state.key(mapping[key])
+        else:
+            super().keyPressEvent(event)
+            return
+        self._after_key()
+
+    def _after_key(self) -> None:
+        self._sync_timer()
+        if self.state.notice:
+            self.state.notice_at = time.monotonic()
+        self.update()
+
+    def mousePressEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        if self.state.overlay is not None:
+            return super().mousePressEvent(event)
+        pos = event.position()
+        for section, rect in self._nav_rects:
+            if rect.contains(pos):
+                self.state.go_section(section)
+                self._after_key()
+                return
+        super().mousePressEvent(event)
+
+    # ------------------------------------------------------------------- paint
+    def paintEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        w, h = self.width(), self.height()
+        painter.fillRect(0, 0, w, h, C(BLACK))
+        t = time.monotonic() - self._started
+        state = self.state
+
+        if state.overlay == "screensaver":
+            self._draw_screensaver(painter, QRectF(0, 0, w, h), t)
+            painter.end()
+            return
+
+        self._draw_header(painter, w, h)
+        self._draw_nav(painter, w, h)
+
+        margin = max(18, int(w * 0.024))
+        header_h = int(h * 0.085)
+        nav_h = int(h * 0.06)
+        footer_h = int(h * 0.062)
+        top = header_h + nav_h + max(10, int(h * 0.018))
+        bottom = h - footer_h - max(8, int(h * 0.012))
+        content = QRectF(margin, top, w - margin * 2, max(100, bottom - top))
+
+        if state.overlay == "playback":
+            self._draw_playback(painter, QRectF(0, 0, w, h), t)
+            self._draw_footer(painter, w, h)
+            self._draw_notice(painter, w, h)
+            painter.end()
+            return
+
+        dispatch = {
+            "live": self._draw_live,
+            "movies": self._draw_movies,
+            "series": self._draw_series,
+            "youtube": self._draw_youtube,
+            "stories": self._draw_stories,
+            "news": self._draw_news,
+            "myday": self._draw_myday,
+            "vulnwatch": self._draw_vulnwatch,
+            "settings": self._draw_settings,
+            "screensavers": self._draw_screensavers,
+        }
+        drawer = dispatch.get(state.section, self._draw_live)
+        drawer(painter, content, t)
+
+        if state.overlay == "guide":
+            self._draw_guide(painter, content)
+        elif state.overlay == "keyboard":
+            self._draw_keyboard(painter, content)
+        elif state.overlay == "remotes":
+            self._draw_remotes(painter, content)
+
+        self._draw_footer(painter, w, h)
+        self._draw_notice(painter, w, h)
+        painter.end()
+
+    # ------------------------------------------------------------------ helpers
+    def _font(self, px: float, *, bold: bool = False) -> QFont:
+        font = QFont("DejaVu Sans")
+        font.setPixelSize(max(9, int(round(px))))
+        font.setBold(bold)
+        return font
+
+    def _text(
+        self,
+        p: QPainter,
+        rect: QRectF,
+        text: Any,
+        font: QFont,
+        color: str,
+        *,
+        align: int = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+        elide: bool = True,
+    ) -> None:
+        value = str(text or "")
+        if not value:
+            return
+        p.setFont(font)
+        p.setPen(QPen(C(color)))
+        if elide and rect.width() > 0:
+            metrics = QFontMetrics(font)
+            value = metrics.elidedText(value, Qt.TextElideMode.ElideRight, max(4, int(rect.width())))
+        p.drawText(rect, align, value)
+
+    def _wrapped(
+        self,
+        p: QPainter,
+        rect: QRectF,
+        text: Any,
+        font: QFont,
+        color: str,
+        *,
+        align_h: int = int(Qt.AlignmentFlag.AlignLeft),
+        align_v: int = int(Qt.AlignmentFlag.AlignTop),
+    ) -> None:
+        value = str(text or "")
+        if not value:
+            return
+        p.setFont(font)
+        p.setPen(QPen(C(color)))
+        flags = align_h | align_v | int(Qt.TextFlag.TextWordWrap)
+        p.drawText(rect, flags, value)
+
+    def _panel(
+        self,
+        p: QPainter,
+        rect: QRectF,
+        *,
+        fill: str = PANEL,
+        border: str = BORDER,
+        radius: float = 12.0,
+        width: float = 1.2,
+        alpha: int = 255,
+    ) -> None:
+        p.save()
+        path = QPainterPath()
+        path.addRoundedRect(rect, radius, radius)
+        if fill and str(fill).lower() not in ("transparent", "none"):
+            p.fillPath(path, C(fill, alpha))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        if border:
+            p.setPen(QPen(C(border, alpha), width))
+            p.drawPath(path)
+        p.restore()
+
+    def _pill(
+        self,
+        p: QPainter,
+        rect: QRectF,
+        text: str,
+        font: QFont,
+        *,
+        fill: str = AMBER,
+        fg: str = BLACK,
+        border: str = "",
+    ) -> None:
+        self._panel(p, rect, fill=fill, border=border, radius=rect.height() / 2, width=1.0)
+        self._text(p, rect, text, font, fg, align=int(Qt.AlignmentFlag.AlignCenter), elide=False)
+
+    def _pill_auto(
+        self,
+        p: QPainter,
+        x: float,
+        y: float,
+        height: float,
+        text: str,
+        font: QFont,
+        *,
+        fill: str = AMBER,
+        fg: str = BLACK,
+        border: str = "",
+        padding: float = 26.0,
+        max_width: Optional[float] = None,
+    ) -> float:
+        width = QFontMetrics(font).horizontalAdvance(text) + padding
+        if max_width is not None:
+            width = min(width, max_width)
+        self._pill(p, QRectF(x, y, width, height), text, font, fill=fill, fg=fg, border=border)
+        return width
+
+    def _image(self, p: QPainter, rect: QRectF, kind: str, radius: float = 10.0) -> None:
+        pixmap = self._poster if kind == "poster" else self._backdrop
+        p.save()
+        path = QPainterPath()
+        path.addRoundedRect(rect, radius, radius)
+        p.setClipPath(path)
+        if pixmap.isNull() or rect.width() <= 1 or rect.height() <= 1:
+            p.fillRect(rect, C("#141414"))
+            p.setPen(QPen(C("#262626")))
+            for x in range(int(rect.left()), int(rect.right()), 24):
+                p.drawLine(x, int(rect.top()), x + int(rect.height()), int(rect.bottom()))
+        else:
+            pw, ph = pixmap.width(), pixmap.height()
+            target_ratio = rect.width() / rect.height()
+            source_ratio = pw / ph
+            if source_ratio > target_ratio:
+                src_w = ph * target_ratio
+                src = QRectF((pw - src_w) / 2, 0, src_w, ph)
+            else:
+                src_h = pw / target_ratio
+                src = QRectF(0, (ph - src_h) / 2, pw, src_h)
+            p.drawPixmap(rect, pixmap, src)
+        p.restore()
+
+    def _play_icon(self, p: QPainter, cx: float, cy: float, size: float, color: str = WHITE) -> None:
+        poly = QPolygonF([QPointF(cx - size * 0.35, cy - size * 0.5), QPointF(cx + size * 0.55, cy), QPointF(cx - size * 0.35, cy + size * 0.5)])
+        p.setBrush(QBrush(C(color)))
+        p.setPen(QPen(Qt.PenStyle.NoPen))
+        p.drawPolygon(poly)
+
+    def _pause_icon(self, p: QPainter, cx: float, cy: float, size: float, color: str = WHITE) -> None:
+        p.setBrush(QBrush(C(color)))
+        p.setPen(QPen(Qt.PenStyle.NoPen))
+        bar_w = max(2.0, size * 0.24)
+        p.drawRoundedRect(QRectF(cx - size * 0.38, cy - size * 0.5, bar_w, size), 2, 2)
+        p.drawRoundedRect(QRectF(cx + size * 0.38 - bar_w, cy - size * 0.5, bar_w, size), 2, 2)
+
+    def _speaker_icon(self, p: QPainter, cx: float, cy: float, size: float, color: str, muted: bool = False) -> None:
+        p.setPen(QPen(C(color), max(1.5, size * 0.08)))
+        p.setBrush(QBrush(C(color)))
+        poly = QPolygonF([
+            QPointF(cx - size * 0.55, cy - size * 0.18), QPointF(cx - size * 0.28, cy - size * 0.18),
+            QPointF(cx + size * 0.02, cy - size * 0.46), QPointF(cx + size * 0.02, cy + size * 0.46),
+            QPointF(cx - size * 0.28, cy + size * 0.18), QPointF(cx - size * 0.55, cy + size * 0.18),
+        ])
+        p.drawPolygon(poly)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        if muted:
+            p.drawLine(QPointF(cx + size * 0.28, cy - size * 0.28), QPointF(cx + size * 0.72, cy + size * 0.28))
+            p.drawLine(QPointF(cx + size * 0.72, cy - size * 0.28), QPointF(cx + size * 0.28, cy + size * 0.28))
+        else:
+            for factor in (0.42, 0.78):
+                p.drawArc(QRectF(cx - size * factor + size * 0.18, cy - size * factor, size * factor * 2, size * factor * 2), -55 * 16, 110 * 16)
+
+    def _check_box(self, p: QPainter, rect: QRectF, checked: bool, *box_color: str) -> None:
+        color = box_color[0] if box_color else AMBER
+        fg = box_color[1] if len(box_color) > 1 else BLACK
+        self._panel(p, rect, fill=color if checked else "transparent", border=color, radius=4, width=1.5)
+        if checked:
+            p.setPen(QPen(C(fg), max(1.8, rect.width() * 0.14), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(rect.left() + rect.width() * 0.2, rect.top() + rect.height() * 0.52), QPointF(rect.left() + rect.width() * 0.43, rect.top() + rect.height() * 0.75))
+            p.drawLine(QPointF(rect.left() + rect.width() * 0.43, rect.top() + rect.height() * 0.75), QPointF(rect.left() + rect.width() * 0.82, rect.top() + rect.height() * 0.28))
+
+    # ------------------------------------------------------------------ header/nav
+    def _draw_header(self, p: QPainter, w: int, h: int) -> None:
+        margin = max(18, int(w * 0.024))
+        header_h = int(h * 0.085)
+        logo_font = self._font(h * 0.047, bold=True)
+        logo_rect = QRectF(margin, 0, w * 0.25, header_h)
+        self._text(p, logo_rect, "MATTFLIX", logo_font, AMBER, elide=False)
+        metrics = QFontMetrics(logo_font)
+        brand_w = metrics.horizontalAdvance("MATTFLIX")
+        sub_font = self._font(max(10, h * 0.018), bold=True)
+        proto_w = QFontMetrics(sub_font).horizontalAdvance("2.7 PROTOTYPE") + 24
+        self._pill(p, QRectF(margin + brand_w + 12, header_h * 0.28, proto_w, header_h * 0.32), "2.7 PROTOTYPE", sub_font, fill=AMBER, fg=BLACK)
+
+        # Right-hand status cluster (positions computed before the subtitle).
+        right = w - margin
+        clock_font = self._font(h * 0.032, bold=True)
+        clock_text = time.strftime("%H:%M")
+        clock_rect = QRectF(right - h * 0.16, 0, h * 0.16, header_h)
+        right = clock_rect.left() - 18
+        eco_text = "ECO ON" if self.state.eco_mode else "ECO OFF"
+        eco_w = h * 0.095
+        eco_rect = QRectF(right - eco_w, header_h * 0.30, eco_w, header_h * 0.36)
+        right = eco_rect.left() - 12
+        account = getattr(self.state.youtube, "account_label", "GUEST MODE") if self.state.youtube is not None else "YOUTUBE OFF"
+        account_text = str(account).upper()
+        if len(account_text) > 17:
+            account_text = account_text[:16]
+        acc_w = min(w * 0.22, h * 0.28)
+        acc_rect = QRectF(right - acc_w, header_h * 0.30, acc_w, header_h * 0.36)
+
+        sub_left = margin + brand_w + 12 + proto_w + 14
+        sub_rect = QRectF(sub_left, 0, max(0, acc_rect.left() - 12 - sub_left), header_h)
+        if sub_rect.width() > 210:
+            self._text(p, sub_rect, "UNIFIED TELEVISION · REMOTE FIRST", self._font(max(10, h * 0.0165)), MUTED, elide=True)
+        self._text(p, clock_rect, clock_text, clock_font, WHITE, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), elide=False)
+        self._pill(p, eco_rect, eco_text, self._font(max(9, h * 0.0155), bold=True), fill="#1B1B1B" if self.state.eco_mode else AMBER_SOFT, fg=SAGE if self.state.eco_mode else AMBER, border=BORDER)
+        self._pill(p, acc_rect, account_text, self._font(max(9, h * 0.015), bold=True), fill="#171717", fg=IVORY, border=BORDER)
+
+    def _draw_nav(self, p: QPainter, w: int, h: int) -> None:
+        margin = max(18, int(w * 0.024))
+        nav_h = int(h * 0.06)
+        y = int(h * 0.085)
+        rect = QRectF(margin, y, w - margin * 2, nav_h)
+        p.setPen(QPen(C("#222222"), 1))
+        p.drawLine(int(rect.left()), int(rect.bottom()), int(rect.right()), int(rect.bottom()))
+        labels = SECTIONS
+        gap = max(4, int(w * 0.006))
+        usable = rect.width() - gap * (len(labels) - 1)
+        # Proportional widths by label length, with safe minimums.
+        weights = [max(4, len(label) * 0.82 + 1.3) for _key, label in labels]
+        total_weight = sum(weights)
+        widths = [usable * weight / total_weight for weight in weights]
+        font = self._font(max(9, min(h * 0.0185, w * 0.0125)), bold=True)
+        x = rect.left()
+        self._nav_rects = []
+        for (section, label), cell_w in zip(labels, widths):
+            cell = QRectF(x, rect.top() + nav_h * 0.16, cell_w, nav_h * 0.64)
+            self._nav_rects.append((section, QRectF(x, rect.top(), cell_w, nav_h)))
+            active = section == self.state.section
+            if active:
+                self._panel(p, cell, fill=AMBER, border="", radius=cell.height() / 2, width=0)
+                self._text(p, cell, label, font, BLACK, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
+            else:
+                self._text(p, cell, label, font, MUTED, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
+            x += cell_w + gap
+
+    def _draw_footer(self, p: QPainter, w: int, h: int) -> None:
+        footer_h = int(h * 0.062)
+        y = h - footer_h
+        p.fillRect(0, y, w, footer_h, C("#070707"))
+        p.setPen(QPen(C(AMBER, 110), 1))
+        p.drawLine(0, y, w, y)
+        margin = max(18, int(w * 0.024))
+        hint = self.state.help_hints()
+        font = self._font(max(9, h * 0.0165), bold=False)
+        rect = QRectF(margin, y, w - margin * 2, footer_h)
+        self._text(p, rect, hint, font, IVORY, elide=True)
+        # Small amber accent at the right edge if room remains.
+        metrics = QFontMetrics(font)
+        if metrics.horizontalAdvance(hint) + 190 < rect.width():
+            badge = "SPOTLIGHT READY" if self.state.remote_enabled.get("spotlight", True) else "SPOTLIGHT OFF"
+            self._text(p, QRectF(rect.right() - 170, y, 170, footer_h), badge, self._font(max(9, h * 0.015), bold=True), AMBER, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), elide=False)
+
+    def _draw_notice(self, p: QPainter, w: int, h: int) -> None:
+        notice = self.state.notice
+        if not notice:
+            return
+        font = self._font(max(10, h * 0.018), bold=True)
+        metrics = QFontMetrics(font)
+        box_w = min(w - 60, max(220, metrics.horizontalAdvance(notice) + 34))
+        header_h = int(h * 0.085)
+        box = QRectF(w - max(18, int(w * 0.024)) - box_w, header_h + int(h * 0.018), box_w, max(30, int(h * 0.046)))
+        self._panel(p, box, fill="#1C150A", border=AMBER, radius=8, width=1.2)
+        self._text(p, box.adjusted(14, 0, -14, 0), notice, font, WHITE, align=int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), elide=True)
+
+    # ------------------------------------------------------------- scene painter
+    def _draw_scene(self, p: QPainter, rect: QRectF, scene: str, t: float) -> None:
+        key = str(scene or "fireplace")
+        if key in ("fireplace", "fireplace247", "mice", "bugs", "farm", "aviation_live", "capitol_live"):
+            key = "fireplace"
+        elif key in ("aquarium", "deepsea", "rainforest", "duckpond", "wildlife_live", "earth_from_space"):
+            key = "aquarium"
+        elif key in ("northern_lights", "winter", "space", "orbital_observatory", "mountain_retreat"):
+            key = "northern_lights"
+        elif key in ("rainy_night", "old_library", "city", "late_night_cafe", "midnight_express", "lighthouse", "zen_garden", "quiet_sanctuary", "ocean_sunset", "omaha_live", "cinema"):
+            key = "rainy_night"
+        p.save()
+        p.setClipRect(rect)
+        x, y, w, h = rect.x(), rect.y(), rect.width(), rect.height()
+        if key == "fireplace":
+            p.fillRect(rect, C("#040202"))
+            glow = QRadialGradient(QPointF(x + w * 0.5, y + h * 0.82), max(w, h) * 0.62)
+            glow.setColorAt(0.0, C("#D87A2A", 180))
+            glow.setColorAt(0.45, C("#6B2E12", 105))
+            glow.setColorAt(1.0, C(BLACK, 0))
+            p.fillRect(rect, QBrush(glow))
+            # Hearth silhouette.
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(C("#0A0504")))
+            p.drawRect(QRectF(x, y + h * 0.80, w, h * 0.20))
+            p.setBrush(QBrush(C("#17100A")))
+            p.drawRoundedRect(QRectF(x + w * 0.23, y + h * 0.75, w * 0.54, h * 0.095), 5, 5)
+            # Layered flame tongues.
+            for layer, (color, scale) in enumerate((("#7A2D0C", 1.0), ("#D1691B", 0.72), ("#FFD37A", 0.40))):
+                path = QPainterPath()
+                base_y = y + h * 0.80
+                width = w * 0.25 * scale
+                height = h * 0.38 * scale
+                sway = math.sin(t * 1.7 + layer * 0.9) * w * 0.014
+                path.moveTo(x + w * 0.5 - width, base_y)
+                path.cubicTo(
+                    x + w * 0.5 - width * 0.5 + sway, base_y - height * 0.35,
+                    x + w * 0.5 - width * 0.55, base_y - height * 0.65,
+                    x + w * 0.5 + sway, base_y - height,
+                )
+                path.cubicTo(
+                    x + w * 0.5 + width * 0.55, base_y - height * 0.58,
+                    x + w * 0.5 + width * 0.55 + sway, base_y - height * 0.25,
+                    x + w * 0.5 + width, base_y,
+                )
+                path.closeSubpath()
+                p.fillPath(path, C(color, 190 if layer < 2 else 230))
+            p.setPen(Qt.PenStyle.NoPen)
+            for i in range(10):
+                progress = (t * (0.15 + 0.06 * (i % 3)) + i * 0.37) % 1.0
+                px = x + w * (0.42 + 0.16 * math.sin(i * 2.3 + t)) + w * 0.04 * math.sin(t * 2 + i)
+                py = y + h * (0.76 - progress * 0.55)
+                radius = max(1.0, h * 0.008 * (1 - progress))
+                p.setBrush(QBrush(C("#FFB45C", int(220 * (1 - progress)))))
+                p.drawEllipse(QPointF(px, py), radius, radius)
+        elif key == "aquarium":
+            p.fillRect(rect, C("#020706"))
+            glow = QRadialGradient(QPointF(x + w * 0.5, y + h * 0.25), max(w, h) * 0.7)
+            glow.setColorAt(0.0, C("#124A44", 110))
+            glow.setColorAt(1.0, C(BLACK, 0))
+            p.fillRect(rect, QBrush(glow))
+            # Seaweed silhouettes.
+            p.setPen(QPen(C("#1B4A32", 190), max(2.0, w * 0.006), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            for i in range(7):
+                sx = x + w * (0.08 + i * 0.14)
+                path = QPainterPath()
+                path.moveTo(sx, y + h * 0.95)
+                for step in range(1, 5):
+                    px = sx + math.sin(t * 0.9 + i + step * 0.7) * w * 0.022
+                    py = y + h * (0.95 - step * 0.11)
+                    path.lineTo(px, py)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawPath(path)
+            # Fish as simple silhouettes.
+            for i in range(6):
+                color = (AMBER, GLACIER, SAGE, "#E8E8E8")[i % 4]
+                direction = 1 if i % 2 == 0 else -1
+                fx = x + ((t * (0.03 + 0.008 * i) * direction + i * 0.21) % 1.0) * w
+                fy = y + h * (0.28 + 0.09 * (i % 4)) + math.sin(t * 1.1 + i) * h * 0.018
+                size = h * (0.038 + 0.008 * (i % 3))
+                p.setBrush(QBrush(C(color, 190)))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawEllipse(QPointF(fx, fy), size, size * 0.48)
+                tail = QPolygonF([
+                    QPointF(fx - direction * size * 0.85, fy),
+                    QPointF(fx - direction * size * 1.45, fy - size * 0.42),
+                    QPointF(fx - direction * size * 1.45, fy + size * 0.42),
+                ])
+                p.drawPolygon(tail)
+                p.setBrush(QBrush(C(BLACK)))
+                p.drawEllipse(QPointF(fx + direction * size * 0.48, fy - size * 0.08), max(1.0, size * 0.10), max(1.0, size * 0.10))
+            # Bubbles.
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(C(GLACIER, 105), max(1.0, w * 0.002)))
+            for i in range(12):
+                progress = (t * (0.10 + 0.03 * (i % 4)) + i * 0.19) % 1.0
+                bx = x + w * (0.15 + 0.7 * ((i * 0.37) % 1.0)) + math.sin(t + i) * w * 0.01
+                by = y + h * (0.95 - progress * 0.85)
+                r = max(1.5, h * 0.012 * (0.6 + (i % 3) * 0.25))
+                p.drawEllipse(QPointF(bx, by), r, r)
+        elif key == "northern_lights":
+            p.fillRect(rect, C(BLACK))
+            for layer, (color, alpha) in enumerate(((SAGE, 80), (AMBER, 55), (IVORY, 35))):
+                path = QPainterPath()
+                base = y + h * (0.20 + layer * 0.07)
+                path.moveTo(x, base)
+                steps = 14
+                for step in range(steps + 1):
+                    px = x + w * step / steps
+                    wave = math.sin(step * 0.55 + t * 0.45 + layer * 1.7) * h * (0.05 + layer * 0.015)
+                    path.lineTo(px, base + wave)
+                for step in range(steps, -1, -1):
+                    px = x + w * step / steps
+                    wave = math.sin(step * 0.45 + t * 0.35 + layer * 1.2) * h * 0.04
+                    path.lineTo(px, base + h * 0.17 + wave)
+                path.closeSubpath()
+                p.fillPath(path, C(color, alpha))
+            # Stars.
+            p.setPen(Qt.PenStyle.NoPen)
+            for i in range(28):
+                sx = x + ((i * 0.371) % 1.0) * w
+                sy = y + ((i * 0.173) % 0.55) * h
+                twinkle = 0.5 + 0.5 * math.sin(t * 0.8 + i)
+                p.setBrush(QBrush(C(WHITE, int(70 + 140 * twinkle))))
+                p.drawEllipse(QPointF(sx, sy), 1.2, 1.2)
+            # Dark horizon.
+            poly = QPolygonF([QPointF(x, y + h), QPointF(x, y + h * 0.80), QPointF(x + w * 0.25, y + h * 0.74), QPointF(x + w * 0.52, y + h * 0.82), QPointF(x + w * 0.78, y + h * 0.72), QPointF(x + w, y + h * 0.80), QPointF(x + w, y + h)])
+            p.setBrush(QBrush(C("#080A08")))
+            p.drawPolygon(poly)
+        elif key == "rainy_night":
+            p.fillRect(rect, C("#030303"))
+            # Warm window glow.
+            window = QRectF(x + w * 0.16, y + h * 0.20, w * 0.24, h * 0.40)
+            glow = QRadialGradient(QPointF(window.center()), max(w, h) * 0.45)
+            glow.setColorAt(0.0, C("#B76A25", 90))
+            glow.setColorAt(1.0, C(BLACK, 0))
+            p.fillRect(rect, QBrush(glow))
+            p.fillRect(window, C("#3A230F"))
+            p.setPen(QPen(C(AMBER, 170), max(1.5, w * 0.003)))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(window)
+            p.drawLine(int(window.center().x()), int(window.top()), int(window.center().x()), int(window.bottom()))
+            p.drawLine(int(window.left()), int(window.center().y()), int(window.right()), int(window.center().y()))
+            # Rain streaks.
+            p.setPen(QPen(C(GLACIER, 75), max(1.0, w * 0.0018)))
+            for i in range(42):
+                rx = x + ((i * 0.177 + t * 0.045) % 1.0) * w
+                ry = y + ((i * 0.291 + t * (0.35 + 0.04 * (i % 3))) % 1.0) * h
+                length = h * (0.025 + 0.012 * (i % 3))
+                p.drawLine(QPointF(rx, ry), QPointF(rx - length * 0.25, ry + length))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(C("#070707")))
+            p.drawRect(QRectF(x, y + h * 0.86, w, h * 0.14))
+        elif key == "black":
+            p.fillRect(rect, C(BLACK))
+        else:
+            # Generic channel artwork: geometric Midnight pattern.
+            p.fillRect(rect, C("#060606"))
+            p.setPen(QPen(C("#1B1B1B"), max(1.0, w * 0.002)))
+            step = max(16, int(w / 14))
+            for gx in range(int(x), int(x + w), step):
+                p.drawLine(gx, int(y), gx, int(y + h))
+            for gy in range(int(y), int(y + h), step):
+                p.drawLine(int(x), gy, int(x + w), gy)
+            p.setPen(QPen(C(AMBER, 135), max(1.5, w * 0.004)))
+            path = QPainterPath()
+            for i in range(49):
+                progress = i / 48
+                px = x + w * progress
+                py = y + h * (0.52 + 0.16 * math.sin(progress * math.tau * 2 + t * 0.8))
+                if i == 0:
+                    path.moveTo(px, py)
+                else:
+                    path.lineTo(px, py)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(path)
+            for i in range(5):
+                px = x + w * ((0.12 + i * 0.19 + t * 0.008) % 1.0)
+                py = y + h * (0.25 + 0.1 * math.sin(t * 0.7 + i))
+                p.setBrush(QBrush(C(AMBER, 140)))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawEllipse(QPointF(px, py), max(2.0, h * 0.009), max(2.0, h * 0.009))
+        p.restore()
+
+    def _channel_scene_key(self, channel_key: str) -> str:
+        return channel_key or "cinema"
+
+    # ---------------------------------------------------------------------- live
+    def _draw_live(self, p: QPainter, content: QRectF, t: float) -> None:
+        state = self.state
+        items = state.channel_items()
+        list_w = content.width() * 0.44
+        gap = max(16, content.width() * 0.018)
+        left = QRectF(content.left(), content.top(), list_w, content.height())
+        right = QRectF(left.right() + gap, content.top(), content.width() - list_w - gap, content.height())
+
+        self._panel(p, left, fill=PANEL, border=BORDER, radius=14)
+        header_h = max(34, content.height() * 0.072)
+        self._text(p, QRectF(left.left() + 18, left.top() + 4, left.width() - 36, header_h), "LIVE TELEVISION · CHANNEL SURF", self._font(max(11, content.height() * 0.026), bold=True), AMBER)
+        p.setPen(QPen(C(BORDER), 1))
+        p.drawLine(int(left.left() + 14), int(left.top() + header_h), int(left.right() - 14), int(left.top() + header_h))
+
+        rows_top = left.top() + header_h + 6
+        rows_bottom = left.bottom() - 8
+        if not items:
+            self._wrapped(p, left.adjusted(24, header_h + 24, -24, -24), "NO CHANNELS MATCH THIS FIND. PRESS / TO CLEAR SEARCH.", self._font(content.height() * 0.035, bold=True), MUTED, align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignVCenter))
+            return
+        row_h = max(42, int((rows_bottom - rows_top) / 9.2))
+        visible = max(1, int((rows_bottom - rows_top) // row_h))
+        focus = state.focus_index("live")
+        start = max(0, min(focus - visible // 2, max(0, len(items) - visible)))
+        row_font = self._font(max(12, row_h * 0.34), bold=True)
+        meta_font = self._font(max(9, row_h * 0.23))
+        num_font = self._font(max(11, row_h * 0.30), bold=True)
+        for slot in range(visible):
+            index = start + slot
+            if index >= len(items):
+                break
+            item = items[index]
+            selected = index == focus
+            row = QRectF(left.left() + 8, rows_top + slot * row_h, left.width() - 16, row_h - 4)
+            if selected:
+                self._panel(p, row, fill=AMBER, border="", radius=8, width=0)
+                title_color, meta_color, num_color = BLACK, "#241A0A", BLACK
+            else:
+                title_color, meta_color, num_color = WHITE, MUTED, AMBER
+            number = f"CH {item.number.zfill(2)}"
+            num_rect = QRectF(row.left() + 12, row.top(), row.width() * 0.16, row.height())
+            self._text(p, num_rect, number, num_font, num_color, elide=False)
+            text_left = num_rect.right()
+            self._text(p, QRectF(text_left, row.top() + row.height() * 0.12, row.width() * 0.56, row.height() * 0.45), item.title, row_font, title_color)
+            self._text(p, QRectF(text_left, row.top() + row.height() * 0.55, row.width() * 0.65, row.height() * 0.35), item.meta, meta_font, meta_color)
+            if item.id in state.favorites:
+                self._pill(p, QRectF(row.right() - 48, row.top() + row.height() * 0.25, 38, row.height() * 0.46), "FAV", self._font(max(8, row_h * 0.2), bold=True), fill=BLACK if selected else AMBER, fg=AMBER if selected else BLACK)
+
+        # Right preview panel.
+        current = items[focus]
+        key = str(current.extra.get("key") or "")
+        raw = current.extra.get("raw") if isinstance(current.extra, dict) else {}
+        self._panel(p, right, fill=PANEL, border=BORDER, radius=14)
+        inner_pad = 14
+        preview_w = right.width() - inner_pad * 2
+        preview_h = min(preview_w * 9 / 16, right.height() * 0.44)
+        preview = QRectF(right.left() + inner_pad, right.top() + inner_pad, preview_w, preview_h)
+        self._draw_scene(p, preview, key, t)
+        self._panel(p, preview, fill="transparent", border=BORDER, radius=10)
+        self._pill(p, QRectF(preview.left() + 12, preview.top() + 12, max(72, right.width() * 0.20), 26), f"CH {current.number.zfill(2)}", self._font(max(9, preview_h * 0.10), bold=True), fill=AMBER, fg=BLACK)
+        self._text(p, QRectF(preview.left() + 12, preview.bottom() - 32, preview.width() * 0.7, 22), "MINI PREVIEW · NO DECODE", self._font(max(8, preview_h * 0.075), bold=True), IVORY, elide=True)
+
+        info_top = preview.bottom() + 18
+        info_w = right.width() - inner_pad * 2
+        self._text(p, QRectF(right.left() + inner_pad, info_top, info_w, 42), current.title, self._font(right.height() * 0.07, bold=True), WHITE)
+        station = str(raw.get("station") or "")
+        category = str(raw.get("category") or "original ascii")
+        self._text(p, QRectF(right.left() + inner_pad, info_top + 44, info_w, 26), f"{current.subtitle}  |  {category.upper()}  |  {station}", self._font(max(10, right.height() * 0.028), bold=True), GLACIER)
+        program, program_desc = state._channel_program(raw)
+        now_rect = QRectF(right.left() + inner_pad, info_top + 84, info_w, 32)
+        self._pill(p, QRectF(now_rect.left(), now_rect.top() + 4, 58, 24), "NOW", self._font(max(9, right.height() * 0.025), bold=True), fill=AMBER, fg=BLACK)
+        self._text(p, QRectF(now_rect.left() + 68, now_rect.top(), info_w - 68, 32), program, self._font(max(11, right.height() * 0.031), bold=True), IVORY)
+        desc_font = self._font(max(10, right.height() * 0.029))
+        desc_rect = QRectF(right.left() + inner_pad, info_top + 122, info_w, max(48, right.height() * 0.17))
+        self._wrapped(p, desc_rect, program_desc or current.description, desc_font, MUTED)
+        chip_y = desc_rect.bottom() + 12
+        chip_font = self._font(max(9, right.height() * 0.024), bold=True)
+        chips = [("ENTER WATCH", AMBER, BLACK), ("F FAVORITE", "#171717", IVORY), ("G GUIDE", "#171717", IVORY), ("/ FIND", "#171717", IVORY)]
+        cx = right.left() + inner_pad
+        for text, bg, fg in chips:
+            width = QFontMetrics(chip_font).horizontalAdvance(text) + 26
+            if cx + width > right.right() - inner_pad:
+                break
+            self._pill(p, QRectF(cx, chip_y, width, 28), text, chip_font, fill=bg, fg=fg, border=BORDER if bg != AMBER else "")
+            cx += width + 8
+
+    # -------------------------------------------------------------------- movies
+    def _draw_movies(self, p: QPainter, content: QRectF, t: float) -> None:
+        state = self.state
+        items = state.movie_items()
+        header_h = max(28, content.height() * 0.06)
+        title = "PERSONAL CINEMA · MOVIES"
+        query = state.library_query.strip()
+        self._text(p, QRectF(content.left(), content.top(), content.width() * 0.6, header_h), f"{title}  ·  {len(items)} TITLES", self._font(content.height() * 0.033, bold=True), AMBER)
+        if query:
+            self._text(p, QRectF(content.left() + content.width() * 0.6, content.top(), content.width() * 0.4, header_h), f"SEARCH: {query.upper()}  /  CLEAR WITH /", self._font(max(10, content.height() * 0.025), bold=True), IVORY, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
+        if not items:
+            self._panel(p, content.adjusted(0, header_h + 8, 0, 0), fill=PANEL, border=BORDER, radius=14)
+            self._wrapped(p, content.adjusted(40, header_h + 60, -40, -60), "NO MOVIES MATCH THIS SEARCH.\nPRESS / TO SEARCH AGAIN.", self._font(content.height() * 0.05, bold=True), MUTED, align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignVCenter))
+            return
+        detail_h = max(86, content.height() * 0.20)
+        grid_rect = QRectF(content.left(), content.top() + header_h + 4, content.width(), content.height() - header_h - detail_h - 14)
+        cols = state.movie_columns()
+        rows_visible = 2
+        gap = max(12, content.width() * 0.014)
+        cell_w = (grid_rect.width() - gap * (cols - 1)) / cols
+        cell_h = (grid_rect.height() - gap) / rows_visible
+        focus = state.focus_index("movies")
+        first_row = (focus // cols // rows_visible) * rows_visible
+        title_font = self._font(max(11, cell_h * 0.085), bold=True)
+        meta_font = self._font(max(9, cell_h * 0.066))
+        for offset in range(cols * rows_visible):
+            index = first_row * cols + offset
+            if index >= len(items):
+                break
+            item = items[index]
+            col = offset % cols
+            row = offset // cols
+            cell = QRectF(grid_rect.left() + col * (cell_w + gap), grid_rect.top() + row * (cell_h + gap), cell_w, cell_h)
+            selected = index == focus
+            poster_h = cell_h - max(44, cell_h * 0.26)
+            poster = QRectF(cell.left(), cell.top(), cell.width(), poster_h)
+            self._image(p, poster, "poster", radius=9)
+            if selected:
+                self._panel(p, poster.adjusted(-2.5, -2.5, 2.5, 2.5), fill="transparent", border=AMBER, radius=10, width=3)
+            else:
+                self._panel(p, poster, fill="transparent", border=BORDER, radius=9, width=1)
+            self._pill(p, QRectF(poster.right() - 58, poster.bottom() - 28, 50, 20), item.duration or "MOVIE", self._font(max(8, cell_h * 0.06), bold=True), fill="#060606", fg=AMBER, border=BORDER)
+            if item.id in state.favorites:
+                self._pill(p, QRectF(poster.left() + 6, poster.top() + 6, 36, 18), "FAV", self._font(max(8, cell_h * 0.055), bold=True), fill=AMBER, fg=BLACK)
+            self._text(p, QRectF(cell.left(), poster.bottom() + 5, cell.width(), cell_h * 0.10), item.title, title_font, AMBER if selected else WHITE)
+            self._text(p, QRectF(cell.left(), poster.bottom() + 5 + cell_h * 0.10, cell.width(), cell_h * 0.09), item.subtitle, meta_font, MUTED)
+        # Selected movie detail strip.
+        current = items[focus]
+        detail = QRectF(content.left(), content.bottom() - detail_h, content.width(), detail_h)
+        self._panel(p, detail, fill=PANEL, border=BORDER, radius=12)
+        self._text(p, QRectF(detail.left() + 18, detail.top() + 10, detail.width() - 36, detail_h * 0.32), current.title, self._font(max(13, detail_h * 0.20), bold=True), WHITE)
+        self._text(p, QRectF(detail.left() + 18, detail.top() + 10 + detail_h * 0.30, detail.width() - 36, detail_h * 0.22), f"{current.meta}  ·  {current.subtitle}", self._font(max(9, detail_h * 0.125), bold=True), AMBER)
+        self._wrapped(p, QRectF(detail.left() + 18, detail.top() + 10 + detail_h * 0.54, detail.width() - 36, detail_h * 0.40), current.description, self._font(max(9, detail_h * 0.125)), MUTED)
+
+    # -------------------------------------------------------------------- series
+    def _draw_series(self, p: QPainter, content: QRectF, t: float) -> None:
+        state = self.state
+        rows = state.series_items()
+        left_w = content.width() * 0.36
+        gap = max(16, content.width() * 0.018)
+        left = QRectF(content.left(), content.top(), left_w, content.height())
+        right = QRectF(left.right() + gap, content.top(), content.width() - left_w - gap, content.height())
+        self._panel(p, left, fill=PANEL, border=BORDER, radius=14)
+        header_h = max(34, content.height() * 0.07)
+        self._text(p, QRectF(left.left() + 16, left.top() + 4, left.width() - 32, header_h), "TV SERIES · PERSONAL CINEMA", self._font(max(11, content.height() * 0.03), bold=True), AMBER)
+        p.setPen(QPen(C(BORDER), 1))
+        p.drawLine(int(left.left() + 12), int(left.top() + header_h), int(left.right() - 12), int(left.top() + header_h))
+        rows_top = left.top() + header_h + 6
+        if not rows:
+            self._wrapped(p, left.adjusted(20, header_h + 20, -20, -20), "NO SERIES MATCH THIS SEARCH.\nPRESS / TO SEARCH AGAIN.", self._font(content.height() * 0.032, bold=True), MUTED, align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignVCenter))
+            return
+        row_h = max(42, min(64, (left.height() - header_h - 12) / 4.5))
+        visible = max(1, int((left.height() - header_h - 12) // row_h))
+        focus = wrap_index(state.series_index, len(rows))
+        start = max(0, min(focus - visible // 2, max(0, len(rows) - visible)))
+        for slot in range(visible):
+            index = start + slot
+            if index >= len(rows):
+                break
+            item = rows[index]
+            selected = index == focus
+            row = QRectF(left.left() + 8, rows_top + slot * row_h, left.width() - 16, row_h - 5)
+            if selected:
+                self._panel(p, row, fill=AMBER, border="", radius=8, width=0)
+            self._text(p, QRectF(row.left() + 12, row.top() + row.height() * 0.12, row.width() * 0.76, row.height() * 0.46), item.title, self._font(max(11, row_h * 0.31), bold=True), BLACK if selected else WHITE)
+            self._text(p, QRectF(row.left() + 12, row.top() + row.height() * 0.57, row.width() * 0.82, row.height() * 0.32), item.subtitle, self._font(max(9, row_h * 0.22)), "#2B1F0C" if selected else MUTED)
+            if item.id in state.favorites:
+                self._text(p, QRectF(row.right() - 40, row.top(), 32, row.height()), "FAV", self._font(max(8, row_h * 0.20), bold=True), BLACK if selected else AMBER, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), elide=False)
+
+        # Right panel: series hero plus episode list.
+        self._panel(p, right, fill=PANEL, border=BORDER, radius=14)
+        current_series = rows[focus]
+        hero_h = min(right.height() * 0.30, right.width() * 0.24)
+        hero = QRectF(right.left() + 12, right.top() + 12, right.width() - 24, hero_h)
+        self._image(p, hero, "backdrop", radius=10)
+        overlay_grad = QLinearGradient(QPointF(hero.left(), hero.top()), QPointF(hero.right(), hero.top()))
+        overlay_grad.setColorAt(0.0, C(BLACK, 215))
+        overlay_grad.setColorAt(0.7, C(BLACK, 80))
+        overlay_grad.setColorAt(1.0, C(BLACK, 20))
+        p.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(hero, 10, 10)
+        p.setClipPath(clip)
+        p.fillRect(hero, QBrush(overlay_grad))
+        p.restore()
+        self._panel(p, hero, fill="transparent", border=BORDER, radius=10)
+        self._text(p, QRectF(hero.left() + 18, hero.top() + 10, hero.width() * 0.68, hero_h * 0.42), current_series.title, self._font(max(14, hero_h * 0.20), bold=True), WHITE)
+        self._text(p, QRectF(hero.left() + 18, hero.top() + 10 + hero_h * 0.40, hero.width() * 0.68, hero_h * 0.28), current_series.subtitle, self._font(max(9, hero_h * 0.115), bold=True), AMBER)
+        self._text(p, QRectF(hero.left() + 18, hero.bottom() - hero_h * 0.26, hero.width() * 0.68, hero_h * 0.20), "UP/DOWN SERIES · LEFT/RIGHT EPISODE · ENTER PLAY", self._font(max(8, hero_h * 0.095), bold=True), IVORY)
+
+        episodes = state.series_episode_items()
+        ep_top = hero.bottom() + 12
+        ep_bottom = right.bottom() - 10
+        self._text(p, QRectF(right.left() + 16, ep_top, right.width() - 32, 26), f"EPISODES · {len(episodes)}", self._font(max(10, right.height() * 0.027), bold=True), AMBER)
+        ep_list_top = ep_top + 28
+        if not episodes:
+            self._text(p, QRectF(right.left() + 16, ep_list_top, right.width() - 32, 40), "NO EPISODES AVAILABLE", self._font(max(10, right.height() * 0.028), bold=True), MUTED)
+            return
+        ep_focus = wrap_index(state.episode_index, len(episodes))
+        ep_row_h = max(36, int((ep_bottom - ep_list_top) / 6.2))
+        ep_visible = max(1, int((ep_bottom - ep_list_top) // ep_row_h))
+        ep_start = max(0, min(ep_focus - ep_visible // 2, max(0, len(episodes) - ep_visible)))
+        for slot in range(ep_visible):
+            index = ep_start + slot
+            if index >= len(episodes):
+                break
+            episode = episodes[index]
+            selected = index == ep_focus
+            row = QRectF(right.left() + 12, ep_list_top + slot * ep_row_h, right.width() - 24, ep_row_h - 4)
+            if selected:
+                self._panel(p, row, fill="#241B0D", border=AMBER, radius=7, width=1.5)
+                p.fillRect(QRectF(row.left(), row.top() + 4, 4, row.height() - 8), C(AMBER))
+            title_color = AMBER if selected else WHITE
+            self._text(p, QRectF(row.left() + 14, row.top(), row.width() * 0.74, row.height()), episode.title, self._font(max(10, ep_row_h * 0.34), bold=selected), title_color)
+            self._text(p, QRectF(row.left() + row.width() * 0.74, row.top(), row.width() * 0.24 - 10, row.height()), episode.duration, self._font(max(9, ep_row_h * 0.27), bold=True), AMBER if selected else MUTED, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), elide=False)
+        current_ep = episodes[ep_focus]
+        desc_h = max(26, right.height() * 0.07)
+        self._text(p, QRectF(right.left() + 16, right.bottom() - desc_h + 4, right.width() - 32, desc_h - 4), f"SELECTED: {current_ep.title}  |  {current_ep.meta}", self._font(max(8, right.height() * 0.024)), MUTED)
+
+    # ------------------------------------------------------------------- youtube
+    def _draw_youtube(self, p: QPainter, content: QRectF, t: float) -> None:
+        state = self.state
+        tabs_h = max(32, content.height() * 0.07)
+        gap = max(4, content.width() * 0.005)
+        usable = content.width() - gap * (len(YT_TABS) - 1)
+        weights = [max(4.0, len(label) * 0.78 + 1.0) for _key, label in YT_TABS]
+        total = sum(weights)
+        widths = [usable * w / total for w in weights]
+        font = self._font(max(9, tabs_h * 0.34), bold=True)
+        x = content.left()
+        for index, ((_key, label), cell_w) in enumerate(zip(YT_TABS, widths)):
+            cell = QRectF(x, content.top(), cell_w, tabs_h * 0.78)
+            if index == state.yt_tab:
+                self._panel(p, cell, fill=AMBER, border="", radius=cell.height() / 2, width=0)
+                self._text(p, cell, label, font, BLACK, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
+            else:
+                self._text(p, cell, label, font, MUTED, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
+            x += cell_w + gap
+        body_top = content.top() + tabs_h + 4
+        body = QRectF(content.left(), body_top, content.width(), content.height() - tabs_h - 4)
+        items = state.youtube_items()
+        focus = state.focus_index("youtube")
+        left_w = body.width() * 0.50
+        gap_x = max(16, body.width() * 0.018)
+        left = QRectF(body.left(), body.top(), left_w, body.height())
+        right = QRectF(left.right() + gap_x, body.top(), body.width() - left_w - gap_x, body.height())
+        self._panel(p, left, fill=PANEL, border=BORDER, radius=14)
+
+        if not items:
+            self._wrapped(p, left.adjusted(24, 24, -24, -24), "YOUTUBE IS EMPTY. PRESS / TO SEARCH.", self._font(body.height() * 0.04, bold=True), MUTED, align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignVCenter))
+            return
+        first = items[focus]
+        if first.kind == "youtube_info":
+            self._draw_youtube_prompt(p, left, first)
+        else:
+            row_h = max(64, min(92, (left.height() - 16) / 5.2))
+            visible = max(1, int((left.height() - 16) // row_h))
+            start = max(0, min(focus - visible // 2, max(0, len(items) - visible)))
+            title_font = self._font(max(11, row_h * 0.27), bold=True)
+            sub_font = self._font(max(9, row_h * 0.21))
+            meta_font = self._font(max(8, row_h * 0.18))
+            for slot in range(visible):
+                index = start + slot
+                if index >= len(items):
+                    break
+                item = items[index]
+                selected = index == focus
+                row = QRectF(left.left() + 8, left.top() + 8 + slot * row_h, left.width() - 16, row_h - 5)
+                if selected:
+                    self._panel(p, row, fill="#241B0D", border=AMBER, radius=8, width=1.5)
+                thumb_w = row_h * 1.55
+                thumb = QRectF(row.left() + 8, row.top() + 6, thumb_w, row.height() - 12)
+                self._image(p, thumb, "thumb", radius=6)
+                self._panel(p, thumb, fill="transparent", border=BORDER, radius=6, width=1)
+                self._play_icon(p, thumb.center().x(), thumb.center().y(), min(thumb.width(), thumb.height()) * 0.36, IVORY)
+                text_left = thumb.right() + 10
+                text_w = row.right() - text_left - 8
+                if item.live:
+                    self._pill(p, QRectF(row.right() - 48, row.top() + 5, 40, 17), "LIVE", self._font(max(7, row_h * 0.16), bold=True), fill=LIVE, fg=WHITE)
+                self._text(p, QRectF(text_left, row.top() + row.height() * 0.10, text_w - (50 if item.live else 0), row.height() * 0.34), item.title, title_font, AMBER if selected else WHITE)
+                self._text(p, QRectF(text_left, row.top() + row.height() * 0.43, text_w, row.height() * 0.24), item.subtitle, sub_font, IVORY if selected else MUTED)
+                meta_text = item.meta
+                if item.extra.get("fixture"):
+                    meta_text = (meta_text + " · SAMPLE").strip(" ·")
+                self._text(p, QRectF(text_left, row.top() + row.height() * 0.69, text_w, row.height() * 0.22), meta_text, meta_font, AMBER if selected else DIM)
+
+        # Detail panel.
+        current = items[focus]
+        self._panel(p, right, fill=PANEL, border=BORDER, radius=14)
+        pad = 14
+        inner_w = right.width() - pad * 2
+        preview_h = min(inner_w * 9 / 16, right.height() * 0.40)
+        preview = QRectF(right.left() + pad, right.top() + pad, inner_w, preview_h)
+        if current.kind == "youtube_info":
+            self._draw_youtube_prompt(p, QRectF(right.left() + pad, right.top() + pad, inner_w, right.height() - pad * 2), current, detail=True)
+            return
+        self._image(p, preview, "thumb", radius=10)
+        # Soft dark gradient on the thumbnail.
+        grad = QLinearGradient(QPointF(0, preview.top()), QPointF(0, preview.bottom()))
+        grad.setColorAt(0.0, C(BLACK, 0))
+        grad.setColorAt(0.65, C(BLACK, 40))
+        grad.setColorAt(1.0, C(BLACK, 210))
+        p.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(preview, 10, 10)
+        p.setClipPath(clip)
+        p.fillRect(preview, QBrush(grad))
+        p.restore()
+        self._panel(p, preview, fill="transparent", border=BORDER, radius=10)
+        self._play_icon(p, preview.center().x(), preview.center().y(), min(preview.width(), preview.height()) * 0.24, IVORY)
+        if current.live:
+            self._pill(p, QRectF(preview.left() + 12, preview.top() + 12, 58, 24), "LIVE", self._font(max(9, preview_h * 0.10), bold=True), fill=LIVE, fg=WHITE)
+        else:
+            self._pill(p, QRectF(preview.left() + 12, preview.top() + 12, max(64, right.width() * 0.20), 24), current.badge, self._font(max(8, preview_h * 0.09), bold=True), fill=AMBER, fg=BLACK)
+        if current.duration:
+            self._pill(p, QRectF(preview.right() - 68, preview.bottom() - 34, 58, 24), current.duration, self._font(max(9, preview_h * 0.09), bold=True), fill="#060606", fg=WHITE, border=BORDER)
+
+        y = preview.bottom() + 12
+        self._text(p, QRectF(right.left() + pad, y, inner_w, max(26, right.height() * 0.055)), current.title, self._font(max(13, right.height() * 0.044), bold=True), WHITE)
+        y += max(30, right.height() * 0.06)
+        self._text(p, QRectF(right.left() + pad, y, inner_w, 24), current.subtitle, self._font(max(10, right.height() * 0.031), bold=True), AMBER)
+        y += 26
+        self._text(p, QRectF(right.left() + pad, y, inner_w, 22), current.meta, self._font(max(9, right.height() * 0.026)), MUTED)
+        y += 28
+        desc_rect = QRectF(right.left() + pad, y, inner_w, max(50, right.height() * 0.22))
+        self._wrapped(p, desc_rect, current.description, self._font(max(10, right.height() * 0.028)), IVORY)
+        # Metadata / roadmap strip at bottom.
+        bottom_box_h = max(56, right.height() * 0.18)
+        box = QRectF(right.left() + pad, right.bottom() - pad - bottom_box_h, inner_w, bottom_box_h)
+        self._panel(p, box, fill="#0A0A0A", border=BORDER, radius=8)
+        tags = []
+        if current.extra.get("fixture"):
+            tags.append("SAMPLE DATA · FICTIONAL")
+        if current.extra.get("published"):
+            tags.append(f"PUBLISHED {current.extra['published']}")
+        if current.extra.get("video_id"):
+            tags.append(f"ID {current.extra['video_id']}")
+        tags.append("ENTER: OFFICIAL PLAYER / MANAGED WINDOW")
+        self._text(p, QRectF(box.left() + 12, box.top() + 6, box.width() - 24, box.height() * 0.36), "  ·  ".join(tags[:2]), self._font(max(8, right.height() * 0.023), bold=True), AMBER)
+        self._text(p, QRectF(box.left() + 12, box.top() + box.height() * 0.40, box.width() - 24, box.height() * 0.24), "  ·  ".join(tags[2:]), self._font(max(8, right.height() * 0.022)), MUTED)
+        self._text(p, QRectF(box.left() + 12, box.top() + box.height() * 0.67, box.width() - 24, box.height() * 0.24), f"ACCOUNT: {getattr(state.youtube, 'account_label', 'GUEST MODE')}  ·  EMBED → PHASE 5", self._font(max(8, right.height() * 0.022)), AMBER if current.extra.get("fixture") is False else MUTED)
+
+    def _draw_youtube_prompt(self, p: QPainter, rect: QRectF, item: UIItem, *, detail: bool = False) -> None:
+        pad = 26
+        inner = rect.adjusted(pad, pad, -pad, -pad)
+        self._panel(p, inner, fill="#0A0A0A", border=BORDER, radius=12)
+        # On-screen keyboard motif.
+        icon_w = min(inner.width() * 0.40, 190)
+        icon_h = icon_w * 0.52
+        icon_rect = QRectF(inner.center().x() - icon_w / 2, inner.top() + inner.height() * 0.10, icon_w, icon_h)
+        self._panel(p, icon_rect, fill=CARD, border=AMBER, radius=10)
+        key_size = max(8.0, icon_h * 0.17)
+        for row in range(2):
+            for col in range(5):
+                kx = icon_rect.left() + icon_w * 0.10 + col * icon_w * 0.165
+                ky = icon_rect.top() + icon_h * 0.18 + row * icon_h * 0.27
+                p.fillRect(QRectF(kx, ky, key_size, key_size), C(AMBER if (row == 0 and col == 2) else "#3A3A3A"))
+        self._text(p, QRectF(inner.left() + 14, icon_rect.bottom() + inner.height() * 0.05, inner.width() - 28, max(30, inner.height() * 0.13)), item.title, self._font(max(13, inner.height() * 0.09), bold=True), AMBER if not detail else WHITE, align=int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter))
+        sub_top = icon_rect.bottom() + inner.height() * 0.20
+        self._text(p, QRectF(inner.left() + 16, sub_top, inner.width() - 32, max(22, inner.height() * 0.08)), item.subtitle, self._font(max(9, inner.height() * 0.055), bold=True), IVORY, align=int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter))
+        desc_top = sub_top + max(30, inner.height() * 0.10)
+        self._wrapped(p, QRectF(inner.left() + 18, desc_top, inner.width() - 36, max(40, inner.bottom() - desc_top - 54)), item.description, self._font(max(9, inner.height() * 0.05)), MUTED, align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignTop))
+        hint = "PRESS / TO OPEN THE REMOTE ON-SCREEN KEYBOARD"
+        self._pill(p, QRectF(inner.left() + 18, inner.bottom() - 42, inner.width() - 36, 30), hint, self._font(max(8, inner.height() * 0.05), bold=True), fill=AMBER_SOFT, fg=AMBER, border=AMBER_SOFT)
+
+    # ------------------------------------------------------------------- stories
+    def _draw_stories(self, p: QPainter, content: QRectF, t: float) -> None:
+        state = self.state
+        items = state.story_items()
+        focus = state.focus_index("stories")
+        left_w = content.width() * 0.46
+        gap = max(16, content.width() * 0.018)
+        left = QRectF(content.left(), content.top(), left_w, content.height())
+        right = QRectF(left.right() + gap, content.top(), content.width() - left_w - gap, content.height())
+        self._panel(p, left, fill=PANEL, border=BORDER, radius=14)
+        header_h = max(32, content.height() * 0.07)
+        self._text(p, QRectF(left.left() + 16, left.top() + 4, left.width() - 32, header_h), "STORIES · ORIGINAL ASCII PROGRAMMING", self._font(max(11, content.height() * 0.03), bold=True), AMBER)
+        p.setPen(QPen(C(BORDER), 1))
+        p.drawLine(int(left.left() + 12), int(left.top() + header_h), int(left.right() - 12), int(left.top() + header_h))
+        if not items:
+            return
+        row_h = max(48, min(72, (left.height() - header_h - 12) / 6.2))
+        visible = max(1, int((left.height() - header_h - 12) // row_h))
+        start = max(0, min(focus - visible // 2, max(0, len(items) - visible)))
+        for slot in range(visible):
+            index = start + slot
+            if index >= len(items):
+                break
+            item = items[index]
+            selected = index == focus
+            row = QRectF(left.left() + 8, left.top() + header_h + 6 + slot * row_h, left.width() - 16, row_h - 5)
+            if selected:
+                self._panel(p, row, fill=AMBER, border="", radius=8, width=0)
+            badge_font = self._font(max(7, row_h * 0.17), bold=True)
+            badge_w = QFontMetrics(badge_font).horizontalAdvance(item.badge) + 18
+            self._pill(p, QRectF(row.left() + 10, row.top() + 5, badge_w, 17), item.badge, badge_font, fill=BLACK if selected else "#171717", fg=AMBER if selected else IVORY, border="" if selected else BORDER)
+            self._text(p, QRectF(row.left() + 10, row.top() + row.height() * 0.44, row.width() - 20, row.height() * 0.34), item.title, self._font(max(11, row_h * 0.30), bold=True), BLACK if selected else WHITE)
+            self._text(p, QRectF(row.left() + 10, row.top() + row.height() * 0.76, row.width() - 20, row.height() * 0.21), item.subtitle, self._font(max(8, row_h * 0.19)), "#2B1F0C" if selected else MUTED)
+        current = items[focus]
+        self._panel(p, right, fill=PANEL, border=BORDER, radius=14)
+        hero_h = min(right.height() * 0.42, right.width() * 0.56)
+        hero = QRectF(right.left() + 12, right.top() + 12, right.width() - 24, hero_h)
+        self._image(p, hero, "backdrop", radius=10)
+        grad = QLinearGradient(QPointF(0, hero.top()), QPointF(0, hero.bottom()))
+        grad.setColorAt(0.0, C(BLACK, 20))
+        grad.setColorAt(1.0, C(BLACK, 220))
+        p.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(hero, 10, 10)
+        p.setClipPath(clip)
+        p.fillRect(hero, QBrush(grad))
+        p.restore()
+        self._panel(p, hero, fill="transparent", border=BORDER, radius=10)
+        self._pill(p, QRectF(hero.left() + 12, hero.top() + 12, max(100, right.width() * 0.32), 24), current.badge, self._font(max(8, hero_h * 0.065), bold=True), fill=AMBER, fg=BLACK)
+        self._text(p, QRectF(hero.left() + 16, hero.bottom() - hero_h * 0.36, hero.width() - 32, hero_h * 0.28), current.title, self._font(max(14, hero_h * 0.13), bold=True), WHITE)
+        y = hero.bottom() + 14
+        self._text(p, QRectF(right.left() + 16, y, right.width() - 32, 24), current.subtitle, self._font(max(10, right.height() * 0.029), bold=True), GLACIER)
+        y += 30
+        desc_h = max(48, min(right.bottom() - y - 120, right.height() * 0.24))
+        self._wrapped(p, QRectF(right.left() + 16, y, right.width() - 32, desc_h), current.description, self._font(max(10, right.height() * 0.029)), IVORY)
+        y += desc_h + 8
+        self._text(p, QRectF(right.left() + 16, y, right.width() - 32, 22), current.meta, self._font(max(9, right.height() * 0.025), bold=True), AMBER)
+        y += 26
+        source = current.extra.get("source_note") if isinstance(current.extra, dict) else ""
+        self._wrapped(p, QRectF(right.left() + 16, y, right.width() - 32, max(30, right.bottom() - y - 46)), f"SOURCE: {source or 'Original MattFlix ASCII story programming'}", self._font(max(8, right.height() * 0.022)), MUTED)
+        pill_font = self._font(max(8, right.height() * 0.022), bold=True)
+        self._pill_auto(p, right.left() + 16, right.bottom() - 36, 24, "F FAVORITE · ENTER WATCH", pill_font, fill="#171717", fg=IVORY, border=BORDER, max_width=right.width() - 32)
+
+    # ---------------------------------------------------------------------- news
+    def _draw_news(self, p: QPainter, content: QRectF, t: float) -> None:
+        state = self.state
+        items = state.news_items()
+        focus = state.focus_index("news")
+        left_w = content.width() * 0.52
+        gap = max(16, content.width() * 0.018)
+        left = QRectF(content.left(), content.top(), left_w, content.height())
+        right = QRectF(left.right() + gap, content.top(), content.width() - left_w - gap, content.height())
+        self._panel(p, left, fill=PANEL, border=BORDER, radius=14)
+        snap_status = str(state.news_snapshot.get("status_text") or "OFFLINE") if isinstance(state.news_snapshot, dict) else "OFFLINE"
+        header_h = max(32, content.height() * 0.07)
+        self._text(p, QRectF(left.left() + 16, left.top() + 4, left.width() * 0.62, header_h), "NEWS · OFFLINE CACHE", self._font(max(11, content.height() * 0.03), bold=True), AMBER)
+        self._text(p, QRectF(left.left() + left.width() * 0.55, left.top() + 4, left.width() * 0.43 - 16, header_h), snap_status[:38], self._font(max(8, content.height() * 0.024)), MUTED, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
+        p.setPen(QPen(C(BORDER), 1))
+        p.drawLine(int(left.left() + 12), int(left.top() + header_h), int(left.right() - 12), int(left.top() + header_h))
+        if not items:
+            return
+        rows_top = left.top() + header_h + 6
+        row_h = max(48, min(74, (left.height() - header_h - 12) / 5.2))
+        visible = max(1, int((left.height() - header_h - 12) // row_h))
+        start = max(0, min(focus - visible // 2, max(0, len(items) - visible)))
+        for slot in range(visible):
+            index = start + slot
+            if index >= len(items):
+                break
+            item = items[index]
+            selected = index == focus
+            row = QRectF(left.left() + 8, rows_top + slot * row_h, left.width() - 16, row_h - 5)
+            if selected:
+                self._panel(p, row, fill=AMBER, border="", radius=8, width=0)
+            self._text(p, QRectF(row.left() + 10, row.top() + row.height() * 0.08, row.width() - 20, row.height() * 0.28), item.subtitle, self._font(max(8, row_h * 0.20), bold=True), "#2B1F0C" if selected else AMBER)
+            self._text(p, QRectF(row.left() + 10, row.top() + row.height() * 0.35, row.width() - 20, row.height() * 0.42), item.title, self._font(max(10, row_h * 0.27), bold=True), BLACK if selected else WHITE)
+            self._text(p, QRectF(row.left() + 10, row.top() + row.height() * 0.76, row.width() - 20, row.height() * 0.20), item.meta, self._font(max(8, row_h * 0.18)), "#2B1F0C" if selected else DIM)
+        current = items[focus]
+        self._panel(p, right, fill=PANEL, border=BORDER, radius=14)
+        # Weather sample card.
+        weather = state.weather if isinstance(state.weather, dict) else {}
+        weather_h = min(right.height() * 0.31, right.width() * 0.30)
+        box = QRectF(right.left() + 12, right.top() + 12, right.width() - 24, weather_h)
+        self._panel(p, box, fill="#0A0A0A", border=BORDER, radius=10)
+        current_w = weather.get("current") if isinstance(weather.get("current"), dict) else {}
+        today_w = weather.get("today") if isinstance(weather.get("today"), dict) else {}
+        self._pill(p, QRectF(box.left() + 12, box.top() + 10, 132, 22), "SAMPLE WEATHER", self._font(max(8, weather_h * 0.07), bold=True), fill=AMBER_SOFT, fg=AMBER, border=AMBER_SOFT)
+        self._text(p, QRectF(box.left() + 154, box.top() + 8, box.width() - 166, 26), str(weather.get("zone_label") or "Example City, NE"), self._font(max(9, weather_h * 0.085), bold=True), IVORY)
+        temp = current_w.get("temp_f")
+        temp_text = f"{temp}°F" if temp is not None else "--°F"
+        self._text(p, QRectF(box.left() + 14, box.top() + weather_h * 0.30, box.width() * 0.34, weather_h * 0.44), temp_text, self._font(max(22, weather_h * 0.38), bold=True), WHITE)
+        cond = f"{current_w.get('conditions', 'No live data')}  ·  {current_w.get('wind', '')}".strip(" ·")
+        self._text(p, QRectF(box.left() + box.width() * 0.38, box.top() + weather_h * 0.30, box.width() * 0.58, weather_h * 0.24), cond, self._font(max(9, weather_h * 0.10), bold=True), IVORY)
+        forecast = f"HIGH {today_w.get('high_f', '--')}°F  LOW {today_w.get('low_f', '--')}°F  ·  {today_w.get('summary', 'Sample forecast')}"
+        self._text(p, QRectF(box.left() + box.width() * 0.38, box.top() + weather_h * 0.55, box.width() * 0.58, weather_h * 0.22), forecast, self._font(max(8, weather_h * 0.088)), MUTED)
+        self._text(p, QRectF(box.left() + 12, box.bottom() - weather_h * 0.18, box.width() - 24, weather_h * 0.14), "FICTIONAL SAMPLE WEATHER.JSON — NO LIVE FETCH IN PROTOTYPE", self._font(max(7, weather_h * 0.07)), DIM)
+        y = box.bottom() + 14
+        self._text(p, QRectF(right.left() + 16, y, right.width() - 32, 24), current.subtitle, self._font(max(9, right.height() * 0.027), bold=True), AMBER)
+        y += 28
+        self._wrapped(p, QRectF(right.left() + 16, y, right.width() - 32, max(30, right.height() * 0.11)), current.title, self._font(max(14, right.height() * 0.047), bold=True), WHITE)
+        y += max(40, right.height() * 0.13)
+        self._text(p, QRectF(right.left() + 16, y, right.width() - 32, 22), current.meta, self._font(max(9, right.height() * 0.025)), MUTED)
+        y += 28
+        self._wrapped(p, QRectF(right.left() + 16, y, right.width() - 32, max(40, right.bottom() - y - 16)), current.description or "No summary is available for this cached item.", self._font(max(10, right.height() * 0.029)), IVORY)
+
+    # --------------------------------------------------------------------- myday
+    def _draw_myday(self, p: QPainter, content: QRectF, t: float) -> None:
+        state = self.state
+        items = state.dashboard_items()
+        focus = state.focus_index("myday")
+        left_w = content.width() * 0.52
+        gap = max(16, content.width() * 0.018)
+        left = QRectF(content.left(), content.top(), left_w, content.height())
+        right = QRectF(left.right() + gap, content.top(), content.width() - left_w - gap, content.height())
+        self._panel(p, left, fill=PANEL, border=BORDER, radius=14)
+        header_h = max(32, content.height() * 0.07)
+        self._text(p, QRectF(left.left() + 16, left.top() + 4, left.width() - 32, header_h), "MY DAY · DAILY DASHBOARD", self._font(max(11, content.height() * 0.03), bold=True), AMBER)
+        p.setPen(QPen(C(BORDER), 1))
+        p.drawLine(int(left.left() + 12), int(left.top() + header_h), int(left.right() - 12), int(left.top() + header_h))
+        if not items:
+            return
+        rows_top = left.top() + header_h + 6
+        row_h = max(56, min(82, (left.height() - header_h - 12) / 4.2))
+        visible = max(1, int((left.height() - header_h - 12) // row_h))
+        start = max(0, min(focus - visible // 2, max(0, len(items) - visible)))
+        for slot in range(visible):
+            index = start + slot
+            if index >= len(items):
+                break
+            item = items[index]
+            selected = index == focus
+            row = QRectF(left.left() + 8, rows_top + slot * row_h, left.width() - 16, row_h - 6)
+            if selected:
+                self._panel(p, row, fill="#241B0D", border=AMBER, radius=8, width=1.5)
+            task = item.extra.get("task", {}) if isinstance(item.extra, dict) else {}
+            checked = bool(task.get("done", False))
+            box_size = max(16.0, row.height() * 0.32)
+            box_rect = QRectF(row.left() + 12, row.center().y() - box_size / 2, box_size, box_size)
+            self._check_box(p, box_rect, checked, AMBER, BLACK)
+            title = str(task.get("title") or item.title)
+            title_color = MUTED if checked else (WHITE if not selected else WHITE)
+            text_font = self._font(max(11, row_h * 0.29), bold=True)
+            title_rect = QRectF(box_rect.right() + 12, row.top() + row.height() * 0.14, row.width() - box_size - 40, row.height() * 0.40)
+            self._text(p, title_rect, title, text_font, title_color)
+            if checked:
+                p.setPen(QPen(C(MUTED), 1))
+                p.drawLine(int(title_rect.left()), int(title_rect.center().y()), int(title_rect.right()), int(title_rect.center().y()))
+            self._text(p, QRectF(box_rect.right() + 12, row.top() + row.height() * 0.56, row.width() - box_size - 40, row.height() * 0.26), item.subtitle, self._font(max(9, row_h * 0.21)), AMBER)
+        current = items[focus]
+        task = current.extra.get("task", {}) if isinstance(current.extra, dict) else {}
+        self._panel(p, right, fill=PANEL, border=BORDER, radius=14)
+        self._text(p, QRectF(right.left() + 16, right.top() + 12, right.width() - 32, 34), "TASK DETAIL", self._font(max(11, right.height() * 0.032), bold=True), AMBER)
+        self._wrapped(p, QRectF(right.left() + 16, right.top() + 52, right.width() - 32, max(36, right.height() * 0.12)), str(task.get("title") or current.title), self._font(max(14, right.height() * 0.05), bold=True), WHITE)
+        self._wrapped(p, QRectF(right.left() + 16, right.top() + 112, right.width() - 32, max(40, right.height() * 0.16)), str(task.get("detail") or current.description), self._font(max(10, right.height() * 0.03)), IVORY)
+        facts = [
+            ("DUE", str(task.get("due") or "TODAY")),
+            ("PRIORITY", str(task.get("priority") or "normal").upper()),
+            ("STATE", "DONE" if task.get("done") else "OPEN"),
+        ]
+        fy = right.top() + max(150, right.height() * 0.40)
+        for label, value in facts:
+            self._text(p, QRectF(right.left() + 16, fy, right.width() * 0.30, 28), label, self._font(max(9, right.height() * 0.026), bold=True), MUTED)
+            self._text(p, QRectF(right.left() + 16 + right.width() * 0.30, fy, right.width() * 0.54, 28), value, self._font(max(10, right.height() * 0.030), bold=True), AMBER)
+            fy += 32
+        # Tomorrow panel.
+        tomorrow = "  ·  ".join(state.tomorrow_items[:3]) if state.tomorrow_items else "No sample items"
+        box = QRectF(right.left() + 14, right.bottom() - max(100, right.height() * 0.24), right.width() - 28, max(86, right.height() * 0.21))
+        self._panel(p, box, fill="#0A0A0A", border=BORDER, radius=10)
+        self._text(p, QRectF(box.left() + 12, box.top() + 8, box.width() - 24, 24), "TOMORROW", self._font(max(9, right.height() * 0.026), bold=True), AMBER)
+        self._wrapped(p, QRectF(box.left() + 12, box.top() + 34, box.width() - 24, box.height() - 58), tomorrow, self._font(max(9, right.height() * 0.027)), IVORY)
+        self._text(p, QRectF(box.left() + 12, box.bottom() - 22, box.width() - 24, 16), "SAMPLE DASHBOARD · PHASE 6 CONNECTS PRIVATE TASK STORE", self._font(max(7, right.height() * 0.019)), DIM)
+
+    # ----------------------------------------------------------------- vulnwatch
+    def _draw_vulnwatch(self, p: QPainter, content: QRectF, t: float) -> None:
+        state = self.state
+        items = state.vulnwatch_items()
+        focus = state.focus_index("vulnwatch")
+        panel = content.adjusted(content.width() * 0.06, 0, -content.width() * 0.06, 0)
+        self._panel(p, panel, fill=PANEL, border=BORDER, radius=16)
+        self._pill_auto(p, panel.left() + 22, panel.top() + 20, 26, "CH 00 · READ ONLY", self._font(max(9, panel.height() * 0.03), bold=True), fill=ALERT, fg=BLACK)
+        self._text(p, QRectF(panel.left() + 22, panel.top() + 54, panel.width() - 44, panel.height() * 0.12), "VULNWATCH", self._font(max(26, panel.height() * 0.10), bold=True), WHITE)
+        self._text(p, QRectF(panel.left() + 22, panel.top() + 54 + panel.height() * 0.10, panel.width() - 44, panel.height() * 0.05), "UNIFIED TELEVISION · READ-ONLY BROADCAST SURFACE", self._font(max(10, panel.height() * 0.03), bold=True), AMBER)
+        rows_top = panel.top() + panel.height() * 0.28
+        row_h = max(64, panel.height() * 0.17)
+        if items:
+            for index, item in enumerate(items[:3]):
+                selected = index == focus
+                row = QRectF(panel.left() + 20, rows_top + index * (row_h + 8), panel.width() - 40, row_h)
+                self._panel(p, row, fill="#241B0D" if selected else "#0A0A0A", border=AMBER if selected else BORDER, radius=10, width=1.5 if selected else 1)
+                badge_font = self._font(max(7.5, row_h * 0.16), bold=True)
+                badge_w = QFontMetrics(badge_font).horizontalAdvance(item.badge) + 20
+                self._pill(p, QRectF(row.left() + 12, row.top() + 10, badge_w, 20), item.badge, badge_font, fill=AMBER if selected else "#171717", fg=BLACK if selected else IVORY, border="" if selected else BORDER)
+                self._text(p, QRectF(row.left() + 24 + badge_w, row.top() + 8, row.width() - badge_w - 38, row.height() * 0.34), item.title, self._font(max(11, row_h * 0.27), bold=True), WHITE)
+                self._text(p, QRectF(row.left() + 12, row.top() + row.height() * 0.43, row.width() - 24, row.height() * 0.26), item.subtitle + "  ·  " + item.meta, self._font(max(9, row_h * 0.20), bold=True), AMBER)
+                self._text(p, QRectF(row.left() + 12, row.top() + row.height() * 0.71, row.width() - 24, row.height() * 0.22), item.description, self._font(max(8, row_h * 0.18)), MUTED)
+        self._text(p, QRectF(panel.left() + 22, panel.bottom() - 58, panel.width() - 44, 22), "NO REMOTE DASHBOARD, TMUX SESSION OR R510 SERVICE IS STARTED OR CHANGED BY THIS PROTOTYPE.", self._font(max(8, panel.height() * 0.024), bold=True), IVORY)
+        self._text(p, QRectF(panel.left() + 22, panel.bottom() - 32, panel.width() - 44, 20), "UP/DOWN INFO · ENTER OPENS READ-ONLY SLATE · PHASE 6 EMBEDS EXISTING READ-ONLY FEED", self._font(max(8, panel.height() * 0.023)), AMBER)
+
+    # ------------------------------------------------------------------- settings
+    def _draw_settings(self, p: QPainter, content: QRectF, t: float) -> None:
+        state = self.state
+        rows = state.settings_rows()
+        focus = wrap_index(state.setting_index, len(rows)) if rows else 0
+        left_w = content.width() * 0.54
+        gap = max(16, content.width() * 0.018)
+        left = QRectF(content.left(), content.top(), left_w, content.height())
+        right = QRectF(left.right() + gap, content.top(), content.width() - left_w - gap, content.height())
+        self._panel(p, left, fill=PANEL, border=BORDER, radius=14)
+        header_h = max(32, content.height() * 0.07)
+        self._text(p, QRectF(left.left() + 16, left.top() + 4, left.width() - 32, header_h), "SETTINGS · REMOTE FIRST", self._font(max(11, content.height() * 0.03), bold=True), AMBER)
+        p.setPen(QPen(C(BORDER), 1))
+        p.drawLine(int(left.left() + 12), int(left.top() + header_h), int(left.right() - 12), int(left.top() + header_h))
+        rows_top = left.top() + header_h + 8
+        if rows:
+            row_h = max(40, int((left.height() - header_h - 18) / len(rows)))
+            for index, row in enumerate(rows):
+                selected = index == focus
+                cell = QRectF(left.left() + 8, rows_top + index * row_h, left.width() - 16, row_h - 4)
+                if selected:
+                    self._panel(p, cell, fill=AMBER, border="", radius=8, width=0)
+                label_font = self._font(max(9, min(row_h * 0.31, 19)), bold=True)
+                self._text(p, QRectF(cell.left() + 12, cell.top(), cell.width() * 0.55 - 12, cell.height()), row["label"], label_font, BLACK if selected else WHITE)
+                value_color = "#1F1608" if selected else AMBER
+                value_font = self._font(max(8.5, min(row_h * 0.26, 16)), bold=True)
+                self._text(p, QRectF(cell.left() + cell.width() * 0.55, cell.top(), cell.width() * 0.36, cell.height()), row["value"], value_font, value_color, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
+                if row["kind"] in ("action", "cycle"):
+                    self._text(p, QRectF(cell.right() - 22, cell.top(), 16, cell.height()), ">" if row["kind"] == "action" else "‹›", self._font(max(9, row_h * 0.28), bold=True), BLACK if selected else MUTED, align=int(Qt.AlignmentFlag.AlignCenter), elide=False)
+        current = rows[focus] if rows else None
+        self._panel(p, right, fill=PANEL, border=BORDER, radius=14)
+        if current:
+            self._pill(p, QRectF(right.left() + 16, right.top() + 16, min(150, right.width() * 0.42), 24), "SETTING DETAIL", self._font(max(8, right.height() * 0.024), bold=True), fill=AMBER_SOFT, fg=AMBER, border=AMBER_SOFT)
+            self._text(p, QRectF(right.left() + 16, right.top() + 48, right.width() - 32, 38), current["label"], self._font(max(14, right.height() * 0.05), bold=True), WHITE)
+            self._text(p, QRectF(right.left() + 16, right.top() + 88, right.width() - 32, 28), current["value"], self._font(max(11, right.height() * 0.032), bold=True), AMBER)
+            self._wrapped(p, QRectF(right.left() + 16, right.top() + 124, right.width() - 32, max(50, right.height() * 0.20)), current["description"], self._font(max(10, right.height() * 0.03)), IVORY)
+        # Status box at bottom.
+        box = QRectF(right.left() + 14, right.bottom() - max(150, right.height() * 0.34), right.width() - 28, max(130, right.height() * 0.31))
+        self._panel(p, box, fill="#0A0A0A", border=BORDER, radius=10)
+        self._text(p, QRectF(box.left() + 12, box.top() + 8, box.width() - 24, 22), "ENGINE STATUS · READ-ONLY", self._font(max(8, right.height() * 0.024), bold=True), AMBER)
+        lines = [
+            "FRONTEND: PYQT6 FULLSCREEN · VECTOR PAINTED",
+            "ENGINE: EXISTING PYTHON CHANNELS + CINEMA",
+            "PLAYERS: " + " · ".join(f"{mode.upper()} {state._player_status(mode)}" for mode in ("mpv", "chromium", "vlc")),
+            "REMOTES: SPOTLIGHT · G60S PRO · CARDPUTER",
+            "STORAGE: R510 READ-ONLY · KALI CLIENT",
+        ]
+        ly = box.top() + 32
+        for line in lines:
+            self._text(p, QRectF(box.left() + 12, ly, box.width() - 24, 20), line, self._font(max(7.5, right.height() * 0.021), bold=True), MUTED if "PLAYERS" not in line else IVORY)
+            ly += max(20, right.height() * 0.038)
+
+    # ---------------------------------------------------------------- screensaver panel
+    def _draw_screensavers(self, p: QPainter, content: QRectF, t: float) -> None:
+        state = self.state
+        items = state.screensaver_items()
+        focus = state.focus_index("screensavers")
+        left_w = content.width() * 0.36
+        gap = max(16, content.width() * 0.018)
+        left = QRectF(content.left(), content.top(), left_w, content.height())
+        right = QRectF(left.right() + gap, content.top(), content.width() - left_w - gap, content.height())
+        self._panel(p, left, fill=PANEL, border=BORDER, radius=14)
+        header_h = max(32, content.height() * 0.07)
+        self._text(p, QRectF(left.left() + 16, left.top() + 4, left.width() - 32, header_h), "SCREENSAVERS · ECO SAFE", self._font(max(11, content.height() * 0.03), bold=True), AMBER)
+        p.setPen(QPen(C(BORDER), 1))
+        p.drawLine(int(left.left() + 12), int(left.top() + header_h), int(left.right() - 12), int(left.top() + header_h))
+        row_h = max(54, int((left.height() - header_h - 18) / len(items)))
+        for index, item in enumerate(items):
+            selected = index == focus
+            row = QRectF(left.left() + 8, left.top() + header_h + 8 + index * row_h, left.width() - 16, row_h - 5)
+            if selected:
+                self._panel(p, row, fill=AMBER, border="", radius=8, width=0)
+            self._text(p, QRectF(row.left() + 12, row.top() + row.height() * 0.18, row.width() - 24, row.height() * 0.44), item.title, self._font(max(11, row_h * 0.32), bold=True), BLACK if selected else WHITE)
+            self._text(p, QRectF(row.left() + 12, row.top() + row.height() * 0.58, row.width() - 24, row.height() * 0.30), item.subtitle, self._font(max(8, row_h * 0.21)), "#2B1F0C" if selected else MUTED)
+        self._panel(p, right, fill=PANEL, border=BORDER, radius=14)
+        current = items[focus]
+        scene = str(current.extra.get("scene") or "fireplace")
+        preview = QRectF(right.left() + 14, right.top() + 14, right.width() - 28, min(right.height() * 0.64, (right.width() - 28) * 9 / 16))
+        self._draw_scene(p, preview, scene, t)
+        self._panel(p, preview, fill="transparent", border=BORDER, radius=10)
+        self._pill_auto(p, preview.left() + 12, preview.top() + 12, 24, "LIVE VECTOR PREVIEW", self._font(max(8, preview.height() * 0.075), bold=True), fill="#060606", fg=AMBER, border=BORDER, max_width=preview.width() - 24)
+        self._text(p, QRectF(right.left() + 18, preview.bottom() + 16, right.width() - 36, 36), current.title, self._font(max(16, right.height() * 0.06), bold=True), WHITE)
+        self._wrapped(p, QRectF(right.left() + 18, preview.bottom() + 58, right.width() - 36, max(34, right.height() * 0.11)), current.description, self._font(max(10, right.height() * 0.03)), MUTED)
+        self._pill_auto(p, right.left() + 18, right.bottom() - 44, 28, "ENTER START · LEFT/RIGHT SWITCH", self._font(max(8, right.height() * 0.024), bold=True), fill=AMBER_SOFT, fg=AMBER, border=AMBER_SOFT, max_width=right.width() - 36)
+
+    # ------------------------------------------------------------- fullscreen overlays
+    def _draw_screensaver(self, p: QPainter, rect: QRectF, t: float) -> None:
+        state = self.state
+        scene = state.screensaver_scene()
+        keys = [key for key, _name, _desc in SCREENSAVER_SCENES]
+        index = keys.index(scene) if scene in keys else 0
+        paused = bool(state.screensaver.get("paused", False))
+        anim_t = 0.0 if paused or scene == "black" else t
+        self._draw_scene(p, rect, scene, anim_t)
+        margin = max(20, int(rect.width() * 0.026))
+        label = next((name for key, name, _desc in SCREENSAVER_SCENES if key == scene), "SCREENSAVER")
+        self._pill(p, QRectF(margin, margin, max(210, rect.width() * 0.24), 34), f"MATTFLIX · {label}", self._font(max(11, rect.height() * 0.026), bold=True), fill="#080808", fg=AMBER, border=BORDER)
+        if paused:
+            self._pill(p, QRectF(rect.center().x() - 70, margin, 140, 34), "PAUSED", self._font(max(11, rect.height() * 0.026), bold=True), fill=AMBER, fg=BLACK)
+        if state.eco_mode:
+            eco_font = self._font(max(9, rect.height() * 0.022), bold=True)
+            eco_w = QFontMetrics(eco_font).horizontalAdvance("ECO SCREENSAVER") + 28
+            self._pill(p, QRectF(rect.right() - margin - eco_w, margin, eco_w, 34), "ECO SCREENSAVER", eco_font, fill="#080808", fg=SAGE, border=BORDER)
+        hint = "ESC RETURN · LEFT/RIGHT SCENE · SPACE PAUSE · NO VIDEO DECODER"
+        font = self._font(max(10, rect.height() * 0.026))
+        metrics = QFontMetrics(font)
+        box_w = min(rect.width() - margin * 2, metrics.horizontalAdvance(hint) + 40)
+        footer = QRectF(rect.center().x() - box_w / 2, rect.bottom() - margin - 38, box_w, 38)
+        self._panel(p, footer, fill="#080808", border=BORDER, radius=19)
+        self._text(p, footer, hint, font, IVORY, align=int(Qt.AlignmentFlag.AlignCenter), elide=False)
+
+    def _draw_guide(self, p: QPainter, content: QRectF) -> None:
+        state = self.state
+        panel = content.adjusted(content.width() * 0.035, 0, -content.width() * 0.035, 0)
+        self._panel(p, panel, fill="#050505", border=AMBER, radius=14, width=1.4)
+        header_h = max(40, panel.height() * 0.09)
+        self._text(p, QRectF(panel.left() + 18, panel.top() + 6, panel.width() * 0.46, header_h - 8), "MATTFLIX GUIDE", self._font(max(14, panel.height() * 0.052), bold=True), AMBER)
+        self._pill(p, QRectF(panel.right() - 280, panel.top() + 11, 262, 28), f"◀  {state.guide_category_label()}  ▶", self._font(max(9, panel.height() * 0.026), bold=True), fill=AMBER_SOFT, fg=AMBER, border=AMBER_SOFT)
+        p.setPen(QPen(C(BORDER), 1))
+        p.drawLine(int(panel.left() + 14), int(panel.top() + header_h), int(panel.right() - 14), int(panel.top() + header_h))
+        rows = state.guide_rows()
+        focus = wrap_index(state.guide_index, len(rows)) if rows else 0
+        rows_top = panel.top() + header_h + 6
+        rows_bottom = panel.bottom() - 8
+        if not rows:
+            self._text(p, QRectF(panel.left() + 20, rows_top, panel.width() - 40, 40), "NO CHANNELS IN THIS CATEGORY", self._font(max(12, panel.height() * 0.039), bold=True), MUTED)
+            return
+        row_h = max(34, min(50, (rows_bottom - rows_top) / 9.2))
+        visible = max(1, int((rows_bottom - rows_top) // row_h))
+        start = max(0, min(focus - visible // 2, max(0, len(rows) - visible)))
+        for slot in range(visible):
+            index = start + slot
+            if index >= len(rows):
+                break
+            item = rows[index]
+            selected = index == focus
+            row = QRectF(panel.left() + 8, rows_top + slot * row_h, panel.width() - 16, row_h - 3)
+            if selected:
+                self._panel(p, row, fill=AMBER, border="", radius=7, width=0)
+            num_rect = QRectF(row.left() + 10, row.top(), row.width() * 0.10, row.height())
+            self._text(p, num_rect, f"CH {item.number.zfill(2)}", self._font(max(9, row_h * 0.30), bold=True), BLACK if selected else AMBER, elide=False)
+            self._text(p, QRectF(num_rect.right(), row.top(), row.width() * 0.27, row.height()), item.title, self._font(max(10, row_h * 0.32), bold=True), BLACK if selected else WHITE)
+            self._text(p, QRectF(row.left() + row.width() * 0.39, row.top(), row.width() * 0.59, row.height()), item.meta, self._font(max(9, row_h * 0.28)), "#2B1F0C" if selected else MUTED)
+
+    def _draw_keyboard(self, p: QPainter, content: QRectF) -> None:
+        state = self.state
+        kb = state.keyboard
+        panel_w = min(content.width() * 0.86, 920)
+        panel_h = min(content.height() * 0.72, 500)
+        panel = QRectF(content.center().x() - panel_w / 2, content.center().y() - panel_h / 2, panel_w, panel_h)
+        self._panel(p, panel, fill="#050505", border=AMBER, radius=16, width=1.5)
+        self._text(p, QRectF(panel.left() + 20, panel.top() + 12, panel.width() - 40, 32), kb.get("title", "SEARCH"), self._font(max(13, panel_h * 0.060), bold=True), AMBER)
+        input_rect = QRectF(panel.left() + 20, panel.top() + 56, panel.width() - 40, max(38, panel_h * 0.12))
+        self._panel(p, input_rect, fill="#0D0D0D", border=BORDER, radius=8)
+        text = str(kb.get("text") or "")
+        input_font = self._font(max(13, panel_h * 0.055), bold=True)
+        self._text(p, QRectF(input_rect.left() + 14, input_rect.top(), input_rect.width() - 28, input_rect.height()), text + "|", input_font, WHITE, elide=False)
+        grid_top = input_rect.bottom() + max(12, panel_h * 0.03)
+        grid = state.keyboard_grid()
+        row_gap = max(7, panel_h * 0.02)
+        col_gap = max(5, panel.width() * 0.008)
+        row_h = (panel.bottom() - 14 - grid_top - row_gap * (len(grid) - 1)) / len(grid)
+        focus_row = int(kb.get("row", 0))
+        focus_col = int(kb.get("col", 0))
+        key_font = self._font(max(9, row_h * 0.38), bold=True)
+        for r, row_keys in enumerate(grid):
+            y = grid_top + r * (row_h + row_gap)
+            total_gap = col_gap * (len(row_keys) - 1)
+            usable = panel.width() - 40 - total_gap
+            widths = []
+            for key in row_keys:
+                weight = 1.0
+                if key in ("SPACE", "BACKSPACE"):
+                    weight = 2.2
+                elif key in ("CLEAR", "CANCEL", "SEARCH"):
+                    weight = 1.55
+                widths.append(weight)
+            total_weight = sum(widths)
+            x = panel.left() + 20
+            for c, key in enumerate(row_keys):
+                cell_w = usable * widths[c] / total_weight
+                cell = QRectF(x, y, cell_w, row_h)
+                focused = r == focus_row and c == focus_col
+                if focused:
+                    self._panel(p, cell, fill=AMBER, border="", radius=7, width=0)
+                    self._text(p, cell, key, key_font, BLACK, align=int(Qt.AlignmentFlag.AlignCenter), elide=False)
+                else:
+                    special = key in ("SEARCH", "CANCEL", "CLEAR", "BACKSPACE")
+                    self._panel(p, cell, fill="#181818" if not special else "#101010", border=BORDER, radius=7, width=1)
+                    self._text(p, cell, key, key_font, AMBER if key == "SEARCH" else IVORY, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
+                x += cell_w + col_gap
+
+    def _draw_remotes(self, p: QPainter, content: QRectF) -> None:
+        state = self.state
+        panel_w = min(content.width() * 0.64, 700)
+        panel_h = min(content.height() * 0.78, 520)
+        panel = QRectF(content.center().x() - panel_w / 2, content.center().y() - panel_h / 2, panel_w, panel_h)
+        self._panel(p, panel, fill="#050505", border=AMBER, radius=16, width=1.5)
+        self._text(p, QRectF(panel.left() + 20, panel.top() + 14, panel.width() - 40, 34), "BLUETOOTH & REMOTES", self._font(max(13, panel_h * 0.055), bold=True), AMBER)
+        self._text(p, QRectF(panel.left() + 20, panel.top() + 48, panel.width() - 40, 22), "EXISTING REMOTEMANAGER PROFILES · PROTOTYPE ONLY · PAIR VIA OS", self._font(max(8, panel_h * 0.028), bold=True), MUTED)
+        rows = state.remote_rows()
+        rows_top = panel.top() + 82
+        row_h = max(42, min(58, (panel.height() - 170) / max(1, len(rows))))
+        focus = wrap_index(state.remotes_index, len(rows)) if rows else 0
+        for index, row in enumerate(rows):
+            selected = index == focus
+            cell = QRectF(panel.left() + 16, rows_top + index * row_h, panel.width() - 32, row_h - 6)
+            if selected:
+                self._panel(p, cell, fill="#241B0D", border=AMBER, radius=8, width=1.4)
+            box = QRectF(cell.left() + 12, cell.center().y() - 11, 22, 22)
+            self._check_box(p, box, bool(row["enabled"]), AMBER, BLACK)
+            self._text(p, QRectF(box.right() + 12, cell.top() + 2, cell.width() * 0.60, cell.height() * 0.55), row["name"], self._font(max(10, row_h * 0.30), bold=True), WHITE)
+            self._text(p, QRectF(box.right() + 12, cell.top() + cell.height() * 0.53, cell.width() * 0.60, cell.height() * 0.36), f"{row['kind'].upper()}  ·  {row['transport'] or 'SYSTEM INPUT'}", self._font(max(8, row_h * 0.21)), MUTED)
+            self._pill(p, QRectF(cell.right() - 92, cell.top() + cell.height() * 0.25, 80, cell.height() * 0.48), "ENABLED" if row["enabled"] else "DISABLED", self._font(max(8, row_h * 0.22), bold=True), fill=AMBER if row["enabled"] else "#181818", fg=BLACK if row["enabled"] else MUTED, border="" if row["enabled"] else BORDER)
+        self._wrapped(p, QRectF(panel.left() + 20, panel.bottom() - 72, panel.width() - 40, 48), "Spotlight: Top = select, Middle = previous, Bottom = next, Double Top = back. G60S Pro and Cardputer profiles remain compatible with the existing remote translation layer.", self._font(max(8, panel_h * 0.028)), MUTED)
+        self._text(p, QRectF(panel.left() + 20, panel.bottom() - 24, panel.width() - 40, 16), "ESC BACK · ENTER TOGGLE PROTOTYPE STATE", self._font(max(8, panel_h * 0.025), bold=True), AMBER)
+
+    def _draw_playback(self, p: QPainter, rect: QRectF, t: float) -> None:
+        state = self.state
+        pb = state.playback
+        w, h = rect.width(), rect.height()
+        p.fillRect(rect, C(BLACK))
+        margin = max(18, int(w * 0.024))
+        header_h = int(h * 0.085)
+        # Top integrated playback bar.
+        logo_font = self._font(h * 0.036, bold=True)
+        self._text(p, QRectF(margin, 10, w * 0.16, header_h - 16), "MATTFLIX", logo_font, AMBER, elide=False)
+        logo_w = QFontMetrics(logo_font).horizontalAdvance("MATTFLIX")
+        badge = str(pb.get("badge") or "PLAYBACK")[:22]
+        self._pill_auto(p, margin + logo_w + 14, header_h * 0.28, header_h * 0.36, badge, self._font(max(8, h * 0.017), bold=True), fill=LIVE if pb.get("live") else AMBER, fg=WHITE if pb.get("live") else BLACK, max_width=w * 0.22)
+        self._text(p, QRectF(w * 0.34, 10, w * 0.34, header_h - 16), pb.get("title", "Playback"), self._font(max(12, h * 0.027), bold=True), WHITE, align=int(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter))
+        back_font = self._font(max(8, h * 0.016), bold=True)
+        back_w = QFontMetrics(back_font).horizontalAdvance("ESC BACK") + 28
+        self._pill(p, QRectF(w - margin - back_w, header_h * 0.28, back_w, header_h * 0.36), "ESC BACK", back_font, fill="#171717", fg=IVORY, border=BORDER)
+        note = str(pb.get("note") or "")
+        if note:
+            self._text(p, QRectF(margin, header_h + 2, w - margin * 2, max(20, h * 0.032)), note, self._font(max(8.5, h * 0.019)), MUTED, align=int(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter))
+
+        # Stage.
+        stage_h = min(h * 0.62, (w - margin * 2) * 9 / 16)
+        stage_w = min(w - margin * 2, stage_h * 16 / 9)
+        stage = QRectF((w - stage_w) / 2, header_h + (h - header_h - stage_h) * 0.34, stage_w, stage_h)
+        kind = str(pb.get("kind") or "movie")
+        if kind == "channel":
+            self._draw_scene(p, stage, str(pb.get("channel_key") or "cinema"), 0.0 if pb.get("paused") else t)
+        else:
+            self._image(p, stage, "poster" if kind in ("movie", "episode") else "backdrop", radius=4)
+            # Cinematic overlay.
+            grad = QLinearGradient(QPointF(0, stage.top()), QPointF(0, stage.bottom()))
+            grad.setColorAt(0.0, C(BLACK, 80))
+            grad.setColorAt(0.5, C(BLACK, 15))
+            grad.setColorAt(1.0, C(BLACK, 225))
+            p.save()
+            clip = QPainterPath()
+            clip.addRoundedRect(stage, 4, 4)
+            p.setClipPath(clip)
+            p.fillRect(stage, QBrush(grad))
+            p.restore()
+        self._panel(p, stage, fill="transparent", border=BORDER, radius=4, width=1.2)
+        if kind == "youtube":
+            # Official player placeholder panel, with embed/manage status.
+            box_w = stage.width() * 0.68
+            box_h = stage.height() * 0.52
+            box = QRectF(stage.center().x() - box_w / 2, stage.center().y() - box_h / 2, box_w, box_h)
+            self._panel(p, box, fill="#080808", border=AMBER, radius=10, width=1.5)
+            self._pill_auto(p, box.left() + 14, box.top() + 12, 24, "YOUTUBE", self._font(max(9, box_h * 0.085), bold=True), fill=LIVE, fg=WHITE)
+            self._wrapped(p, QRectF(box.left() + 16, box.top() + box_h * 0.30, box.width() - 32, box_h * 0.24), pb.get("state", ""), self._font(max(8, box_h * 0.075), bold=True), AMBER, align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignVCenter))
+            url = str(pb.get("embed_url") or pb.get("url") or "")
+            self._text(p, QRectF(box.left() + 14, box.top() + box_h * 0.57, box.width() - 28, box_h * 0.15), url, self._font(max(8, box_h * 0.062)), IVORY, align=int(Qt.AlignmentFlag.AlignCenter))
+            self._text(p, QRectF(box.left() + 14, box.top() + box_h * 0.75, box.width() - 28, box_h * 0.14), "OFFICIAL PLAYER ONLY · NO AD OR ACCESS BYPASS", self._font(max(7, box_h * 0.055), bold=True), MUTED, align=int(Qt.AlignmentFlag.AlignCenter))
+        elif kind != "channel":
+            self._play_icon(p, stage.center().x(), stage.center().y(), min(stage.width(), stage.height()) * 0.18, IVORY)
+        # Stage title overlay.
+        stage_badge = "LIVE" if pb.get("live") else str(pb.get("badge") or "PLAYBACK")[:16]
+        self._pill_auto(p, stage.left() + 14, stage.top() + 14, 24, stage_badge, self._font(max(8, h * 0.016), bold=True), fill=LIVE if pb.get("live") else AMBER, fg=WHITE if pb.get("live") else BLACK, max_width=stage.width() * 0.45)
+        title_font = self._font(max(14, h * 0.036), bold=True)
+        self._text(p, QRectF(stage.left() + 16, stage.bottom() - stage.height() * 0.22, stage.width() - 32, stage.height() * 0.10), pb.get("title", ""), title_font, WHITE)
+        self._text(p, QRectF(stage.left() + 16, stage.bottom() - stage.height() * 0.12, stage.width() - 32, stage.height() * 0.07), f"{pb.get('subtitle', '')}  ·  {pb.get('meta', '')}", self._font(max(9, h * 0.022), bold=True), AMBER)
+
+        # Integrated control bar below stage.
+        bar = QRectF(margin, stage.bottom() + 14, w - margin * 2, max(54, h * 0.095))
+        self._panel(p, bar, fill="#0A0A0A", border=BORDER, radius=12)
+        # Progress / live line.
+        bar_font = self._font(max(8, h * 0.017), bold=True)
+        if pb.get("live"):
+            self._pill(p, QRectF(bar.left() + 16, bar.top() + 12, 60, 22), "LIVE", bar_font, fill=LIVE, fg=WHITE)
+            self._text(p, QRectF(bar.left() + 84, bar.top() + 8, bar.width() * 0.30, 28), "LIVE SURFACE · SEEK UNAVAILABLE", self._font(max(8, h * 0.017)), MUTED)
+        else:
+            duration = float(pb.get("duration") or 0.0)
+            position = float(pb.get("position") or 0.0)
+            progress_w = bar.width() - 150
+            track = QRectF(bar.left() + 16, bar.top() + 20, progress_w, 5)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(C("#262626")))
+            p.drawRoundedRect(track, 2.5, 2.5)
+            frac = clamp(position / duration, 0.0, 1.0) if duration > 0 else 0.0
+            if frac > 0:
+                p.setBrush(QBrush(C(AMBER)))
+                p.drawRoundedRect(QRectF(track.left(), track.top(), max(4.0, track.width() * frac), track.height()), 2.5, 2.5)
+            self._text(p, QRectF(bar.right() - 124, bar.top() + 8, 110, 28), f"{format_clock(position)} / {format_clock(duration) if duration else '--:--'}", self._font(max(8, h * 0.017), bold=True), IVORY, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), elide=False)
+        controls = QRectF(bar.left() + 14, bar.top() + 32, bar.width() - 28, bar.height() - 38)
+        # Play/pause icon.
+        paused = bool(pb.get("paused", False))
+        if paused:
+            self._play_icon(p, controls.left() + 12, controls.center().y(), 18, AMBER)
+        else:
+            self._pause_icon(p, controls.left() + 12, controls.center().y(), 18, AMBER)
+        self._text(p, QRectF(controls.left() + 30, controls.top(), 90, controls.height()), "PAUSED" if paused else "PLAYING", bar_font, AMBER if paused else IVORY)
+        # Volume bar.
+        volume = int(pb.get("volume", 70))
+        muted = bool(pb.get("muted", False))
+        vol_x = controls.left() + 128
+        self._speaker_icon(p, vol_x + 10, controls.center().y(), 18, IVORY if not muted else MUTED, muted=muted)
+        vtrack = QRectF(vol_x + 28, controls.center().y() - 2, 96, 4)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(C("#262626")))
+        p.drawRoundedRect(vtrack, 2, 2)
+        p.setBrush(QBrush(C(AMBER if not muted else DIM)))
+        p.drawRoundedRect(QRectF(vtrack.left(), vtrack.top(), vtrack.width() * (volume / 100.0 if not muted else 0), vtrack.height()), 2, 2)
+        self._text(p, QRectF(vtrack.right() + 8, controls.top(), 72, controls.height()), f"{volume}%", bar_font, IVORY)
+        subs_on = bool(pb.get("subtitles", False))
+        self._pill(p, QRectF(controls.right() - 238, controls.top() + 2, 80, controls.height() - 4), "CC ON" if subs_on else "CC OFF", bar_font, fill=AMBER if subs_on else "#171717", fg=BLACK if subs_on else MUTED, border="" if subs_on else BORDER)
+        self._pill(p, QRectF(controls.right() - 148, controls.top() + 2, 148, controls.height() - 4), "NOTE: PHASE 4 / 5", self._font(max(7, h * 0.014), bold=True), fill="#171717", fg=MUTED, border=BORDER)
+
+
+
+# ---------------------------------------------------------------------- startup
+def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="MattFlix 2.7 interactive PyQt6 prototype")
+    parser.add_argument("--section", choices=[key for key, _label in SECTIONS], default="live")
+    parser.add_argument("--overlay", choices=("guide", "keyboard", "remotes", "screensaver", "playback"), default="")
+    parser.add_argument("--query", default="", help="YouTube search query for the prototype")
+    parser.add_argument("--focus", type=int, default=0, help="Initial focus index in the selected section")
+    parser.add_argument("--fixture", action="store_true", help="Use fictional YouTube fixture data (no credentials, no network)")
+    parser.add_argument("--screenshot", default="", help="Render one PNG and exit")
+    parser.add_argument("--width", type=int, default=1280)
+    parser.add_argument("--height", type=int, default=720)
+    parser.add_argument("--windowed", action="store_true")
+    return parser.parse_args(argv)
+
+
+def build_state(args: argparse.Namespace) -> PrototypeState:
+    youtube = None
+    if args.fixture:
+        from youtube_service import YouTubeService
+
+        temp_dir = Path(tempfile.mkdtemp(prefix="catflix-v27-fixture-"))
+        youtube = YouTubeService(
+            fixture=True,
+            config_dir=str(temp_dir),
+            state_dir=str(temp_dir / "state"),
+            config_path=str(temp_dir / "youtube.json"),
+            token_path=str(temp_dir / "state" / "token.json"),
+            bookmarks_path=str(temp_dir / "state" / "bookmarks.json"),
+        )
+    state = PrototypeState(youtube=youtube)
+    if args.query:
+        state.yt_query = args.query.strip()[:64]
+        state.yt_tab = 0
+        state._load_youtube_tab()
+    state.go_section(args.section)
+    if args.focus:
+        count = len(state.items_for_section(args.section)) if args.section not in ("series", "settings") else 0
+        if count:
+            state.set_focus(args.focus)
+        elif args.section == "series" and count == 0:
+            state.series_index = max(0, args.focus)
+        elif args.section == "settings":
+            state.setting_index = max(0, args.focus)
+    if args.overlay == "guide":
+        state.open_guide()
+    elif args.overlay == "keyboard":
+        state.open_keyboard("youtube" if args.section == "youtube" else "live")
+    elif args.overlay == "remotes":
+        state.open_remotes()
+    elif args.overlay == "screensaver":
+        if args.section == "screensavers":
+            items = state.screensaver_items()
+            scene = str(items[state.focus_index("screensavers")].extra.get("scene") or "fireplace")
+        else:
+            scene = state.default_screensaver
+        state.open_screensaver(scene)
+    elif args.overlay == "playback":
+        state.select()
+    state.clear_notice()
+    return state
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = _parse_args(argv)
+    app = QApplication([sys.argv[0]])
+    app.setApplicationName("MattFlix 2.7 Prototype")
+    state = build_state(args)
+    screenshot_mode = bool(args.screenshot)
+    window = PrototypeWindow(state, screenshot_mode=screenshot_mode)
+    window.resize(max(640, args.width), max(480, args.height))
+    if screenshot_mode:
+        window.show()
+        def _grab() -> None:
+            target = Path(args.screenshot)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            pixmap = window.grab()
+            ok = pixmap.save(str(target), "PNG")
+            print(("SCREENSHOT " if ok else "SCREENSHOT FAILED ") + str(target))
+            app.quit()
+        QTimer.singleShot(350, _grab)
+    elif args.windowed:
+        window.show()
+    else:
+        window.showFullScreen()
+        window.setCursor(Qt.CursorShape.BlankCursor)
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

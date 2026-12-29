@@ -1,0 +1,1778 @@
+"""Pure-Python state model for the MattFlix 2.7 graphical prototype.
+
+The model owns all navigation, remote actions, section data and prototype
+playback state.  It has no GUI dependency, so it can be tested headlessly.
+The PyQt6 view is in ``v27_qt.py``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+
+VERSION = "2.7.0-prototype"
+ROOT = Path(__file__).resolve().parent
+POSTER_PATH = ROOT / "assets" / "midnight" / "sample-poster.png"
+BACKDROP_PATH = ROOT / "assets" / "midnight" / "sample-backdrop.png"
+
+SECTIONS: Tuple[Tuple[str, str], ...] = (
+    ("live", "LIVE TV"),
+    ("movies", "MOVIES"),
+    ("series", "TV SERIES"),
+    ("youtube", "YOUTUBE"),
+    ("stories", "STORIES"),
+    ("news", "NEWS"),
+    ("myday", "MY DAY"),
+    ("vulnwatch", "VULNWATCH"),
+    ("settings", "SETTINGS"),
+    ("screensavers", "SCREENSAVERS"),
+)
+SECTION_LABELS = dict(SECTIONS)
+
+YT_TABS: Tuple[Tuple[str, str], ...] = (
+    ("search", "SEARCH"),
+    ("live", "LIVE"),
+    ("channels", "CHANNELS"),
+    ("playlists", "PLAYLISTS"),
+    ("subscriptions", "SUBSCRIPTIONS"),
+    ("bookmarks", "BOOKMARKS"),
+    ("watchlater", "WATCH LATER"),
+)
+
+GUIDE_CATEGORIES: Tuple[Tuple[str, str], ...] = (
+    ("all", "ALL CHANNELS"),
+    ("live", "LIVE TV"),
+    ("ambient", "AMBIENT / ASCII"),
+    ("movies", "CINEMA"),
+    ("story", "STORIES"),
+    ("utility", "UTILITY"),
+)
+
+SCREENSAVER_SCENES: Tuple[Tuple[str, str, str], ...] = (
+    ("fireplace", "FIREPLACE", "Warm hearth glow. No video decoder is used."),
+    ("aquarium", "AQUARIUM", "Slow bubbles and drifting fish silhouettes."),
+    ("northern_lights", "NORTHERN LIGHTS", "Soft ribbons over a quiet horizon."),
+    ("rainy_night", "RAINY NIGHT", "Fine rain and a warm window light."),
+    ("black", "BLACK SCREEN", "True black rest screen for Eco mode."),
+)
+
+KEYBOARD_ROWS: Tuple[Tuple[str, ...], ...] = (
+    tuple("ABCDEFGHIJKLM"),
+    tuple("NOPQRSTUVWXYZ"),
+    ("0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "SPACE"),
+    ("BACKSPACE", "CLEAR", "CANCEL", "SEARCH"),
+)
+
+_QUALITY_SUFFIX = re.compile(r"\s+\d{2,6}\s+(?:\d{3,4}p)\s*$", re.IGNORECASE)
+_EPISODE_ID = re.compile(r"\s+\d{2,6}(?=\s+S\d+E\d+)", re.IGNORECASE)
+_ARCHIVE_SUFFIX = re.compile(r"\s+\d{3,6}$")
+_HIDDEN_TITLE_CHARS = re.compile(r"[\uf020-\uf0ff]")
+_SPACES = re.compile(r"\s+")
+
+
+def clean_title(title: Any) -> str:
+    """Turn a CinemaService file title into readable television text."""
+    text = _HIDDEN_TITLE_CHARS.sub("'", str(title or "Untitled"))
+    text = _QUALITY_SUFFIX.sub("", text)
+    text = _EPISODE_ID.sub("", text)
+    if _ARCHIVE_SUFFIX.search(text) and _ARCHIVE_SUFFIX.sub("", text).strip():
+        text = _ARCHIVE_SUFFIX.sub("", text)
+    text = _SPACES.sub(" ", text).strip()
+    return text or "Untitled"
+
+
+def clean_series_title(title: Any) -> str:
+    """Remove a trailing archive number from TV series names for display."""
+    text = clean_title(title)
+    stripped = re.sub(r"\s+\d+$", "", text).strip()
+    if stripped and re.search(r"[A-Za-z]", stripped):
+        return stripped
+    return text
+
+
+def format_published(value: Any) -> str:
+    """Render an ISO/cached timestamp as a compact YYYY-MM-DD HH:MM value."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    match = re.match(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})", text)
+    if match:
+        return f"{match.group(1)} {match.group(2)}"
+    return text[:19]
+
+
+def format_clock(seconds: float) -> str:
+    try:
+        value = max(0, int(float(seconds)))
+    except (TypeError, ValueError):
+        value = 0
+    hours, rem = divmod(value, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
+def format_duration(seconds: float) -> str:
+    try:
+        value = max(0, int(float(seconds)))
+    except (TypeError, ValueError):
+        value = 0
+    if value <= 0:
+        return "--:--"
+    return f"{value // 60}:{value % 60:02d}"
+
+
+@dataclass(frozen=True)
+class UIItem:
+    id: str
+    title: str
+    subtitle: str = ""
+    meta: str = ""
+    description: str = ""
+    badge: str = ""
+    artwork: str = "poster"  # poster | backdrop | thumb | none
+    kind: str = "info"
+    number: str = ""
+    url: str = ""
+    duration: str = ""
+    live: bool = False
+    extra: Mapping[str, Any] = field(default_factory=dict)
+
+
+def _wrap_index(index: int, count: int) -> int:
+    if count <= 0:
+        return 0
+    return index % count
+
+
+def _clamp(value: int, low: int, high: int) -> int:
+    return max(low, min(high, value))
+
+
+class PrototypeState:
+    """Remote-first television state for the MattFlix 2.7 prototype."""
+
+    def __init__(
+        self,
+        *,
+        env: Optional[Mapping[str, str]] = None,
+        cinema: Any = None,
+        youtube: Any = None,
+        news: Any = None,
+        remotes: Any = None,
+        clock: Any = None,
+        allow_service_writes: bool = False,
+    ) -> None:
+        self.env = dict(os.environ if env is None else env)
+        self.clock = clock or time.monotonic
+        self.allow_service_writes = bool(allow_service_writes)
+
+        # Existing engine services (read-only unless explicitly allowed).
+        self._cinema = cinema
+        self.youtube = youtube
+        self._news = news
+        self._remotes = remotes
+        self.catalog_error = ""
+        self.movies: List[Any] = []
+        self.series: List[Any] = []
+        self._episodes_by_series: Dict[str, List[Any]] = {}
+        self._channels: List[Dict[str, Any]] = []
+        self._channel_by_key: Dict[str, Dict[str, Any]] = {}
+        self._guide_by_category: Dict[str, List[Dict[str, Any]]] = {}
+        self._program_cache: Dict[str, Tuple[float, str, str]] = {}
+
+        # Navigation state.
+        self.section = "live"
+        self.focus: Dict[str, int] = {key: 0 for key, _ in SECTIONS}
+        self.series_index = 0
+        self.episode_index = 0
+        self.setting_index = 0
+        self.live_query = ""
+        self.library_query = ""
+        self.series_query = ""
+
+        # YouTube state.
+        self.yt_tab = 0
+        self.yt_index = 0
+        self.yt_query = ""
+        self._yt_items: List[UIItem] = []
+        self._yt_status = ""
+        self._yt_browse_url = ""
+
+        # Channel tuning and live state.
+        self.tuned_channel = "mice"
+        self.previous_channel = ""
+        self.digit_buffer = ""
+        self._digit_changed_at = 0.0
+
+        # Overlays.
+        self.overlay: Optional[str] = None  # playback|guide|keyboard|remotes|screensaver
+        self.playback: Dict[str, Any] = {}
+        self.keyboard: Dict[str, Any] = {}
+        self.guide_category = 0
+        self.guide_index = 0
+        self._guide_return_overlay: Optional[str] = None
+        self.remotes_index = 0
+        self.remote_enabled: Dict[str, bool] = {}
+        self.screensaver: Dict[str, Any] = {}
+
+        # Favorites (prototype-local, in memory).
+        self.favorites: set[str] = set()
+
+        # Settings values.
+        self.eco_mode = str(self.env.get("CATFLIX_V27_ECO", "1")).strip().lower() not in ("0", "false", "no", "off")
+        self.playback_engine = "mpv"
+        self.default_screensaver = "fireplace"
+
+        # My Day sample tasks (in memory; Phase 6 connects the private store).
+        self.tasks: List[Dict[str, Any]] = []
+        self.weather: Dict[str, Any] = {}
+
+        # Transient notice.
+        self.notice = ""
+        self.notice_at = 0.0
+
+        self._load_engine_data()
+        self._load_auxiliary_data()
+        self._load_youtube_tab()
+        self._sync_live_focus()
+
+    # ------------------------------------------------------------------ data
+    def _service(self, name: str, factory: Any) -> Any:
+        value = getattr(self, name if name != "cinema" else "_cinema")
+        if value is not None:
+            return value
+        try:
+            created = factory()
+        except Exception as exc:  # pragma: no cover - defensive startup path
+            self.catalog_error = f"{type(exc).__name__}: {exc}"
+            return None
+        setattr(self, name if name != "cinema" else "_cinema", created)
+        return created
+
+    def _load_engine_data(self) -> None:
+        import channels
+
+        self._channels = [dict(item) for item in channels.manual_channel_items()]
+        self._channel_by_key = {item["key"]: item for item in self._channels}
+        self._program_cache.clear()
+
+        try:
+            service = self._service("cinema", self._make_cinema)
+            raw_movies = list(service.movies()) if service is not None else []
+            self.movies = sorted(
+                (m for m in raw_movies if getattr(m, "media_kind", "movie") != "episode"),
+                key=lambda m: clean_title(getattr(m, "title", "")).lower(),
+            )
+            self.series = list(service.catalog_series()) if service is not None else []
+            episodes: Dict[str, List[Any]] = {}
+            for movie in raw_movies:
+                if getattr(movie, "media_kind", "") != "episode":
+                    continue
+                series_name = str(getattr(movie, "series", "") or "")
+                if series_name:
+                    episodes.setdefault(series_name, []).append(movie)
+            for rows in episodes.values():
+                rows.sort(key=lambda m: (int(getattr(m, "season", 0) or 0), int(getattr(m, "episode", 0) or 0), str(getattr(m, "title", ""))))
+            self._episodes_by_series = episodes
+        except Exception as exc:
+            self.catalog_error = f"{type(exc).__name__}: {exc}"
+            self.movies = []
+            self.series = []
+            self._episodes_by_series = {}
+
+        if self.youtube is None:
+            try:
+                from youtube_service import YouTubeService
+
+                self.youtube = YouTubeService(env=self.env)
+            except Exception as exc:  # pragma: no cover - defensive
+                self.catalog_error = self.catalog_error or f"{type(exc).__name__}: {exc}"
+                self.youtube = None
+        self._youtube_fixture = bool(getattr(self.youtube, "fixture", False))
+        if self._youtube_fixture and not self.yt_query:
+            self.yt_query = "midnight"
+
+        if self._remotes is None:
+            try:
+                from remotes import RemoteManager
+
+                self._remotes = RemoteManager(env=self.env) if "env" in RemoteManager.__init__.__code__.co_varnames else RemoteManager()
+            except Exception:
+                self._remotes = None
+        if self._remotes is not None:
+            try:
+                for profile in self._remotes.list_profiles():
+                    self.remote_enabled[profile.profile_id] = bool(profile.enabled)
+            except Exception:
+                self.remote_enabled = {}
+        if "spotlight" not in self.remote_enabled:
+            self.remote_enabled.update({"keyboard": True, "keypad": True, "spotlight": True, "g60s_pro": True, "cardputer": True})
+
+    @staticmethod
+    def _make_cinema() -> Any:
+        import cinema
+
+        return cinema.CinemaService()
+
+    def _load_auxiliary_data(self) -> None:
+        # News: cached offline snapshot only (no network fetch).
+        try:
+            if self._news is None:
+                from news import NewsService
+
+                self._news = NewsService(network_enabled=False)
+            self.news_snapshot = self._news.snapshot()
+        except Exception as exc:
+            self.news_snapshot = {"items": [], "status_text": f"OFFLINE ({type(exc).__name__})"}
+
+        # Fictional sample weather/tasks, clearly labelled as samples.
+        self.weather = self._load_sample_json("weather.json.example")
+        tasks_raw = self._load_sample_json("tasks.json.example")
+        self.tasks = []
+        for task in tasks_raw.get("tasks", []) if isinstance(tasks_raw, dict) else []:
+            if not isinstance(task, Mapping):
+                continue
+            self.tasks.append({
+                "id": str(task.get("id") or task.get("title") or "task"),
+                "title": str(task.get("title") or "Untitled task"),
+                "detail": str(task.get("detail") or ""),
+                "due": str(task.get("due") or ""),
+                "priority": str(task.get("priority") or "normal"),
+                "done": bool(task.get("done", False)),
+            })
+        if not self.tasks:
+            self.tasks = [
+                {"id": "sample-1", "title": "Check the daily briefing", "detail": "Sample dashboard row for the prototype.", "due": "Today", "priority": "normal", "done": False},
+                {"id": "sample-2", "title": "Pick a movie night title", "detail": "Open Movies and press F to favorite a title.", "due": "Evening", "priority": "low", "done": False},
+            ]
+        self.tomorrow_items = [str(item.get("title") or "") for item in tasks_raw.get("tomorrow", []) if isinstance(item, Mapping)] if isinstance(tasks_raw, dict) else []
+
+    @staticmethod
+    def _load_sample_json(filename: str) -> Dict[str, Any]:
+        try:
+            raw = json.loads((ROOT / filename).read_text(encoding="utf-8"))
+            return raw if isinstance(raw, dict) else {}
+        except (OSError, ValueError, TypeError):
+            return {}
+
+    def _channel_program(self, item: Mapping[str, Any]) -> Tuple[str, str]:
+        key = str(item.get("key") or "")
+        now = self.clock()
+        cached = self._program_cache.get(key)
+        if cached is not None and abs(now - cached[0]) < 20.0:
+            return cached[1], cached[2]
+        try:
+            import schedule
+
+            program = schedule.current_program(dict(item), time.time())
+            title = str(getattr(program, "title", "") or "MattFlix Programming")
+            detail = str(getattr(program, "description", "") or item.get("tagline") or "")
+        except Exception:
+            title = str(item.get("name") or key)
+            detail = str(item.get("tagline") or "")
+        self._program_cache[key] = (now, title, detail)
+        return title, detail
+
+    # -------------------------------------------------------------- section data
+    @property
+    def channels(self) -> List[Dict[str, Any]]:
+        return self._channels
+
+    def channel_items(self) -> List[UIItem]:
+        query = self.live_query.strip().lower()
+        rows: List[UIItem] = []
+        for item in self._channels:
+            key = str(item.get("key") or "")
+            name = str(item.get("name") or key)
+            number = str(item.get("number") or "")
+            tagline = str(item.get("tagline") or "")
+            program_title, _ = self._channel_program(item)
+            haystack = f"{number} {name} {item.get('station', '')} {tagline}".lower()
+            if query and query not in haystack:
+                continue
+            badge = "LIVE TV" if item.get("category") == "live" else "ASCII"
+            if key == "vulnwatch":
+                badge = "READ-ONLY"
+            rows.append(UIItem(
+                id=f"channel:{key}", title=name, subtitle=f"CH {number.zfill(2)} · {item.get('station', '')}",
+                meta=f"NOW: {program_title}", description=tagline, badge=badge,
+                artwork="backdrop", kind="channel", number=number, live=True,
+                extra={"key": key, "raw": dict(item)},
+            ))
+        return rows
+
+    def current_channel_item(self) -> Dict[str, Any]:
+        return self._channel_by_key.get(self.tuned_channel) or (self._channels[0] if self._channels else {})
+
+    def movie_items(self) -> List[UIItem]:
+        query = self.library_query.strip().lower()
+        rows: List[UIItem] = []
+        for movie in self.movies:
+            title = clean_title(getattr(movie, "title", ""))
+            genres = ", ".join(str(g) for g in (getattr(movie, "genres", ()) or ()))
+            duration = format_duration(getattr(movie, "duration", 0.0))
+            haystack = f"{title} {genres}".lower()
+            if query and query not in haystack:
+                continue
+            rows.append(UIItem(
+                id=f"movie:{getattr(movie, 'movie_id', title)}", title=title,
+                subtitle=genres or "Personal Cinema", meta=f"{duration} · LOCAL LIBRARY",
+                description="Authorized local library movie from the existing CinemaService catalog. Native mpv playback is wired in Phase 4.",
+                badge="MOVIE", artwork="poster", kind="movie", duration=duration,
+                extra={"raw": movie},
+            ))
+        return rows
+
+    def series_items(self) -> List[UIItem]:
+        query = self.series_query.strip().lower()
+        rows: List[UIItem] = []
+        for series in self.series:
+            title = clean_series_title(getattr(series, "title", ""))
+            if query and query not in title.lower():
+                continue
+            count = int(getattr(series, "episode_count", 0) or 0)
+            seasons = int(getattr(series, "season_count", 0) or 0)
+            rows.append(UIItem(
+                id=f"series:{title}", title=title, subtitle=f"{seasons} SEASON(S) · {count} EPISODE(S)",
+                meta="PERSONAL CINEMA", description="Select a series and use Left/Right to pick an episode.",
+                badge="SERIES", artwork="poster", kind="series", extra={"raw": series},
+            ))
+        return rows
+
+    def selected_series(self) -> Optional[Any]:
+        rows = self.series_items()
+        if not rows:
+            return None
+        return rows[_wrap_index(self.series_index, len(rows))].extra.get("raw")
+
+    def series_episode_items(self) -> List[UIItem]:
+        series = self.selected_series()
+        if series is None:
+            return []
+        title = str(getattr(series, "title", ""))
+        shown_series = clean_series_title(title)
+        rows: List[UIItem] = []
+        for episode in self._episodes_by_series.get(title, []):
+            ep_title = clean_title(getattr(episode, "title", ""))
+            season = int(getattr(episode, "season", 0) or 0)
+            number = int(getattr(episode, "episode", 0) or 0)
+            duration = format_duration(getattr(episode, "duration", 0.0))
+            rows.append(UIItem(
+                id=f"episode:{getattr(episode, 'movie_id', ep_title)}", title=ep_title,
+                subtitle=f"S{season:02d}E{number:02d} · {shown_series}", meta=f"{duration} · PERSONAL CINEMA",
+                description=f"Episode {number} of season {season} from {shown_series}. Playback uses the existing native mpv path in Phase 4.",
+                badge="EPISODE", artwork="backdrop", kind="episode", duration=duration,
+                extra={"raw": episode},
+            ))
+        return rows
+
+    def story_items(self) -> List[UIItem]:
+        rows: List[UIItem] = []
+        try:
+            from channels import bible_stories, classics
+        except Exception:
+            return rows
+        groups = (
+            ("BIBLE STORIES · CH 25", bible_stories.EPISODES, "STORY"),
+            ("THE CLASSICS · CH 26", classics.EPISODES, "CLASSICS"),
+        )
+        for badge, episodes, kind in groups:
+            for episode in episodes:
+                scenes = len(getattr(episode, "scenes", ()) or ())
+                rows.append(UIItem(
+                    id=f"story:{kind.lower()}:{getattr(episode, 'id', 'episode')}",
+                    title=str(getattr(episode, "title", "Story")),
+                    subtitle=f"{getattr(episode, 'category', '')} · {getattr(episode, 'era', '')}".strip(" ·"),
+                    meta=f"{scenes} SCENES · ORIGINAL ASCII PROGRAMMING",
+                    description=str(getattr(episode, "summary", "") or ""),
+                    badge=badge, artwork="backdrop", kind="story",
+                    extra={"raw": episode, "kind": kind, "source_note": str(getattr(episode, "source_note", "") or "")},
+                ))
+        return rows
+
+    def news_items(self) -> List[UIItem]:
+        rows: List[UIItem] = []
+        snap = self.news_snapshot if isinstance(self.news_snapshot, Mapping) else {}
+        for index, raw in enumerate(snap.get("items", []) if isinstance(snap.get("items"), list) else []):
+            if not isinstance(raw, Mapping):
+                continue
+            title = str(raw.get("title") or "Headline")
+            source = str(raw.get("source") or "News cache")
+            summary = str(raw.get("summary") or raw.get("description") or "")
+            rows.append(UIItem(
+                id=f"news:{index}:{title[:32]}", title=title, subtitle=source,
+                meta=format_published(raw.get("published") or raw.get("time") or "") or "CACHED ITEM",
+                description=summary, badge="HEADLINE", artwork="backdrop", kind="news",
+                extra={"raw": dict(raw)},
+            ))
+        if not rows:
+            status = str(snap.get("status_text") or "OFFLINE CACHE EMPTY")
+            rows.append(UIItem(
+                id="news:offline", title="NO CACHED HEADLINES", subtitle=status,
+                meta="NEWS OFFLINE SAFE MODE", description="MattFlix news runs in offline mode in this prototype. No network fetch is attempted.",
+                badge="NEWS", artwork="backdrop", kind="news_info",
+            ))
+        return rows
+
+    def dashboard_items(self) -> List[UIItem]:
+        rows: List[UIItem] = []
+        for task in self.tasks:
+            mark = "[x]" if task.get("done") else "[ ]"
+            rows.append(UIItem(
+                id=f"task:{task['id']}", title=f"{mark}  {task['title']}",
+                subtitle=f"DUE: {task.get('due') or 'TODAY'} · {str(task.get('priority', 'normal')).upper()}",
+                meta="SAMPLE TASK · PRESS ENTER TO TOGGLE",
+                description=str(task.get("detail") or "Prototype dashboard row. Phase 6 connects the private task store."),
+                badge="MY DAY", artwork="none", kind="task", extra={"task": task},
+            ))
+        return rows
+
+    def vulnwatch_items(self) -> List[UIItem]:
+        info = self._channel_by_key.get("vulnwatch") or {
+            "number": "0", "name": "VulnWatch", "station": "VULN",
+            "tagline": "Read-only VulnWatch broadcast during surfing.",
+        }
+        rows = [
+            UIItem(id="vuln:readonly", title="CH 00 · READ-ONLY BROADCAST", subtitle=str(info.get("name") or "VulnWatch"),
+                   meta="REMOTE DASHBOARD NOT STARTED", description=str(info.get("tagline") or ""),
+                   badge="VULNWATCH", artwork="backdrop", kind="vulnwatch_info"),
+            UIItem(id="vuln:isolation", title="SESSION ISOLATION", subtitle="Separate remote modes stay separate",
+                   meta="EXISTING VULNWATCH LOGIC PRESERVED", description="This prototype never starts, stops or changes the remote VulnWatch dashboard or its tmux sessions.",
+                   badge="STATUS", artwork="backdrop", kind="vulnwatch_info"),
+            UIItem(id="vuln:next", title="INTEGRATION POINT", subtitle="Unified television broadcast",
+                   meta="PHASE 6: EMBED EXISTING READ-ONLY FEED", description="The unified interface will show the read-only VulnWatch broadcast in the same fullscreen experience without exposing desktop controls.",
+                   badge="ROADMAP", artwork="backdrop", kind="vulnwatch_info"),
+        ]
+        return rows
+
+    def screensaver_items(self) -> List[UIItem]:
+        rows: List[UIItem] = []
+        for key, name, description in SCREENSAVER_SCENES:
+            rows.append(UIItem(
+                id=f"saver:{key}", title=name, subtitle="LIGHTWEIGHT QPAINTER SCENE",
+                meta="NO VIDEO DECODER · ECO MODE SAFE", description=description,
+                badge="SCREENSAVER", artwork="none", kind="screensaver", extra={"scene": key},
+            ))
+        return rows
+
+    def settings_rows(self) -> List[Dict[str, str]]:
+        youtube_service = self.youtube
+        account = getattr(youtube_service, "account_label", "GUEST MODE") if youtube_service is not None else "UNAVAILABLE"
+        if youtube_service is not None and getattr(youtube_service, "fixture", False):
+            account = "FIXTURE GUEST"
+        player_status = self._player_status("mpv")
+        return [
+            {"id": "eco", "label": "ECO MODE", "value": "ON" if self.eco_mode else "OFF", "kind": "cycle",
+             "description": "Eco limits preview and screensaver painting to a slow, lightweight cadence. Video decoding is never continuous."},
+            {"id": "engine", "label": "PLAYBACK ENGINE", "value": self.playback_engine.upper(), "kind": "cycle",
+             "description": f"Native mpv or managed Chromium window. Existing player check: {player_status}."},
+            {"id": "youtube", "label": "YOUTUBE ACCOUNT", "value": account, "kind": "action",
+             "description": "Guest mode, optional API config and official Google OAuth live in the existing YouTube service. No password is requested in MattFlix."},
+            {"id": "remotes", "label": "REMOTES & BLUETOOTH", "value": f"{sum(1 for v in self.remote_enabled.values() if v)} ENABLED", "kind": "action",
+             "description": "Spotlight, G60S Pro and Cardputer profiles from the existing RemoteManager. Pair Bluetooth devices with the official OS tool."},
+            {"id": "screensaver", "label": "DEFAULT SCREENSAVER", "value": self.default_screensaver.replace("_", " ").upper(), "kind": "cycle",
+             "description": "The scene used when the screensaver starts from this prototype."},
+            {"id": "theme", "label": "THEME", "value": "MIDNIGHT", "kind": "static",
+             "description": "True black background, white text, amber focus highlight. No blue base background."},
+            {"id": "privacy", "label": "PRIVACY & SECRETS", "value": "PRIVATE FILES", "kind": "static",
+             "description": "Prototype reads existing configuration without exposing secrets. Credentials are never written to Git or logs."},
+            {"id": "about", "label": "ABOUT", "value": "2.7 PROTOTYPE", "kind": "action",
+             "description": f"MattFlix {VERSION}: Phase 2 interactive graphical prototype. PyQt6 fullscreen view on the existing Python channel engine, catalog and controller logic."},
+        ]
+
+    def _player_status(self, mode: str) -> str:
+        try:
+            import playback
+
+            availability = playback.detect_player(mode, env=self.env)
+            return availability.status_label
+        except Exception as exc:
+            return f"CHECK FAILED ({type(exc).__name__})"
+
+    # --------------------------------------------------------------- YouTube data
+    def _load_youtube_tab(self) -> None:
+        self._yt_items = []
+        self._yt_status = ""
+        self._yt_browse_url = ""
+        service = self.youtube
+        if service is None:
+            self._yt_items = [UIItem(id="yt:unavailable", title="YOUTUBE SERVICE UNAVAILABLE", subtitle="No module", description="The existing YouTubeService could not be loaded.", badge="YOUTUBE", artwork="none", kind="youtube_info")]
+            return
+        tab_key = YT_TABS[_wrap_index(self.yt_tab, len(YT_TABS))][0]
+        try:
+            if tab_key == "search":
+                if not self.yt_query.strip():
+                    account = getattr(service, "account_label", "GUEST MODE")
+                    self._yt_items = [UIItem(
+                        id="yt:search-prompt", title="PRESS / TO SEARCH YOUTUBE",
+                        subtitle=f"{account} · OFFICIAL YOUTUBE DATA API v3",
+                        meta="ENTER OPENS OFFICIAL YOUTUBE SEARCH",
+                        description="Type a query with the remote on-screen keyboard. Guest mode needs no credentials. With API or Google sign-in, actual individual results appear inside MattFlix.",
+                        badge="SEARCH", artwork="backdrop", kind="youtube_info",
+                        url="https://www.youtube.com/",
+                    )]
+                    self._yt_status = account
+                    return
+                result = service.search_videos(self.yt_query)
+            else:
+                result = {
+                    "live": service.live_videos,
+                    "channels": lambda: service.search_channels(""),
+                    "playlists": getattr(service, "account_playlists", lambda: service.search_channels("")),
+                    "subscriptions": service.subscriptions,
+                    "bookmarks": service.bookmarks,
+                    "watchlater": service.watch_later,
+                }[tab_key]()
+        except Exception as exc:
+            self._yt_items = [UIItem(
+                id="yt:error", title="YOUTUBE SERVICE ERROR", subtitle=type(exc).__name__,
+                meta="NO CREDENTIAL OR PRIVATE DATA IS SHOWN",
+                description="The YouTube request failed. Existing configuration and bookmarks are unchanged.",
+                badge="YOUTUBE", artwork="none", kind="youtube_info",
+            )]
+            return
+        self._yt_status = str(getattr(result, "message", "") or "")
+        self._yt_browse_url = str(getattr(result, "browse_url", "") or "")
+        items = list(getattr(result, "items", ()) or ())
+        mapped: List[UIItem] = []
+        for raw in items:
+            mapped.append(self._map_youtube_item(raw))
+        if not mapped:
+            title = self._yt_status or "NO RESULTS"
+            description = "Press / for a new search." if tab_key == "search" else "Sign in with official Google OAuth or configure the optional YouTube Data API key in the existing YouTube Account settings."
+            mapped.append(UIItem(
+                id=f"yt:{tab_key}:empty", title=title,
+                subtitle=f"{getattr(service, 'account_label', 'GUEST MODE')} · {YT_TABS[_wrap_index(self.yt_tab, len(YT_TABS))][1]}",
+                meta="ENTER OPENS OFFICIAL YOUTUBE",
+                description=description, badge=YT_TABS[_wrap_index(self.yt_tab, len(YT_TABS))][1],
+                artwork="backdrop", kind="youtube_info", url=self._yt_browse_url or "https://www.youtube.com/",
+            ))
+        self._yt_items = mapped
+
+    def _map_youtube_item(self, raw: Any) -> UIItem:
+        fixture = bool(getattr(self.youtube, "fixture", False))
+        title = str(getattr(raw, "title", "") or "Untitled")
+        channel = str(getattr(raw, "channel", "") or getattr(raw, "provider", "") or "")
+        description = str(getattr(raw, "description", "") or "")
+        duration = str(getattr(raw, "duration", "") or "")
+        live = bool(getattr(raw, "live", False))
+        published = str(getattr(raw, "published", "") or "")[:10]
+        views = str(getattr(raw, "views", "") or "")
+        url = str(getattr(raw, "url", "") or "")
+        kind = str(getattr(raw, "kind", "video") or "video")
+        video_id = str(getattr(raw, "video_id", "") or "")
+        meta_bits = [bit for bit in (duration, published, views) if bit]
+        badge = "LIVE" if live else kind.upper()
+        fixture_tag = "SAMPLE · FICTIONAL DATA" if fixture else ""
+        return UIItem(
+            id=url or f"yt:{title}", title=title, subtitle=channel, meta=" · ".join(meta_bits),
+            description=description, badge=badge, artwork="thumb", kind="youtube",
+            url=url, duration=duration, live=live,
+            extra={"raw": raw, "video_id": video_id, "published": published, "views": views, "fixture": fixture, "fixture_tag": fixture_tag, "kind": kind},
+        )
+
+    def youtube_items(self) -> List[UIItem]:
+        return list(self._yt_items)
+
+    @property
+    def youtube_status(self) -> str:
+        return self._yt_status
+
+    @property
+    def youtube_browse_url(self) -> str:
+        return self._yt_browse_url
+
+    # --------------------------------------------------------------- index access
+    def items_for_section(self, section: Optional[str] = None) -> List[UIItem]:
+        name = section or self.section
+        return {
+            "live": self.channel_items,
+            "movies": self.movie_items,
+            "series": self.series_items,
+            "youtube": self.youtube_items,
+            "stories": self.story_items,
+            "news": self.news_items,
+            "myday": self.dashboard_items,
+            "vulnwatch": self.vulnwatch_items,
+            "screensavers": self.screensaver_items,
+            "settings": lambda: [],
+        }.get(name, lambda: [])() or []
+
+    def focus_index(self, section: Optional[str] = None) -> int:
+        name = section or self.section
+        count = len(self.items_for_section(name))
+        return _wrap_index(self.focus.get(name, 0), count) if count else 0
+
+    def set_focus(self, index: int, section: Optional[str] = None) -> None:
+        name = section or self.section
+        count = len(self.items_for_section(name))
+        self.focus[name] = _wrap_index(index, count) if count else 0
+
+    def current_item(self) -> Optional[UIItem]:
+        if self.overlay == "playback":
+            return None
+        if self.overlay in ("guide", "keyboard", "remotes", "screensaver"):
+            return None
+        if self.section == "settings":
+            rows = self.settings_rows()
+            return None if not rows else UIItem(id=f"setting:{rows[_wrap_index(self.setting_index, len(rows))]['id']}", title=rows[_wrap_index(self.setting_index, len(rows))]["label"], kind="setting")
+        if self.section == "series":
+            return None
+        items = self.items_for_section()
+        if not items:
+            return None
+        return items[self.focus_index()]
+
+    def current_series_item(self) -> Optional[UIItem]:
+        rows = self.series_items()
+        return None if not rows else rows[_wrap_index(self.series_index, len(rows))]
+
+    def current_episode_item(self) -> Optional[UIItem]:
+        rows = self.series_episode_items()
+        return None if not rows else rows[_wrap_index(self.episode_index, len(rows))]
+
+    def current_setting_row(self) -> Optional[Dict[str, str]]:
+        rows = self.settings_rows()
+        return None if not rows else rows[_wrap_index(self.setting_index, len(rows))]
+
+    def current_id(self) -> str:
+        if self.overlay == "playback":
+            return str(self.playback.get("item_id") or "")
+        if self.section == "series":
+            episode = self.current_episode_item()
+            return episode.id if episode else ""
+        if self.section == "settings":
+            row = self.current_setting_row()
+            return f"setting:{row['id']}" if row else ""
+        item = self.current_item()
+        return item.id if item else ""
+
+    # -------------------------------------------------------------- notifications
+    def _notify(self, message: str) -> None:
+        self.notice = str(message or "")[:160]
+        self.notice_at = self.clock()
+
+    def clear_notice(self) -> None:
+        self.notice = ""
+
+    def tick(self, now: Optional[float] = None) -> None:
+        """Commit a pending single-digit channel after 1.2 seconds."""
+        current = self.clock() if now is None else float(now)
+        if self.digit_buffer and current - self._digit_changed_at >= 1.2:
+            self.commit_digits()
+
+    # ---------------------------------------------------------------- navigation
+    def next_section(self) -> None:
+        if self.overlay is not None:
+            return
+        index = [key for key, _ in SECTIONS].index(self.section)
+        self.section = SECTIONS[_wrap_index(index + 1, len(SECTIONS))][0]
+        self.digit_buffer = ""
+        self._notify(f"SECTION: {SECTION_LABELS[self.section]}")
+
+    def prev_section(self) -> None:
+        if self.overlay is not None:
+            return
+        index = [key for key, _ in SECTIONS].index(self.section)
+        self.section = SECTIONS[_wrap_index(index - 1, len(SECTIONS))][0]
+        self.digit_buffer = ""
+        self._notify(f"SECTION: {SECTION_LABELS[self.section]}")
+
+    def go_section(self, section: str) -> None:
+        if section not in SECTION_LABELS:
+            return
+        if self.overlay in ("keyboard", "guide", "remotes"):
+            self.overlay = None
+        self.section = section
+        self._notify(f"SECTION: {SECTION_LABELS[section]}")
+
+    def home(self) -> None:
+        self.overlay = None
+        self.digit_buffer = ""
+        self.section = "live"
+        self._sync_live_focus()
+        self._notify("HOME · LIVE TV")
+
+    def _sync_live_focus(self) -> None:
+        items = self.channel_items()
+        for index, item in enumerate(items):
+            if item.id == f"channel:{self.tuned_channel}":
+                self.focus["live"] = index
+                return
+
+    def help_hints(self) -> str:
+        if self.overlay == "keyboard":
+            return "ARROWS MOVE · ENTER SELECT · TYPE TO ENTER · ESC CANCEL"
+        if self.overlay == "guide":
+            return "UP/DOWN CHANNEL · LEFT/RIGHT CATEGORY · ENTER WATCH · ESC BACK"
+        if self.overlay == "remotes":
+            return "UP/DOWN DEVICE · ENTER TOGGLE PROTOTYPE STATE · ESC BACK"
+        if self.overlay == "screensaver":
+            return "LEFT/RIGHT SCENE · SPACE PAUSE · ESC RETURN"
+        if self.overlay == "playback":
+            return "SPACE PLAY/PAUSE · LEFT/RIGHT SEEK · UP/DOWN VOL · M MUTE · T SUBS · ESC BACK"
+        if self.section == "live":
+            return "UP/DOWN SELECT · ENTER WATCH · 1-9 TUNE · PGUP/PGDN CH · Z LAST · / FIND · G GUIDE"
+        if self.section == "movies":
+            return "ARROWS BROWSE · ENTER PLAY · / SEARCH · F FAVORITE · TAB SECTION · G GUIDE"
+        if self.section == "series":
+            return "UP/DOWN SERIES · LEFT/RIGHT EPISODE · ENTER PLAY · F FAVORITE · TAB SECTION"
+        if self.section == "youtube":
+            return "UP/DOWN RESULT · LEFT/RIGHT TAB · ENTER OPEN · / SEARCH · B BOOKMARK · F FAVORITE"
+        if self.section == "stories":
+            return "UP/DOWN STORY · ENTER WATCH · F FAVORITE · TAB SECTION · G GUIDE"
+        if self.section == "news":
+            return "UP/DOWN HEADLINE · ENTER OPEN · TAB SECTION · G GUIDE · ESC BACK"
+        if self.section == "myday":
+            return "UP/DOWN TASK · ENTER TOGGLE CHECK-OFF · TAB SECTION · G GUIDE"
+        if self.section == "vulnwatch":
+            return "UP/DOWN INFO · ENTER OPEN READ-ONLY SLATE · TAB SECTION · G GUIDE"
+        if self.section == "settings":
+            return "UP/DOWN SETTING · LEFT/RIGHT CHANGE · ENTER OPEN/TOGGLE · TAB SECTION"
+        if self.section == "screensavers":
+            return "UP/DOWN SCENE · ENTER START · TAB SECTION · G GUIDE"
+        return "ARROWS SELECT · ENTER OPEN · ESC BACK · TAB SECTION · G GUIDE"
+
+    # ------------------------------------------------------------------ key handling
+    def key(self, name: str) -> None:
+        """Dispatch one logical key/remote action."""
+        key = str(name or "").lower()
+
+        # Spotlight hardware actions (physical Spotlight is mapped by the OS/daemon
+        # to keyboard events; this API also supports a future native daemon).
+        spotlight_map = {
+            "spotlight_previous": "up",
+            "spotlight_next": "down",
+            "spotlight_select": "select",
+            "spotlight_return": "back",
+            "spotlight_home": "home",
+        }
+        key = spotlight_map.get(key, key)
+
+        if self.overlay == "keyboard":
+            if len(key) == 1 and key.isprintable():
+                self.type_char(key)
+                return
+            if key == "space":
+                self.type_char(" ")
+                return
+            self._key_keyboard(key)
+            return
+
+        if key.startswith("digit:") or (len(key) == 1 and key.isdigit()):
+            digit = key.split(":", 1)[-1]
+            self._press_digit(digit)
+            return
+
+        if self.overlay == "guide":
+            self._key_guide(key)
+            return
+        if self.overlay == "remotes":
+            self._key_remotes(key)
+            return
+        if self.overlay == "screensaver":
+            self._key_screensaver(key)
+            return
+        if self.overlay == "playback":
+            self._key_playback(key)
+            return
+
+        handlers = {
+            "up": lambda: self._move_vertical(-1),
+            "down": lambda: self._move_vertical(1),
+            "left": lambda: self._move_horizontal(-1),
+            "right": lambda: self._move_horizontal(1),
+            "select": self.select,
+            "enter": self.select,
+            "back": self.back,
+            "escape": self.back,
+            "home": self.home,
+            "guide": self.open_guide,
+            "next_section": self.next_section,
+            "tab": self.next_section,
+            "prev_section": self.prev_section,
+            "backtab": self.prev_section,
+            "search": self.open_keyboard_for_section,
+            "slash": self.open_keyboard_for_section,
+            "channel_up": lambda: self._channel_step(1),
+            "channel_down": lambda: self._channel_step(-1),
+            "last_channel": self.last_channel,
+            "play_pause": self.play_pause,
+            "volume_up": lambda: self.adjust_volume(5),
+            "volume_down": lambda: self.adjust_volume(-5),
+            "mute": self.toggle_mute,
+            "subtitles": self.toggle_subtitles,
+            "favorite": self.toggle_favorite,
+            "bookmark": self.toggle_bookmark,
+            "refresh": self.refresh_youtube,
+            "toggle_eco": self.toggle_eco,
+        }
+        handler = handlers.get(key)
+        if handler is not None:
+            handler()
+
+    def type_char(self, char: str) -> None:
+        """Handle a physical printable character (used inside the on-screen keyboard)."""
+        if self.overlay == "keyboard" and len(char) == 1 and 32 <= ord(char) < 127:
+            self.keyboard["text"] = (str(self.keyboard.get("text") or "") + char)[:64]
+            self._notify("TYPE · ENTER SUBMIT · ESC CANCEL")
+
+    # -------------------------------------------------------------- focus movement
+    def _move_vertical(self, delta: int) -> None:
+        if self.section == "series":
+            rows = self.series_items()
+            if not rows:
+                return
+            self.series_index = _wrap_index(self.series_index + delta, len(rows))
+            self.episode_index = 0
+            return
+        if self.section == "movies" and self.library_query.strip():
+            pass
+        items = self.items_for_section()
+        if items:
+            self.set_focus(self.focus_index() + delta)
+            return
+        if self.section == "series":
+            return
+        if self.section == "settings":
+            rows = self.settings_rows()
+            if rows:
+                self.setting_index = _wrap_index(self.setting_index + delta, len(rows))
+
+    def _move_horizontal(self, delta: int) -> None:
+        if self.section == "youtube":
+            self.yt_tab = _wrap_index(self.yt_tab + delta, len(YT_TABS))
+            self.yt_index = 0
+            self._load_youtube_tab()
+            self._notify(f"YOUTUBE · {YT_TABS[self.yt_tab][1]}")
+            self.focus["youtube"] = 0
+            return
+        if self.section == "movies":
+            items = self.movie_items()
+            if not items:
+                return
+            cols = self.movie_columns()
+            row = self.focus_index() // cols
+            col = self.focus_index() % cols
+            max_row_start = ((len(items) - 1) // cols) * cols
+            target_row = min(row, max_row_start // cols)
+            row_items = min(cols, len(items) - target_row * cols)
+            new_col = _clamp(col + delta, 0, max(0, row_items - 1))
+            self.set_focus(target_row * cols + new_col)
+            return
+        if self.section == "series":
+            episodes = self.series_episode_items()
+            if episodes:
+                self.episode_index = _wrap_index(self.episode_index + delta, len(episodes))
+            return
+        if self.section == "settings":
+            self._cycle_setting(delta)
+            return
+        if self.section in ("stories", "news", "screensavers"):
+            return
+        if self.section == "myday":
+            return
+
+    def movie_columns(self) -> int:
+        return 4
+
+    # -------------------------------------------------------------- section select
+    def select(self) -> None:
+        if self.overlay == "keyboard":
+            self._activate_keyboard_key()
+            return
+        if self.overlay == "guide":
+            self._select_guide_channel()
+            return
+        if self.overlay == "remotes":
+            self._toggle_remote_profile()
+            return
+        if self.overlay == "screensaver":
+            self._toggle_screensaver_pause()
+            return
+        if self.overlay == "playback":
+            self._toggle_playback_pause()
+            return
+
+        if self.section == "live":
+            items = self.channel_items()
+            if not items:
+                self._notify("NO CHANNELS AVAILABLE")
+                return
+            self._open_channel_playback(items[self.focus_index()])
+        elif self.section == "movies":
+            items = self.movie_items()
+            if items:
+                self._open_playback_item(items[self.focus_index()])
+        elif self.section == "series":
+            episode = self.current_episode_item()
+            if episode is not None:
+                self._open_playback_item(episode)
+            else:
+                self._notify("NO EPISODES FOR THIS SERIES")
+        elif self.section == "youtube":
+            items = self.youtube_items()
+            if items:
+                self._open_youtube_item(items[self.focus_index()])
+        elif self.section == "stories":
+            items = self.story_items()
+            if items:
+                self._open_playback_item(items[self.focus_index()])
+        elif self.section == "news":
+            items = self.news_items()
+            if items:
+                self._open_playback_item(items[self.focus_index()])
+        elif self.section == "myday":
+            rows = self.dashboard_items()
+            if rows:
+                task = rows[self.focus_index()].extra.get("task")
+                if isinstance(task, dict):
+                    task["done"] = not bool(task.get("done"))
+                    self._notify(f"TASK {'DONE' if task['done'] else 'OPEN'}: {task['title']}")
+                self.set_focus(self.focus_index())
+        elif self.section == "vulnwatch":
+            items = self.vulnwatch_items()
+            if items:
+                self._open_playback_item(items[self.focus_index()])
+        elif self.section == "settings":
+            self._activate_setting()
+        elif self.section == "screensavers":
+            items = self.screensaver_items()
+            if items:
+                scene = str(items[self.focus_index()].extra.get("scene") or self.default_screensaver)
+                self.open_screensaver(scene)
+
+    def back(self) -> None:
+        if self.overlay == "keyboard":
+            self.overlay = None
+            self.keyboard = {}
+            self._notify("SEARCH CANCELLED")
+            return
+        if self.overlay == "guide":
+            self.overlay = self._guide_return_overlay
+            self._guide_return_overlay = None
+            if self.overlay == "playback" and not self.playback:
+                self.overlay = None
+            return
+        if self.overlay == "remotes":
+            self.overlay = None
+            return
+        if self.overlay == "screensaver":
+            self.overlay = None
+            self.screensaver = {}
+            self._notify("SCREENSAVER CLOSED")
+            return
+        if self.overlay == "playback":
+            self.overlay = None
+            self.playback = {}
+            self._notify("RETURNED TO MATTFLIX")
+            return
+        if self.section != "live":
+            self.section = "live"
+            self._sync_live_focus()
+            self._notify("BACK TO LIVE TV")
+        else:
+            self._notify("LIVE TV HOME")
+
+    # ---------------------------------------------------------------- playback overlay
+    def _open_playback_item(self, item: UIItem) -> None:
+        kind = item.kind
+        duration = 0.0
+        raw = item.extra.get("raw")
+        if kind in ("movie", "episode") and raw is not None:
+            duration = float(getattr(raw, "duration", 0.0) or 0.0)
+        self.playback = {
+            "kind": kind,
+            "item_id": item.id,
+            "title": item.title,
+            "subtitle": item.subtitle,
+            "meta": item.meta,
+            "description": item.description,
+            "badge": item.badge,
+            "artwork": item.artwork,
+            "url": item.url,
+            "embed_url": "",
+            "live": bool(item.live),
+            "duration": duration,
+            "position": 0.0,
+            "volume": int(self.playback.get("volume", 70)),
+            "muted": bool(self.playback.get("muted", False)),
+            "subtitles": bool(self.playback.get("subtitles", False)),
+            "paused": False,
+            "state": "PLAYBACK SURFACE READY · PROTOTYPE",
+            "note": "",
+        }
+        if kind == "movie":
+            self.playback["note"] = "Authorized local library movie. Native fullscreen mpv integrates in Phase 4 via the existing verified playback path."
+        elif kind == "episode":
+            self.playback["note"] = "Personal Cinema episode. Season/episode order and resume use the existing CinemaService in Phase 6."
+        elif kind == "story":
+            self.playback["note"] = "Original ASCII storytelling episode. The existing story engine renders this channel in Phase 6."
+        elif kind == "news":
+            self.playback["note"] = "Cached news headline readout. CH 18 news broadcast integrates in Phase 6."
+        elif kind == "vulnwatch_info":
+            self.playback["state"] = "READ-ONLY SLATE · NO SESSION STARTED"
+            self.playback["note"] = "The prototype never starts the interactive VulnWatch remote dashboard."
+        self.overlay = "playback"
+
+    def _open_channel_playback(self, item: UIItem) -> None:
+        raw = item.extra.get("raw") if isinstance(item.extra, Mapping) else item
+        if not isinstance(raw, Mapping):
+            raw = self.current_channel_item()
+        key = str(raw.get("key") or self.tuned_channel)
+        number = str(raw.get("number") or "0")
+        name = str(raw.get("name") or key)
+        program_title, program_desc = self._channel_program(raw)
+        if key != self.tuned_channel:
+            self.previous_channel = self.tuned_channel
+            self.tuned_channel = key
+        self.section = "live"
+        self._sync_live_focus()
+        self.playback = {
+            "kind": "channel",
+            "item_id": f"channel:{key}",
+            "title": name,
+            "subtitle": f"CH {number.zfill(2)} · {raw.get('station', '')}",
+            "meta": f"NOW: {program_title}",
+            "description": program_desc or str(raw.get("tagline") or ""),
+            "badge": "LIVE TV" if raw.get("category") == "live" else "ORIGINAL ASCII",
+            "artwork": "backdrop",
+            "url": "",
+            "embed_url": "",
+            "live": True,
+            "duration": 0.0,
+            "position": 0.0,
+            "volume": int(self.playback.get("volume", 70)),
+            "muted": bool(self.playback.get("muted", False)),
+            "subtitles": bool(self.playback.get("subtitles", False)),
+            "paused": bool(self.playback.get("paused", False)) if self.overlay == "playback" else False,
+            "state": "LIVE PLAYBACK SURFACE · PROTOTYPE",
+            "note": "Lightweight painted preview. The existing channel engine renders this channel in the unified window in Phase 6.",
+            "channel_key": key,
+            "channel_number": number,
+        }
+        self.overlay = "playback"
+
+    def _open_youtube_item(self, item: UIItem) -> None:
+        if item.kind == "youtube_info":
+            if not item.url:
+                self._notify("PRESS / TO SEARCH YOUTUBE")
+                return
+            self.playback = {
+                "kind": "youtube",
+                "item_id": item.id,
+                "title": item.title,
+                "subtitle": item.subtitle,
+                "meta": item.meta,
+                "description": item.description,
+                "badge": "OFFICIAL YOUTUBE",
+                "artwork": "backdrop",
+                "url": item.url,
+                "embed_url": "",
+                "live": False,
+                "duration": 0.0,
+                "position": 0.0,
+                "volume": int(self.playback.get("volume", 70)),
+                "muted": bool(self.playback.get("muted", False)),
+                "subtitles": bool(self.playback.get("subtitles", False)),
+                "paused": False,
+                "state": "MANAGED OFFICIAL WINDOW READY · PHASE 5",
+                "note": "Guest mode opens the official YouTube search page in managed fullscreen Chromium and returns to MattFlix with selection preserved.",
+            }
+            self.overlay = "playback"
+            return
+
+        video_id = str(item.extra.get("video_id") or "")
+        fixture = bool(item.extra.get("fixture", False))
+        embed_url = ""
+        if video_id:
+            try:
+                from youtube_official import youtube_embed_url
+
+                embed_url = youtube_embed_url(video_id)
+            except Exception:
+                embed_url = ""
+        if fixture:
+            state = "SAMPLE ITEM · FICTIONAL DATA · NO PLAYBACK"
+            note = "Fixture data only. Real YouTube results open in the official embedded player where permitted, or in a managed fullscreen Chromium window with automatic return."
+        else:
+            state = "OFFICIAL YOUTUBE EMBED READY · PHASE 5"
+            note = "Official embed URL is used where YouTube permits embedding. If embedding is unavailable, a managed fullscreen official Chromium window provides remote navigation and automatic return to MattFlix."
+        self.playback = {
+            "kind": "youtube",
+            "item_id": item.id,
+            "title": item.title,
+            "subtitle": item.subtitle,
+            "meta": item.meta,
+            "description": item.description,
+            "badge": "LIVE" if item.live else "OFFICIAL YOUTUBE",
+            "artwork": "thumb",
+            "url": item.url,
+            "embed_url": embed_url,
+            "live": bool(item.live),
+            "duration": 0.0,
+            "position": 0.0,
+            "volume": int(self.playback.get("volume", 70)),
+            "muted": bool(self.playback.get("muted", False)),
+            "subtitles": bool(self.playback.get("subtitles", False)),
+            "paused": False,
+            "state": state,
+            "note": note,
+            "video_id": video_id,
+            "fixture": fixture,
+        }
+        self.overlay = "playback"
+
+    def _key_playback(self, key: str) -> None:
+        if key in ("back", "escape"):
+            self.back()
+        elif key == "home":
+            self.home()
+        elif key == "guide":
+            self.open_guide()
+        elif key in ("select", "enter", "play_pause"):
+            self._toggle_playback_pause()
+        elif key == "left":
+            self._seek_playback(-10)
+        elif key == "right":
+            self._seek_playback(10)
+        elif key == "up":
+            self.adjust_volume(5)
+        elif key == "down":
+            self.adjust_volume(-5)
+        elif key == "volume_up":
+            self.adjust_volume(5)
+        elif key == "volume_down":
+            self.adjust_volume(-5)
+        elif key == "mute":
+            self.toggle_mute()
+        elif key == "subtitles":
+            self.toggle_subtitles()
+        elif key == "favorite":
+            self.toggle_favorite()
+        elif key == "channel_up":
+            self._channel_step(1)
+        elif key == "channel_down":
+            self._channel_step(-1)
+        elif key == "last_channel":
+            self.last_channel()
+
+    def _toggle_playback_pause(self) -> None:
+        self.playback["paused"] = not bool(self.playback.get("paused", False))
+        if self.playback.get("paused"):
+            self.playback["state"] = "PAUSED · INTEGRATED OVERLAY"
+            self._notify("PLAYBACK PAUSED")
+        else:
+            kind = self.playback.get("kind")
+            if kind == "channel":
+                self.playback["state"] = "LIVE PLAYBACK SURFACE · PROTOTYPE"
+            elif kind == "youtube":
+                self.playback["state"] = "SAMPLE ITEM · FICTIONAL DATA · NO PLAYBACK" if self.playback.get("fixture") else "OFFICIAL YOUTUBE EMBED READY · PHASE 5"
+            else:
+                self.playback["state"] = "PLAYBACK SURFACE READY · PROTOTYPE"
+            self._notify("PLAYBACK RESUMED")
+
+    def _seek_playback(self, delta: float) -> None:
+        if self.playback.get("live"):
+            self._notify("LIVE PLAYBACK · SEEK NOT AVAILABLE")
+            return
+        duration = float(self.playback.get("duration") or 0.0)
+        position = float(self.playback.get("position") or 0.0) + delta
+        if duration > 0:
+            position = max(0.0, min(duration, position))
+        else:
+            position = max(0.0, position)
+        self.playback["position"] = position
+        self._notify(f"SEEK {format_clock(position)}" + (f" / {format_clock(duration)}" if duration else ""))
+
+    def adjust_volume(self, delta: int) -> None:
+        current = int(self.playback.get("volume", 70)) if self.playback else 70
+        current = _clamp(current + int(delta), 0, 100)
+        if self.playback:
+            self.playback["volume"] = current
+            self.playback["muted"] = False
+        self._notify(f"VOLUME {current}%")
+
+    def toggle_mute(self) -> None:
+        if self.playback:
+            self.playback["muted"] = not bool(self.playback.get("muted", False))
+            muted = self.playback["muted"]
+        else:
+            muted = True
+            self.playback["muted"] = True
+        self._notify("MUTED" if muted else "SOUND ON")
+
+    def toggle_subtitles(self) -> None:
+        if self.playback:
+            self.playback["subtitles"] = not bool(self.playback.get("subtitles", False))
+            on = self.playback["subtitles"]
+        else:
+            on = True
+        self._notify("SUBTITLES ON" if on else "SUBTITLES OFF")
+
+    def play_pause(self) -> None:
+        if self.overlay == "playback":
+            self._toggle_playback_pause()
+        else:
+            self.select()
+
+    def toggle_favorite(self) -> None:
+        item_id = self.current_id()
+        if not item_id:
+            self._notify("NOTHING TO FAVORITE")
+            return
+        if item_id in self.favorites:
+            self.favorites.remove(item_id)
+            self._notify("REMOVED FROM FAVORITES")
+        else:
+            self.favorites.add(item_id)
+            self._notify("ADDED TO FAVORITES")
+
+    def toggle_bookmark(self) -> None:
+        if self.overlay != "playback" and self.section == "youtube":
+            items = self.youtube_items()
+            if items:
+                item = items[self.focus_index()]
+                if item.kind == "youtube" and not item.extra.get("fixture"):
+                    raw = item.extra.get("raw")
+                    if raw is not None and self.youtube is not None and self.allow_service_writes:
+                        try:
+                            added = bool(self.youtube.toggle_bookmark(raw))
+                            self._notify("BOOKMARK ADDED" if added else "BOOKMARK REMOVED")
+                            self._load_youtube_tab()
+                            return
+                        except Exception as exc:
+                            self._notify(f"BOOKMARK FAILED: {type(exc).__name__}")
+                            return
+                self.toggle_favorite()
+                return
+        self._notify("BOOKMARKS ARE AVAILABLE IN YOUTUBE")
+
+    def refresh_youtube(self) -> None:
+        if self.section == "youtube" or self.overlay == "playback" and self.playback.get("kind") == "youtube":
+            self._load_youtube_tab()
+            self._notify("YOUTUBE REFRESHED")
+            return
+        self._notify("REFRESH IS AVAILABLE IN YOUTUBE")
+
+    # ---------------------------------------------------------------- channel tuning
+    def _channel_step(self, delta: int) -> None:
+        items = self._channels
+        if not items:
+            return
+        keys = [str(item.get("key") or "") for item in items]
+        current = self.tuned_channel if self.tuned_channel in keys else keys[0]
+        index = keys.index(current)
+        key = keys[_wrap_index(index + delta, len(keys))]
+        self._tune_channel_key(key)
+
+    def _press_digit(self, digit: str) -> None:
+        if not digit.isdigit():
+            return
+        now = self.clock()
+        if self.digit_buffer and now - self._digit_changed_at > 1.2:
+            self.digit_buffer = ""
+        buffer = (self.digit_buffer + digit)[-2:]
+        self.digit_buffer = buffer
+        self._digit_changed_at = now
+        matches = self._channels_with_prefix(buffer)
+        exact = [item for item in self._channels if str(item.get("number")) == buffer]
+        longer = any(str(item.get("number", "")).startswith(buffer) and str(item.get("number")) != buffer for item in self._channels)
+        if exact and (len(buffer) == 2 or not longer):
+            self.commit_digits()
+        elif not matches:
+            self._notify(f"NO CHANNEL {buffer}")
+        else:
+            self._notify(f"CHANNEL INPUT: {buffer} · ENTER TO TUNE")
+
+    def _channels_with_prefix(self, prefix: str) -> List[Dict[str, Any]]:
+        return [item for item in self._channels if str(item.get("number", "")).startswith(prefix)]
+
+    def commit_digits(self) -> bool:
+        buffer = self.digit_buffer
+        self.digit_buffer = ""
+        if not buffer:
+            return False
+        exact = [item for item in self._channels if str(item.get("number")) == buffer]
+        if exact:
+            self._tune_channel_key(str(exact[0].get("key") or ""))
+            return True
+        matches = self._channels_with_prefix(buffer)
+        if matches:
+            self._tune_channel_key(str(matches[0].get("key") or ""))
+            return True
+        self._notify(f"NO CHANNEL {buffer}")
+        return False
+
+    def _tune_channel_key(self, key: str) -> None:
+        item = self._channel_by_key.get(key)
+        if item is None:
+            return
+        self.previous_channel = self.tuned_channel if self.tuned_channel != key else self.previous_channel
+        self.tuned_channel = key
+        self.digit_buffer = ""
+        self.section = "live"
+        number = str(item.get("number") or "")
+        name = str(item.get("name") or key)
+        self._open_channel_playback(UIItem(
+            id=f"channel:{key}", title=name, subtitle=f"CH {number.zfill(2)}", kind="channel",
+            number=number, live=True, extra={"key": key, "raw": dict(item)},
+        ))
+        self._notify(f"TUNED TO CH {number.zfill(2)} · {name.upper()}")
+
+    def last_channel(self) -> None:
+        if not self.previous_channel or self.previous_channel == self.tuned_channel:
+            self._notify("NO LAST CHANNEL")
+            return
+        target = self.previous_channel
+        self.previous_channel = self.tuned_channel
+        self._tune_channel_key(target)
+        self._notify("LAST CHANNEL")
+
+    # ---------------------------------------------------------------- on-screen keyboard
+    def open_keyboard_for_section(self) -> None:
+        target = {
+            "youtube": "youtube",
+            "live": "live",
+            "movies": "movies",
+            "series": "series",
+        }.get(self.section, "youtube")
+        self.open_keyboard(target)
+
+    def open_keyboard(self, target: str = "youtube") -> None:
+        title = {
+            "youtube": "SEARCH YOUTUBE",
+            "live": "FIND A CHANNEL",
+            "movies": "SEARCH MOVIES",
+            "series": "SEARCH TV SERIES",
+        }.get(target, "SEARCH")
+        existing = {
+            "youtube": self.yt_query,
+            "live": self.live_query,
+            "movies": self.library_query,
+            "series": self.series_query,
+        }.get(target, "")
+        self.keyboard = {
+            "target": target,
+            "title": title,
+            "text": existing,
+            "row": 0,
+            "col": 0,
+        }
+        self.overlay = "keyboard"
+        self._notify(f"{title} · TYPE OR USE ARROWS")
+
+    def keyboard_grid(self) -> Tuple[Tuple[str, ...], ...]:
+        return KEYBOARD_ROWS
+
+    def _move_keyboard(self, d_row: int, d_col: int) -> None:
+        grid = self.keyboard_grid()
+        row = _clamp(int(self.keyboard.get("row", 0)) + d_row, 0, len(grid) - 1)
+        col = int(self.keyboard.get("col", 0)) + d_col
+        if d_row == 0:
+            if d_col > 0 and col >= len(grid[row]):
+                row = _wrap_index(row + 1, len(grid))
+                col = 0
+            elif d_col < 0 and col < 0:
+                row = _wrap_index(row - 1, len(grid))
+                col = len(grid[row]) - 1
+        col = _clamp(col, 0, len(grid[row]) - 1)
+        self.keyboard["row"] = row
+        self.keyboard["col"] = col
+
+    def _key_keyboard(self, key: str) -> None:
+        if key in ("back", "escape"):
+            self.overlay = None
+            self.keyboard = {}
+            self._notify("SEARCH CANCELLED")
+        elif key == "up":
+            self._move_keyboard(-1, 0)
+        elif key == "down":
+            self._move_keyboard(1, 0)
+        elif key == "left":
+            self._move_keyboard(0, -1)
+        elif key == "right":
+            self._move_keyboard(0, 1)
+        elif key in ("select", "enter"):
+            self._activate_keyboard_key()
+        elif key == "backspace":
+            self.keyboard["text"] = str(self.keyboard.get("text") or "")[:-1]
+
+    def _activate_keyboard_key(self) -> None:
+        grid = self.keyboard_grid()
+        row = _clamp(int(self.keyboard.get("row", 0)), 0, len(grid) - 1)
+        col = _clamp(int(self.keyboard.get("col", 0)), 0, len(grid[row]) - 1)
+        label = grid[row][col]
+        text = str(self.keyboard.get("text") or "")
+        if label == "SPACE":
+            self.keyboard["text"] = (text + " ")[:64]
+        elif label == "BACKSPACE":
+            self.keyboard["text"] = text[:-1]
+        elif label == "CLEAR":
+            self.keyboard["text"] = ""
+        elif label == "CANCEL":
+            self.overlay = None
+            self.keyboard = {}
+            self._notify("SEARCH CANCELLED")
+        elif label == "SEARCH":
+            self._submit_keyboard(text)
+        else:
+            self.keyboard["text"] = (text + label)[:64]
+
+    def _submit_keyboard(self, text: str) -> None:
+        target = str(self.keyboard.get("target") or "youtube")
+        query = _SPACES.sub(" ", str(text or "")).strip()[:64]
+        self.overlay = None
+        self.keyboard = {}
+        if target == "youtube":
+            self.yt_query = query
+            self.yt_tab = 0
+            self.yt_index = 0
+            self.focus["youtube"] = 0
+            self.section = "youtube"
+            self._load_youtube_tab()
+            self._notify(f"YOUTUBE SEARCH: {query or 'EMPTY'}")
+        elif target == "live":
+            self.live_query = query
+            self.section = "live"
+            self.set_focus(0)
+            self._notify(f"CHANNEL FIND: {query or 'ALL'}")
+        elif target == "movies":
+            self.library_query = query
+            self.section = "movies"
+            self.set_focus(0)
+            self._notify(f"MOVIE SEARCH: {query or 'ALL'}")
+        elif target == "series":
+            self.series_query = query
+            self.section = "series"
+            self.series_index = 0
+            self.episode_index = 0
+            self._notify(f"SERIES SEARCH: {query or 'ALL'}")
+
+    # --------------------------------------------------------------------- guide
+    def open_guide(self) -> None:
+        if self.overlay == "guide":
+            return
+        self._guide_return_overlay = self.overlay
+        self.overlay = "guide"
+        self.guide_index = 0
+        rows = self.guide_rows()
+        for index, item in enumerate(rows):
+            if item.extra.get("key") == self.tuned_channel:
+                self.guide_index = index
+                break
+        self._notify("MATTFLIX GUIDE")
+
+    def guide_rows(self) -> List[UIItem]:
+        import channels
+
+        key, _label = GUIDE_CATEGORIES[_wrap_index(self.guide_category, len(GUIDE_CATEGORIES))]
+        category = None if key == "all" else key
+        rows = channels.guide_items(False, category) if category else channels.guide_items(False)
+        result: List[UIItem] = []
+        for item in rows:
+            info = dict(item)
+            key_name = str(info.get("key") or "")
+            program_title, _desc = self._channel_program(info)
+            result.append(UIItem(
+                id=f"guide:{key_name}", title=str(info.get("name") or key_name),
+                subtitle=f"CH {str(info.get('number') or '').zfill(2)} · {info.get('station', '')}",
+                meta=f"NOW: {program_title}", description=str(info.get("tagline") or ""),
+                badge=str(info.get("category") or "channel").upper(), artwork="none",
+                kind="channel", number=str(info.get("number") or ""), live=True,
+                extra={"key": key_name, "raw": info},
+            ))
+        return result
+
+    def guide_category_label(self) -> str:
+        return GUIDE_CATEGORIES[_wrap_index(self.guide_category, len(GUIDE_CATEGORIES))][1]
+
+    def _key_guide(self, key: str) -> None:
+        if key in ("back", "escape", "guide"):
+            self.overlay = self._guide_return_overlay
+            self._guide_return_overlay = None
+            if self.overlay == "playback" and not self.playback:
+                self.overlay = None
+            return
+        rows = self.guide_rows()
+        if key == "up":
+            self.guide_index = _wrap_index(self.guide_index - 1, len(rows)) if rows else 0
+        elif key == "down":
+            self.guide_index = _wrap_index(self.guide_index + 1, len(rows)) if rows else 0
+        elif key == "left":
+            self.guide_category = _wrap_index(self.guide_category - 1, len(GUIDE_CATEGORIES))
+            self.guide_index = 0
+            self._notify(f"GUIDE · {self.guide_category_label()}")
+        elif key == "right":
+            self.guide_category = _wrap_index(self.guide_category + 1, len(GUIDE_CATEGORIES))
+            self.guide_index = 0
+            self._notify(f"GUIDE · {self.guide_category_label()}")
+        elif key in ("select", "enter"):
+            self._select_guide_channel()
+        elif key == "home":
+            self.home()
+
+    def _select_guide_channel(self) -> None:
+        rows = self.guide_rows()
+        if not rows:
+            return
+        item = rows[_wrap_index(self.guide_index, len(rows))]
+        key = str(item.extra.get("key") or "")
+        self._guide_return_overlay = None
+        self.overlay = None
+        if key:
+            self._tune_channel_key(key)
+
+    # ------------------------------------------------------------------- remotes
+    def remote_rows(self) -> List[Dict[str, Any]]:
+        rows: List[Dict[str, Any]] = []
+        profiles = []
+        if self._remotes is not None:
+            try:
+                profiles = list(self._remotes.list_profiles())
+            except Exception:
+                profiles = []
+        seen = set()
+        for profile in profiles:
+            pid = str(getattr(profile, "profile_id", "remote"))
+            seen.add(pid)
+            rows.append({
+                "id": pid,
+                "name": str(getattr(profile, "name", pid)),
+                "kind": str(getattr(profile, "kind", "remote")),
+                "transport": str(getattr(profile, "transport", "")),
+                "enabled": bool(self.remote_enabled.get(pid, False)),
+                "calibrated": bool(getattr(profile, "calibrated", True)),
+            })
+        for pid, name in (("spotlight", "Logitech Spotlight"), ("g60s_pro", "G60S Pro air mouse"), ("cardputer", "MattFlix Remote (Cardputer ADV)")):
+            if pid not in seen:
+                rows.append({"id": pid, "name": name, "kind": "remote", "transport": "", "enabled": bool(self.remote_enabled.get(pid, True)), "calibrated": True})
+        return rows
+
+    def open_remotes(self) -> None:
+        self.remotes_index = 0
+        self.overlay = "remotes"
+        self._notify("BLUETOOTH & REMOTES")
+
+    def _key_remotes(self, key: str) -> None:
+        if key in ("back", "escape"):
+            self.overlay = None
+            return
+        rows = self.remote_rows()
+        if not rows:
+            return
+        if key == "up":
+            self.remotes_index = _wrap_index(self.remotes_index - 1, len(rows))
+        elif key == "down":
+            self.remotes_index = _wrap_index(self.remotes_index + 1, len(rows))
+        elif key in ("select", "enter"):
+            self._toggle_remote_profile()
+
+    def _toggle_remote_profile(self) -> None:
+        rows = self.remote_rows()
+        if not rows:
+            return
+        row = rows[_wrap_index(self.remotes_index, len(rows))]
+        pid = row["id"]
+        self.remote_enabled[pid] = not bool(self.remote_enabled.get(pid, False))
+        state = "ENABLED" if self.remote_enabled[pid] else "DISABLED"
+        self._notify(f"{row['name'].upper()} {state} (PROTOTYPE ONLY)")
+
+    # ------------------------------------------------------------------ screensaver
+    def open_screensaver(self, scene: str = "") -> None:
+        valid = {key for key, _name, _desc in SCREENSAVER_SCENES}
+        chosen = scene if scene in valid else self.default_screensaver
+        if chosen not in valid:
+            chosen = SCREENSAVER_SCENES[0][0]
+        self.screensaver = {"scene": chosen, "paused": False}
+        self.overlay = "screensaver"
+        self._notify(f"SCREENSAVER · {chosen.replace('_', ' ').upper()}")
+
+    def screensaver_scene(self) -> str:
+        return str(self.screensaver.get("scene") or self.default_screensaver)
+
+    def _key_screensaver(self, key: str) -> None:
+        if key in ("back", "escape"):
+            self.back()
+        elif key in ("left", "right"):
+            keys = [key_name for key_name, _n, _d in SCREENSAVER_SCENES]
+            index = keys.index(self.screensaver_scene()) if self.screensaver_scene() in keys else 0
+            index = _wrap_index(index + (1 if key == "right" else -1), len(keys))
+            self.screensaver["scene"] = keys[index]
+            self._notify(f"SCREENSAVER · {keys[index].replace('_', ' ').upper()}")
+        elif key in ("select", "enter", "play_pause"):
+            self._toggle_screensaver_pause()
+
+    def _toggle_screensaver_pause(self) -> None:
+        self.screensaver["paused"] = not bool(self.screensaver.get("paused", False))
+        self._notify("SCREENSAVER PAUSED" if self.screensaver["paused"] else "SCREENSAVER RESUMED")
+
+    # -------------------------------------------------------------------- settings
+    def cycle_setting(self, row_id: str, delta: int = 1) -> None:
+        if row_id == "eco":
+            self.eco_mode = not self.eco_mode
+            self._notify(f"ECO MODE {'ON' if self.eco_mode else 'OFF'}")
+            return
+        if row_id == "engine":
+            modes = ("mpv", "chromium", "vlc")
+            index = modes.index(self.playback_engine) if self.playback_engine in modes else 0
+            self.playback_engine = modes[_wrap_index(index + delta, len(modes))]
+            self._notify(f"PLAYBACK ENGINE: {self.playback_engine.upper()}")
+            return
+        if row_id == "screensaver":
+            keys = [key for key, _name, _desc in SCREENSAVER_SCENES]
+            index = keys.index(self.default_screensaver) if self.default_screensaver in keys else 0
+            self.default_screensaver = keys[_wrap_index(index + delta, len(keys))]
+            self._notify(f"DEFAULT SCREENSAVER: {self.default_screensaver.replace('_', ' ').upper()}")
+
+    def _cycle_setting(self, delta: int) -> None:
+        row = self.current_setting_row()
+        if row is not None:
+            self.cycle_setting(row["id"], delta)
+
+    def _activate_setting(self) -> None:
+        row = self.current_setting_row()
+        if row is None:
+            return
+        rid = row["id"]
+        if rid in ("eco", "engine", "screensaver"):
+            self.cycle_setting(rid, 1)
+        elif rid == "remotes":
+            self.open_remotes()
+        elif rid == "youtube":
+            self.go_section("youtube")
+        elif rid == "about":
+            self._notify(f"MATTFLIX {VERSION.upper()} · PYQT6 FRONTEND · PYTHON ENGINE")
+        elif rid == "privacy":
+            self._notify("SECRETS STAY IN PRIVATE FILES · NEVER IN GIT OR LOGS")
+        elif rid == "theme":
+            self._notify("MIDNIGHT THEME IS LOCKED · TRUE BLACK")
+
+    def toggle_eco(self) -> None:
+        self.eco_mode = not self.eco_mode
+        self._notify(f"ECO MODE {'ON' if self.eco_mode else 'OFF'}")
+
+    # ------------------------------------------------------------------- summary
+    def snapshot(self) -> Dict[str, Any]:
+        """Small read-only view used by tests and diagnostics."""
+        return {
+            "version": VERSION,
+            "section": self.section,
+            "overlay": self.overlay,
+            "tuned_channel": self.tuned_channel,
+            "previous_channel": self.previous_channel,
+            "digit_buffer": self.digit_buffer,
+            "yt_tab": YT_TABS[_wrap_index(self.yt_tab, len(YT_TABS))][0],
+            "yt_query": self.yt_query,
+            "eco_mode": self.eco_mode,
+            "focus": self.focus_index() if self.overlay is None else None,
+            "favorites": sorted(self.favorites),
+            "notice": self.notice,
+        }
