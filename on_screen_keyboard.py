@@ -328,8 +328,13 @@ class OnScreenKeyboard:
         key_rows = rows[:3]
         action_row = rows[-1]
         start_y = prompt_y + 2
+        # A full keyboard needs about 10 rows.  On very small terminals the
+        # key rows are still drawn and only the header/footer are compact.
+        # On small heights only one key row plus the action row fit; the
+        # keyboard stays usable and the text line remains visible.
         # Draw key rows with two-cell spacing when space allows, otherwise one.
         step_y = 2 if (start_y + 3 * 2 + 3) <= (y + box_h - 2) else 1
+        # Use the full key rows that fit: the action row is always the last.
         for idx, keys in enumerate(key_rows[:3]):
             if start_y + idx * step_y >= y + box_h - 2:
                 break

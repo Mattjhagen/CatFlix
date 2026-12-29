@@ -12,7 +12,10 @@ from __future__ import annotations
 import curses
 import textwrap
 import time
-from on_screen_keyboard import BACK_KEYS, OK_KEYS, OnScreenKeyboard
+from on_screen_keyboard import (
+    BACK_KEYS, DOWN_KEYS, END_KEYS, HOME_KEYS, LEFT_KEYS, OK_KEYS,
+    OnScreenKeyboard, PDN_KEYS, PGUP_KEYS, RIGHT_KEYS, UP_KEYS,
+)
 
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -104,6 +107,7 @@ class YouTubeApp:
         self.list_scroll = 0
         self.on_screen_keyboard: Optional[OnScreenKeyboard] = None
         self._on_screen_keyboard_return_browse = False
+        self.keyboard_follows_physical = True
 
     def _ensure_keyboard(self) -> OnScreenKeyboard:
         if self.on_screen_keyboard is None:
@@ -212,6 +216,8 @@ class YouTubeApp:
         clean = normalize_search_query(self.tab_query.get(key, ""))
         if key == "search":
             self.last_query = clean
+            self.query = clean
+            self.query_before = clean
         result: YouTubeResult
         if key == "search":
             if clean:
@@ -265,14 +271,17 @@ class YouTubeApp:
         self.query = ""
         self.mode = "query"
         # Search is always reachable with directional keys, OK and Back only.
-        self._ensure_keyboard().open(self.query)
 
     def _finish_query(self) -> None:
         clean = normalize_search_query(self.query)
         self.mode = "browse"
         self.on_screen_keyboard = None
         self.query = clean
+        self.query_before = clean
+        self.tab_query[TABS[self.tab_index][0]] = clean
         self._load_tab(self.tab_index, query=clean)
+        # Keep the query visible in the status bar after a search.  The
+        # search screen shows the last query while it is in browse mode.
 
     def _cancel_query(self) -> None:
         self.mode = "browse"
@@ -316,18 +325,53 @@ class YouTubeApp:
         # limited to arrows, OK/Enter and Back/Escape so a physical keyboard
         # cannot bypass the remote-first flow.
         keyboard = self._ensure_keyboard()
-        if keyboard.active:
-            action = keyboard.handle_key(key)
-            if action == "submit":
+        if self.mode == "query":
+            # The keyboard is the input surface: arrow keys move its selection,
+            # Enter submits, Back cancels, and characters type into the query.
+            if keyboard.active:
+                action = keyboard.handle_key(key)
+                if action == "submit":
+                    self.query = keyboard.capture()
+                    self._finish_query()
+                    return None
+                if action == "cancel":
+                    self._cancel_query()
+                    return None
+                if action == "char":
+                    self.query = keyboard.capture()
+                    self.query_before = self.query
+                return None
+            if 32 <= key <= 126:
+                # Physical typing appends a character and keeps the cursor at
+                # the end.  The keyboard stays active for remote navigation.
+                if key == ord(" "):
+                    self.query = self.query + " "
+                else:
+                    self.query = self.query + chr(key)
+                self.query_before = self.query
+                keyboard.text = self.query
+                keyboard.cursor = len(self.query)
+                return None
+            if key in OK_KEYS:
+                keyboard.open(self.query)
                 self.query = keyboard.capture()
                 self._finish_query()
                 return None
-            if action == "cancel":
+            if key in BACK_KEYS:
+                keyboard.open(self.query)
+                keyboard.handle_key(27)
                 self._cancel_query()
                 return None
-            if action == "char":
-                self.query = keyboard.capture()
-            return None
+            if key == curses.KEY_HOME or key in (ord("g"), ord("G")):
+                return {"action": "home"}
+            if key == 27:
+                self._cancel_query()
+                return None
+            if key in UP_KEYS or key in DOWN_KEYS or key in LEFT_KEYS or key in RIGHT_KEYS or key in PGUP_KEYS or key in PDN_KEYS or key in HOME_KEYS or key in END_KEYS:
+                keyboard.open(self.query)
+                keyboard.handle_key(key)
+                return None
+            return self._legacy_query_text(key)
         if key == curses.KEY_HOME:
             return {"action": "home"}
         if key == 27:
@@ -346,6 +390,16 @@ class YouTubeApp:
             # Physical typing is ignored while the remote-first keyboard is open.
             return None
         return None
+
+    def _legacy_query_text(self, key: int) -> str:
+        if key == curses.KEY_BACKSPACE or key in (8, 127):
+            return self.query[:-1]
+        if key == 21:  # Ctrl-U
+            return ""
+        if 32 <= key <= 126:
+            if display_width(self.query) < 120:
+                return self.query + chr(key)
+        return self.query
 
     def _handle_details_key(self, key: int) -> Optional[Dict[str, Any]]:
         item = self.details_item

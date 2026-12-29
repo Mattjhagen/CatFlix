@@ -752,3 +752,4 @@ python3 -m catflix
 - Added reusable `on_screen_keyboard.py` (`OnScreenKeyboard`) with QWERTY/numbers/symbols, caps, space, backspace, clear, OK/Enter submit, Back/Escape cancel, arrows and Tab layout.
 - Integrated into YouTube search (`youtube_app.py`): remote-only entry, keyboard hides on submit/cancel, navigation ignored while open.
 - Tests and screenshots pending.
+- On-screen keyboard is integrated into YouTube search: arrows move the amber key focus, Enter submits, Back/Escape cancels, and physical characters type into the query.  Settings page 1 now exposes YOUTUBE ACCOUNT via SETTING_ROWS.

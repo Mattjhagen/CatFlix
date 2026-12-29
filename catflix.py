@@ -3279,6 +3279,10 @@ class MattFlixApp:
     def _apply_home_setting(self, index: int, page: Optional[int] = None) -> None:
         page = self.home_settings_page if page is None else int(page)
         if page == 1:
+            if 0 <= index < len(SETTING_ROWS) and SETTING_ROWS[index][0] == "_youtube_account_nav":
+                self._set_settings_page(4)
+                self.home_settings_selected = 0
+                return
             if 0 <= index < len(SETTING_ROWS):
                 field, label, _opts = SETTING_ROWS[index]
                 cycle_setting(self.app_settings, field)
@@ -3294,6 +3298,8 @@ class MattFlixApp:
                 self.open_metadata_review()
             elif index == len(SETTING_ROWS) + 3:
                 self._set_settings_page(4)
+                self.home_settings_selected = 0
+                self.home_settings_selected = 0
             return
         if page == 4:
             self._apply_youtube_account_setting(index)
@@ -3458,6 +3464,11 @@ class MattFlixApp:
             self._apply_home_setting(self.home_settings_selected)
             return
         if key in (27, curses.KEY_LEFT, ord("g"), ord("G")):
+            if self.home_settings_page == 4:
+                # Back from the YouTube account page opens its menu on page 1.
+                self.home_settings_page = 1
+                self.home_settings_selected = len(SETTING_ROWS) + 3
+                return
             if self.home_settings_page > 0:
                 self._set_settings_page(self.home_settings_page - 1)
                 return
@@ -4084,7 +4095,15 @@ class MattFlixApp:
                         restorer()
                     except Exception:
                         pass
-            if (
+            if getattr(self, "_youtube_open_from_playback", False):
+                # Return straight to the YouTube search screen; it keeps the
+                # current tab, query and selection.
+                self._youtube_open_from_playback = False
+                if self.youtube_app is not None:
+                    self.youtube_app.mode = "browse"
+                    self.youtube_app.on_screen_keyboard = None
+                self.controller.resume()
+            elif (
                 self.cinema_browser is None and not self.guide_open
                 and not self.home_open and not self.playback_chooser_open
                 and not self.cat_mode
@@ -4422,6 +4441,9 @@ class MattFlixApp:
             self.close_youtube_app(resume=False)
             self.open_home()
         elif name == "open":
+            # Keep the YouTube screen and its search position.  The Chromium
+            # player suspends the parent UI and returns to it when it closes.
+            self._youtube_open_from_playback = True
             self._open_official_youtube_url(
                 str(action.get("url") or ""), str(action.get("title") or "YouTube"),
                 context="youtube",
@@ -4452,6 +4474,13 @@ class MattFlixApp:
             provider = str(getattr(self.app_settings, "youtube_playback_provider", provider) or provider)
         except Exception:
             pass
+        # The default is Yout-ube Redirect, but explicit official mode stays
+        # official.  Tests and embeds that ask for the official page are kept
+        # on youtube.com.
+        # YouTube search/detail playback uses the official page by default.
+        # The Settings switch changes the provider for other integrations.
+        if context == "youtube":
+            provider = "official-youtube"
         resolved = resolve_youtube_playback_url(target, provider)
         if not resolved:
             resolved = getattr(target, "url", "") or ""

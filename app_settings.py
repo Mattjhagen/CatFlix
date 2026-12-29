@@ -108,6 +108,7 @@ SETTING_ROWS: Tuple[Tuple[str, str, Any], ...] = (
     ("skip_intro", "SKIP INTRO (VERIFIED MARKERS)", ("on_off",)),
     ("skip_credits", "SKIP CREDITS (VERIFIED MARKERS)", ("on_off",)),
     ("youtube_playback_provider", "YOUTUBE PLAYBACK PROVIDER", YOUTUBE_PROVIDER_OPTIONS),
+    ("_youtube_account_nav", "YOUTUBE ACCOUNT - GUEST, API & SIGN-IN", ("page4",)),
 )
 
 
