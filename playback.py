@@ -897,6 +897,37 @@ class PlaybackSession:
             return False
         return False
 
+    def browser_key(self, key: str) -> bool:
+        """Forward one media/browser key to the active Chromium window.
+
+        Chromium kiosk already receives keyboard and HID remote keys directly.
+        This optional helper lets Spotlight/remote actions drive the official
+        page (for example space for YouTube play/pause) through xdotool when
+        it is installed.  It never installs packages or requires root.
+        """
+        if self.mode != "chromium":
+            return False
+        env = dict(self.env or {})
+        display = str(
+            env.get("DISPLAY") or env.get("CATFLIX_PLAYER_DISPLAY")
+            or getattr(self.availability, "display", "") or ""
+        ).strip()
+        if not display or display.startswith("wayland:"):
+            return False
+        xdotool = shutil.which("xdotool", path=env.get("PATH"))
+        if not xdotool:
+            return False
+        env["DISPLAY"] = display
+        try:
+            result = subprocess.run(
+                [xdotool, "key", "--clearmodifiers", str(key)],
+                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=1.5, check=False,
+            )
+            return result.returncode == 0
+        except Exception:
+            return False
+
     def toggle_pause(self) -> bool:
         """Pause/resume through mpv IPC or VLC rc."""
         if self.mode == "mpv":

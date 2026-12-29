@@ -152,13 +152,26 @@ class FakeYouTubeAPI:
                 "contentDetails": {"videoId": "YTAPI000001", "videoPublishedAt": "2026-01-01T00:00:00Z"},
             }]}
         if path == "videos":
-            return {"items": [{
-                "id": "YTAPI000001",
-                "snippet": {"title": "Fixture Video", "channelTitle": "Fixture Channel",
-                            "description": "Full synthetic detail description", "publishedAt": "2026-01-01T00:00:00Z"},
-                "contentDetails": {"duration": "PT12M30S"},
-                "statistics": {"viewCount": "1234"},
-            }]}
+            wanted = [part for part in q.get("id", [""])[0].split(",") if part]
+            pool = {
+                "YTAPI000001": {
+                    "id": "YTAPI000001",
+                    "snippet": {"title": "Fixture Video", "channelTitle": "Fixture Channel",
+                                "description": "Full synthetic detail description",
+                                "publishedAt": "2026-01-01T00:00:00Z", "liveBroadcastContent": "none"},
+                    "contentDetails": {"duration": "PT12M30S"},
+                    "statistics": {"viewCount": "1234"},
+                },
+                "YTAPI000002": {
+                    "id": "YTAPI000002",
+                    "snippet": {"title": "Second Fixture", "channelTitle": "Fixture Channel",
+                                "description": "Second synthetic item",
+                                "publishedAt": "2026-01-02T00:00:00Z", "liveBroadcastContent": "none"},
+                    "contentDetails": {"duration": "PT1H2M3S"},
+                    "statistics": {"viewCount": "5678"},
+                },
+            }
+            return {"items": [pool[vid] for vid in wanted if vid in pool]}
         return {"items": []}
 
 
@@ -225,8 +238,12 @@ class YouTubeServiceTests(unittest.TestCase):
             result = service.search_videos("fixture query")
             self.assertEqual(result.status, "ok")
             self.assertEqual([item.video_id for item in result.items], ["YTAPI000001", "YTAPI000002"])
-            self.assertIn("/youtube/v3/search", transport.calls[-1][0])
-            self.assertIn("key=fixture-api-key", transport.calls[-1][0])
+            self.assertTrue(any("/youtube/v3/search" in call[0] and "key=fixture-api-key" in call[0] for call in transport.calls))
+            self.assertTrue(any("/youtube/v3/videos" in call[0] and "key=fixture-api-key" in call[0] for call in transport.calls))
+            self.assertEqual(result.items[0].duration, "12:30")
+            self.assertEqual(result.items[1].duration, "1:02:03")
+            self.assertEqual(result.items[0].published, "2026-01-01T00:00:00Z")
+            self.assertEqual(result.items[0].views, "1,234 views")
             self.assertNotIn("fixture-api-key", str(service.config))
             self.assertNotIn("fixture-api-key", repr(service.config))
             self.assertEqual(service.live_videos().items[0].kind, "live")
@@ -518,6 +535,510 @@ class YouTubeAppTests(unittest.TestCase):
                 news_app.handle_key(ord("y"))
             self.assertIn("NEWS VIDEO UNAVAILABLE", news_app.toast_text)
             self.assertIn("https://www.youtube.com/watch?v=dQw4w9WgXcQ", news_app.toast_text)
+
+
+class YouTubeNavigationAndMetadataTests(unittest.TestCase):
+    def test_keyboard_tab_navigation_arrows_tab_shift_tab_and_home(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            app = youtube_app.YouTubeApp(make_service(td, fixture=True))
+            app.open()
+            self.assertEqual(youtube_app.TABS[app.tab_index][0], "search")
+            # Right arrow moves to the next tab, Left returns, and wraps.
+            app.handle_key(curses.KEY_RIGHT)
+            self.assertEqual(youtube_app.TABS[app.tab_index][0], "live")
+            app.handle_key(curses.KEY_LEFT)
+            self.assertEqual(youtube_app.TABS[app.tab_index][0], "search")
+            app.handle_key(curses.KEY_LEFT)
+            self.assertEqual(youtube_app.TABS[app.tab_index][0], "bookmarks")
+            # Tab and Shift+Tab move tabs in both directions.
+            app.handle_key(9)
+            self.assertEqual(youtube_app.TABS[app.tab_index][0], "search")
+            app.handle_key(curses.KEY_BTAB)
+            self.assertEqual(youtube_app.TABS[app.tab_index][0], "bookmarks")
+            app.handle_key(9)
+            self.assertEqual(youtube_app.TABS[app.tab_index][0], "search")
+            # Raw xterm Shift+Tab ESC[Z is normalized to KEY_BTAB.
+            self.assertEqual(catflix.normalize_key_event(b"\x1b[Z"), curses.KEY_BTAB)
+            app.handle_key(catflix.normalize_key_event(b"\x1b[Z"))
+            self.assertEqual(youtube_app.TABS[app.tab_index][0], "bookmarks")
+            # Up/Down select items and wrap circularly.
+            app._load_tab(0)
+            count = len(app.items)
+            self.assertGreaterEqual(count, 2)
+            app.handle_key(curses.KEY_DOWN)
+            self.assertEqual(app.selected, 1)
+            app.handle_key(curses.KEY_UP)
+            self.assertEqual(app.selected, 0)
+            app.handle_key(curses.KEY_UP)
+            self.assertEqual(app.selected, count - 1)
+            app.handle_key(curses.KEY_DOWN)
+            self.assertEqual(app.selected, 0)
+            # Enter opens the selected item through the official action.
+            action = app.handle_key(10)
+            self.assertEqual(action["action"], "open")
+            self.assertEqual(action["url"], app.items[0].url)
+            # Escape returns from details to browse, then closes MattFlix app.
+            app.handle_key(ord("d"))
+            self.assertEqual(app.mode, "details")
+            app.handle_key(27)
+            self.assertEqual(app.mode, "browse")
+            action = app.handle_key(27)
+            self.assertEqual(action, {"action": "close"})
+            # Home key returns to MattFlix Home from browse, details and query.
+            app.open()
+            self.assertEqual(app.handle_key(curses.KEY_HOME), {"action": "home"})
+            self.assertEqual(app.handle_key(ord("G")), {"action": "home"})
+            app.handle_key(ord("d"))
+            self.assertEqual(app.mode, "details")
+            self.assertEqual(app.handle_key(curses.KEY_HOME), {"action": "home"})
+            app.mode = "browse"
+            app.handle_key(ord("/"))
+            self.assertEqual(app.mode, "query")
+            app.handle_key(ord("g"))
+            self.assertEqual(app.query, "g")  # G is typed in search query mode
+            self.assertEqual(app.handle_key(curses.KEY_HOME), {"action": "home"})
+
+    def test_spotlight_middle_bottom_top_and_double_top(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            app = youtube_app.YouTubeApp(make_service(td, fixture=True))
+            app.open()
+            self.assertGreaterEqual(len(app.items), 2)
+            # Spotlight Middle = previous item, Bottom = next item (with wrap).
+            app.handle_spotlight("middle")
+            self.assertEqual(app.selected, len(app.items) - 1)
+            app.handle_spotlight("bottom")
+            self.assertEqual(app.selected, 0)
+            app.handle_spotlight("back")
+            self.assertEqual(app.selected, len(app.items) - 1)
+            app.handle_spotlight("next")
+            self.assertEqual(app.selected, 0)
+            # Spotlight Top single selects/opens the selected item.
+            action = app.handle_spotlight("top")
+            self.assertEqual(action["action"], "open")
+            self.assertEqual(action["url"], app.items[0].url)
+            action = app.handle_spotlight("pointer_single")
+            self.assertEqual(action["action"], "open")
+            # Double Top always returns to MattFlix.
+            self.assertEqual(app.handle_spotlight("double_top"), {"action": "close"})
+            self.assertEqual(app.handle_spotlight("pointer_double"), {"action": "close"})
+            app.handle_key(ord("d"))
+            self.assertEqual(app.mode, "details")
+            self.assertEqual(app.handle_spotlight("pointer_double"), {"action": "close"})
+            app.mode = "browse"
+            app.handle_key(ord("/"))
+            self.assertEqual(app.mode, "query")
+            self.assertEqual(app.handle_spotlight("pointer_double"), {"action": "close"})
+
+    def test_result_metadata_rendering_at_80x30_includes_all_fields_and_footer(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            app = youtube_app.YouTubeApp(make_service(td, fixture=True))
+            app.open()
+            frame = Frame(80, 30)
+            app.render(frame)
+            text = frame.to_text()
+            plain = " ".join(text.upper().split())
+            self.assertIn("MATTFLIX YOUTUBE", text)
+            self.assertIn("MIDNIGHT TEST PATTERN", plain)
+            self.assertIn("CHANNEL · MATTFLIX SAMPLE CHANNEL", plain)
+            self.assertIn("STATUS · ON DEMAND", plain)
+            self.assertIn("PUBLISHED · 2026-12-28", plain)
+            self.assertIn("DURATION · 12:30", plain)
+            self.assertIn("FICTIONAL SAMPLE VIDEO METADATA", plain)
+            self.assertIn("VIDEO", plain)
+            self.assertIn("PLAY · 12:30", plain)
+            # Full footer hint is not clipped at the physical 80x30 size.
+            hint = app._footer_hint(False, 80)
+            self.assertIn(hint, frame.row_text(29))
+            self.assertLessEqual(len(hint), 80 - 2)
+            for style in frame.styles:
+                self.assertNotEqual(style_background(style), curses.COLOR_BLUE)
+            # Live results show live status in list, preview and artwork.
+            app.handle_key(ord("2"))
+            frame = Frame(80, 30)
+            app.render(frame)
+            text = frame.to_text()
+            plain = " ".join(text.upper().split())
+            self.assertIn("LIVE BROADCAST", plain)
+            self.assertIn("STATUS · LIVE NOW", plain)
+            self.assertIn("LIVE NOW", plain)
+            self.assertIn("PLAY · LIVE NOW", plain)
+            # Every tab renders cleanly at 80x30 with no blue backgrounds.
+            for idx in range(7):
+                app.handle_key(ord(str(idx + 1)))
+                frame = Frame(80, 30)
+                app.render(frame)
+                self.assertGreater(frame.nonblank(), 0)
+                self.assertIn("MATTFLIX YOUTUBE", frame.to_text())
+                self.assertIn(app._footer_hint(False, 80), frame.row_text(29))
+                for style in frame.styles:
+                    self.assertNotEqual(style_background(style), curses.COLOR_BLUE)
+
+    def test_duration_formatting_and_api_search_enrichment(self) -> None:
+        self.assertEqual(youtube_service.format_duration("PT12M30S"), "12:30")
+        self.assertEqual(youtube_service.format_duration("PT1H2M3S"), "1:02:03")
+        self.assertEqual(youtube_service.format_duration("PT45S"), "0:45")
+        self.assertEqual(youtube_service.format_duration("P0D"), "")
+        self.assertEqual(youtube_service.format_published("2026-12-28T12:00:00Z"), "2026-12-28")
+        self.assertEqual(youtube_service.format_views("1234567"), "1,234,567 views")
+        with tempfile.TemporaryDirectory() as td:
+            service = make_service(td, env={"CATFLIX_YOUTUBE_API_KEY": "fixture-api-key"}, transport=FakeYouTubeAPI())
+            result = service.search_videos("fixture query")
+            self.assertEqual(result.status, "ok")
+            first = result.items[0]
+            self.assertEqual(first.duration, "12:30")
+            self.assertEqual(first.published, "2026-01-01T00:00:00Z")
+            self.assertEqual(first.views, "1,234 views")
+            self.assertEqual(first.channel, "Fixture Channel")
+            live = service.live_videos()
+            self.assertEqual(live.status, "ok")
+            self.assertTrue(live.items[0].live)
+            self.assertEqual(live.items[0].kind, "live")
+
+    def test_youtube_context_owns_digits_and_does_not_tune_channels(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            app, ctrl, _renderer, _screen = make_app(
+                start="mice", youtube_service=make_service(td, fixture=True),
+            )
+            app.open_youtube_app()
+            self.assertIsNotNone(app.youtube_app)
+            self.assertEqual(ctrl.channel_key, "mice")
+            for digit in range(1, 8):
+                app.handle_key(ord(str(digit)))
+                self.assertEqual(app.youtube_app.tab_index, digit - 1)
+                self.assertIsNone(app._digit_buffer)
+                self.assertEqual(ctrl.channel_key, "mice")
+            # Remote digit actions route to YouTube tabs in this context.
+            app._handle_remote_action("digit_2")
+            self.assertEqual(app.youtube_app.tab_index, 1)
+            self.assertEqual(ctrl.channel_key, "mice")
+            # In query mode, digits type text instead of changing tabs.
+            app.youtube_app.handle_key(ord("/"))
+            app.handle_key(ord("4"))
+            app.handle_key(ord("7"))
+            self.assertEqual(app.youtube_app.mode, "query")
+            self.assertIn("47", app.youtube_app.query)
+            self.assertEqual(app.youtube_app.tab_index, 1)
+            self.assertIsNone(app._digit_buffer)
+            # After leaving YouTube, numeric tuning collects digits normally.
+            app.handle_key(27)  # cancel query
+            app.handle_key(27)  # close YouTube
+            self.assertIsNone(app.youtube_app)
+            app.handle_key(ord("4"))
+            self.assertEqual(app._digit_buffer, "4")
+            app._cancel_channel_entry()
+            ctrl.close()
+
+    def test_home_key_in_youtube_opens_mattflix_home_and_double_top_returns(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            app, ctrl, _renderer, _screen = make_app(
+                start="mice", youtube_service=make_service(td, fixture=True),
+            )
+            app.open_youtube_app()
+            app.handle_key(curses.KEY_HOME)
+            self.assertIsNone(app.youtube_app)
+            self.assertTrue(app.home_open)
+            # Open again and use Spotlight Double Top to return to MattFlix.
+            app.open_youtube_app()
+            app._handle_spotlight_action(SimpleNamespace(kind="pointer_double"))
+            self.assertIsNone(app.youtube_app)
+            self.assertFalse(app.home_open)
+            self.assertFalse(ctrl.suspended if hasattr(ctrl, "suspended") else False)
+            ctrl.close()
+
+
+class YouTubeAccountSettingsTests(unittest.TestCase):
+    def _open_account_page(self, service, start="mice"):
+        app, ctrl, renderer, screen = make_app(start=start, youtube_service=service)
+        app.open_home()
+        app.home_selected = next(i for i, item in enumerate(catflix.HOME_APPS) if item["key"] == "settings")
+        app.handle_key(10)
+        app.home_settings_page = 1
+        app.home_settings_selected = len(catflix.SETTING_ROWS) + 3
+        return app, ctrl, renderer, screen
+
+    def test_settings_youtube_account_screen_guest_mode_and_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            service = make_service(td, env={}, transport=mock.Mock(side_effect=AssertionError("offline")))
+            app, ctrl, renderer, _screen = self._open_account_page(service)
+            frame = renderer.frame
+            frame.clear()
+            app.render(frame)
+            self.assertIn("YOUTUBE ACCOUNT - GUEST, API & SIGN-IN", frame.to_text())
+            app.handle_key(10)
+            self.assertEqual(app.home_settings_page, 4)
+            frame = renderer.frame
+            frame.clear()
+            app.render(frame)
+            text = frame.to_text()
+            self.assertIn("SETTINGS · YOUTUBE ACCOUNT", text)
+            self.assertIn("ACCOUNT MODE: GUEST MODE - NO GOOGLE LOGIN REQUIRED", text)
+            self.assertIn("GOOGLE SIGN-IN (OFFICIAL OAUTH)", text)
+            self.assertIn("YOUTUBE DATA API KEY", text)
+            self.assertIn("GOOGLE OAUTH CLIENT ID", text)
+            self.assertIn("GOOGLE OAUTH CLIENT SECRET", text)
+            self.assertIn("SUBSCRIPTIONS", text)
+            self.assertIn("PLAYLISTS", text)
+            self.assertIn("WATCH LATER", text)
+            self.assertIn("PRIVATE LOCAL BOOKMARKS", text)
+            self.assertIn("PRIVACY", text)
+            self.assertIn("NEVER IN GIT OR LOGS", text)
+            for style in frame.styles:
+                self.assertNotEqual(style_background(style), curses.COLOR_BLUE)
+            self.assertFalse(service.signed_in)
+            # Guest mode is still fully usable without credentials.
+            app._set_settings_page(1)
+            app.home_settings_selected = len(catflix.SETTING_ROWS) + 3
+            app.handle_key(10)
+            app.home_settings_selected = 10  # OPEN YOUTUBE APP
+            app.handle_key(10)
+            self.assertIsNotNone(app.youtube_app)
+            app.handle_key(ord("/"))
+            for ch in "cats":
+                app.handle_key(ord(ch))
+            app.handle_key(10)
+            self.assertEqual(app.youtube_app.items[0].source, "official-link")
+            self.assertIn("youtube.com/results", app.youtube_app.items[0].url)
+            ctrl.close()
+
+    def test_api_key_input_is_masked_private_and_redacted(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            service = make_service(td, env={}, transport=mock.Mock(side_effect=AssertionError("offline")))
+            app, ctrl, renderer, _screen = self._open_account_page(service)
+            app._set_settings_page(4)
+            app.home_settings_selected = 2
+            app.handle_key(10)
+            self.assertIsNotNone(app._youtube_config_input)
+            secret = "private-api-key-123"
+            for ch in secret:
+                app.handle_key(ord(ch))
+            frame = renderer.frame
+            frame.clear()
+            app.render(frame)
+            text = frame.to_text()
+            self.assertIn("YOUTUBE DATA API KEY", text)
+            self.assertIn("*" * len(secret), text)
+            self.assertNotIn(secret, text)
+            app.handle_key(10)  # Enter saves
+            self.assertIsNone(app._youtube_config_input)
+            self.assertTrue(os.path.exists(service.config_path))
+            self.assertEqual(stat.S_IMODE(os.stat(service.config_path).st_mode) & 0o077, 0)
+            saved = json.loads(Path(service.config_path).read_text())
+            self.assertEqual(saved["api_key"], secret)
+            self.assertEqual(service.config.api_key, secret)
+            self.assertTrue(service.api_key_configured)
+            self.assertNotIn(secret, str(service.config))
+            self.assertNotIn(secret, app.toast_text or "")
+            frame = renderer.frame
+            frame.clear()
+            app.render(frame)
+            self.assertNotIn(secret, frame.to_text())
+            self.assertIn("CONFIGURED - ENTER TO CHANGE", frame.to_text())
+            # Blank Enter cancels without clearing the saved key.
+            app.home_settings_selected = 2
+            app.handle_key(10)
+            app.handle_key(10)
+            self.assertEqual(service.config.api_key, secret)
+            # Escape cancels without saving typed text.
+            app.home_settings_selected = 3
+            app.handle_key(10)
+            for ch in "client-id-typed":
+                app.handle_key(ord(ch))
+            app.handle_key(27)
+            self.assertIsNone(app._youtube_config_input)
+            self.assertFalse(service.oauth_configured)
+            ctrl.close()
+
+    def test_oauth_sign_in_sign_out_and_account_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            service = make_service(td, fixture=True)
+            app, ctrl, renderer, _screen = self._open_account_page(service)
+            app._set_settings_page(4)
+            app.home_settings_selected = 1
+            app.handle_key(10)
+            self.assertTrue(service.signed_in)
+            self.assertIn("SAMPLE ACCOUNT", app.toast_text or "")
+            frame = renderer.frame
+            frame.clear()
+            app.render(frame)
+            text = frame.to_text()
+            self.assertIn("SIGNED IN WITH GOOGLE (READ-ONLY)", text)
+            self.assertIn("PRESS ENTER TO SIGN OUT", text)
+            # Authorized rows open the matching YouTube tab.
+            app.home_settings_selected = 5
+            app.handle_key(10)
+            self.assertIsNotNone(app.youtube_app)
+            self.assertEqual(youtube_app.TABS[app.youtube_app.tab_index][0], "subscriptions")
+            app.close_youtube_app()
+            # Reopen settings page and sign out.
+            app.open_home()
+            app.home_settings_open = True
+            app._set_settings_page(4)
+            app.home_settings_selected = 1
+            app.handle_key(10)
+            self.assertFalse(service.signed_in)
+            self.assertIn("BROWSER COOKIES UNTOUCHED", app.toast_text or "")
+            ctrl.close()
+
+    def test_real_oauth_poll_is_ticked_from_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            service = make_service(td, env={"CATFLIX_YOUTUBE_CLIENT_ID": "fixture-client-id"})
+            app, ctrl, _renderer, _screen = self._open_account_page(service)
+            app._set_settings_page(4)
+            app.home_settings_selected = 1
+            with mock.patch.object(service, "begin_sign_in", return_value=(True, "OPENED GOOGLE SIGN-IN IN YOUR BROWSER")):
+                app.handle_key(10)
+            self.assertTrue(app._youtube_signin_active)
+            with mock.patch.object(service, "poll_sign_in", return_value=("signed_in", "OFFICIAL GOOGLE SIGN-IN COMPLETE")):
+                app._tick_youtube_account()
+            self.assertFalse(app._youtube_signin_active)
+            self.assertIn("OFFICIAL GOOGLE SIGN-IN COMPLETE", app.toast_text or "")
+            # No client ID opens the client ID input rather than a password prompt.
+            with tempfile.TemporaryDirectory() as td2:
+                empty = make_service(td2, env={})
+                app2, ctrl2, _r2, _s2 = self._open_account_page(empty)
+                app2._set_settings_page(4)
+                app2.home_settings_selected = 1
+                app2.handle_key(10)
+                self.assertIsNotNone(app2._youtube_config_input)
+                self.assertEqual(app2._youtube_config_input["field"], "client_id")
+                self.assertIn("OAUTH CLIENT ID", app2.toast_text or "")
+                self.assertNotIn("password", (app2.toast_text or "").lower())
+                ctrl2.close()
+            ctrl.close()
+
+    def test_bookmark_row_opens_bookmarks_tab_with_saved_count(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            service = make_service(td, env={}, transport=mock.Mock(side_effect=AssertionError("offline")))
+            item = youtube_service.YouTubeItem(
+                kind="video", title="Private Saved Item", url="https://youtu.be/dQw4w9WgXcQ",
+            )
+            self.assertTrue(service.toggle_bookmark(item))
+            app, ctrl, renderer, _screen = self._open_account_page(service)
+            app._set_settings_page(4)
+            frame = renderer.frame
+            frame.clear()
+            app.render(frame)
+            self.assertIn("1 SAVED - ENTER TO OPEN", frame.to_text())
+            app.home_settings_selected = 8
+            app.handle_key(10)
+            self.assertIsNotNone(app.youtube_app)
+            self.assertEqual(youtube_app.TABS[app.youtube_app.tab_index][0], "bookmarks")
+            self.assertEqual(app.youtube_app.items[0].title, "Private Saved Item")
+            ctrl.close()
+
+
+class YouTubeBrowserHandoffTests(unittest.TestCase):
+    def test_official_playback_return_preserves_search_and_selection(self) -> None:
+        from tests.test_playback import FakeSession, FakeSpotlight
+
+        with tempfile.TemporaryDirectory() as td:
+            sock_dir = os.path.join(td, "x11")
+            os.makedirs(sock_dir, exist_ok=True)
+            Path(os.path.join(sock_dir, "X7")).write_text("", encoding="utf-8")
+            env = {
+                "CATFLIX_CHROMIUM_BIN": "/bin/sh",
+                "DISPLAY": ":7",
+                "CATFLIX_CHROMIUM_PROFILE_DIR": os.path.join(td, "profile"),
+            }
+            FakeSession.instances = []
+            FakeSession.exit_code = None
+            FakeSession.completed = False
+            spotlight = FakeSpotlight([[SimpleNamespace(kind="pointer_double")]])
+            app, ctrl, renderer, _screen = make_app(
+                start="mice", youtube_service=make_service(td, fixture=True),
+                playback_mode="chromium", playback_session_factory=FakeSession,
+                player_env=env, player_socket_dir=sock_dir, spotlight=spotlight,
+            )
+            app._playback_poll_interval = 0.001
+            app.open_youtube_app()
+            youtube = app.youtube_app
+            self.assertIsNotNone(youtube)
+            youtube.handle_key(ord("/"))
+            for ch in "night train":
+                youtube.handle_key(ord(ch))
+            youtube.handle_key(10)
+            self.assertEqual(youtube.last_query, "night train")
+            youtube.selected = 1
+            selected_url = youtube.items[1].url
+            expected_title = youtube.items[1].title
+            app.handle_key(10)  # Enter opens selected video in Chromium
+            self.assertEqual(len(FakeSession.instances), 1)
+            session = FakeSession.instances[0]
+            self.assertEqual(session.mode, "chromium")
+            self.assertEqual(session.media.kind, "youtube")
+            self.assertEqual(session.media.source, selected_url)
+            self.assertEqual(session.media.browser_source, selected_url)
+            self.assertTrue(session.stopped)
+            self.assertTrue(session.closed)
+            # Returning from Chromium keeps the same search, tab and selection.
+            self.assertIs(app.youtube_app, youtube)
+            self.assertTrue(youtube.is_open)
+            self.assertEqual(youtube.last_query, "night train")
+            self.assertEqual(youtube.tab_index, 0)
+            self.assertEqual(youtube.selected, 1)
+            self.assertEqual(youtube.items[1].title, expected_title)
+            self.assertEqual(youtube.items[1].url, selected_url)
+            self.assertIn("RETURNED TO MATTFLIX", youtube.message)
+            # The persistent private Chromium profile is reused (not incognito).
+            media = playback.PlaybackMedia(
+                kind="youtube", title=expected_title, source=selected_url,
+                browser_source=selected_url, source_label="OFFICIAL YOUTUBE VIEWING PAGE",
+            )
+            avail = playback.PlayerAvailability("chromium", True, executable="/usr/bin/chromium", display=":0")
+            cmd = playback.build_command(media, "chromium", avail, env=env)
+            self.assertIn("--kiosk", cmd)
+            self.assertIn(f"--app={selected_url}", cmd)
+            self.assertIn(f"--user-data-dir={os.path.join(td, 'profile')}", cmd)
+            self.assertNotIn("--incognito", cmd)
+            # Returning to MattFlix keeps the previous search and selection as well.
+            app.handle_key(27)
+            self.assertIsNone(app.youtube_app)
+            ctrl.close()
+
+    def test_browser_key_forwarding_and_remote_mapping(self) -> None:
+        media = playback.PlaybackMedia(
+            kind="youtube", title="Fixture",
+            source="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            browser_source="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        )
+        avail = playback.PlayerAvailability("chromium", True, executable="/usr/bin/chromium", display=":0")
+        session = playback.PlaybackSession(
+            media, "chromium", availability=avail,
+            env={"DISPLAY": ":0", "PATH": "/usr/bin:/bin"},
+        )
+        with mock.patch.object(playback.shutil, "which", return_value="/usr/bin/xdotool") as which, mock.patch.object(
+            playback.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+        ) as run:
+            self.assertTrue(session.browser_key("space"))
+            which.assert_called_once()
+            args, kwargs = run.call_args
+            self.assertEqual(args[0], ["/usr/bin/xdotool", "key", "--clearmodifiers", "space"])
+            self.assertEqual(kwargs["env"]["DISPLAY"], ":0")
+        with mock.patch.object(playback.shutil, "which", return_value=None):
+            self.assertFalse(session.browser_key("space"))
+        # Spotlight/remote controls forward browser keys instead of tuning away.
+        with tempfile.TemporaryDirectory() as td:
+            app, ctrl, _renderer, _screen = make_app(start="mice")
+            calls = []
+
+            class FakeBrowserSession:
+                mode = "chromium"
+
+                def browser_key(self, key):
+                    calls.append(key)
+                    return True
+
+                def poll(self):
+                    return None
+
+            state = {"start_over": False}
+            digits = {"buffer": None, "deadline": 0.0}
+            control = FakeBrowserSession()
+            self.assertIsNone(app._native_action("play_pause", control, "mice", state, digits))
+            self.assertIsNone(app._native_action("channel_up", control, "mice", state, digits))
+            self.assertIsNone(app._native_action("channel_down", control, "mice", state, digits))
+            self.assertEqual(calls, ["space", "Left", "Right"])
+            ctrl.close()
 
 
 if __name__ == "__main__":

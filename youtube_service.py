@@ -27,6 +27,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -59,6 +60,45 @@ MAX_RESPONSE_BYTES = 2_000_000
 def _clean(value: Any, limit: int = 5000) -> str:
     text = str(value or "").replace("\r", " ").replace("\n", " ")
     return " ".join(text.split())[:limit]
+
+
+def format_duration(value: Any) -> str:
+    """Convert ISO-8601 video durations (PT12M30S) to 12:30 or 1:02:03."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    if ":" in raw and raw.replace(":", "").isdigit():
+        return raw[:12]
+    match = re.match(r"^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", raw, re.IGNORECASE)
+    if not match:
+        return raw[:16]
+    days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    total_hours = days * 24 + hours
+    if not (total_hours or minutes or seconds):
+        return ""
+    if total_hours:
+        return f"{total_hours}:{minutes:02d}:{seconds:02d}"
+    if minutes:
+        return f"{minutes}:{seconds:02d}"
+    return f"0:{seconds:02d}"
+
+
+def format_published(value: Any) -> str:
+    """Return a compact date (YYYY-MM-DD) from an official API timestamp."""
+    raw = _clean(value, 40)
+    if len(raw) >= 10 and re.match(r"^\d{4}-\d{2}-\d{2}", raw):
+        return raw[:10]
+    return raw[:20]
+
+
+def format_views(value: Any) -> str:
+    """Format an official view count without inventing data."""
+    raw = _clean(value, 40)
+    if not raw:
+        return ""
+    if raw.isdigit():
+        return f"{int(raw):,} views"
+    return raw[:24]
 
 
 def _atomic_write(path: str, data: bytes, mode: int = 0o600) -> bool:
@@ -496,6 +536,60 @@ class YouTubeService:
         return bool(self.config.api_key or self.signed_in)
 
     @property
+    def api_key_configured(self) -> bool:
+        return bool(self.config.api_key)
+
+    @property
+    def oauth_configured(self) -> bool:
+        return bool(self.config.client_id)
+
+    @property
+    def oauth_secret_configured(self) -> bool:
+        return bool(self.config.client_secret)
+
+    @property
+    def bookmark_count(self) -> int:
+        return len(self._load_bookmarks())
+
+    def reload_config(self) -> None:
+        """Re-read optional YouTube configuration from env and private file."""
+        self.config = load_youtube_config(self.env, self.config_path)
+
+    def save_config(
+        self,
+        *,
+        api_key: Optional[str] = None,
+        client_id: Optional[str] = None,
+        client_secret: Optional[str] = None,
+    ) -> bool:
+        """Store optional API/OAuth fields in the private config file (0600).
+
+        ``None`` leaves a field unchanged; an empty string clears it.  Values
+        are never logged or included in error messages.
+        """
+        data: Dict[str, str] = {}
+        raw = _read_private_json(self.config_path)
+        if isinstance(raw, Mapping):
+            for field in ("api_key", "client_id", "client_secret"):
+                value = re.sub(r"[\x00-\x1f\x7f]", "", str(raw.get(field) or "")).strip()
+                if value:
+                    data[field] = value[:400]
+        for field, value in (
+            ("api_key", api_key), ("client_id", client_id), ("client_secret", client_secret),
+        ):
+            if value is None:
+                continue
+            clean = re.sub(r"[\x00-\x1f\x7f\s]", "", str(value))[:400]
+            if clean:
+                data[field] = clean
+            else:
+                data.pop(field, None)
+        ok = _write_private_json(self.config_path, data)
+        if ok:
+            self.reload_config()
+        return ok
+
+    @property
     def signed_in(self) -> bool:
         if self.fixture and self._fixture_signed_in:
             return True
@@ -817,6 +911,58 @@ class YouTubeService:
         }
         return list(fixture_map.get(kind, []))
 
+    def _enrich_video_items(self, items: List[YouTubeItem]) -> List[YouTubeItem]:
+        """Add duration, live status, description and views from videos.list.
+
+        Search results do not include duration.  One official batch request
+        fills the missing public metadata.  Failure keeps the search result.
+        """
+        ids = [item.video_id for item in items if item.video_id]
+        if not ids or not self.api_available:
+            return items
+        try:
+            payload = self._api_get("videos", {
+                "part": "snippet,contentDetails,statistics",
+                "id": ",".join(ids[:50]),
+            })
+        except YouTubeAPIError:
+            return items
+        details: Dict[str, Mapping[str, Any]] = {}
+        raw_items = payload.get("items") if isinstance(payload, Mapping) else None
+        if not isinstance(raw_items, list):
+            return items
+        for raw in raw_items:
+            if not isinstance(raw, Mapping):
+                continue
+            vid = str(raw.get("id") or "")
+            if vid:
+                details[vid] = raw
+        for item in items:
+            raw = details.get(item.video_id)
+            if raw is None:
+                continue
+            snippet = raw.get("snippet") if isinstance(raw.get("snippet"), Mapping) else {}
+            content = raw.get("contentDetails") if isinstance(raw.get("contentDetails"), Mapping) else {}
+            stats = raw.get("statistics") if isinstance(raw.get("statistics"), Mapping) else {}
+            live_state = str(snippet.get("liveBroadcastContent") or "").lower()
+            if live_state == "live":
+                item.live = True
+                if item.kind == "video":
+                    item.kind = "live"
+            duration = format_duration(content.get("duration"))
+            if duration:
+                item.duration = duration
+            published = _clean(snippet.get("publishedAt"), 40)
+            if published:
+                item.published = published
+            description = _clean(snippet.get("description"), 600)
+            if description and len(description) > len(item.description):
+                item.description = description
+            views = format_views(stats.get("viewCount"))
+            if views:
+                item.views = views
+        return items
+
     def search_videos(self, query: str) -> YouTubeResult:
         clean = normalize_search_query(query)
         if not clean:
@@ -832,7 +978,7 @@ class YouTubeService:
                 "part": "snippet", "type": "video", "q": clean, "maxResults": 20,
                 "safeSearch": "moderate", "videoEmbeddable": "true",
             })
-            items = _items_from_search(payload)
+            items = self._enrich_video_items(_items_from_search(payload))
             if not items:
                 return YouTubeResult(items=(), status="empty", message="NO YOUTUBE RESULTS", browse_url=browse)
             return YouTubeResult(items=tuple(items), status="ok", message=f"{len(items)} RESULT(S)", browse_url=browse)
@@ -850,7 +996,7 @@ class YouTubeService:
                 "part": "snippet", "type": "video", "eventType": "live",
                 "order": "viewCount", "maxResults": 20, "safeSearch": "moderate",
             })
-            items = _items_from_search(payload, live_only=True)
+            items = self._enrich_video_items(_items_from_search(payload, live_only=True))
             if not items:
                 return YouTubeResult(items=(), status="empty", message="NO LIVE BROADCASTS RETURNED", browse_url=browse)
             return YouTubeResult(items=tuple(items), status="ok", message=f"{len(items)} LIVE BROADCAST(S)", browse_url=browse)
@@ -1042,6 +1188,9 @@ __all__ = [
     "YouTubeResult",
     "YouTubeService",
     "YouTubeToken",
+    "format_duration",
+    "format_published",
+    "format_views",
     "load_youtube_config",
     "pkce_challenge",
 ]

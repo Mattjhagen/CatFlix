@@ -94,7 +94,7 @@ from cast_screen import CastScreen
 from media_detail import MediaDetail
 from metadata import MetadataService
 from aviation import AVIATION_YOUTUBE_STREAMS_URL
-from youtube_app import YouTubeApp
+from youtube_app import YouTubeApp, draw_config_input
 from youtube_official import parse_youtube_target, youtube_search_url
 from youtube_service import YouTubeService
 from playback import (
@@ -2727,6 +2727,8 @@ class MattFlixApp:
         self.metadata_review_screen: Any = None
         self.play_on_screen: Any = None
         self._settings_clear_confirm = False
+        self._youtube_config_input: Optional[Dict[str, Any]] = None
+        self._youtube_signin_active = False
         self._playback_destination_override = ""
         self.continuous_watch_seconds = 0.0
         self.sleep_timer_deadline: Optional[float] = None
@@ -2980,6 +2982,8 @@ class MattFlixApp:
         self.playback_chooser_open = False
         self._home_shelves_cache = None
         self._digit_buffer = None
+        self._youtube_config_input = None
+        self._cancel_youtube_signin()
         self.controller.suspend()
         return True
 
@@ -2988,9 +2992,112 @@ class MattFlixApp:
             return False
         self.home_open = False
         self.home_settings_open = False
+        self._youtube_config_input = None
+        self._cancel_youtube_signin()
         if resume and not self.guide_open and not self.cat_mode:
             self.controller.resume()
         return True
+
+    def _cancel_youtube_signin(self) -> None:
+        if self._youtube_signin_active and self.youtube_service is not None:
+            try:
+                self.youtube_service.cancel_sign_in()
+            except Exception:
+                pass
+        self._youtube_signin_active = False
+
+    def _ensure_youtube_service(self) -> Any:
+        if self.youtube_service is None:
+            self.youtube_service = YouTubeService()
+        return self.youtube_service
+
+    def _settings_youtube_rows(self) -> List[Any]:
+        svc = self._ensure_youtube_service()
+        signed = bool(svc.signed_in)
+        account = (
+            "SIGNED IN WITH GOOGLE (READ-ONLY)" if signed
+            else "GUEST MODE - NO GOOGLE LOGIN REQUIRED"
+        )
+        if signed:
+            signin_value = "PRESS ENTER TO SIGN OUT"
+        elif svc.oauth_configured:
+            signin_value = "PRESS ENTER TO SIGN IN"
+        else:
+            signin_value = "CLIENT ID NOT SET - ENTER"
+        authorized = "AVAILABLE IN YOUTUBE WHEN AUTHORIZED" if signed else "SIGN IN WITH GOOGLE TO VIEW"
+        return [
+            ("ACCOUNT MODE", account),
+            ("GOOGLE SIGN-IN (OFFICIAL OAUTH)", signin_value),
+            ("YOUTUBE DATA API KEY", "CONFIGURED - ENTER TO CHANGE" if svc.api_key_configured else "NOT SET - ENTER TO CONFIGURE"),
+            ("GOOGLE OAUTH CLIENT ID", "CONFIGURED - ENTER TO CHANGE" if svc.oauth_configured else "NOT SET - ENTER TO CONFIGURE"),
+            ("GOOGLE OAUTH CLIENT SECRET", "CONFIGURED (OPTIONAL) - ENTER" if svc.oauth_secret_configured else "NOT SET (OPTIONAL) - ENTER"),
+            ("SUBSCRIPTIONS", authorized),
+            ("PLAYLISTS", authorized),
+            ("WATCH LATER", authorized),
+            ("PRIVATE LOCAL BOOKMARKS", f"{svc.bookmark_count} SAVED - ENTER TO OPEN"),
+            ("PRIVACY", "PRIVATE FILES 0600 - NEVER IN GIT OR LOGS"),
+            ("OPEN YOUTUBE APP", "PRESS ENTER"),
+            ("BACK TO SETTINGS", "PRESS ENTER"),
+        ]
+
+    def _start_youtube_config_input(self, field: str, label: str, *, masked: bool = True) -> None:
+        self._ensure_youtube_service()
+        self._youtube_config_input = {"field": field, "label": label, "masked": bool(masked), "value": ""}
+
+    def _handle_youtube_config_input_key(self, key: int) -> None:
+        inp = self._youtube_config_input
+        if not inp:
+            return
+        if key == 3:
+            self._youtube_config_input = None
+            self.running = False
+            return
+        if key == 27:
+            self._youtube_config_input = None
+            self.notify("CONFIGURATION CHANGE CANCELLED", seconds=2.0)
+            return
+        if key in (10, 13, curses.KEY_ENTER):
+            value = str(inp.get("value") or "").strip()
+            field = str(inp.get("field") or "")
+            label = str(inp.get("label") or field).upper()
+            self._youtube_config_input = None
+            if not value:
+                self.notify("NO CHANGE - EMPTY VALUE NOT SAVED", seconds=2.2)
+                return
+            svc = self._ensure_youtube_service()
+            try:
+                ok = svc.save_config(**{field: value})
+            except Exception:
+                ok = False
+            self.notify(f"{label} SAVED PRIVATELY" if ok else f"{label} COULD NOT BE SAVED", seconds=2.6)
+            return
+        if key in (curses.KEY_BACKSPACE, 8, 127):
+            inp["value"] = str(inp.get("value") or "")[:-1]
+            return
+        if key == 21:  # Ctrl-U
+            inp["value"] = ""
+            return
+        if 32 <= key <= 126:
+            current = str(inp.get("value") or "")
+            if len(current) < 400:
+                inp["value"] = current + chr(key)
+
+    def _tick_youtube_account(self) -> None:
+        if not (self.home_settings_open and self.home_settings_page == 4):
+            return
+        svc = self.youtube_service
+        if svc is None or not self._youtube_signin_active:
+            return
+        try:
+            status, message = svc.poll_sign_in()
+        except Exception:
+            status, message = "error", "GOOGLE SIGN-IN NOT COMPLETED"
+        if status == "signed_in":
+            self._youtube_signin_active = False
+            self.notify(message or "OFFICIAL GOOGLE SIGN-IN COMPLETE", seconds=3.0)
+        elif status in ("error", "cancelled"):
+            self._youtube_signin_active = False
+            self.notify(message or "GOOGLE SIGN-IN NOT COMPLETED", seconds=3.0)
 
     def _set_startup_screen(self, screen: str) -> bool:
         if screen not in STARTUP_SCREENS:
@@ -3153,17 +3260,20 @@ class MattFlixApp:
 
     def _home_settings_total(self) -> int:
         if self.home_settings_page == 1:
-            return len(SETTING_ROWS) + 3
+            return len(SETTING_ROWS) + 4
         if self.home_settings_page == 2:
             return len(self._settings_cast_rows())
         if self.home_settings_page == 3:
             return len(self._settings_device_rows())
+        if self.home_settings_page == 4:
+            return len(self._settings_youtube_rows())
         return len(STARTUP_OPTIONS) + len(PLAYBACK_MODES) + 1
 
     def _set_settings_page(self, page: int) -> None:
-        self.home_settings_page = max(0, min(3, int(page)))
+        self.home_settings_page = max(0, min(4, int(page)))
         self.home_settings_selected = 0
         self._settings_clear_confirm = False
+        self._youtube_config_input = None
 
     def _apply_home_setting(self, index: int, page: Optional[int] = None) -> None:
         page = self.home_settings_page if page is None else int(page)
@@ -3181,6 +3291,11 @@ class MattFlixApp:
                 self.open_remote_wizard()
             elif index == len(SETTING_ROWS) + 2:
                 self.open_metadata_review()
+            elif index == len(SETTING_ROWS) + 3:
+                self._set_settings_page(4)
+            return
+        if page == 4:
+            self._apply_youtube_account_setting(index)
             return
         if page == 2:
             if index == 0:
@@ -3263,11 +3378,72 @@ class MattFlixApp:
         if index == len(STARTUP_OPTIONS) + len(PLAYBACK_MODES):
             self._set_settings_page(1)
 
+    def _apply_youtube_account_setting(self, index: int) -> None:
+        svc = self._ensure_youtube_service()
+        if index == 0:
+            self.notify(
+                "SIGNED IN WITH GOOGLE (READ-ONLY)" if svc.signed_in
+                else "GUEST MODE ACTIVE - NO GOOGLE LOGIN REQUIRED",
+                seconds=2.6,
+            )
+            return
+        if index == 1:
+            if svc.signed_in:
+                svc.sign_out()
+                self._youtube_signin_active = False
+                self.notify("SIGNED OUT OF MATTFLIX - BROWSER COOKIES UNTOUCHED", seconds=3.0)
+                return
+            if not svc.fixture and not svc.oauth_configured:
+                self._start_youtube_config_input("client_id", "GOOGLE OAUTH CLIENT ID", masked=False)
+                self.notify("SET AN OFFICIAL GOOGLE OAUTH CLIENT ID FIRST", seconds=3.0)
+                return
+            ok, message = svc.begin_sign_in()
+            if ok and svc.fixture:
+                self._youtube_signin_active = False
+                self.notify(message or "SAMPLE ACCOUNT SIGNED IN", seconds=2.8)
+            elif ok:
+                self._youtube_signin_active = True
+                self.notify(message or "OPENED GOOGLE SIGN-IN IN YOUR BROWSER", seconds=4.0)
+            else:
+                self._youtube_signin_active = False
+                self.notify(message or "GOOGLE SIGN-IN NOT STARTED", seconds=3.0)
+            return
+        if index == 2:
+            self._start_youtube_config_input("api_key", "YOUTUBE DATA API KEY", masked=True)
+            return
+        if index == 3:
+            self._start_youtube_config_input("client_id", "GOOGLE OAUTH CLIENT ID", masked=False)
+            return
+        if index == 4:
+            self._start_youtube_config_input("client_secret", "GOOGLE OAUTH CLIENT SECRET", masked=True)
+            return
+        if index == 5:
+            self.open_youtube_app(initial_tab="subscriptions")
+            return
+        if index == 6:
+            self.open_youtube_app(initial_tab="playlists")
+            return
+        if index == 7:
+            self.open_youtube_app(initial_tab="watchlater")
+            return
+        if index == 8:
+            self.open_youtube_app(initial_tab="bookmarks")
+            return
+        if index == 9:
+            self.notify("CREDENTIALS LIVE PRIVATELY IN ~/.config/catflix/youtube.json MODE 0600", seconds=3.4)
+            return
+        if index == 10:
+            self.open_youtube_app()
+            return
+        if index == 11:
+            self._set_settings_page(1)
+            return
+
     def _handle_home_settings_key(self, key: int) -> None:
         total = self._home_settings_total()
         if key in (9, curses.KEY_BTAB):
             step = -1 if key == curses.KEY_BTAB else 1
-            self._set_settings_page((self.home_settings_page + step) % 4)
+            self._set_settings_page((self.home_settings_page + step) % 5)
             return
         if key in (curses.KEY_UP, ord("k"), ord("K")):
             self.home_settings_selected = (self.home_settings_selected - 1) % total
@@ -3957,7 +4133,7 @@ class MattFlixApp:
             return False
         self.media_detail.close()
         self.media_detail = None
-        if self.cinema_browser is None and self.youtube_app is None and not self.guide_open and not self.home_open and not self.cat_mode:
+        if self.cinema_browser is None and self.youtube_app is None and not self.guide_open and not self.home_open and not self.home_settings_open and not self.cat_mode:
             self.controller.resume()
         return True
 
@@ -4073,7 +4249,7 @@ class MattFlixApp:
         return True
 
     # -- Milestone 6 optional YouTube app and official URL handler -----------
-    def open_youtube_app(self) -> bool:
+    def open_youtube_app(self, initial_tab: str = "search") -> bool:
         if self.cat_mode:
             return False
         if self.cinema_browser is not None:
@@ -4083,16 +4259,16 @@ class MattFlixApp:
         self.home_open = False
         self.home_settings_open = False
         self.playback_chooser_open = False
+        self._youtube_config_input = None
+        self._cancel_youtube_signin()
         if self.guide_open:
             self.guide_open = False
             self.guide_from_startup = False
             self.guide_category = None
         self._digit_buffer = None
         self.controller.suspend()
-        if self.youtube_service is None:
-            self.youtube_service = YouTubeService()
-        self.youtube_app = YouTubeApp(self.youtube_service)
-        self.youtube_app.open()
+        self.youtube_app = YouTubeApp(self._ensure_youtube_service())
+        self.youtube_app.open(initial_tab=initial_tab)
         return True
 
     def close_youtube_app(self, *, resume: bool = True) -> bool:
@@ -4116,6 +4292,9 @@ class MattFlixApp:
         name = str(action.get("action") or "")
         if name == "close":
             self.close_youtube_app()
+        elif name == "home":
+            self.close_youtube_app(resume=False)
+            self.open_home()
         elif name == "open":
             self._open_official_youtube_url(
                 str(action.get("url") or ""), str(action.get("title") or "YouTube"),
@@ -4944,6 +5123,23 @@ class MattFlixApp:
             return None
         if name.startswith("digit_") and name[6:].isdigit():
             return self._native_digit(key, digits, control, name[6:])
+        browser = str(getattr(control, "mode", "") or "") == "chromium"
+        browser_key = getattr(control, "browser_key", None)
+        if browser and callable(browser_key):
+            browser_map = {
+                "play_pause": "space",
+                "rewind": "Left", "left": "Left", "channel_up": "Left", "up": "Left",
+                "fast_forward": "Right", "right": "Right", "channel_down": "Right", "down": "Right",
+                "volume_up": "Up", "volume_down": "Down",
+            }
+            if name in browser_map:
+                try:
+                    ok = bool(browser_key(browser_map[name]))
+                except Exception:
+                    ok = False
+                if not ok and name == "play_pause":
+                    self._control_show(control, "USE BROWSER KEYBOARD OR SPOTLIGHT DOUBLE TOP TO RETURN", 1800)
+                return None
         if name in ("play_pause",):
             try:
                 control.toggle_pause()
@@ -6248,6 +6444,18 @@ class MattFlixApp:
             if isinstance(result, dict) and result.get("action") == "close":
                 self.close_metadata_review()
             return
+        if self._youtube_config_input is not None:
+            self._handle_youtube_config_input_key(key)
+            return
+        if self.youtube_app is not None:
+            # Context-aware YouTube input: digits 1-7 select tabs, never global
+            # channel tuning.  Only Ctrl-C exits the whole MattFlix process.
+            if key == 3:
+                self.running = False
+                return
+            result = self.youtube_app.handle_key(key)
+            self._handle_youtube_action(result)
+            return
         if not _from_remote and self.remote_manager is not None:
             translation = self.remote_manager.translate_key(key)
             if translation.suppressed:
@@ -6265,12 +6473,6 @@ class MattFlixApp:
         if self.discover_screen is not None:
             self._handle_discover_action(self.discover_screen.handle_key(key))
             return
-        if self.youtube_app is not None and key in (ord("q"), ord("Q")):
-            # Inside the optional YouTube app, Q returns to MattFlix.  Ctrl-C
-            # still exits the whole process through the global check below.
-            result = self.youtube_app.handle_key(key)
-            self._handle_youtube_action(result)
-            return
         if key in (ord("q"), ord("Q"), 3):
             self.running = False
             return
@@ -6278,10 +6480,6 @@ class MattFlixApp:
             return
         if self.playback_chooser_open:
             self._handle_playback_chooser_key(key)
-            return
-        if self.youtube_app is not None:
-            result = self.youtube_app.handle_key(key)
-            self._handle_youtube_action(result)
             return
         if self.media_detail is not None:
             result = self.media_detail.handle_key(key)
@@ -6434,6 +6632,17 @@ class MattFlixApp:
         if self.home_open and self.ui_visible and not self.cat_mode:
             draw_home(frame, self.home_selected, time.monotonic(), self.home_context(time.time()))
             if self.home_settings_open:
+                extra_rows: Any = ()
+                extra_title = ""
+                if self.home_settings_page == 2:
+                    extra_rows = self._settings_cast_rows()
+                    extra_title = "SETTINGS · CAST & PLAYBACK QUALITY"
+                elif self.home_settings_page == 3:
+                    extra_rows = self._settings_device_rows()
+                    extra_title = "SETTINGS · PAIRED DEVICES & HISTORY"
+                elif self.home_settings_page == 4:
+                    extra_rows = self._settings_youtube_rows()
+                    extra_title = "SETTINGS · YOUTUBE ACCOUNT"
                 draw_home_settings(
                     frame, self.home_settings_selected, self.startup_screen,
                     time.monotonic(),
@@ -6442,9 +6651,16 @@ class MattFlixApp:
                     availability=self._playback_availability(),
                     page=self.home_settings_page,
                     app_settings=self.app_settings,
-                    extra_rows=(self._settings_cast_rows() if self.home_settings_page == 2 else (self._settings_device_rows() if self.home_settings_page == 3 else ())),
-                    extra_title=("SETTINGS · CAST & PLAYBACK QUALITY" if self.home_settings_page == 2 else "SETTINGS · PAIRED DEVICES & HISTORY") if self.home_settings_page >= 2 else "",
+                    extra_rows=extra_rows,
+                    extra_title=extra_title,
                 )
+                if self.home_settings_page == 4 and self._youtube_config_input is not None:
+                    inp = self._youtube_config_input
+                    draw_config_input(
+                        frame, str(inp.get("label") or ""), str(inp.get("value") or ""),
+                        masked=bool(inp.get("masked", True)),
+                        ascii_only=getattr(self.renderer, "ascii_only", False),
+                    )
             notification = self.current_battery_notification()
             if notification is not None:
                 draw_battery_notification(
@@ -6657,6 +6873,7 @@ class MattFlixApp:
                 self._update_guide_scroll(real_dt)
                 if self.youtube_app is not None:
                     self.youtube_app.tick(real_dt)
+                self._tick_youtube_account()
                 if self.cinema_browser is not None:
                     self.cinema_browser.tick(real_dt)
                 if self.media_detail is not None:

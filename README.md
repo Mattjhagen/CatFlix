@@ -1614,6 +1614,8 @@ The optional YouTube app is available from Home. It is guest-first, works offlin
 
 ![Fictional MattFlix Midnight YouTube app at 80x30](assets/midnight/youtube-80x30.png)
 
+![Fictional Midnight YouTube Account settings at 80x30](assets/midnight/youtube-account-80x30.png)
+
 *Live capture from the real `catflix.py` using `CATFLIX_YOUTUBE_TEST_FIXTURE=1` and fictional sample channels, titles and thumbnails. No real Google account, network data or YouTube content is shown.*
 
 ### Guest mode and official credentials
@@ -1624,13 +1626,15 @@ For in-app public search, channels, live broadcasts, playlists and video details
 
 ### Controls and features
 
-- `1`–`7` or `Tab`/`[`/`]` switch tabs: SEARCH, LIVE, CHANNELS, SUBSCRIPTIONS, PLAYLISTS, WATCH LATER, BOOKMARKS.
-- `↑`/`↓` select, `Enter` open the selected official page fullscreen in Chromium, `/` type a search query, `D` view video details, `B` toggle a private local bookmark, `R` refresh the current tab, `A` start official Google sign-in, `O` sign out, `Esc`/`Q` return to MattFlix.
-- Spotlight remote: next/back moves the selection, pointer single opens the item, pointer double closes the app and returns to MattFlix.
+- `1`–`7`, `Left`/`Right` or `Tab`/`Shift+Tab` switch tabs: SEARCH, LIVE, CHANNELS, SUBSCRIPTIONS, PLAYLISTS, WATCH LATER, BOOKMARKS. YouTube context owns these keys; they never trigger global numeric channel tuning.
+- `↑`/`↓` select, `Enter` open the selected official page fullscreen in Chromium, `/` start a new search query (`Enter` search, `Esc` cancel, `Ctrl-U` clear), `D` view video details, `B` toggle a private local bookmark, `R` refresh the current tab, `A` start official Google sign-in, `O` sign out, `Esc`/`Q` return to the previous MattFlix screen, `Home` (or remote Home `G`) opens MattFlix Home.
+- Spotlight remote: Middle/next selects the previous/next item, Top single opens the item, and Top double returns to MattFlix. In the fullscreen Chromium page, Spotlight/remote actions forward play/pause and seek/volume keys (optional `xdotool`) instead of changing channels.
+- With an API key or signed-in account, search and live results show title, channel, terminal artwork, duration, published date, description and live status. One official `videos.list` batch request adds duration and view count; failure keeps the search results.
+- **Settings → YouTube Account:** Home → Settings → `YOUTUBE ACCOUNT - GUEST, API & SIGN-IN` shows Guest mode, masked API key/client ID/client secret inputs, official Google OAuth sign-in/sign-out, subscriptions/playlists/Watch Later availability and private local bookmark count. Credentials stay in the private 0600 config file; no Google password is requested.
 - CHANNELS with no query lists official provider pages (Flightradar24 streams, NASA, PBS NewsHour, Associated Press, Nebraska Public Media). These are ordinary channel pages, not guaranteed continuous streams.
 - On CH 47 Aviation Live, `Y` opens the official Flightradar24 streams page through the shared handler. On CH 18 News, `Y` opens a validated official YouTube link found in the current news snapshot, or an official YouTube search page for the headline. Movie trailers from the TMDB detail page use the same official handler.
-- Missing Chromium or a graphical display gives a clear message with the official page URL; the app stays open and MattFlix remains usable. Playback preserves normal YouTube controls, ads and provider restrictions. There are no mirrors, proxies, manifest extraction, downloads, ad skipping or watch-history/recommendation claims.
+- Selecting a result opens official fullscreen Chromium with the persistent private profile (not incognito). Returning keeps the previous search, tab and selection. Missing Chromium or a graphical display gives a clear message with the official page URL; the app stays open and MattFlix remains usable. Playback preserves normal YouTube controls, ads and provider restrictions. There are no mirrors, proxies, manifest extraction, downloads, ad skipping or watch-history/recommendation claims.
 
 ### Not validated here
 
-No real Google OAuth client, YouTube Data API key or physical display was available; all OAuth/API tests use synthetic fixtures. The app was live-captured at 80×30 and 120×40 with fictional fixture data only. See `tests/test_youtube.py` (15 tests) and `scripts/capture_youtube.py`.
+No real Google OAuth client, YouTube Data API key or physical display was available; all OAuth/API tests use synthetic fixtures. The app was live-captured at 80×30 and 120×40 with fictional fixture data only. See `tests/test_youtube.py` (28 tests), `scripts/capture_youtube.py` and `V2.6-YOUTUBE-NAVIGATION.md`.

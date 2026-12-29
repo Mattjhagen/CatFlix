@@ -33,7 +33,13 @@ from youtube_official import (
     provider_links,
     youtube_search_url,
 )
-from youtube_service import YouTubeItem, YouTubeResult, YouTubeService
+from youtube_service import (
+    YouTubeItem,
+    YouTubeResult,
+    YouTubeService,
+    format_duration,
+    format_published,
+)
 
 TABS: Tuple[Tuple[str, str, str], ...] = (
     ("search", "SEARCH", "SEARCH"),
@@ -44,6 +50,16 @@ TABS: Tuple[Tuple[str, str, str], ...] = (
     ("watchlater", "WATCH LATER", "LATER"),
     ("bookmarks", "BOOKMARKS", "MARKS"),
 )
+
+TAB_KEYS: Dict[str, int] = {key: idx for idx, (key, _label, _short) in enumerate(TABS)}
+
+_SPOTLIGHT_KINDS: Dict[str, str] = {
+    "middle": "back", "up": "back", "back": "back", "previous": "back", "prev": "back",
+    "bottom": "next", "down": "next", "next": "next",
+    "top": "pointer_single", "select": "pointer_single", "pointer_single": "pointer_single",
+    "double_top": "pointer_double", "top_double": "pointer_double",
+    "double": "pointer_double", "pointer_double": "pointer_double",
+}
 
 
 def _fit(text: Any, width: int) -> str:
@@ -86,10 +102,11 @@ class YouTubeApp:
         self.list_scroll = 0
 
     # -- lifecycle -----------------------------------------------------------
-    def open(self) -> bool:
+    def open(self, initial_tab: str = "search") -> bool:
         self.is_open = True
         self.mode = "browse"
-        self.tab_index = 0
+        key = str(initial_tab or "search").strip().lower()
+        self.tab_index = TAB_KEYS.get(key, 0)
         self.selected = 0
         self.list_scroll = 0
         self.query = ""
@@ -101,13 +118,15 @@ class YouTubeApp:
             self.tab_query["search"] = "midnight"
             self.last_query = "midnight"
             self.query = "midnight"
-            self._load_tab(0, query="midnight")
+            self._load_tab(self.tab_index, query="midnight" if self.tab_index == 0 else None)
         else:
             self.items = []
             self._set_message(
                 "GUEST MODE - PRESS / TO SEARCH OR ENTER TO OPEN OFFICIAL YOUTUBE",
                 5.0,
             )
+            if self.tab_index > 0:
+                self._load_tab(self.tab_index)
         return True
 
     def close(self) -> None:
@@ -234,7 +253,7 @@ class YouTubeApp:
     def _start_query(self) -> None:
         key = TABS[self.tab_index][0]
         self.query_before = self.tab_query.get(key, "")
-        self.query = self.query_before if self.tab_index in (0, 2) else ""
+        self.query = ""
         self.mode = "query"
 
     def _finish_query(self) -> None:
@@ -274,8 +293,13 @@ class YouTubeApp:
             self._load_tab(self.tab_index)
             self._set_message("BOOKMARK SAVED LOCALLY" if saved else "BOOKMARK REMOVED")
 
+    def _change_tab(self, step: int) -> None:
+        self._load_tab((self.tab_index + step) % len(TABS))
+
     # -- input ---------------------------------------------------------------
     def _handle_query_key(self, key: int) -> Optional[Dict[str, Any]]:
+        if key == curses.KEY_HOME:
+            return {"action": "home"}
         if key == 27:
             self._cancel_query()
             return None
@@ -296,6 +320,14 @@ class YouTubeApp:
 
     def _handle_details_key(self, key: int) -> Optional[Dict[str, Any]]:
         item = self.details_item
+        if key == curses.KEY_HOME or key in (ord("g"), ord("G")):
+            return {"action": "home"}
+        if key == curses.KEY_LEFT or key in (getattr(curses, "KEY_BTAB", 353), ord("[")):
+            self._change_tab(-1)
+            return None
+        if key in (curses.KEY_RIGHT, 9, ord("]")):
+            self._change_tab(1)
+            return None
         if key in (27, ord("q"), ord("Q")):
             self.mode = "browse"
             return None
@@ -327,13 +359,15 @@ class YouTubeApp:
             return self._handle_query_key(key)
         if self.mode == "details":
             return self._handle_details_key(key)
+        if key == curses.KEY_HOME or key in (ord("g"), ord("G")):
+            return {"action": "home"}
         if key in (27, ord("q"), ord("Q")):
             return {"action": "close"}
-        if key in (9, ord("t"), ord("T"), ord("]")):
-            self._load_tab((self.tab_index + 1) % len(TABS))
+        if key in (9, ord("t"), ord("T"), ord("]"), curses.KEY_RIGHT):
+            self._change_tab(1)
             return None
-        if key in (ord("["),):
-            self._load_tab((self.tab_index - 1) % len(TABS))
+        if key in (getattr(curses, "KEY_BTAB", 353), ord("["), curses.KEY_LEFT):
+            self._change_tab(-1)
             return None
         if ord("1") <= key <= ord("7"):
             self._load_tab(key - ord("1"))
@@ -388,12 +422,13 @@ class YouTubeApp:
         return None
 
     def handle_spotlight(self, kind: str) -> Optional[Dict[str, Any]]:
-        kind = str(kind or "")
+        raw = str(kind or "").strip().lower()
+        kind = _SPOTLIGHT_KINDS.get(raw, raw)
+        if kind == "pointer_double":
+            return {"action": "close"}
         if self.mode == "query":
             if kind == "pointer_single":
                 return self.handle_key(10)
-            if kind == "pointer_double":
-                return self.handle_key(27)
             return None
         if self.mode == "details":
             if kind == "next":
@@ -402,8 +437,6 @@ class YouTubeApp:
                 return self.handle_key(curses.KEY_UP)
             if kind == "pointer_single":
                 return self.handle_key(10)
-            if kind == "pointer_double":
-                return self.handle_key(27)
             return None
         if kind == "next":
             return self.handle_key(curses.KEY_DOWN)
@@ -411,8 +444,6 @@ class YouTubeApp:
             return self.handle_key(curses.KEY_UP)
         if kind == "pointer_single":
             return self.handle_key(10)
-        if kind == "pointer_double":
-            return {"action": "close"}
         return None
 
     # -- rendering -----------------------------------------------------------
@@ -423,10 +454,49 @@ class YouTubeApp:
             return {"channel": "C", "playlist": "P", "search": "/"}.get(item.kind, ">")
         return {"channel": "◉", "playlist": "▣", "search": "⌕", "shorts": "◆"}.get(item.kind, "▶")
 
+    def _status_label(self, item: YouTubeItem) -> str:
+        if item.live or item.kind == "live":
+            return "LIVE NOW"
+        if item.kind in ("video", "shorts"):
+            return "ON DEMAND"
+        return str(item.kind or "item").upper()
+
+    def _draw_thumbnail(
+        self, frame: Any, x: int, y: int, width: int, item: YouTubeItem, ascii_only: bool,
+    ) -> int:
+        """Draw one lightweight terminal artwork card. Returns rows used."""
+        box_w = min(28, width)
+        box_h = 4
+        if box_w < 14:
+            return 0
+        live = bool(item.live or item.kind == "live")
+        border = YELLOW if live else DIM
+        frame.box(x, y, box_w, box_h, border, double=False)
+        inner = box_w - 4
+        if ascii_only:
+            icon = "(!)" if live else {"channel": "[C]", "playlist": "[P]", "search": "[/]", "shorts": "[S]"}.get(item.kind, "[>]")
+            play = "> PLAY"
+        else:
+            icon = "●" if live else {"channel": "◉", "playlist": "▣", "search": "⌕", "shorts": "◆"}.get(item.kind, "▶")
+            play = "▶ PLAY"
+        kind = "LIVE BROADCAST" if live else str(item.kind or "video").upper()
+        frame.text(x + 2, y + 1, _fit(f"{icon} {kind}", inner), YELLOW if live else WHITE, max_width=inner)
+        bottom = item.duration or ("LIVE NOW" if live else "")
+        line = play + (" · " + bottom if bottom else "")
+        frame.text(x + 2, y + 2, _fit(line, inner), GREEN if bottom else SKY, max_width=inner)
+        return box_h
+
+    def _list_step(self, rows: int) -> int:
+        if rows >= 15:
+            return 3
+        if rows >= 12:
+            return 2
+        return 1
+
     def _visible_items(self, rows: int) -> Tuple[int, int]:
         if not self.items or rows <= 0:
             return 0, 0
-        step = 2 if rows >= 12 else 1
+        step = self._list_step(rows)
         per_page = max(1, rows // step)
         start = max(0, min(max(0, len(self.items) - per_page), self.list_scroll))
         if self.selected < start:
@@ -455,11 +525,11 @@ class YouTubeApp:
         if not self.items:
             msg = "NO ITEMS IN THIS TAB"
             frame.text(x + 1, y + 1, _fit(msg, width - 2), DIM, max_width=width - 2)
-            hint = "PRESS / TO SEARCH OR T FOR NEXT TAB"
+            hint = "PRESS / TO SEARCH OR LEFT/RIGHT FOR NEXT TAB"
             frame.text(x + 1, y + 3, _fit(hint, width - 2), SKY, max_width=width - 2)
             return
         start, per_page = self._visible_items(rows)
-        step = 2 if rows >= 12 else 1
+        step = self._list_step(rows)
         for offset in range(per_page):
             idx = start + offset
             if idx >= len(self.items):
@@ -480,9 +550,11 @@ class YouTubeApp:
                 frame.text(x, row, _fit(line, width), SELECT_BAR, max_width=width)
             else:
                 frame.text(x, row, line, style, max_width=width)
-            if step == 2 and row + 1 < y + rows:
+            if step >= 2 and row + 1 < y + rows:
                 meta = item.channel or item.provider or ("LIVE BROADCAST" if item.live else "")
                 tags: List[str] = []
+                if meta:
+                    tags.append(meta)
                 if item.live or item.kind == "live":
                     tags.append("LIVE")
                 if item.kind == "channel":
@@ -494,13 +566,19 @@ class YouTubeApp:
                 elif item.kind == "shorts":
                     tags.append("SHORTS")
                 if item.duration:
-                    tags.append(item.duration)
-                if item.views:
-                    tags.append(item.views)
-                if meta:
-                    tags.insert(0, meta)
+                    tags.append(format_duration(item.duration))
                 meta_line = "   " + " · ".join(tags)
                 frame.text(x, row + 1, _fit(meta_line, width), YELLOW if is_sel else DIM, max_width=width)
+            if step >= 3 and row + 2 < y + rows:
+                extra: List[str] = []
+                if item.published:
+                    extra.append("PUBLISHED " + format_published(item.published))
+                if item.views:
+                    extra.append(item.views)
+                if not extra and item.description:
+                    extra.append(item.description)
+                extra_line = "   " + " · ".join(extra)
+                frame.text(x, row + 2, _fit(extra_line, width), SKY if is_sel else DIM, max_width=width)
         if start > 0:
             frame.put(x + width - 1, y, "^", YELLOW)
         if start + per_page < len(self.items):
@@ -519,6 +597,7 @@ class YouTubeApp:
                 "provider channel from the Channels tab.",
                 "B saves private local bookmarks.",
                 "A uses official Google browser sign-in.",
+                "HOME returns to MattFlix Home.",
             ]
             for i, line in enumerate(lines):
                 if i < height - 2:
@@ -529,35 +608,45 @@ class YouTubeApp:
             badge = "LIVE BROADCAST"
         if item.source == "bookmark":
             badge += " · LOCAL BOOKMARK"
-        frame.text(x, y, _fit(badge, width), YELLOW, max_width=width)
-        ty = y + 1
+        ty = y
+        frame.text(x, ty, _fit(badge, width), YELLOW, max_width=width)
+        ty += 1
+        if height >= 12 and width >= 20:
+            used = self._draw_thumbnail(frame, x, ty, width, item, ascii_only)
+            if used:
+                ty += used + 1
         for line in _wrap(item.title.upper(), width, 3):
+            if ty >= y + height - 1:
+                break
             frame.text(x, ty, line, WHITE, max_width=width)
             ty += 1
-        ty += 1
-        meta = []
+        if ty < y + height - 1:
+            ty += 1
+        meta_rows: List[Tuple[str, str, int]] = []
         if item.channel:
-            meta.append(item.channel)
-        if item.provider:
-            meta.append(item.provider.upper())
+            meta_rows.append(("CHANNEL", item.channel, SKY))
+        meta_rows.append(("STATUS", self._status_label(item), YELLOW if item.live else SKY))
         if item.published:
-            meta.append(item.published[:10])
-        if meta and ty < y + height - 2:
-            frame.text(x, ty, _fit(" · ".join(meta), width), SKY, max_width=width)
-            ty += 1
-        extra = []
-        if item.views:
-            extra.append(item.views)
+            meta_rows.append(("PUBLISHED", format_published(item.published), SKY))
         if item.duration:
-            extra.append(item.duration)
+            meta_rows.append(("DURATION", format_duration(item.duration), GREEN))
+        if item.views:
+            meta_rows.append(("VIEWS", item.views, GREEN))
         if self.service.is_bookmarked(item.url):
-            extra.append("BOOKMARKED")
-        if extra and ty < y + height - 2:
-            frame.text(x, ty, _fit(" · ".join(extra), width), GREEN, max_width=width)
+            meta_rows.append(("SAVED", "BOOKMARKED - LOCAL", GREEN))
+        for label, value, style in meta_rows:
+            if ty >= y + height - 1:
+                break
+            line = f"{label} · {value}"
+            frame.text(x, ty, _fit(line, width), style, max_width=width)
             ty += 1
-        ty += 1
-        desc_lines = _wrap(item.description or "No description available. Press Enter to open the official YouTube page.", width, 8)
-        max_desc = max(0, y + height - 2 - ty)
+        if ty < y + height - 1:
+            ty += 1
+        desc_lines = _wrap(
+            item.description or "No description available. Press Enter to open the official YouTube page.",
+            width, 16,
+        )
+        max_desc = max(0, y + height - 1 - ty)
         offset = self.details_scroll if self.mode == "details" else 0
         shown = desc_lines[offset: offset + max_desc]
         for line in shown:
@@ -565,6 +654,23 @@ class YouTubeApp:
             ty += 1
         if self.mode == "details" and len(desc_lines) > max_desc:
             frame.text(x, y + height - 1, "j/k SCROLL", DIM, max_width=width)
+
+    def _footer_hint(self, ascii_only: bool, w: int) -> str:
+        if self.mode == "query":
+            hint = "TYPE QUERY  ENTER SEARCH  ESC CANCEL"
+        elif self.mode == "details":
+            hint = "j/k SCROLL  ENTER PLAY  B MARK  ESC BACK  HOME HOME"
+            if display_width(hint) > w - 2:
+                hint = "j/k SCROLL  ENTER PLAY  ESC BACK"
+        else:
+            hint = "↑↓ ITEM  ←→/TAB TAB  ENTER PLAY  / SEARCH  HOME HOME  ESC BACK"
+            if display_width(hint) > w - 2:
+                hint = "↑↓ ITEM  ←→ TAB  ENTER PLAY  / SEARCH  ESC BACK"
+            if display_width(hint) > w - 2:
+                hint = "↑↓ ENTER PLAY  / SEARCH  ESC BACK"
+        if ascii_only:
+            hint = hint.replace("↑↓", "^v").replace("←→", "<>")
+        return hint
 
     def render(self, frame: Any) -> None:
         if not self.is_open:
@@ -606,7 +712,6 @@ class YouTubeApp:
             frame.text(1, status_y, _fit("SEARCH: " + self.query, w - 3), YELLOW, max_width=w - 3)
             cursor_x = min(w - 2, 1 + len("SEARCH: ") + display_width(self.query))
             frame.put(cursor_x, status_y, "_", YELLOW)
-            hint = "TYPE QUERY  ENTER SEARCH  ESC CANCEL"
         else:
             if self._message_active() and self.message:
                 frame.text(1, status_y, _fit(self.message, w - 2), YELLOW, max_width=max(1, w - 2))
@@ -617,19 +722,7 @@ class YouTubeApp:
                 else:
                     status = f"{TABS[self.tab_index][1]} · {len(self.items)} ITEM(S) · OFFICIAL YOUTUBE ONLY"
                 frame.text(1, status_y, _fit(status, w - 2), SKY, max_width=max(1, w - 2))
-            if self.mode == "details":
-                hint = "ENTER PLAY  B BOOKMARK  j/k SCROLL  ESC BACK"
-            elif self.service.fixture:
-                hint = "↑↓ SELECT  ENTER PLAY  B MARK  D DETAILS  / SEARCH  ESC BACK"
-            else:
-                hint = "↑↓ SELECT  ENTER PLAY  B MARK  D DETAILS  / SEARCH  A SIGN IN  ESC BACK"
-        if display_width(hint) > w - 2:
-            if self.mode == "details":
-                hint = "ENTER PLAY  B MARK  ESC BACK"
-            elif self.mode == "query":
-                hint = "ENTER SEARCH  ESC CANCEL"
-            else:
-                hint = "↑↓ SELECT  ENTER PLAY  B MARK  ESC BACK"
+        hint = self._footer_hint(ascii_only, w)
         frame.fill(1, controls_y, w - 2, 1, " ", DEFAULT)
         frame.text(1, controls_y, _fit(hint, w - 2), CYAN, max_width=max(1, w - 2))
 
@@ -646,4 +739,33 @@ class YouTubeApp:
             frame.text(1, h - 1, _fit("ENTER PLAY  ESC BACK", w - 2), CYAN, max_width=w - 2)
 
 
-__all__ = ["TABS", "YouTubeApp"]
+def draw_config_input(
+    frame: Any,
+    label: str,
+    value: str,
+    *,
+    masked: bool = True,
+    ascii_only: bool = False,
+) -> None:
+    """Draw a private configuration input overlay in the Midnight theme."""
+    w, h = frame.w, frame.h
+    if w < 30 or h < 8:
+        return
+    box_w = min(60, max(28, w - 6))
+    box_h = 7
+    x = max(0, (w - box_w) // 2)
+    y = max(0, (h - box_h) // 2)
+    frame.fill(x, y, box_w, box_h, " ", DEFAULT)
+    frame.box(x, y, box_w, box_h, YELLOW, double=False)
+    inner = max(8, box_w - 4)
+    frame.text(x + 2, y + 1, _fit(label.upper(), inner), YELLOW, max_width=inner)
+    shown = ("*" * len(str(value or ""))) if masked else str(value or "")
+    frame.text(x + 2, y + 3, _fit(shown + "_", inner), WHITE, max_width=inner)
+    frame.text(x + 2, y + 4, _fit("BLANK ENTER CANCELS - STORED PRIVATELY 0600", inner), SKY, max_width=inner)
+    hint = "TYPE VALUE  ENTER SAVE  ESC CANCEL"
+    if ascii_only:
+        hint = hint.replace("·", ".")
+    frame.text(x + 2, y + box_h - 2, _fit(hint, inner), CYAN, max_width=inner)
+
+
+__all__ = ["TABS", "TAB_KEYS", "YouTubeApp", "draw_config_input"]

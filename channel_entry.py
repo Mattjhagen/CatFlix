@@ -79,6 +79,8 @@ def decode_keypad_sequence(data: Any) -> Optional[Any]:
         text = data
     else:
         return None
+    if text.startswith("\x1b[Z") or text == "\x1b[Z":
+        return getattr(curses, "KEY_BTAB", 353)
     if text.startswith("\x1bO") and len(text) >= 3:
         code = text[2]
         if code in _SS3_DIGITS:
