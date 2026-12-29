@@ -1,5 +1,7 @@
 # MattFlix Consolidation Handoff — v2.2 Broadcast Update + CH 97/98/99 + Private Insights
 
+> **Latest update (2026-12-28): V2.5 staged production configuration.** See [`V2.5-PRODUCTION-ACCEPTANCE.md`](V2.5-PRODUCTION-ACCEPTANCE.md) for the installed four launchers, rollback backup, R510 `cinema.sqlite3`/`library.sqlite3` reconciliation, bounded TMDB pass, verified genre channels, virtual schedules, Xorg/VLC inspection, Bluetooth/QuickLaunch status, and exact owner commands to stop the old `tty4` instance and launch the approved release. The physical console was not restarted; no `main` merge, R510 service change, package install or security change was made. Correction commits are local (`feature/catflix-v2.5-live-tv` ahead of `origin` by 5); the earlier v2.2 notes below remain historical.
+
 Date: December 24, 2026
 Worktree: `/home/matt/CatFlix-consolidation`
 Branch: `feature/catflix-consolidation` (based on `origin/main` + `origin/feature/ch98-ch99-tasks-info`)
