@@ -444,6 +444,7 @@ class FakeSubprocessTests(unittest.TestCase):
             "rotate", lambda: live_video.SourceResolution(sources=sources), width=8, pixel_height=4,
             fps=10, ffmpeg="/bin/true", decoder_factory=factory,
             reconnect_base=0.01, reconnect_max=0.02, offline_retry=0.1,
+            single_shot=True,
         )
         player.start()
         self.assertTrue(wait_until(lambda: "GOOD" in tried and player.latest_frame is not None, 2.0))

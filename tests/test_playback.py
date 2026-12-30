@@ -291,6 +291,18 @@ class CommandTests(unittest.TestCase):
             finally:
                 session.close()
 
+    def test_stop_removes_ipc_socket_even_without_a_running_process(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            media = playback.PlaybackMedia(kind="movie", title="Preview", source="/tmp/test.mp4")
+            avail = playback.PlayerAvailability("mpv", True, executable="/usr/bin/mpv", display=":0")
+            session = playback.PlaybackSession(media, "mpv", availability=avail, env={})
+            sock = os.path.join(td, "stale.sock")
+            Path(sock).write_text("", encoding="utf-8")
+            session.ipc_path = sock
+            session.proc = None
+            session.stop()
+            self.assertFalse(Path(sock).exists())
+
     def test_vlc_command_uses_fullscreen_resume_and_rc_without_shell(self) -> None:
         media = playback.PlaybackMedia(
             kind="movie", title="Reel", source="/tmp/My Reel.mp4",

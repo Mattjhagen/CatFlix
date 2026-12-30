@@ -22,6 +22,13 @@ from app_settings import (
     REMOTE_MAPPING_LABELS,
     REMOTE_MAPPING_OPTIONS,
 )
+from smart_downloads import (
+    SMART_DOWNLOAD_TABS,
+    SMART_DOWNLOAD_TAB_KEYS,
+    SmartDownloadsManager,
+    format_bytes,
+    format_eta,
+)
 
 VERSION = "2.7.0-prototype"
 ROOT = Path(__file__).resolve().parent
@@ -33,6 +40,7 @@ SECTIONS: Tuple[Tuple[str, str], ...] = (
     ("movies", "MOVIES"),
     ("series", "TV SERIES"),
     ("ondemand", "ON DEMAND"),
+    ("downloads", "SMART DOWNLOADS"),
     ("youtube", "YOUTUBE"),
     ("stories", "STORIES"),
     ("news", "NEWS"),
@@ -203,6 +211,7 @@ class PrototypeState:
         clock: Any = None,
         allow_service_writes: bool = False,
         program_metadata_service: Any = None,
+        downloads: Any = None,
     ) -> None:
         self.env = dict(os.environ if env is None else env)
         self.clock = clock or time.monotonic
@@ -217,6 +226,9 @@ class PrototypeState:
         self.detail: Dict[str, Any] = {}
         self.detail_action_index = 0
         self._last_ondemand_save = 0.0
+        self._downloads = downloads
+        self.downloads_tab = "discover"
+        self._downloads_auto_confirm = False
         self.youtube = youtube
         self._news = news
         self._remotes = remotes
@@ -405,6 +417,38 @@ class PrototypeState:
         import cinema
 
         return cinema.CinemaService()
+
+    @property
+    def downloads(self) -> Any:
+        """Lazy Smart Downloads manager over the existing recommendation engine."""
+        if self._downloads is None:
+            try:
+                od = self.ondemand
+                meta = getattr(self._cinema, "metadata_service", None) if self._cinema is not None else None
+                if meta is None and od is not None:
+                    meta = getattr(od, "metadata_service", None)
+                self._downloads = SmartDownloadsManager(
+                    ondemand=od,
+                    metadata_service=meta,
+                    env=self.env,
+                    catalog_refresh=self._refresh_download_catalog,
+                )
+            except Exception as exc:
+                self.catalog_error = f"{type(exc).__name__}: {exc}"
+                self._downloads = None
+        return self._downloads
+
+    def _refresh_download_catalog(self, path: str) -> None:
+        """Refresh the local catalog after a verified import (never R510 writes)."""
+        service = self._cinema
+        if service is None:
+            return
+        try:
+            refresh = getattr(service, "refresh_catalog", None)
+            if callable(refresh):
+                refresh()
+        except Exception:
+            pass
 
     @property
     def ondemand(self) -> Any:
@@ -861,6 +905,216 @@ class PrototypeState:
         """On-demand catalog rows: movies and episodes from the shared catalog."""
         return self._browse_media_items("ondemand")
 
+    def downloads_tab_label(self) -> str:
+        return dict(SMART_DOWNLOAD_TABS).get(self.downloads_tab, self.downloads_tab.upper())
+
+    def downloads_tab_rows(self, tab: Optional[str] = None) -> List[Dict[str, Any]]:
+        manager = self.downloads
+        if manager is None:
+            return []
+        try:
+            return list(manager.tab_rows(tab or self.downloads_tab) or [])
+        except Exception as exc:
+            self.catalog_error = f"{type(exc).__name__}: {exc}"
+            return []
+
+    def downloads_items(self) -> List[UIItem]:
+        """Smart Downloads rows for the active tab."""
+        tab = self.downloads_tab
+        rows = self.downloads_tab_rows(tab)
+        items: List[UIItem] = []
+        if tab == "settings":
+            for row in rows:
+                rid = str(row.get("id") or "")
+                desc = str(row.get("description") or "")
+                items.append(UIItem(
+                    id=f"download_setting:{rid}", title=str(row.get("label") or rid),
+                    subtitle=str(row.get("value") or ""), meta=str(row.get("kind") or "").upper()
+                    + (" · SETTING" if row.get("kind") != "static" else " · READ ONLY"),
+                    description=desc, badge="SETTING", artwork="none", kind="download_setting",
+                    extra={"row": row, "setting_id": rid},
+                ))
+            return items
+        for row in rows:
+            kind = str(row.get("kind") or "download_discover")
+            extra = dict(row)
+            entry = row.get("entry")
+            if isinstance(entry, Mapping):
+                extra["reason"] = str(entry.get("reason") or row.get("subtitle") or "")
+                extra["overview"] = str(entry.get("overview") or "")
+                extra["entry"] = dict(entry)
+            items.append(UIItem(
+                id=f"{kind}:{str(row.get('title') or len(items)).lower().replace(' ', '_')}",
+                title=str(row.get("title") or "Untitled"),
+                subtitle=str(row.get("subtitle") or ""),
+                meta=str(row.get("meta") or ""),
+                description=str(row.get("description") or (entry.get("overview") if isinstance(entry, Mapping) else "") or ""),
+                badge="SMART DOWNLOADS", artwork="none", kind=kind, extra=extra,
+            ))
+        return items
+
+    def cycle_downloads_tab(self, delta: int = 1) -> None:
+        if self.overlay is not None:
+            return
+        index = SMART_DOWNLOAD_TAB_KEYS.index(self.downloads_tab) if self.downloads_tab in SMART_DOWNLOAD_TAB_KEYS else 0
+        self.downloads_tab = SMART_DOWNLOAD_TAB_KEYS[_wrap_index(index + delta, len(SMART_DOWNLOAD_TAB_KEYS))]
+        self.focus["downloads"] = 0
+        self._downloads_auto_confirm = False
+        self._notify(f"SMART DOWNLOADS · {self.downloads_tab_label()}")
+
+    def set_downloads_tab(self, tab: str) -> None:
+        if tab not in SMART_DOWNLOAD_TAB_KEYS:
+            return
+        self.downloads_tab = tab
+        self.focus["downloads"] = 0
+        self._downloads_auto_confirm = False
+        if self.overlay is None and self.section == "downloads":
+            self._notify(f"SMART DOWNLOADS · {self.downloads_tab_label()}")
+
+    def _current_downloads_item(self) -> Optional[UIItem]:
+        items = self.downloads_items()
+        if not items:
+            return None
+        return items[_wrap_index(self.focus_index("downloads"), len(items))]
+
+    def _refresh_downloads(self) -> None:
+        manager = self.downloads
+        if manager is None:
+            self._notify("SMART DOWNLOADS UNAVAILABLE")
+            return
+        if self.downloads_tab in ("discover", "recommended"):
+            try:
+                entries = manager.refresh_discovery()
+            except Exception as exc:
+                self._notify(f"DISCOVERY UNAVAILABLE: {type(exc).__name__}")
+                return
+            message = manager.discovery_status()
+            if manager.settings.ollama_enabled:
+                ollama = manager.refresh_ollama_recommendations()
+                message += f" · OLLAMA {ollama.get('status', '')}"
+            self._notify(message or f"DISCOVERY REFRESHED · {len(entries)} TITLES")
+        elif self.downloads_tab == "failed":
+            self._retry_download_selected()
+        else:
+            self._notify("PRESS TAB LEFT/RIGHT TO SWITCH SMART DOWNLOADS TAB")
+
+    def _activate_download_setting(self, row_id: str, delta: int = 1) -> None:
+        manager = self.downloads
+        if manager is None:
+            return
+        if row_id == "mode":
+            if manager.automatic_enabled:
+                manager.toggle_automatic()
+                self._downloads_auto_confirm = False
+                self._notify("ACQUISITION MODE: APPROVAL ONLY")
+                return
+            if not self._downloads_auto_confirm:
+                self._downloads_auto_confirm = True
+                self._notify("PRESS ENTER AGAIN TO APPROVE AUTOMATIC ACQUISITION")
+                return
+            ok = manager.toggle_automatic(owner_approval=True)
+            self._downloads_auto_confirm = False
+            self._notify("ACQUISITION MODE: AUTOMATIC (OWNER APPROVED)" if ok else "AUTOMATIC MODE NOT ENABLED")
+            return
+        self._downloads_auto_confirm = False
+        message = manager.cycle_setting(row_id, delta)
+        if message:
+            self._notify(message)
+
+    def _activate_download_row(self) -> None:
+        manager = self.downloads
+        if manager is None:
+            self._notify("SMART DOWNLOADS UNAVAILABLE")
+            return
+        item = self._current_downloads_item()
+        if item is None:
+            if self.downloads_tab in ("discover", "recommended"):
+                self._notify("NO TITLES YET · PRESS R TO REFRESH")
+            return
+        if self.downloads_tab == "settings":
+            self._activate_download_setting(str(item.extra.get("setting_id") or ""))
+            return
+        self._downloads_auto_confirm = False
+        if self.downloads_tab in ("discover", "recommended"):
+            entry = item.extra.get("entry") or {}
+            try:
+                task = manager.request_download(entry)
+            except ValueError as exc:
+                self._notify(str(exc))
+                return
+            if manager.automatic_enabled:
+                manager.start_task(task.task_id)
+                self._notify("AUTOMATIC ACQUISITION STARTED · APPROVED LOCAL SOURCE")
+            else:
+                self._notify("DOWNLOAD QUEUED · OWNER APPROVAL REQUIRED")
+            return
+        task = item.extra.get("task")
+        if task is None:
+            return
+        if self.downloads_tab == "queue":
+            if manager.approve(task.task_id):
+                manager.start_task(task.task_id)
+                self._notify("APPROVED · DOWNLOAD STARTED")
+            else:
+                self._notify("TASK IS NOT AWAITING APPROVAL")
+        elif self.downloads_tab == "active":
+            if task.status == "downloading":
+                manager.pause(task.task_id)
+                self._notify("DOWNLOAD PAUSED")
+            elif task.status == "paused":
+                if manager.resume(task.task_id):
+                    manager.start_task(task.task_id)
+                    self._notify("DOWNLOAD RESUMED")
+            elif task.status == "approved":
+                manager.start_task(task.task_id)
+                self._notify("DOWNLOAD STARTED")
+        elif self.downloads_tab == "completed":
+            ok = manager.verify_integrity(task.task_id)
+            self._notify("INTEGRITY VERIFIED · SHA-256 MATCH" if ok else "INTEGRITY CHECK FAILED")
+        elif self.downloads_tab == "failed":
+            if manager.retry(task.task_id):
+                self._notify("DOWNLOAD RETRIED · APPROVED QUEUE")
+            else:
+                self._notify("TASK CANNOT BE RETRIED")
+
+    def _retry_download_selected(self) -> None:
+        manager = self.downloads
+        item = self._current_downloads_item()
+        task = item.extra.get("task") if item is not None else None
+        if manager is None or task is None:
+            self._notify("RETRY IS AVAILABLE IN THE FAILED TAB")
+            return
+        if manager.retry(task.task_id):
+            self._notify("DOWNLOAD RETRIED · APPROVED QUEUE")
+        else:
+            self._notify("TASK CANNOT BE RETRIED")
+
+    def cancel_download_selected(self) -> None:
+        manager = self.downloads
+        item = self._current_downloads_item()
+        task = item.extra.get("task") if item is not None else None
+        if manager is None or task is None:
+            self._notify("NO DOWNLOAD SELECTED")
+            return
+        if manager.cancel(task.task_id):
+            self._notify("DOWNLOAD CANCELLED")
+        else:
+            self._notify("TASK CANNOT BE CANCELLED")
+
+    def _downloads_action(self, action: str) -> None:
+        if action in ("primary", "activate"):
+            self._activate_download_row()
+        elif action == "refresh":
+            self._refresh_downloads()
+        elif action == "cancel":
+            self.cancel_download_selected()
+        elif action == "retry":
+            self._retry_download_selected()
+        elif action == "tab_left":
+            self.cycle_downloads_tab(-1)
+        elif action == "tab_right":
+            self.cycle_downloads_tab(1)
+
     def movie_items(self) -> List[UIItem]:
         return self._browse_media_items("movies")
 
@@ -1189,6 +1443,7 @@ class PrototypeState:
             "movies": self.movie_items,
             "series": self.series_items,
             "ondemand": self.ondemand_items,
+            "downloads": self.downloads_items,
             "youtube": self.youtube_items,
             "stories": self.story_items,
             "news": self.news_items,
@@ -1354,6 +1609,8 @@ class PrototypeState:
             return "ARROWS BROWSE · ENTER DETAILS · B FILTER · [ ] GENRE · S SEARCH · F FAVORITE"
         if self.section == "ondemand":
             return "ARROWS BROWSE · ENTER DETAILS · B FILTER · [ ] GENRE · S SEARCH · F FAVORITE"
+        if self.section == "downloads":
+            return "LEFT/RIGHT TAB · UP/DOWN ROW · ENTER ACTION · R REFRESH/RETRY · X CANCEL · TAB SECTION"
         if self.section == "series":
             return "UP/DOWN SERIES · [ ] SEASON · LEFT/RIGHT EPISODE · ENTER DETAILS · F FAVORITE"
         if self.section == "youtube":
@@ -1486,6 +1743,9 @@ class PrototypeState:
             "movies": lambda: self.go_section("movies"),
             "series": lambda: self.go_section("series"),
             "ondemand": lambda: self.go_section("ondemand"),
+            "downloads": lambda: self.go_section("downloads"),
+            "cancel_download": self.cancel_download_selected,
+            "download_refresh": self._refresh_downloads,
             "next_section": self.next_section,
             "tab": self.next_section,
             "prev_section": self.prev_section,
@@ -1505,6 +1765,9 @@ class PrototypeState:
             "refresh": self.refresh_youtube,
             "toggle_eco": self.toggle_eco,
         }
+        if key == "refresh" and self.section == "downloads" and self.overlay is None:
+            self._refresh_downloads()
+            return
         handler = handlers.get(key)
         if handler is not None:
             handler()
@@ -1690,6 +1953,9 @@ class PrototypeState:
         if self.section == "settings":
             self._cycle_setting(delta)
             return
+        if self.section == "downloads":
+            self.cycle_downloads_tab(delta)
+            return
         if self.section in ("stories", "news", "screensavers"):
             return
         if self.section == "myday":
@@ -1767,6 +2033,8 @@ class PrototypeState:
                 self._open_playback_item(items[self.focus_index()])
         elif self.section == "settings":
             self._activate_setting()
+        elif self.section == "downloads":
+            self._activate_download_row()
         elif self.section == "screensavers":
             items = self.screensaver_items()
             if items:

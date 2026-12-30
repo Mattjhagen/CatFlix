@@ -1,5 +1,99 @@
 # MattFlix — Development Handoff (Latest)
 
+## Phase 4 — Smart Downloads and discovery (2026-12-30)
+
+- Worktree `/home/matt/CatFlix-midnight-elite`, branch
+  `feature/mattflix-v2.7-midnight-elite`, based on `d51af44`. No production
+  deployment, `main` merge, R510 write, or DRM/access-control bypass was done.
+- Pre-implementation CPU/decoder/ownership investigation:
+  - Production mpv PID `27103` (`--idle=yes` under CatFlix-release-v2.5) was not
+    idle-spinning: a read-only IPC query showed `idle-active=false` playing the
+    NASA HLS live stream (`position ~13007 s`), so its ~100% CPU is active
+    H.264 decoding. The sandbox mpv seen during investigation was likewise
+    decoding that stream. No production or sandbox process was terminated.
+  - `playback.py`: `PlaybackSession.stop()` now removes its IPC socket even
+    when no child process exists (`_unlink_ipc_socket()`), and `MpvHost.terminate()`
+    cleans up its socket. Existing ownership (`start_new_session=True`, own
+    process group/session, `killpg`, SIGTERM then SIGKILL) was kept.
+  - Verified with a local generated clip: mpv owned its own PGID/SID, had no
+    child processes, stopped in 0.55 s (`poll=-15`), PID disappeared, and its
+    socket was removed. A stale socket was also removed with `proc=None`.
+    Added regression test `test_stop_removes_ipc_socket_even_without_a_running_process`.
+- Regression baseline restored in isolation:
+  - `scripts/midnight-elite-sandbox`: Xvfb `-displayfd` is read until a newline
+    instead of closing the pipe after a partial digit (`Xvfb` EPIPE startup race).
+  - `tests/test_cli.py`: `_run_pty` starts its key schedule only after the first
+    child output, fixing early-key PTY failures under load.
+  - `tests/test_v27_mouse_qt.py`: fullscreen paint test waits for the painted
+    exit control and no longer resizes while fullscreen.
+  - `tests/test_live_engine.py`: the failed-source rotation test is now
+    `single_shot=True`, removing a race where the worker rotated back to BAD
+    after GOOD's one frame ended.
+  - Full isolated regression (private HOME/XDG/TMP/locks and private Xvfb):
+    **Ran 791 tests in 333.6 s, OK (0 failures)**.
+- Smart Downloads manager (`smart_downloads.py`, `SmartDownloadsManager`) is
+  built over the existing `ondemand.OnDemandService` / `acquisition` guarded
+  local-import queue:
+  - Discovery: local recommended movies/series from On Demand, followed-series
+    next unwatched episodes, titles outside the local library from an injected
+    catalog/provider or optional TMDB via the existing `MetadataService` private
+    credentials/cache, genre/actor/director preference profile, and optional
+    local-only Ollama assistance (disabled by default, private localhost URL).
+    Every recommended/discovered row has a reason (`Because you like ...`,
+    followed series, `Popular outside your library`, `Ollama: ...`).
+  - Management: manual and recommendation-driven requests; approval queue
+    (`awaiting_approval` by default); automatic acquisition requires explicit
+    owner approval (two-step confirm in the GUI, `owner_approval=True` in the
+    API); progress/ETA; pause/resume/cancel/retry; duplicate detection against
+    queue/library/media hashes; quality preference `720p`/`1080p`/`4k` with
+    available-file fallback; storage limit and minimum free space; overnight
+    scheduling; bandwidth cap; SHA-256 integrity verification; metadata/artwork
+    matching when available; catalog refresh callback after a verified import.
+  - Security/storage: configurable staging directory (`CATFLIX_DOWNLOAD_STAGING_DIR`
+    or private settings), sanitized media filenames, only explicitly approved
+    local inbox sources (`sources.json` / `CATFLIX_DOWNLOAD_SOURCES`), approval-only
+    default, no DRM or access-control bypass, no R510 writes; existing R510 media
+    is untouched.
+  - `acquisition.py`: added `quality`, `started`, `verified`, `retry()`, public
+    `fail()`, and records verification after SHA-256.
+- Graphical interface: new `SMART DOWNLOADS` section in `v27_state.py` /
+  `v27_qt.py` with clickable/keyboard tabs **Discover, Recommended, Download
+  Queue, Active Downloads, Completed, Failed, Settings**. Tabs/rows/action chips
+  are mouse-clickable; arrows/Tab move focus and switch tabs; Enter activates;
+  `R` refreshes discovery/retries; `X`/Delete cancels; Settings cycles mode
+  (two-step confirm for automatic), quality, storage, minimum free space,
+  schedule, bandwidth and optional Ollama; staging is shown read-only.
+- Tests and verification:
+  - Added `tests/test_v27_smart_downloads.py` (11 tests): discovery/outside
+    library/followed episodes/reasons, optional Ollama and failure status,
+    approval-only/no-write-before-approval/duplicates/refresh, automatic owner
+    approval requirement, filename sanitization/unauthorized source, pause/resume/
+    cancel/retry/progress ETA/integrity, 720p/1080p/4K selection, settings
+    persistence/staging/tab rows, storage/min-free/schedule, state keyboard
+    navigation/auto confirm, and Qt mouse clicking.
+  - Focused suites: `tests.test_v27_mouse_qt tests.test_v27_remote_qt
+    tests.test_v27_program_metadata tests.test_v27_ondemand
+    tests.test_v27_smart_downloads` = **57 tests OK**; `tests.test_discover_acquisition
+    tests.test_playback tests.test_native_playback tests.test_midnight_elite_sandbox`
+    = **54 tests OK**; `tests.test_v27_smart_downloads tests.test_v27_mouse_qt` = **23 OK**.
+  - Real copied-state validation (private read-only copy of the cinema catalog and
+    TMDB config in an isolated HOME; no R510 access): 760 cached catalog movies,
+    25 recommendations all with reasons, 2 followed-series next episodes,
+    preference profile with genres/actors/directors; TMDB discovery returned 12
+    titles outside the library in 0.62 s. With generated authorized local test
+    clips (`Authorized Test Reel 720p/1080p/2160p.mp4`): request stayed
+    `awaiting_approval` with no library write; approval imported the 1080p file;
+    SHA-256 matched, integrity verified, staging cleaned, local catalog refreshed
+    to include the new title, duplicate request blocked, and no `/srv/storage`
+    paths were written.
+  - Rendered and inspected Smart Downloads Discover, Completed and Settings
+    captures at 1280x720 during isolated validation (captures kept in `/tmp`,
+    not committed).
+- Remaining: authorized-source downloads currently import from approved local
+  inbox files only (no external downloader integration); automatic mode still
+  requires owner approval and does not write to R510; Phase 5 graphical
+  polish/fullscreen and physical owner mouse/Spotlight acceptance remain.
+
 ## Phase 3 — Local recommendations (2026-12-30)
 
 - Added local-only recommendation logic to `ondemand.py` on top of Phase 2's

@@ -1290,6 +1290,7 @@ class PlaybackSession:
             self.ipc = None
         proc = self.proc
         if proc is None:
+            self._unlink_ipc_socket()
             return
         stream = getattr(proc, "stdin", None)
         if stream is not None:
@@ -1327,12 +1328,16 @@ class PlaybackSession:
                 except Exception:
                     pass
         self.poll()
-        if self.ipc_path:
-            try:
-                if os.path.exists(self.ipc_path):
-                    os.unlink(self.ipc_path)
-            except OSError:
-                pass
+        self._unlink_ipc_socket()
+
+    def _unlink_ipc_socket(self) -> None:
+        if not self.ipc_path:
+            return
+        try:
+            if os.path.exists(self.ipc_path):
+                os.unlink(self.ipc_path)
+        except OSError:
+            pass
 
     def close(self) -> None:
         self.stop()
@@ -1704,6 +1709,16 @@ class MpvHost:
                     proc.wait(timeout=1.0)
                 except Exception:
                     pass
+        self._unlink_ipc_socket()
+
+    def _unlink_ipc_socket(self) -> None:
+        if not self.ipc_path:
+            return
+        try:
+            if os.path.exists(self.ipc_path):
+                os.unlink(self.ipc_path)
+        except OSError:
+            pass
 
     def close(self) -> None:
         if self.ipc is not None:

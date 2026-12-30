@@ -129,6 +129,9 @@ class AcquisitionTask:
     imported_path: str = ""
     max_bytes: int = 0
     schedule: str = "anytime"
+    quality: str = "1080p"
+    started: float = 0.0
+    verified: bool = False
     created: float = 0.0
     updated: float = 0.0
 
@@ -144,6 +147,8 @@ class AcquisitionTask:
             "size": int(self.size),
             "error": self.error,
             "schedule": self.schedule,
+            "quality": self.quality,
+            "verified": bool(self.verified),
             "created": self.created,
             "updated": self.updated,
         }
@@ -282,6 +287,7 @@ class AcquisitionQueue:
     def add_task(
         self, title: str, source: str, filename: str, *,
         media_kind: str = "movie", max_bytes: int = 0, schedule: str = "anytime",
+        quality: str = "1080p",
     ) -> AcquisitionTask:
         source_id = str(source or "").strip()
         if source_id not in self.sources:
@@ -292,6 +298,13 @@ class AcquisitionQueue:
         ext = os.path.splitext(clean_name)[1].lower()
         if ext not in ALLOWED_EXTENSIONS:
             raise ValueError("Unsupported media file type")
+        quality_key = str(quality or "1080p").strip().lower()
+        if quality_key == "4k":
+            quality_key = "4k"
+        elif quality_key in ("720p", "1080p"):
+            pass
+        else:
+            quality_key = "1080p"
         now = time.time()
         seq = len(self.tasks) + 1
         task_id = f"task-{int(now * 1000)}-{seq}"
@@ -307,6 +320,7 @@ class AcquisitionQueue:
             status="awaiting_approval",
             max_bytes=max(0, int(max_bytes or 0)),
             schedule="overnight" if str(schedule).lower() == "overnight" else "anytime",
+            quality=quality_key,
             created=now,
             updated=now,
         )
@@ -361,6 +375,35 @@ class AcquisitionQueue:
         self._remove_staging(task)
         self.save()
         return True
+
+    def retry(self, task_id: str) -> bool:
+        """Return a failed, duplicate or cancelled task to the approved queue."""
+        task = self.get(task_id)
+        if task is None or task.status not in ("failed", "duplicate", "cancelled"):
+            return False
+        if task.source not in self.sources:
+            task.error = "SOURCE NOT APPROVED"
+            task.updated = time.time()
+            self.save()
+            return False
+        task.status = "approved"
+        task.error = ""
+        task.progress = 0.0
+        task.bytes_done = 0
+        task.sha256 = ""
+        task.verified = False
+        task.started = 0.0
+        task.imported_path = ""
+        task.staging_name = ""
+        task.updated = time.time()
+        self.save()
+        return True
+
+    def fail(self, task_id: str, error: str) -> str:
+        task = self.get(task_id)
+        if task is None:
+            return "missing"
+        return self._fail(task, str(error or "FAILED")[:120])
 
     def _remove_staging(self, task: AcquisitionTask) -> None:
         if not task.staging_name:
@@ -493,6 +536,8 @@ class AcquisitionQueue:
         task.bytes_done = 0
         task.progress = 0.0
         task.error = ""
+        task.started = time.time()
+        task.verified = False
         task.updated = time.time()
         self.save()
         digest = hashlib.sha256()
@@ -561,6 +606,7 @@ class AcquisitionQueue:
             self.save()
             return task.status
         task.sha256 = digest.hexdigest()
+        task.verified = True
         duplicates = self._existing_hashes()
         if task.sha256 in duplicates and duplicates[task.sha256] != task.task_id:
             self._remove_staging(task)

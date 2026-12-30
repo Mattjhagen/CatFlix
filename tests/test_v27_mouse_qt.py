@@ -70,7 +70,8 @@ class MidnightMouseQtTests(unittest.TestCase):
         self._temp.cleanup()
 
     def _paint(self) -> None:
-        self.window.resize(1280, 720)
+        if not self.window.isFullScreen():
+            self.window.resize(1280, 720)
         if not self.window.isVisible():
             self.window.show()
         self.window.raise_()
@@ -283,8 +284,17 @@ class MidnightMouseQtTests(unittest.TestCase):
         self.window.showFullScreen()
         self.app.processEvents()
         self.assertTrue(self.window.isFullScreen())
-        self._paint()
-        exit_rect, _ = self._find("exit_fullscreen")
+        deadline = time.monotonic() + 2.0
+        exit_rect = None
+        while time.monotonic() < deadline:
+            self._paint()
+            try:
+                exit_rect, _ = self._find("exit_fullscreen")
+                break
+            except AssertionError:
+                exit_rect = None
+                time.sleep(0.02)
+        self.assertIsNotNone(exit_rect, "fullscreen exit control was not painted")
         self._click(exit_rect)
         self.assertFalse(self.window.isFullScreen())
 

@@ -561,21 +561,22 @@ def _run_pty(
     output = bytearray()
     queue = list(sends)
     started = time.monotonic()
+    ready_at: Optional[float] = None
     timed_out = False
-    next_send_at = started + queue[0][0] if queue else None
+    next_send_at: Optional[float] = None
     try:
         while True:
             now = time.monotonic()
             if proc.poll() is None and now - started > timeout:
                 timed_out = True
                 proc.kill()
-            if queue and proc.poll() is None and now >= (next_send_at or now):
+            if queue and proc.poll() is None and ready_at is not None and now >= (next_send_at or now):
                 _, payload = queue.pop(0)
                 try:
                     os.write(master, payload)
                 except OSError:
                     pass
-                next_send_at = started + queue[0][0] if queue else None
+                next_send_at = ready_at + queue[0][0] if queue else None
             ready, _, _ = select.select([master], [], [], 0.04)
             if ready:
                 try:
@@ -584,6 +585,12 @@ def _run_pty(
                     chunk = b""
                 if chunk:
                     output.extend(chunk)
+                    if ready_at is None:
+                        # Start the key schedule only after the child emits its
+                        # first output, so slow imports under host load do not
+                        # swallow keys (or deliver them before curses starts).
+                        ready_at = time.monotonic()
+                        next_send_at = ready_at + queue[0][0] if queue else None
             if proc.poll() is not None:
                 # Drain any final output after the child exits.
                 for _ in range(20):

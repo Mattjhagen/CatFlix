@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 try:
     from PyQt6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
@@ -61,6 +61,7 @@ from v27_state import (
     format_duration,
 )
 from v27_preview import NativeGuidePreview
+from smart_downloads import SMART_DOWNLOAD_TABS, format_bytes, format_eta
 
 BLACK = "#000000"
 WHITE = "#FFFFFF"
@@ -461,6 +462,8 @@ class PrototypeWindow(QWidget):
             Qt.Key.Key_BracketRight: "genre_next",
             Qt.Key.Key_F: "favorite",
             Qt.Key.Key_I: "info",
+            Qt.Key.Key_X: "cancel_download",
+            Qt.Key.Key_Delete: "cancel_download",
             Qt.Key.Key_B: "bookmark",
             Qt.Key.Key_R: "refresh",
             Qt.Key.Key_E: "toggle_eco",
@@ -977,6 +980,18 @@ class PrototypeWindow(QWidget):
                 episode = state.current_episode_item()
                 if episode is not None:
                     state.open_detail(episode)
+        elif kind == "download_tab":
+            if state.section != "downloads":
+                state.go_section("downloads")
+            state.set_downloads_tab(str(payload))
+        elif kind == "download_row":
+            payload_tab, payload_index = payload if isinstance(payload, (tuple, list)) else (state.downloads_tab, payload)
+            if state.section == "downloads" and state.downloads_tab == str(payload_tab):
+                state.focus["downloads"] = int(payload_index)
+                state._activate_download_row()
+        elif kind == "download_action":
+            if state.section == "downloads":
+                state._downloads_action(str(payload))
         self._after_key()
 
     # ------------------------------------------------------------------- paint
@@ -1028,6 +1043,7 @@ class PrototypeWindow(QWidget):
             "movies": self._draw_movies,
             "series": self._draw_series,
             "ondemand": self._draw_ondemand,
+            "downloads": self._draw_downloads,
             "youtube": self._draw_youtube,
             "stories": self._draw_stories,
             "news": self._draw_news,
@@ -1840,6 +1856,200 @@ class PrototypeWindow(QWidget):
         self._text(p, QRectF(detail.left() + 18, detail.top() + 8 + detail_h * 0.28, detail.width() - 36, detail_h * 0.20), meta_line, self._font(max(9, detail_h * 0.115), bold=True), AMBER)
         self._wrapped(p, QRectF(detail.left() + 18, detail.top() + 8 + detail_h * 0.50, detail.width() - 36, detail_h * 0.42), current.description, self._font(max(8.5, detail_h * 0.115)), MUTED)
         self._pill(p, QRectF(detail.right() - 190, detail.top() + 12, 172, 26), "ENTER · DETAILS", chip_font, fill=AMBER, fg=BLACK)
+
+    def _draw_downloads(self, p: QPainter, content: QRectF, t: float) -> None:
+        state = self.state
+        manager = state.downloads
+        tab = state.downloads_tab
+        header_h = max(26, content.height() * 0.05)
+        tabs_h = max(32, content.height() * 0.066)
+        self._text(p, QRectF(content.left(), content.top(), content.width() * 0.62, header_h), f"SMART DOWNLOADS · {state.downloads_tab_label()}", self._font(content.height() * 0.031, bold=True), AMBER)
+        if manager is None:
+            self._text(p, QRectF(content.left() + content.width() * 0.62, content.top(), content.width() * 0.38, header_h), "UNAVAILABLE", self._font(max(9, content.height() * 0.022), bold=True), ALERT, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
+        else:
+            mode_label = "AUTOMATIC" if manager.automatic_enabled else "APPROVAL ONLY"
+            count = len(state.downloads_items())
+            right_text = f"{count} ITEMS · MODE {mode_label}" if tab in ("discover", "recommended", "settings") else f"{count} ITEMS · MODE {mode_label}"
+            self._text(p, QRectF(content.left() + content.width() * 0.62, content.top(), content.width() * 0.38, header_h), right_text, self._font(max(8.5, content.height() * 0.021), bold=True), MUTED, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
+        chip_font = self._font(max(8, content.height() * 0.021), bold=True)
+        cx = content.left()
+        chip_y = content.top() + header_h + 2
+        chip_h = tabs_h - 8
+        for key, label in SMART_DOWNLOAD_TABS:
+            width = QFontMetrics(chip_font).horizontalAdvance(label) + 22
+            rect = QRectF(cx, chip_y, width, chip_h)
+            active = key == tab
+            self._add_hit("download_tab", rect, key)
+            self._pill(p, rect, label, chip_font,
+                       fill=AMBER if active else (CARD_HOVER if self._is_hover("download_tab", key) else "#171717"),
+                       fg=BLACK if active else IVORY, border="" if active else BORDER)
+            cx += width + 6
+        list_top = content.top() + header_h + tabs_h + 6
+        gap = max(14, content.width() * 0.014)
+        left_w = content.width() * 0.54
+        left = QRectF(content.left(), list_top, left_w, content.bottom() - list_top)
+        right = QRectF(left.right() + gap, list_top, content.width() - left_w - gap, content.bottom() - list_top)
+        self._panel(p, left, fill=PANEL, border=BORDER, radius=14)
+        self._panel(p, right, fill=PANEL, border=BORDER, radius=14)
+        items = state.downloads_items()
+        focus = state.focus_index("downloads") if items else 0
+        rows_top = left.top() + 8
+        if not items:
+            empty = {
+                "discover": "NO DISCOVERY TITLES YET.\nPRESS R OR CLICK REFRESH DISCOVERY.",
+                "recommended": "NO RECOMMENDATIONS YET.\nADD FAVORITES OR WATCH HISTORY, THEN PRESS R.",
+                "queue": "DOWNLOAD QUEUE IS EMPTY.\nREQUEST A TITLE FROM RECOMMENDED OR DISCOVER.",
+                "active": "NO ACTIVE DOWNLOADS.",
+                "completed": "NO COMPLETED DOWNLOADS YET.",
+                "failed": "NO FAILED DOWNLOADS.",
+                "settings": "NO SETTINGS AVAILABLE.",
+            }.get(tab, "NO ITEMS.")
+            self._wrapped(p, left.adjusted(20, 16, -20, -16), empty, self._font(max(10, content.height() * 0.027), bold=True), MUTED, align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignVCenter))
+        else:
+            row_h = max(42.0, min(66.0, (left.height() - 16) / 6.0))
+            visible = max(1, int((left.height() - 16) // row_h))
+            start = max(0, min(focus - visible // 2, max(0, len(items) - visible)))
+            for slot in range(visible):
+                index = start + slot
+                if index >= len(items):
+                    break
+                item = items[index]
+                selected = index == focus
+                row = QRectF(left.left() + 8, rows_top + slot * row_h, left.width() - 16, row_h - 5)
+                self._add_hit("download_row", row, (tab, index))
+                if selected:
+                    self._panel(p, row, fill=AMBER, border="", radius=8, width=0)
+                elif self._is_hover("download_row", (tab, index)):
+                    self._panel(p, row, fill=CARD_HOVER, border=AMBER, radius=8, width=1)
+                fg = BLACK if selected else WHITE
+                sub_fg = "#2B1F0C" if selected else MUTED
+                meta_fg = "#2B1F0C" if selected else AMBER
+                self._text(p, QRectF(row.left() + 12, row.top() + 4, row.width() - 24, row.height() * 0.40), item.title, self._font(max(10, row_h * 0.29), bold=True), fg)
+                self._text(p, QRectF(row.left() + 12, row.top() + row.height() * 0.42, row.width() - 24, row.height() * 0.26), item.subtitle, self._font(max(8, row_h * 0.20)), sub_fg)
+                self._text(p, QRectF(row.left() + 12, row.top() + row.height() * 0.68, row.width() - 24, row.height() * 0.24), item.meta, self._font(max(7.5, row_h * 0.18), bold=True), meta_fg)
+                progress = item.extra.get("progress") if isinstance(item.extra, dict) else None
+                if isinstance(progress, dict) and progress.get("status") in ("downloading", "paused"):
+                    track = QRectF(row.left() + 12, row.bottom() - 7, max(20.0, row.width() - 24), 4)
+                    p.fillRect(track, C("#262626" if not selected else "#5A4520"))
+                    p.fillRect(QRectF(track.left(), track.top(), max(3.0, track.width() * clamp(float(progress.get("progress") or 0.0), 0.0, 1.0)), 4), C(AMBER if not selected else BLACK))
+        # Right detail panel.
+        pad = 16
+        inner = right.adjusted(pad, pad, -pad, -pad)
+        if not items:
+            self._wrapped(p, inner, "SMART DOWNLOADS\nAPPROVAL-ONLY LOCAL IMPORTS · NO R510 WRITES · NO DRM BYPASS", self._font(max(10, content.height() * 0.026), bold=True), MUTED, align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignVCenter))
+            if tab in ("discover", "recommended"):
+                btn_font = self._font(max(8.5, content.height() * 0.020), bold=True)
+                label = "REFRESH DISCOVERY"
+                width = QFontMetrics(btn_font).horizontalAdvance(label) + 26
+                rect = QRectF(inner.left(), right.bottom() - 48, width, max(26.0, min(34.0, content.height() * 0.045)))
+                self._add_hit("download_action", rect, "refresh")
+                self._pill(p, rect, label, btn_font, fill=AMBER, fg=BLACK)
+            return
+        current = items[focus]
+        action_y = right.bottom() - 48
+        top_box = QRectF(inner.left(), inner.top(), inner.width(), max(60.0, action_y - inner.top() - 8))
+        self._text(p, QRectF(inner.left(), inner.top(), inner.width(), 34), current.title, self._font(max(15, content.height() * 0.045), bold=True), WHITE)
+        self._text(p, QRectF(inner.left(), inner.top() + 34, inner.width(), 24), current.meta, self._font(max(8.5, content.height() * 0.020), bold=True), AMBER)
+        desc_top = inner.top() + 60
+        if current.subtitle:
+            self._wrapped(p, QRectF(inner.left(), desc_top, inner.width(), min(54.0, content.height() * 0.09)), current.subtitle, self._font(max(10, content.height() * 0.026), bold=True), IVORY)
+            desc_top += min(58.0, content.height() * 0.095)
+        if tab == "settings" and manager is not None:
+            self._wrapped(p, QRectF(inner.left(), desc_top, inner.width(), max(40.0, top_box.bottom() - desc_top)), current.description, self._font(max(9.5, content.height() * 0.024)), MUTED)
+            note = "ENTER / CLICK TO CHANGE · AUTOMATIC MODE REQUIRES TWO CONFIRMS" if str(current.extra.get("setting_id")) != "staging" else "CONFIGURABLE WITH CATFLIX_DOWNLOAD_STAGING_DIR OR PRIVATE SETTINGS"
+            self._text(p, QRectF(inner.left(), top_box.bottom() - 20, inner.width(), 18), note, self._font(max(8, content.height() * 0.018), bold=True), DIM)
+            if str(current.extra.get("setting_id")) == "mode" and state._downloads_auto_confirm:
+                self._pill(p, QRectF(inner.left(), top_box.bottom() - 48, min(260.0, inner.width()), 24), "CONFIRM OWNER APPROVAL · ENTER/CLICK", self._font(max(8, content.height() * 0.019), bold=True), fill=AMBER, fg=BLACK)
+        elif current.kind == "download_task":
+            task = current.extra.get("task")
+            progress = current.extra.get("progress") or {}
+            info_lines = [
+                f"STATUS {current.subtitle}",
+                f"QUALITY {task.quality.upper()} · SCHEDULE {task.schedule.upper()} · SOURCE {task.source}",
+            ]
+            if task.error:
+                info_lines.append(f"ERROR {task.error}")
+            if getattr(task, "sha256", ""):
+                info_lines.append(f"SHA-256 {task.sha256[:24]}… · INTEGRITY {'VERIFIED' if task.verified else 'UNVERIFIED'}")
+            body = "\n".join(info_lines)
+            if current.description:
+                body += "\n" + current.description
+            self._wrapped(p, QRectF(inner.left(), desc_top, inner.width(), max(40.0, top_box.bottom() - desc_top - 30)), body, self._font(max(9, content.height() * 0.022)), MUTED)
+            if progress:
+                track = QRectF(inner.left(), top_box.bottom() - 22, inner.width(), 8)
+                p.fillRect(track, C("#232323"))
+                fraction = clamp(float(progress.get("progress") or 0.0), 0.0, 1.0)
+                p.fillRect(QRectF(track.left(), track.top(), max(2.0, track.width() * fraction), 8), C(AMBER))
+                eta_text = format_eta(progress.get("eta_seconds"))
+                self._text(p, QRectF(inner.left(), top_box.bottom() - 14, inner.width(), 12), f"{format_bytes(progress.get('bytes_done', 0))} / {format_bytes(progress.get('size', 0))} · {progress.get('percent', 0):.0f}% · ETA {eta_text}", self._font(max(7.5, content.height() * 0.017), bold=True), MUTED)
+        else:
+            entry = current.extra.get("entry") if isinstance(current.extra, dict) else None
+            if isinstance(entry, Mapping):
+                detail = str(entry.get("overview") or current.description or "")
+                if entry.get("genres"):
+                    detail += "\nGENRES: " + ", ".join(str(g) for g in entry.get("genres") or ())
+                if entry.get("cast"):
+                    detail += "\nCAST: " + ", ".join(str(a) for a in (entry.get("cast") or ())[:4])
+                if entry.get("directors"):
+                    detail += "\nDIRECTOR: " + ", ".join(str(d) for d in entry.get("directors") or ())
+                reason = str(entry.get("reason") or current.extra.get("reason") or "")
+                if reason:
+                    detail += f"\nWHY: {reason}"
+                detail += f"\nSCOPE: {'IN LIBRARY' if entry.get('in_library') else 'OUTSIDE LIBRARY'} · SOURCE {str(entry.get('source') or 'DISCOVERY').upper()}"
+            else:
+                detail = current.description
+            self._wrapped(p, QRectF(inner.left(), desc_top, inner.width(), max(40.0, top_box.bottom() - desc_top - 26)), detail, self._font(max(9.5, content.height() * 0.023)), MUTED)
+            if manager is not None:
+                profile = manager.cached_preference_profile()
+                if profile:
+                    parts = []
+                    for label, key in (("GENRES", "genres"), ("ACTORS", "actors"), ("DIRECTORS", "directors")):
+                        rows = profile.get(key) or []
+                        if rows:
+                            parts.append(f"{label}: " + ", ".join(name for name, _weight in rows[:3]))
+                    if parts:
+                        self._text(p, QRectF(inner.left(), top_box.bottom() - 20, inner.width(), 18), "PREFERENCES · " + " · ".join(parts), self._font(max(7.5, content.height() * 0.017), bold=True), DIM)
+                sources = manager.authorized_sources()
+                files = manager.authorized_files(current.title)
+                self._text(p, QRectF(inner.left(), top_box.bottom() - 38, inner.width(), 18), f"AUTHORIZED SOURCES {len(sources)} · MATCHED FILES {len(files)}", self._font(max(7.5, content.height() * 0.017), bold=True), AMBER)
+        # Clickable action chips.
+        actions: List[Tuple[str, str]] = []
+        if tab == "settings":
+            rid = str(current.extra.get("setting_id") or "")
+            if rid != "staging":
+                label = "CONFIRM ENABLE" if (rid == "mode" and state._downloads_auto_confirm) else "CHANGE"
+                actions.append(("primary", label))
+        elif tab in ("discover", "recommended"):
+            actions.append(("primary", "REQUEST DOWNLOAD"))
+            actions.append(("refresh", "REFRESH DISCOVERY"))
+        elif tab == "queue":
+            actions.append(("primary", "APPROVE & DOWNLOAD"))
+            actions.append(("cancel", "CANCEL"))
+        elif tab == "active":
+            task = current.extra.get("task")
+            primary = "START" if getattr(task, "status", "") == "approved" else ("RESUME" if getattr(task, "status", "") == "paused" else "PAUSE")
+            actions.append(("primary", primary))
+            actions.append(("cancel", "CANCEL"))
+        elif tab == "completed":
+            actions.append(("primary", "VERIFY INTEGRITY"))
+        elif tab == "failed":
+            actions.append(("primary", "RETRY"))
+            actions.append(("cancel", "CANCEL"))
+        ax = inner.left()
+        ay = action_y
+        btn_font = self._font(max(8.5, content.height() * 0.020), bold=True)
+        for action_id, label in actions:
+            width = QFontMetrics(btn_font).horizontalAdvance(label) + 26
+            rect = QRectF(ax, ay, width, max(26.0, min(34.0, content.height() * 0.045)))
+            if ax + width > inner.right():
+                break
+            self._add_hit("download_action", rect, action_id)
+            hovered = self._is_hover("download_action", action_id)
+            self._pill(p, rect, label, btn_font,
+                       fill=AMBER if (action_id == "primary" or hovered) else "#171717",
+                       fg=BLACK if (action_id == "primary" or hovered) else IVORY,
+                       border="" if action_id == "primary" else BORDER)
+            ax += width + 8
 
     def _draw_detail(self, p: QPainter, content: QRectF, t: float) -> None:
         state = self.state

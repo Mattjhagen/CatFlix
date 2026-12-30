@@ -496,12 +496,32 @@ class XvfbDisplay:
         )
         os.close(write_fd)
         try:
-            readable, _, _ = select.select([read_fd], [], [], 5.0)
-            if not readable:
-                raise RuntimeError("Xvfb did not report a display number within 5 seconds")
-            number = os.read(read_fd, 64).decode("ascii", "replace").strip()
+            # Xvfb writes the display number and a trailing newline. Read until
+            # the newline before closing the pipe: a single partial read can
+            # close the pipe early and make Xvfb exit with EPIPE.
+            data = bytearray()
+            deadline = time.monotonic() + 5.0
+            while b"\n" not in data:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                readable, _, _ = select.select([read_fd], [], [], remaining)
+                if not readable:
+                    break
+                chunk = os.read(read_fd, 64)
+                if not chunk:
+                    break
+                data.extend(chunk)
+            number = data.decode("ascii", "replace").strip()
         finally:
             os.close(read_fd)
+        if not number and self.process.poll() is not None:
+            output = ""
+            if self.process.stdout is not None:
+                output = self.process.stdout.read().strip()
+            raise RuntimeError(f"Xvfb exited before reporting a display number: {output[-500:]}")
+        if not number:
+            raise RuntimeError("Xvfb did not report a display number within 5 seconds")
         if not number.isdigit():
             self.stop()
             raise RuntimeError(f"Xvfb returned an invalid display number: {number!r}")
