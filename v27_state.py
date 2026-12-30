@@ -202,6 +202,7 @@ class PrototypeState:
         remotes: Any = None,
         clock: Any = None,
         allow_service_writes: bool = False,
+        program_metadata_service: Any = None,
     ) -> None:
         self.env = dict(os.environ if env is None else env)
         self.clock = clock or time.monotonic
@@ -220,6 +221,8 @@ class PrototypeState:
         self._channel_by_key: Dict[str, Dict[str, Any]] = {}
         self._guide_by_category: Dict[str, List[Dict[str, Any]]] = {}
         self._program_cache: Dict[str, Tuple[float, str, str]] = {}
+        self.program_metadata_service = program_metadata_service
+        self._program_metadata_next_sync = 0.0
 
         # Navigation state.
         self.section = "live"
@@ -304,11 +307,16 @@ class PrototypeState:
         self.tasks: List[Dict[str, Any]] = []
         self.weather: Dict[str, Any] = {}
 
-        # Transient notice.
+        # Transient notice and program information overlay.
         self.notice = ""
         self.notice_at = 0.0
+        self.info_overlay_open = False
+        self.info_overlay_pinned = False
+        self.info_overlay_channel = ""
+        self.info_overlay_until = 0.0
 
         self._load_engine_data()
+        self._init_program_metadata()
         self._load_auxiliary_data()
         self._load_youtube_tab()
         self._sync_live_focus()
@@ -391,6 +399,285 @@ class PrototypeState:
 
         return cinema.CinemaService()
 
+    def _init_program_metadata(self) -> None:
+        cinema_service = self._cinema
+        metadata_service = getattr(cinema_service, "metadata_service", None) if cinema_service is not None else None
+        if metadata_service is None and cinema_service is not None:
+            try:
+                from metadata import MetadataService
+
+                metadata_service = MetadataService(env=self.env)
+                cinema_service.metadata_service = metadata_service
+            except Exception:
+                metadata_service = None
+        if self.program_metadata_service is None:
+            try:
+                from program_metadata import ProgramMetadataService
+
+                self.program_metadata_service = ProgramMetadataService(
+                    env=self.env,
+                    cinema_service=cinema_service,
+                    metadata_service=metadata_service,
+                )
+            except Exception:
+                self.program_metadata_service = None
+        else:
+            if getattr(self.program_metadata_service, "cinema_service", None) is None:
+                self.program_metadata_service.cinema_service = cinema_service
+            if getattr(self.program_metadata_service, "metadata_service", None) is None:
+                self.program_metadata_service.metadata_service = metadata_service
+
+    def _base_program_info(self, item: Mapping[str, Any], now: float) -> Dict[str, Any]:
+        """Build honest local metadata without network access."""
+        import program_metadata
+        import schedule
+
+        key = str(item.get("key") or "")
+        category = str(item.get("category") or "")
+        program = None
+        try:
+            program = schedule.current_program(dict(item), now)
+        except Exception:
+            program = None
+        upcoming: List[Dict[str, Any]] = []
+        if category not in ("live", "cinema") and program is not None:
+            try:
+                slots = schedule.half_hour_slots(now, 4)[1:]
+                for index, slot in enumerate(slots, start=1):
+                    nxt = schedule.placeholder_program(item, slot, now, slot_index=index)
+                    upcoming.append({
+                        "title": str(nxt.title),
+                        "start_ts": float(nxt.start_ts or slot),
+                        "end_ts": float(nxt.end_ts or slot + 1800),
+                        "source": "MattFlix estimated placeholder schedule",
+                        "verified": "estimated",
+                    })
+            except Exception:
+                upcoming = []
+        info = program_metadata.build_original_metadata(key, item, program, now, upcoming)
+        if category == "live" and key != program_metadata.NASA_KEY:
+            # Never invent a live program title before a real source answers.
+            info.update({
+                "title": "Loading program information...",
+                "description": "",
+                "verified": "pending",
+                "live_status": "UNKNOWN",
+                "source": program_metadata.LIVE_SOURCES.get(key, str(item.get("provider") or "Official live source resolver")),
+                "status_note": "Waiting for verified broadcaster metadata.",
+                "start_ts": None,
+                "end_ts": None,
+                "upcoming": [],
+            })
+        if category == "cinema":
+            info.update({
+                "title": "Loading program information...",
+                "description": "",
+                "verified": "pending",
+                "live_status": "UNKNOWN",
+                "source": "Local Cinema catalog + wall-clock schedule",
+                "status_note": "Local schedule metadata is loading.",
+                "start_ts": None,
+                "end_ts": None,
+            })
+        return info
+
+    def program_info(
+        self,
+        key: str,
+        item: Optional[Mapping[str, Any]] = None,
+        *,
+        now_ts: Optional[float] = None,
+        refresh: bool = True,
+        selected_program: Any = None,
+    ) -> Dict[str, Any]:
+        """Return merged dynamic program metadata for guide, preview and playback."""
+        import program_metadata
+
+        chosen_item = dict(item) if item is not None else dict(self._channel_by_key.get(key) or {})
+        if not chosen_item:
+            chosen_item = {"key": key, "name": key}
+        category = str(chosen_item.get("category") or "")
+        current = time.time() if now_ts is None else float(now_ts)
+        service = self.program_metadata_service
+        if category == "cinema":
+            info = None
+            if service is not None and hasattr(service, "get_cinema"):
+                try:
+                    info = service.get_cinema(key, chosen_item, now=current, selected_program=selected_program)
+                except Exception:
+                    info = None
+            if info is None:
+                info = self._base_program_info(chosen_item, current)
+                try:
+                    import cinema
+
+                    svc = self._service("cinema", self._make_cinema)
+                    info.update(program_metadata.build_cinema_metadata(
+                        key, chosen_item, svc, getattr(svc, "metadata_service", None), current,
+                    ))
+                except Exception:
+                    pass
+        elif category == "live" and service is not None:
+            try:
+                info = service.get(key, item=chosen_item, now=current, refresh=refresh)
+            except Exception:
+                info = self._base_program_info(chosen_item, current)
+        else:
+            info = self._base_program_info(chosen_item, current)
+        info = dict(info)
+        info["key"] = key
+        info["channel_name"] = str(chosen_item.get("name") or info.get("channel_name") or key)
+        info["channel_number"] = str(chosen_item.get("number") or info.get("channel_number") or "")
+        info["name"] = info["channel_name"]
+        info.setdefault("upcoming", [])
+        if selected_program is not None:
+            info = self._apply_selected_program(info, chosen_item, selected_program, current)
+        info["verified_label"] = program_metadata.verified_label(info.get("verified"))
+        info["freshness_label"] = program_metadata.freshness_label(
+            info.get("freshness_ts"), current, str(info.get("verified") or ""),
+        )
+        start_end, elapsed, remaining = program_metadata.timing_labels(info, current)
+        info["time_range"] = start_end
+        info["elapsed_label"] = elapsed
+        info["remaining_label"] = remaining
+        info["channel_label"] = f"CH {str(info['channel_number']).zfill(2)} · {info['channel_name']}"
+        return info
+
+    def _apply_selected_program(
+        self,
+        info: Dict[str, Any],
+        item: Mapping[str, Any],
+        program: Any,
+        now: float,
+    ) -> Dict[str, Any]:
+        category = str(item.get("category") or "")
+        source = str(getattr(program, "source", "") or "placeholder")
+        start = getattr(program, "start_ts", None)
+        end = getattr(program, "end_ts", None)
+        title = str(getattr(program, "title", "") or "")
+        description = str(getattr(program, "description", "") or "")
+        is_now = bool(start is not None and end is not None and float(start) <= now < float(end))
+        if category == "live" and source in ("placeholder", "live-unavailable", "live-pending"):
+            if is_now and str(info.get("verified")) in ("verified", "verified_stream"):
+                return info
+            pending = source == "live-pending"
+            info.update({
+                "title": "Loading program information..." if pending else "Program information unavailable",
+                "description": (
+                    "Source metadata refresh is running in the background."
+                    if pending
+                    else "No official schedule entry is available for this time. The stream title is shown only for the current live channel."
+                ),
+                "start_ts": start,
+                "end_ts": end,
+                "verified": "pending" if pending else "unavailable",
+                "live_status": "UNKNOWN",
+                "source": "No official schedule for this time",
+                "status_note": "Program title is not invented.",
+            })
+            return info
+        if category == "live":
+            if title:
+                info["title"] = title
+                info["description"] = description or info.get("description") or ""
+            if start is not None and end is not None:
+                info["start_ts"] = float(start)
+                info["end_ts"] = float(end)
+            if source == "nasa-schedule":
+                info["verified"] = "verified"
+                info["source"] = "NASA+ official scheduled-video API"
+                if description:
+                    info["description"] = description
+            return info
+        if category == "cinema":
+            if title:
+                if str(info.get("title") or "").lower() != title.lower():
+                    info["title"] = clean_title(title)
+                info["description"] = description or info.get("description") or ""
+            if start is not None and end is not None:
+                info["start_ts"] = float(start)
+                info["end_ts"] = float(end)
+            return info
+        if title:
+            info["title"] = title
+            info["description"] = description or item.get("tagline") or info.get("description") or ""
+        if start is not None and end is not None:
+            info["start_ts"] = float(start)
+            info["end_ts"] = float(end)
+        return info
+
+    def guide_program_info(
+        self,
+        chosen: Optional[UIItem],
+        program: Any,
+        *,
+        now_ts: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Metadata for the program selected in the guide, synchronized with the channel."""
+        if chosen is None:
+            return {}
+        key = str(chosen.extra.get("key") or "")
+        raw = chosen.extra.get("raw") if isinstance(chosen.extra, Mapping) else {}
+        now = time.time() if now_ts is None else float(now_ts)
+        return self.program_info(key, raw if isinstance(raw, Mapping) else None, now_ts=now, refresh=True, selected_program=program)
+
+    def show_info_overlay(self, *, pinned: bool = False, seconds: float = 6.0) -> None:
+        self.info_overlay_open = True
+        self.info_overlay_pinned = bool(pinned)
+        self.info_overlay_channel = self._info_channel_key()
+        self.info_overlay_until = float(self.clock()) + max(1.0, float(seconds))
+
+    def toggle_info_overlay(self) -> None:
+        if self.info_overlay_open and self.info_overlay_pinned:
+            self.info_overlay_open = False
+            self.info_overlay_pinned = False
+            return
+        self.show_info_overlay(pinned=True)
+
+    def close_info_overlay(self) -> None:
+        self.info_overlay_open = False
+        self.info_overlay_pinned = False
+
+    def _info_channel_key(self) -> str:
+        if self.overlay == "guide":
+            rows = self.guide_rows()
+            if rows:
+                chosen = rows[_wrap_index(self.guide_index, len(rows))]
+                return str(chosen.extra.get("key") or self.tuned_channel)
+        return str(self.playback.get("channel_key") or self.playback.get("channel") or self.tuned_channel)
+
+    def info_overlay_data(self) -> Dict[str, Any]:
+        key = self._info_channel_key()
+        item = self._channel_by_key.get(key) or self.current_channel_item()
+        if not item:
+            return {}
+        if self.overlay == "guide":
+            rows = self.guide_rows()
+            if rows:
+                chosen = rows[_wrap_index(self.guide_index, len(rows))]
+                program = self.guide_selected_program(chosen)
+                return self.guide_program_info(chosen, program)
+        return self.program_info(key, item, refresh=True)
+
+    def _sync_program_metadata(self, *, refresh: bool = True) -> None:
+        if self.playback.get("kind") != "channel":
+            return
+        key = str(self.playback.get("channel_key") or self.playback.get("channel") or "")
+        if not key:
+            return
+        item = self._channel_by_key.get(key) or self.current_channel_item()
+        if not item:
+            return
+        info = self.program_info(key, item, refresh=refresh)
+        self.playback["program_metadata"] = info
+        self.playback["program_title"] = info.get("title", "")
+        self.playback["program_live_status"] = info.get("live_status", "UNKNOWN")
+        self.playback["program_verified"] = info.get("verified_label", "")
+        self.playback["program_freshness"] = info.get("freshness_label", "")
+        self.playback["meta"] = f"NOW: {info.get('title') or 'Program information unavailable'}"
+        if info.get("description"):
+            self.playback["description"] = str(info["description"])
+
     def _load_auxiliary_data(self) -> None:
         # News: cached offline snapshot only (no network fetch).
         try:
@@ -439,13 +726,11 @@ class PrototypeState:
         if cached is not None and abs(now - cached[0]) < 20.0:
             return cached[1], cached[2]
         try:
-            import schedule
-
-            program = schedule.current_program(dict(item), time.time())
-            title = str(getattr(program, "title", "") or "MattFlix Programming")
-            detail = str(getattr(program, "description", "") or item.get("tagline") or "")
+            info = self.program_info(key, item, refresh=False)
+            title = str(info.get("title") or "Program information unavailable")
+            detail = str(info.get("description") or item.get("tagline") or "")
         except Exception:
-            title = str(item.get("name") or key)
+            title = "Program information unavailable"
             detail = str(item.get("tagline") or "")
         self._program_cache[key] = (now, title, detail)
         return title, detail
@@ -844,10 +1129,28 @@ class PrototypeState:
         self.notice = ""
 
     def tick(self, now: Optional[float] = None) -> None:
-        """Commit a pending single-digit channel after 1.2 seconds."""
+        """Commit pending channel digits and update dynamic program metadata."""
         current = self.clock() if now is None else float(now)
         if self.digit_buffer and current - self._digit_changed_at >= 1.2:
             self.commit_digits()
+        changed: List[str] = []
+        if self.program_metadata_service is not None:
+            try:
+                changed = list(self.program_metadata_service.poll())
+            except Exception:
+                changed = []
+        if changed:
+            self._program_cache.clear()
+            self._guide_schedule_cache.clear()
+        if self.info_overlay_open and not self.info_overlay_pinned and current >= self.info_overlay_until:
+            self.info_overlay_open = False
+        if self.playback.get("kind") == "channel" or self.info_overlay_open:
+            if changed or current - self._program_metadata_next_sync >= 1.0:
+                self._program_metadata_next_sync = current
+                try:
+                    self._sync_program_metadata(refresh=True)
+                except Exception:
+                    pass
 
     # ---------------------------------------------------------------- navigation
     def next_section(self) -> None:
@@ -880,6 +1183,8 @@ class PrototypeState:
                 self._control_menu_return_overlay = None
                 self._guide_return_overlay = None
         self.section = section
+        if section != "live":
+            self.close_info_overlay()
         self._notify(f"SECTION: {SECTION_LABELS[section]}")
 
     def home(self) -> None:
@@ -906,13 +1211,13 @@ class PrototypeState:
         if self.overlay == "screensaver":
             return "LEFT/RIGHT SCENE · SPACE PAUSE · ESC RETURN"
         if self.overlay == "playback":
-            return "MIDDLE NEXT CH · BOTTOM PREV CH · TOP CONTROLS · TOP LONG GUIDE · SPACE PAUSE · ESC BACK · H HOME"
+            return "MIDDLE NEXT CH · BOTTOM PREV CH · TOP CONTROLS · I INFO · SPACE PAUSE · ESC BACK · H HOME"
         if self.overlay == "control_menu":
             return "MIDDLE NEXT · BOTTOM PREVIOUS · TOP SELECT · TOP LONG BACK"
         if self.overlay == "remote_map":
             return "MIDDLE/BOTTOM BUTTON · LEFT/RIGHT CHANGE · TOP CYCLE · TOP LONG BACK"
         if self.section == "live":
-            return "UP/DOWN SELECT · ENTER WATCH · 1-9 TUNE · PGUP/PGDN CH · Z LAST · S FIND · G GUIDE"
+            return "UP/DOWN SELECT · ENTER WATCH · 1-9 TUNE · PGUP/PGDN CH · I INFO · G GUIDE"
         if self.section == "movies":
             return "ARROWS BROWSE · ENTER PLAY · S SEARCH · F FAVORITE · TAB SECTION · G GUIDE"
         if self.section == "ondemand":
@@ -966,6 +1271,10 @@ class PrototypeState:
             "spotlight_home": "home",
         }
         key = spotlight_map.get(key, key)
+
+        if key in ("info", "i"):
+            self.toggle_info_overlay()
+            return
 
         if self.overlay == "keyboard":
             if len(key) == 1 and key.isprintable():
@@ -1443,6 +1752,8 @@ class PrototypeState:
             "channel_number": number,
         }
         self.overlay = "playback"
+        self._sync_program_metadata(refresh=True)
+        self.show_info_overlay()
 
     def _open_youtube_item(self, item: UIItem) -> None:
         if item.kind == "youtube_info":
@@ -2040,10 +2351,116 @@ class PrototypeState:
             except Exception:
                 provider = None
         built = schedule.build_guide_schedule(rows, slot_count, current, provider=provider)
+        self._patch_dynamic_schedule(built, current, rows)
         self._guide_schedule_cache[cache_key] = built
         while len(self._guide_schedule_cache) > 8:
             self._guide_schedule_cache.pop(next(iter(self._guide_schedule_cache)))
         return built
+
+    def _patch_dynamic_schedule(
+        self,
+        built: Dict[str, Any],
+        now: float,
+        rows: Sequence[Mapping[str, Any]],
+    ) -> None:
+        """Overlay cached source-backed NASA/live metadata onto schedule rows."""
+        import program_metadata
+        import schedule
+
+        slots = [float(value) for value in (built.get("slots") or [])]
+        programs = built.get("programs") or {}
+        item_by_key = {str(item.get("key") or ""): dict(item) for item in rows}
+        service = self.program_metadata_service
+        for key in (program_metadata.NASA_KEY, "capitol_live", "wildlife_live", "omaha_live", "aviation_live"):
+            item = item_by_key.get(key)
+            if not item or key not in programs:
+                continue
+            info: Dict[str, Any] = {}
+            try:
+                if service is not None:
+                    info = service.get(key, item=item, now=now, refresh=False)
+            except Exception:
+                info = {}
+            verified = str(info.get("verified") or "")
+            events: List[Dict[str, Any]] = []
+            if key == program_metadata.NASA_KEY and verified == "verified":
+                current_start = info.get("start_ts")
+                current_end = info.get("end_ts")
+                if current_start and current_end:
+                    events.append({
+                        "title": str(info.get("title") or ""),
+                        "description": str(info.get("description") or ""),
+                        "start_ts": float(current_start),
+                        "end_ts": float(current_end),
+                        "status": str(info.get("live_status") or "SCHEDULED EVENT"),
+                    })
+                for upcoming in info.get("upcoming") or []:
+                    if upcoming.get("start_ts") and upcoming.get("end_ts"):
+                        events.append({
+                            "title": str(upcoming.get("title") or ""),
+                            "description": "Official NASA scheduled event.",
+                            "start_ts": float(upcoming["start_ts"]),
+                            "end_ts": float(upcoming["end_ts"]),
+                            "status": "SCHEDULED EVENT",
+                        })
+            patched = []
+            for index, slot in enumerate(slots):
+                slot_end = slot + schedule.SLOT_SECONDS
+                match = next(
+                    (event for event in events
+                     if float(event["start_ts"]) < slot_end and float(event["end_ts"]) > slot),
+                    None,
+                )
+                if match is not None:
+                    patched.append(schedule.Program(
+                        channel_key=key,
+                        title=str(match.get("title") or "NASA event"),
+                        description=str(match.get("description") or ""),
+                        duration_minutes=schedule.SLOT_MINUTES,
+                        actual=True,
+                        status=str(match.get("status") or "SCHEDULED EVENT"),
+                        source="nasa-schedule",
+                        start_ts=float(match["start_ts"]),
+                        end_ts=float(match["end_ts"]),
+                    ))
+                elif verified in ("verified", "verified_stream") and slot <= now < slot_end:
+                    patched.append(schedule.Program(
+                        channel_key=key,
+                        title=str(info.get("title") or "Official live stream"),
+                        description=str(info.get("description") or ""),
+                        duration_minutes=schedule.SLOT_MINUTES,
+                        actual=False,
+                        status=str(info.get("live_status") or "LIVE STREAM"),
+                        source="live-stream",
+                        start_ts=slot,
+                        end_ts=slot_end,
+                    ))
+                elif verified == "pending":
+                    patched.append(schedule.Program(
+                        channel_key=key,
+                        title="Loading program information...",
+                        description="Source metadata refresh is running in the background.",
+                        duration_minutes=schedule.SLOT_MINUTES,
+                        actual=False,
+                        status="",
+                        source="live-pending",
+                        start_ts=slot,
+                        end_ts=slot_end,
+                    ))
+                else:
+                    patched.append(schedule.Program(
+                        channel_key=key,
+                        title="Program information unavailable",
+                        description="No official schedule entry is available for this time.",
+                        duration_minutes=schedule.SLOT_MINUTES,
+                        actual=False,
+                        status="",
+                        source="live-unavailable",
+                        start_ts=slot,
+                        end_ts=slot_end,
+                    ))
+            programs[key] = patched
+        built["programs"] = programs
 
     def guide_category_label(self) -> str:
         options = self.guide_category_options()

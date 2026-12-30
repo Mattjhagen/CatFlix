@@ -1,5 +1,74 @@
 # MattFlix — Development Handoff (Latest)
 
+## Midnight Elite dynamic program metadata and EPG (2026-12-29)
+
+- Worktree `/home/matt/CatFlix-midnight-elite`, branch
+  `feature/mattflix-v2.7-midnight-elite`. Mouse milestone is committed and
+  pushed at `dcb1536`. This milestone is committed on top of it. No production,
+  `main`, R510, VulnWatch, XRDP, tty4, or Spotlight driver changes.
+- New `program_metadata.py` adds source-backed program metadata and an
+  asynchronous cached service. Every result carries a clear verification
+  state: `verified`, `verified_stream`, `estimated`, `unavailable`, or
+  `pending`, with source and freshness labels. Results are cached privately in
+  `~/.cache/catflix/program_metadata.json` (override with
+  `CATFLIX_PROGRAM_METADATA_CACHE`); NASA event artwork is cached privately in
+  `program_artwork/`. Network refreshes run in daemon threads and never block
+  paint or navigation.
+- NASA provider uses the official NASA+ `scheduled_video` API and live-stream
+  resolver. It matches the current time to official events and shows mission
+  descriptions, spacewalk/crew details, start/end times, event artwork when
+  available, and upcoming official events. A scheduled event is marked `LIVE`
+  only when its official video URL matches the actual selected stream; otherwise
+  it shows `SCHEDULED EVENT`. Outside events it shows the actual selected NASA
+  stream title (`verified_stream`), never an invented program title. If no
+  official stream or event exists it reports `Programming unavailable`.
+- Live channels use official broadcaster resolvers (`capitol_live`,
+  `wildlife_live`, `omaha_live`, `aviation_live`) and show the real source title
+  with `verified_stream`, or an honest unavailable state with no invented title.
+- Cinema and Virtual TV use the existing local `CinemaService` catalog, local
+  wall-clock schedule, cached metadata matches and artwork. They show actual
+  titles, synopsis, poster when cached, rating, genre, season/episode, start/end
+  times and upcoming titles. No blocking TMDB network call runs during guide
+  painting; only already-cached metadata/artwork is used.
+- `v27_state.py` merges provider metadata for guide, preview, channel list and
+  fullscreen playback. `program_info()`, `guide_program_info()` and
+  `info_overlay_data()` share the same source. `guide_schedule()` patches
+  NASA/live timeline rows with verified source metadata or honest
+  `Program information unavailable` entries instead of placeholder live titles.
+  While watching, `tick()` polls background updates and synchronizes
+  playback metadata.
+- New program information overlay appears for six seconds on channel change
+  and can be reopened/pinned with the `I` key or the clickable `INFO` footer
+  button. It shows channel number/name, title, description, artwork, start/end,
+  elapsed/remaining, genre, rating, season/episode, live/prerecorded status,
+  upcoming programming,   source and freshness/verification. It is drawn over the
+  left content area and is constrained to stay clear of the upper-right real
+  channel preview in the guide, Live TV and fullscreen playback. During
+  playback with the overlay open, the single native decoder preview moves to
+  the upper-right preview rectangle so the painted overlay stays visible; the
+  guide hides only the native preview surface for the first paint gap so it
+  cannot block the guide from drawing.
+- Added `tests/test_v27_program_metadata.py` (13 tests): NASA event parsing and
+  stream matching, non-live scheduled event behavior, stream-title fallback,
+  honest unavailable state, live provider no-invention, non-blocking async
+  refresh and disk cache reuse, NASA artwork cache, local Cinema metadata
+  fields, channel-change overlay auto-hide/pin/I toggle, NASA guide schedule
+  integration, live guide no-placeholder behavior, offline live state, and Qt
+  `I` key, clickable `INFO` button and guide preview preservation.
+- Screenshots: `artifacts/midnight-elite/program-metadata/info-overlay-live-nasa.png`
+  and `info-overlay-guide.png` (real 1920x1200 Qt render, verified real NASA
+  stream title, guide preview visible beside the overlay).
+- Focused tests: 86 tests OK (new metadata tests + mouse, remote, preview,
+  guide, satellite guide, virtual TV). Full isolated suite (private temporary
+  HOME/XDG/TMP/locks and private Xvfb): **Ran 766 tests in 175.0 s, OK (0
+  failures)**.
+- Limits: R510 SSH remote movie playback is still blocked by Tailscale auth on
+  this host; remote video playback was not observed. NASA live probe resolved
+  the actual stream title `NASA ISS LIVE: SPACEWALK 104 12.29.26`; no current
+  event matched at capture time, so fallback behavior was shown. Physical
+  mouse/Spotlight acceptance still needs owner confirmation on the Kali
+  display.
+
 ## Midnight Elite channel functionality and mouse navigation (2026-12-29)
 
 - Worktree `/home/matt/CatFlix-midnight-elite`, branch

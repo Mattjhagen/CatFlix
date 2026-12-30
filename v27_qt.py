@@ -129,6 +129,7 @@ class PrototypeWindow(QWidget):
         self._guide_preview_program_start = 0.0
         self._guide_preview_program_end = 0.0
         self._live_preview_rect = QRect()
+        self._playback_preview_rect = QRect()
         self._hit_regions: List[Tuple[str, QRectF, Any]] = []
         self._hover: Optional[Tuple[str, Any]] = None
         self._last_pointer_activity = time.monotonic()
@@ -137,6 +138,7 @@ class PrototypeWindow(QWidget):
         self._keyboard_rects: Dict[Tuple[int, int], QRectF] = {}
         self._playback_controls: Dict[str, QRectF] = {}
         self._playback_controls_visible = False
+        self._info_overlay_rect = QRectF()
         self._spotlight: Any = None
         self._spotlight_passive = False
         self._remote_last: Dict[str, Tuple[str, float]] = {}
@@ -452,6 +454,7 @@ class PrototypeWindow(QWidget):
             Qt.Key.Key_Minus: "volume_down",
             Qt.Key.Key_Underscore: "volume_down",
             Qt.Key.Key_F: "favorite",
+            Qt.Key.Key_I: "info",
             Qt.Key.Key_B: "bookmark",
             Qt.Key.Key_R: "refresh",
             Qt.Key.Key_E: "toggle_eco",
@@ -571,6 +574,24 @@ class PrototypeWindow(QWidget):
         stage = QRectF((w - stage_w) / 2, header_h + (h - header_h - stage_h) * 0.34, stage_w, stage_h)
         return stage.toRect()
 
+    def _info_playback_preview_rect(self) -> QRect:
+        """Upper-right native preview kept clear of the playback info overlay."""
+        w, h = self.width(), self.height()
+        margin = max(18, int(w * 0.024))
+        header_h = int(h * 0.085)
+        preview_w = min((w - margin * 2) * 0.34, 620.0)
+        preview_h = preview_w * 9.0 / 16.0
+        max_h = max(120.0, h * 0.32)
+        if preview_h > max_h:
+            preview_h = max_h
+            preview_w = preview_h * 16.0 / 9.0
+        return QRectF(
+            w - margin - preview_w,
+            header_h + max(12, int(h * 0.018)),
+            preview_w,
+            preview_h,
+        ).toRect()
+
     def _sync_preview(self) -> None:
         """Drive the native preview even when it covers the parent window."""
         state = self.state
@@ -599,7 +620,11 @@ class PrototypeWindow(QWidget):
                 return
             if self._guide_preview_rect.isEmpty():
                 # Wait for the first guide paint to set the preview rectangle;
-                # do not clear the current decoder during that short gap.
+                # hide only the native surface during that short gap so it
+                # cannot block the parent guide from painting.  Keep the
+                # current decoder alive.
+                if self._preview.surface.isVisible():
+                    self._preview.surface.hide()
                 return
             focus = wrap_index(state.guide_index, len(rows))
             key = str(rows[focus].extra.get("key") or "")
@@ -621,12 +646,29 @@ class PrototypeWindow(QWidget):
             self._preview.set_paused(bool(state.playback.get("paused", False)))
             self._preview.surface.hide()
             return
-        if state.overlay == "playback" and self._preview.engaged:
+        if state.overlay == "playback" and (
+            self._preview.engaged
+            or (state.playback.get("kind") == "channel" and state.playback.get("channel_key"))
+        ):
             key = str(state.playback.get("channel_key") or "")
             if not key:
                 self._preview.update(visible=False)
                 return
             paused = bool(state.playback.get("paused", False))
+            if state.info_overlay_open:
+                # Keep the single decoder alive in an upper-right preview so
+                # the painted information overlay is never hidden by the
+                # native video surface.
+                rect = self._info_playback_preview_rect()
+                self._playback_preview_rect = rect
+                self._preview.update(
+                    visible=True, key=key, rect=rect,
+                    fullscreen=False, program_start=0.0, program_end=0.0,
+                    force=True,
+                )
+                self._preview.set_paused(paused)
+                return
+            self._playback_preview_rect = QRect()
             controls = paused or self._playback_controls_visible
             self._preview.update(
                 visible=True, key=key,
@@ -805,6 +847,8 @@ class PrototypeWindow(QWidget):
             state.home()
         elif kind == "exit_fullscreen":
             self._toggle_fullscreen()
+        elif kind == "info":
+            state.toggle_info_overlay()
         elif kind == "guide_row":
             state.guide_index = payload
             state.guide_focus_zone = "channels"
@@ -881,6 +925,7 @@ class PrototypeWindow(QWidget):
         self._hit_regions = []
         self._keyboard_rects = {}
         self._playback_controls = {}
+        self._info_overlay_rect = QRectF()
 
         if state.overlay == "screensaver":
             self._preview.update(visible=False)
@@ -901,7 +946,10 @@ class PrototypeWindow(QWidget):
         content = QRectF(margin, top, w - margin * 2, max(100, bottom - top))
 
         if state.overlay == "playback":
-            self._draw_playback(painter, QRectF(0, 0, w, h), t)
+            full = QRectF(0, 0, w, h)
+            self._draw_playback(painter, full, t)
+            if state.info_overlay_open:
+                self._draw_info_overlay(painter, full.adjusted(margin, header_h, -margin, -footer_h))
             self._draw_footer(painter, w, h)
             self._draw_notice(painter, w, h)
             painter.end()
@@ -934,6 +982,9 @@ class PrototypeWindow(QWidget):
             self._draw_control_menu(painter, content)
         elif state.overlay == "remote_map":
             self._draw_remote_map(painter, content)
+
+        if state.info_overlay_open and (state.overlay == "guide" or state.section == "live"):
+            self._draw_info_overlay(painter, content)
 
         self._draw_footer(painter, w, h)
         self._draw_notice(painter, w, h)
@@ -1210,6 +1261,12 @@ class PrototypeWindow(QWidget):
         self._add_hit("back", back_rect)
         self._pill(p, back_rect, "BACK", button_font, fill=AMBER if self._is_hover("back") else "#171717", fg=BLACK if self._is_hover("back") else IVORY, border=BORDER)
         cursor_x = back_rect.left() - 6
+        info_w = 68
+        info_rect = QRectF(cursor_x - info_w, button_y, info_w, button_h)
+        self._add_hit("info", info_rect)
+        info_active = bool(getattr(self.state, "info_overlay_open", False))
+        self._pill(p, info_rect, "INFO", button_font, fill=AMBER if (info_active or self._is_hover("info")) else "#171717", fg=BLACK if (info_active or self._is_hover("info")) else IVORY, border=BORDER)
+        cursor_x = info_rect.left() - 6
         if self.isFullScreen():
             exit_w = 128
             exit_rect = QRectF(cursor_x - exit_w, button_y, exit_w, button_h)
@@ -1230,6 +1287,94 @@ class PrototypeWindow(QWidget):
         box = QRectF(w - max(18, int(w * 0.024)) - box_w, header_h + int(h * 0.018), box_w, max(30, int(h * 0.046)))
         self._panel(p, box, fill="#1C150A", border=AMBER, radius=8, width=1.2)
         self._text(p, box.adjusted(14, 0, -14, 0), notice, font, WHITE, align=int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), elide=True)
+
+    def _draw_info_overlay(self, p: QPainter, area: QRectF) -> None:
+        """Program information overlay; never covers the upper-right guide preview."""
+        state = self.state
+        try:
+            info = state.info_overlay_data()
+        except Exception:
+            info = {}
+        if not info:
+            return
+        guide = state.overlay == "guide"
+        width = min(area.width() * (0.56 if guide else 0.62), 980)
+        height = min(area.height() * (0.62 if guide else 0.70), 560)
+        left = area.left() + (0 if guide else max(14, area.width() * 0.05))
+        preview_rect = QRect()
+        if guide:
+            preview_rect = self._guide_preview_rect
+        elif state.overlay == "playback":
+            preview_rect = self._playback_preview_rect
+        elif state.overlay is None and state.section == "live":
+            preview_rect = self._live_preview_rect
+        if not preview_rect.isEmpty():
+            # Keep the real upper-right channel preview fully visible.
+            width = min(width, max(280.0, preview_rect.left() - left - 12.0))
+        top = area.top() + (area.height() - height) * 0.42
+        panel = QRectF(left, top, width, height)
+        self._info_overlay_rect = panel
+        self._panel(p, panel, fill="#0D0D0F", border=AMBER, radius=14, width=1.6)
+        pad = max(14.0, min(24.0, width * 0.028))
+        inner = panel.adjusted(pad, pad * 0.8, -pad, -pad * 0.8)
+        verified = str(info.get("verified") or "unavailable")
+        badge_fg = "#0A0A0A" if verified == "verified" else ("#FFFFFF" if verified == "unavailable" else "#0A0A0A")
+        badge_fill = AMBER if verified == "verified" else ("#3A3A3A" if verified == "unavailable" else ("#E4B35B" if verified == "estimated" else "#7A5A28"))
+        header_font = self._font(max(10, height * 0.034), bold=True)
+        self._text(p, QRectF(inner.left(), inner.top(), inner.width() * 0.55, 24), info.get("channel_label", ""), header_font, AMBER, elide=True)
+        self._pill_auto(p, inner.right() - min(240, inner.width() * 0.42), inner.top(), 24, info.get("verified_label", "Unavailable"), self._font(max(8, height * 0.026), bold=True), fill=badge_fill, fg=badge_fg, border="", max_width=inner.width() * 0.40)
+        live_status = str(info.get("live_status") or "UNKNOWN")
+        status_rect = QRectF(inner.left(), inner.top() + 28, inner.width(), 22)
+        status_text = live_status
+        if verified == "pending":
+            status_text = "LOADING SOURCE METADATA"
+        elif verified == "unavailable":
+            status_text = "PROGRAMMING UNAVAILABLE"
+        self._text(p, status_rect, status_text, self._font(max(8, height * 0.028), bold=True), GLACIER if live_status in ("LIVE", "LIVE STREAM") else MUTED, elide=True)
+        self._text(p, QRectF(inner.left(), status_rect.bottom() + 2, inner.width(), 30), info.get("title") or "Program information unavailable", self._font(max(14, height * 0.066), bold=True), WHITE, elide=True)
+        y = status_rect.bottom() + 34
+        art = str(info.get("artwork") or "")
+        art_w = 0.0
+        if art and QPixmap(str(art)).isNull() is False:
+            art_w = min(112, inner.width() * 0.20)
+            art_rect = QRectF(inner.left(), y, art_w, min(150, height * 0.30))
+            pixmap = QPixmap(str(art)).scaled(int(art_rect.width()), int(art_rect.height()), Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+            p.save(); p.setClipRect(art_rect); p.drawPixmap(art_rect.toRect(), pixmap, QRect(0, 0, pixmap.width(), pixmap.height())); p.restore()
+            self._panel(p, art_rect, fill="transparent", border=BORDER, radius=6, width=1)
+        text_left = inner.left() + (art_w + 14 if art_w else 0)
+        text_w = inner.right() - text_left
+        desc_rect = QRectF(text_left, y, text_w, min(96, height * 0.20))
+        self._wrapped(p, desc_rect, info.get("description") or "No description is available from this source.", self._font(max(9, height * 0.032)), "#D4D4D8")
+        y = max(y + min(100, height * 0.21), desc_rect.bottom() + 2)
+        timing = " · ".join(part for part in (info.get("time_range") or "Time unknown", info.get("elapsed_label") or "", info.get("remaining_label") or "") if part)
+        detail_bits = []
+        if info.get("genre"):
+            detail_bits.append(str(info["genre"]))
+        if info.get("rating"):
+            detail_bits.append("Rated " + str(info["rating"]))
+        if info.get("season") or info.get("episode"):
+            detail_bits.append(f"S{int(info.get('season') or 0):02d} E{int(info.get('episode') or 0):02d}")
+        upcoming = list(info.get("upcoming") or [])
+        if upcoming:
+            next_row = upcoming[0]
+            next_time = time.strftime("%I:%M %p", time.localtime(float(next_row.get("start_ts") or 0))).lstrip("0")
+            next_text = f"UP NEXT · {next_row.get('title', '')} · {next_time}"
+        else:
+            next_text = "UP NEXT · No upcoming program information"
+        lines = [
+            (timing, self._font(max(9, height * 0.031), bold=True), "#E4B35B"),
+            (" · ".join(detail_bits) if detail_bits else "Genre, rating and episode information unavailable", self._font(max(8, height * 0.028)), "#A3A3A7"),
+            (next_text, self._font(max(8, height * 0.027)), "#D4D4D8"),
+            ("Source: " + str(info.get("source") or "Unavailable"), self._font(max(8, height * 0.026)), "#A3A3A7"),
+            (str(info.get("freshness_label") or "Freshness unavailable") + " · I or INFO closes", self._font(max(8, height * 0.026)), "#A3A3A7"),
+        ]
+        if info.get("people"):
+            lines.insert(3, (str(info["people"]), self._font(max(8, height * 0.025)), "#A3A3A7"))
+        for text, font, color in lines:
+            if y + 20 > inner.bottom():
+                break
+            self._text(p, QRectF(inner.left(), y, inner.width(), 22), text, font, color, elide=True)
+            y += max(20, height * 0.047)
 
     # ------------------------------------------------------------- scene painter
     def _draw_scene(self, p: QPainter, rect: QRectF, scene: str, t: float) -> None:
@@ -2301,23 +2446,33 @@ class PrototypeWindow(QWidget):
         else:
             program, program_start, program_end = None, timeline_start, timeline_start + 1800
             program_slot_ts = timeline_start
-        unavailable = bool(program and str(getattr(program, "source", "")) in ("cinema-empty", "virtual-unavailable"))
-        title = chosen.title if unavailable else str(getattr(program, "title", "") or chosen.title)
+        try:
+            meta_info = state.guide_program_info(chosen, program, now_ts=now)
+        except Exception:
+            meta_info = {}
+        hard_unavailable = bool(program and str(getattr(program, "source", "")) in ("cinema-empty", "virtual-unavailable"))
+        unavailable = hard_unavailable or str(meta_info.get("verified") or "") == "unavailable"
+        title = chosen.title if hard_unavailable else str(meta_info.get("title") or getattr(program, "title", "") or chosen.title)
         marquee_key = f"{key}|{title}"
         if marquee_key != self._guide_marquee_key:
             self._guide_marquee_key = marquee_key
             self._guide_marquee_since = time.monotonic()
-        if unavailable:
+        if hard_unavailable:
             desc = "Program information is unavailable right now."
+        elif unavailable:
+            desc = str(meta_info.get("description") or "Program information is unavailable right now.")
         elif program and str(getattr(program, "source", "")) == "placeholder":
             desc = str(chosen.extra.get("raw", {}).get("tagline") or chosen.description or "")
         else:
-            desc = str(getattr(program, "description", "") or chosen.description or chosen.extra.get("raw", {}).get("tagline", ""))
+            desc = str(meta_info.get("description") or getattr(program, "description", "") or chosen.description or chosen.extra.get("raw", {}).get("tagline", ""))
         artwork = QPixmap()
+        meta_art = str(meta_info.get("artwork") or "")
+        if meta_art:
+            artwork = QPixmap(meta_art)
         # Reuse only already-cached metadata artwork; guide painting never starts network work.
         service = getattr(state, "_cinema", None)
         metadata = getattr(service, "metadata_service", None) if service is not None else None
-        if metadata is not None:
+        if artwork.isNull() and metadata is not None:
             try:
                 for movie in service.movies():
                     if clean_title(getattr(movie, "title", "")) == clean_title(title):
@@ -2377,9 +2532,18 @@ class PrototypeWindow(QWidget):
         next_text = "Next · " + str(getattr(next_program, "title", "")) if next_program else "Next · Schedule unavailable"
         self._text(p, QRectF(info.left() + 14, info_y + 36, info.width() - 28, 19), "Now · " + now_title, self._font(max(8, info.height() * 0.018), bold=True), "#F4F4F5", elide=True)
         self._text(p, QRectF(info.left() + 14, info_y + 55, info.width() - 28, 19), next_text, self._font(max(8, info.height() * 0.018)), "#A3A3A7", elide=True)
-        verified = "Verified schedule" if bool(getattr(program, "actual", False)) else "Estimated schedule"
-        self._text(p, QRectF(info.left() + 14, info_y + 74, info.width() - 28, 18), "Unavailable" if unavailable else f"{duration_min} min  ·  {verified}", self._font(max(8, info.height() * 0.017)), "#A3A3A7")
+        if meta_info.get("verified_label"):
+            verified = str(meta_info.get("verified_label"))
+        else:
+            verified = "Verified schedule" if bool(getattr(program, "actual", False)) else "Estimated schedule"
+        self._text(p, QRectF(info.left() + 14, info_y + 74, info.width() - 28, 18), "Unavailable" if unavailable else f"{duration_min} min  ·  {verified}  ·  {meta_info.get('live_status', 'UNKNOWN')}", self._font(max(8, info.height() * 0.017)), "#A3A3A7", elide=True)
         details = []
+        if meta_info.get("rating"):
+            details.append("Rated " + str(meta_info["rating"]))
+        if meta_info.get("season") or meta_info.get("episode"):
+            details.append(f"S{int(meta_info.get('season') or 0):02d} E{int(meta_info.get('episode') or 0):02d}")
+        if meta_info.get("genre"):
+            details.append(str(meta_info["genre"]))
         media_entry = None
         if service is not None:
             try:
@@ -2394,6 +2558,13 @@ class PrototypeWindow(QWidget):
                 details.append("Captions")
         if details:
             self._text(p, QRectF(info.left() + 14, info_y + 94, info.width() - 28, 18), "  ·  ".join(details), self._font(max(8, info.height() * 0.017)), "#A3A3A7", elide=True)
+        if meta_info and info_y + 132 < info.bottom() - 84:
+            source_text = "Source: " + str(meta_info.get("source") or "Unavailable")
+            fresh_text = str(meta_info.get("freshness_label") or "Freshness unavailable")
+            if meta_info.get("time_range"):
+                fresh_text += " · " + str(meta_info.get("elapsed_label") or "") + " · " + str(meta_info.get("remaining_label") or "")
+            self._text(p, QRectF(info.left() + 14, info_y + 113, info.width() - 28, 17), source_text, self._font(max(7.5, info.height() * 0.0155)), "#8B8B90", elide=True)
+            self._text(p, QRectF(info.left() + 14, info_y + 130, info.width() - 28, 17), fresh_text, self._font(max(7.5, info.height() * 0.0155)), "#8B8B90", elide=True)
         action_labels = ["Watch Live", "Start Over", "Audio On" if self._preview.mode == "live_audio" else "Audio Muted", "Preview Off" if self._preview.mode != "off" else "Preview Live"]
         if media_entry is not None:
             action_labels.append("Watch Later")
@@ -2606,12 +2777,33 @@ class PrototypeWindow(QWidget):
             self._text(p, QRectF(box.left() + 14, box.top() + box_h * 0.75, box.width() - 28, box_h * 0.14), "OFFICIAL PLAYER ONLY · NO AD OR ACCESS BYPASS", self._font(max(7, box_h * 0.055), bold=True), MUTED, align=int(Qt.AlignmentFlag.AlignCenter))
         elif kind != "channel":
             self._play_icon(p, stage.center().x(), stage.center().y(), min(stage.width(), stage.height()) * 0.18, IVORY)
-        # Stage title overlay.
-        stage_badge = "LIVE" if pb.get("live") else str(pb.get("badge") or "PLAYBACK")[:16]
-        self._pill_auto(p, stage.left() + 14, stage.top() + 14, 24, stage_badge, self._font(max(8, h * 0.016), bold=True), fill=LIVE if pb.get("live") else AMBER, fg=WHITE if pb.get("live") else BLACK, max_width=stage.width() * 0.45)
+        # Stage title overlay.  A scheduled event is not labelled LIVE unless
+        # the metadata provider matched it to the selected live stream.
+        program_status = str(pb.get("program_live_status") or "")
+        if kind == "channel":
+            if program_status in ("LIVE", "LIVE STREAM"):
+                stage_badge, stage_fill, stage_fg = "LIVE", LIVE, WHITE
+            elif program_status == "PRERECORDED":
+                stage_badge, stage_fill, stage_fg = "PRERECORDED", AMBER, BLACK
+            elif program_status == "SCHEDULED EVENT":
+                stage_badge, stage_fill, stage_fg = "SCHEDULED EVENT", AMBER, BLACK
+            elif program_status == "UNAVAILABLE":
+                stage_badge, stage_fill, stage_fg = "UNAVAILABLE", "#3A3A3A", WHITE
+            else:
+                stage_badge, stage_fill, stage_fg = "CHANNEL", "#3A2A12", AMBER
+        else:
+            stage_badge = "LIVE" if pb.get("live") else str(pb.get("badge") or "PLAYBACK")[:16]
+            stage_fill = LIVE if pb.get("live") else AMBER
+            stage_fg = WHITE if pb.get("live") else BLACK
+        self._pill_auto(p, stage.left() + 14, stage.top() + 14, 24, stage_badge, self._font(max(8, h * 0.016), bold=True), fill=stage_fill, fg=stage_fg, max_width=stage.width() * 0.45)
         title_font = self._font(max(14, h * 0.036), bold=True)
-        self._text(p, QRectF(stage.left() + 16, stage.bottom() - stage.height() * 0.22, stage.width() - 32, stage.height() * 0.10), pb.get("title", ""), title_font, WHITE)
-        self._text(p, QRectF(stage.left() + 16, stage.bottom() - stage.height() * 0.12, stage.width() - 32, stage.height() * 0.07), f"{pb.get('subtitle', '')}  ·  {pb.get('meta', '')}", self._font(max(9, h * 0.022), bold=True), AMBER)
+        stage_title = str(pb.get("program_title") or pb.get("title", "")) if kind == "channel" else str(pb.get("title", ""))
+        self._text(p, QRectF(stage.left() + 16, stage.bottom() - stage.height() * 0.22, stage.width() - 32, stage.height() * 0.10), stage_title, title_font, WHITE)
+        if kind == "channel" and pb.get("program_verified"):
+            stage_detail = f"{pb.get('subtitle', '')}  ·  {pb.get('program_verified', '')}  ·  {pb.get('program_freshness', '')}"
+        else:
+            stage_detail = f"{pb.get('subtitle', '')}  ·  {pb.get('meta', '')}"
+        self._text(p, QRectF(stage.left() + 16, stage.bottom() - stage.height() * 0.12, stage.width() - 32, stage.height() * 0.07), stage_detail, self._font(max(9, h * 0.022), bold=True), AMBER)
 
         # Integrated control bar below stage.
         bar = QRectF(margin, stage.bottom() + 14, w - margin * 2, max(54, h * 0.095))
