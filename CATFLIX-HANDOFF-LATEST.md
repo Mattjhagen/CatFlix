@@ -1,5 +1,40 @@
 # MattFlix — Development Handoff (Latest)
 
+## Phase 1 — R510 media connectivity (2026-12-30)
+
+- Resumed from verified checkpoint `6b2ca17` on `feature/mattflix-v2.7-midnight-elite`.
+  No code changed in Phase 1; the work was connectivity diagnosis and a real
+  playback validation.
+- R510 connectivity diagnosis: Tailscale ping to `r510` (`100.66.125.34`)
+  succeeded. `ssh r510` was blocked by Tailscale SSH check mode until the owner
+  approved the check URL with a live SSH connection waiting. After approval,
+  read-only `ssh -o BatchMode=yes r510` succeeded (`hostname` = `r510`, user
+  `matt`).
+- Direct LAN evaluation: the Tailscale endpoint address matches LAN address
+  `192.168.0.21` (same SSH host key fingerprint
+  `SHA256:iojjUVb7MPyFzO0SaOd+b9WHP3ky5YNPzSkVjdUwRNw` and MAC
+  `84:2b:2b:06:ca:2c`). Standard SSH on LAN port 22 rejects Kali's key for user
+  `matt` (`Permission denied (publickey,password)`). The existing
+  `~/.ssh/id_ed25519_borg_auto` key is authorized only for the forced `borg`
+  command, not a shell. SMB allows anonymous listing but exposes only `print$`
+  and `IPC$` (no media share). Ports 80/8080/9090 do not provide a media share.
+  Tailscale SSH remains the authorized read-only path.
+- R510 library confirmed read-only: `/srv/storage/MBMovies/MBDownload` with
+  movie files and series season folders (`season_N`), `ffmpeg` and `ffprobe` at
+  `/usr/bin/`, storage `6.8T` total / `5.6T` available. The existing private
+  catalog reports 760 items (68 movies, 692 episodes, 11 series). No R510
+  service, file, permission, or storage setting was changed.
+- Actual playback validated through the existing read-only `SshfsMount` (`ro`
+  mount of `r510:/srv/storage/MBMovies/MBDownload`) and native `mpv`
+  `PlaybackSession` on a private Xvfb display. Movie `10 Things I Hate About
+  You` (664x360 yuv420p, duration 5856.4 s) advanced `15.0 -> 16.81 s`; episode
+  `A Bit of Fry and Laurie` S01E01 (432x360 yuv420p, duration 1756.6 s)
+  advanced `16.75 -> 18.67 s`. Both resumed at 15 s, reported non-paused video,
+  and closed cleanly. The mount was unmounted and no player or mount was left.
+- Remaining Phase 1 note: on-demand GUI playback still uses the prototype
+  playback slate; wiring the real playback path into the Movies/TV/On Demand
+  interface is Phase 2 work.
+
 ## End-of-day backup and recovery checkpoint (2026-12-29)
 
 - Worktree `/home/matt/CatFlix-midnight-elite`; branch
