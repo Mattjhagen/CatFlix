@@ -246,6 +246,73 @@ class MidnightRemoteQtTests(unittest.TestCase):
         image = self.window.grab().toImage()
         self.assertGreater(image.width(), 0)
 
+    def _press(self, key, text: str = ""):
+        self.window.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier, text))
+
+    def test_keyboard_shortcuts_navigate_sections_and_overlays(self):
+        state = self.state
+        self._press(Qt.Key.Key_M)
+        self.assertEqual(state.section, "movies")
+        self._press(Qt.Key.Key_T)
+        self.assertEqual(state.section, "series")
+        self._press(Qt.Key.Key_O)
+        self.assertEqual(state.section, "ondemand")
+        self._press(Qt.Key.Key_H)
+        self.assertEqual(state.section, "live")
+        self.assertIsNone(state.overlay)
+
+        self._press(Qt.Key.Key_G)
+        self.assertEqual(state.overlay, "guide")
+        rows = state.guide_rows()
+        self.assertTrue(rows)
+        self._press(Qt.Key.Key_F)
+        self.assertIn(rows[state.guide_index].id, state.favorites)
+        self._press(Qt.Key.Key_Escape)
+        self.assertIsNone(state.overlay)
+
+        self._press(Qt.Key.Key_O)
+        self._press(Qt.Key.Key_S)
+        self.assertEqual(state.overlay, "keyboard")
+        self.assertEqual(state.keyboard.get("target"), "ondemand")
+        self._press(Qt.Key.Key_M, "m")
+        self.assertEqual(state.overlay, "keyboard")
+        self.assertEqual(state.keyboard.get("text"), "M")
+        self.assertEqual(state.section, "ondemand")
+        self._press(Qt.Key.Key_Escape)
+        self.assertIsNone(state.overlay)
+
+    def test_keyboard_digits_playback_volume_and_fullscreen(self):
+        state = self.state
+        self._press(Qt.Key.Key_H)
+        channel_before = state.tuned_channel
+        self._press(Qt.Key.Key_PageDown)
+        self.assertNotEqual(state.tuned_channel, channel_before)
+        self._press(Qt.Key.Key_3, "3")
+        self.assertEqual(state.digit_buffer, "3")
+        state.digit_buffer = ""
+
+        volume_before = state._prototype_volume
+        self._press(Qt.Key.Key_Plus)
+        self.assertGreater(state._prototype_volume, volume_before)
+        self._press(Qt.Key.Key_Minus)
+        self.assertEqual(state._prototype_volume, volume_before)
+
+        self._press(Qt.Key.Key_G)
+        self.assertEqual(state.overlay, "guide")
+        self._press(Qt.Key.Key_Return)
+        self.assertEqual(state.overlay, "playback")
+        self._press(Qt.Key.Key_Space)
+        self.assertTrue(state.playback.get("paused"))
+        self._press(Qt.Key.Key_Space)
+        self.assertFalse(state.playback.get("paused"))
+        self._press(Qt.Key.Key_Escape)
+        self.assertNotEqual(state.overlay, "playback")
+
+        self._press(Qt.Key.Key_F11)
+        self.assertTrue(self.window.isFullScreen())
+        self._press(Qt.Key.Key_F11)
+        self.assertFalse(self.window.isFullScreen())
+
 
 if __name__ == "__main__":
     unittest.main()

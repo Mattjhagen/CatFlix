@@ -375,8 +375,10 @@ class SatelliteGuideLayoutTests(unittest.TestCase):
         )) * metrics["row_h"]
         row = frame.row_text(row_y)
         self.assertEqual(row.count("A Two Hour Feature"), 1)
-        self.assertIn("12:30 PM", frame.to_text())
-        self.assertIn("2:30 PM", frame.to_text())
+        expected_start = time.strftime("%I:%M %p", time.localtime(schedule.slot_start(FIXED_NOW))).lstrip("0")
+        expected_end = time.strftime("%I:%M %p", time.localtime(schedule.slot_start(FIXED_NOW) + 2 * 60 * 60)).lstrip("0")
+        self.assertIn(expected_start, frame.to_text())
+        self.assertIn(expected_end, frame.to_text())
         self.assertIn("120 min", frame.to_text())
         self.assertNotIn("ACTUAL", frame.to_text())
         self.assertNotIn("PLACEHOLDER", frame.to_text())

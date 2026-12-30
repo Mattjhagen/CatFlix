@@ -651,7 +651,7 @@ class CustomerInfoAppTests(unittest.TestCase):
         self.assertIn("CH 99", banner_text)
         self.assertIn("INFO", banner_text)
         self.assertIn("CUSTOMER INFORMATION NETWORK", banner_text)
-        self.assertIn("PLACEHOLDER PROGRAMMING", banner_text)
+        self.assertIn("Estimated schedule", banner_text)
         # Classic guide row, selected info panel and animated preview.
         app.open_guide()
         app.handle_key(curses.KEY_END)

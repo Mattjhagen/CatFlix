@@ -309,17 +309,10 @@ class PrototypeWindow(QWidget):
             self._after_key()
             return
 
-        if state.overlay == "playback" and key == Qt.Key.Key_H:
-            state.playback["controls_visible"] = not bool(state.playback.get("controls_visible", False))
-            self._playback_controls_visible = bool(state.playback["controls_visible"])
-            self._after_key()
+        if key == Qt.Key.Key_F11:
+            self._toggle_fullscreen()
             return
 
-        if state.overlay == "guide" and key == Qt.Key.Key_M:
-            self._preview.toggle_audio()
-            state.guide_preview_audio = self._preview.mode == "live_audio"
-            self._after_key()
-            return
         if state.overlay == "guide" and key == Qt.Key.Key_P:
             self._preview.cycle_mode()
             self._after_key()
@@ -369,21 +362,24 @@ class PrototypeWindow(QWidget):
             Qt.Key.Key_Backspace: "back",
             Qt.Key.Key_Escape: "back",
             Qt.Key.Key_Home: "home",
+            Qt.Key.Key_H: "home",
             Qt.Key.Key_F1: "guide",
             Qt.Key.Key_G: "guide",
             Qt.Key.Key_C: "control_menu",
             getattr(Qt.Key, "Key_Menu", Qt.Key.Key_C): "control_menu",
             Qt.Key.Key_Slash: "search",
+            Qt.Key.Key_S: "search",
             Qt.Key.Key_F5: "search",
+            Qt.Key.Key_M: "movies",
+            Qt.Key.Key_T: "series",
+            Qt.Key.Key_O: "ondemand",
             Qt.Key.Key_PageUp: "channel_up",
             Qt.Key.Key_PageDown: "channel_down",
             Qt.Key.Key_Z: "last_channel",
-            Qt.Key.Key_M: "mute",
             Qt.Key.Key_Plus: "volume_up",
             Qt.Key.Key_Equal: "volume_up",
             Qt.Key.Key_Minus: "volume_down",
             Qt.Key.Key_Underscore: "volume_down",
-            Qt.Key.Key_T: "subtitles",
             Qt.Key.Key_F: "favorite",
             Qt.Key.Key_B: "bookmark",
             Qt.Key.Key_R: "refresh",
@@ -420,6 +416,12 @@ class PrototypeWindow(QWidget):
             super().keyPressEvent(event)
             return
         self._after_key()
+
+    def _toggle_fullscreen(self) -> None:
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
 
     def _after_key(self) -> None:
         self._sync_timer()
@@ -617,6 +619,7 @@ class PrototypeWindow(QWidget):
             "live": self._draw_live,
             "movies": self._draw_movies,
             "series": self._draw_series,
+            "ondemand": self._draw_ondemand,
             "youtube": self._draw_youtube,
             "stories": self._draw_stories,
             "news": self._draw_news,
@@ -1189,17 +1192,22 @@ class PrototypeWindow(QWidget):
 
     # -------------------------------------------------------------------- movies
     def _draw_movies(self, p: QPainter, content: QRectF, t: float) -> None:
+        self._draw_catalog_grid(p, content, "movies", "PERSONAL CINEMA · MOVIES", "MOVIES")
+
+    def _draw_ondemand(self, p: QPainter, content: QRectF, t: float) -> None:
+        self._draw_catalog_grid(p, content, "ondemand", "ON DEMAND · PERSONAL CINEMA", "TITLES")
+
+    def _draw_catalog_grid(self, p: QPainter, content: QRectF, section: str, title: str, noun: str) -> None:
         state = self.state
-        items = state.movie_items()
+        items = state.items_for_section(section)
         header_h = max(28, content.height() * 0.06)
-        title = "PERSONAL CINEMA · MOVIES"
         query = state.library_query.strip()
         self._text(p, QRectF(content.left(), content.top(), content.width() * 0.6, header_h), f"{title}  ·  {len(items)} TITLES", self._font(content.height() * 0.033, bold=True), AMBER)
         if query:
             self._text(p, QRectF(content.left() + content.width() * 0.6, content.top(), content.width() * 0.4, header_h), f"SEARCH: {query.upper()}  /  CLEAR WITH /", self._font(max(10, content.height() * 0.025), bold=True), IVORY, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
         if not items:
             self._panel(p, content.adjusted(0, header_h + 8, 0, 0), fill=PANEL, border=BORDER, radius=14)
-            self._wrapped(p, content.adjusted(40, header_h + 60, -40, -60), "NO MOVIES MATCH THIS SEARCH.\nPRESS / TO SEARCH AGAIN.", self._font(content.height() * 0.05, bold=True), MUTED, align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignVCenter))
+            self._wrapped(p, content.adjusted(40, header_h + 60, -40, -60), f"NO {noun} MATCH THIS SEARCH.\nPRESS S TO SEARCH AGAIN.", self._font(content.height() * 0.05, bold=True), MUTED, align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignVCenter))
             return
         detail_h = max(86, content.height() * 0.20)
         grid_rect = QRectF(content.left(), content.top() + header_h + 4, content.width(), content.height() - header_h - detail_h - 14)
@@ -1208,7 +1216,7 @@ class PrototypeWindow(QWidget):
         gap = max(12, content.width() * 0.014)
         cell_w = (grid_rect.width() - gap * (cols - 1)) / cols
         cell_h = (grid_rect.height() - gap) / rows_visible
-        focus = state.focus_index("movies")
+        focus = state.focus_index(section)
         first_row = (focus // cols // rows_visible) * rows_visible
         title_font = self._font(max(11, cell_h * 0.085), bold=True)
         meta_font = self._font(max(9, cell_h * 0.066))

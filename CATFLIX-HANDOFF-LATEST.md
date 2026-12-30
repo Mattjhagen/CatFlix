@@ -1,5 +1,42 @@
 # MattFlix — Development Handoff (Latest)
 
+## Midnight Elite functional completion — Milestone 1 keyboard navigation (2026-12-29)
+
+- Worktree `/home/matt/CatFlix-midnight-elite`, branch
+  `feature/mattflix-v2.7-midnight-elite`. Verified HEAD before changes was
+  `5a982ddea94663461e4b430f6607f8cd97cb3d06` (the `ee6faeb` checkpoint is an
+  ancestor). Spotlight work stayed paused; existing Spotlight integration and
+  HID capture artifacts were not changed or committed.
+- Implemented consistent physical-keyboard shortcuts in the Qt app
+  (`v27_qt.py`, `v27_state.py`): arrows navigate, Enter selects/confirms,
+  Escape goes back, `G` opens the guide, `H` goes home, `M` opens Movies,
+  `T` opens TV Series, `O` opens the new On Demand section (catalog grid from
+  the shared movie catalog), `S` opens search, `F` toggles favorite, digits
+  buffer direct channel tuning, Space is play/pause, PageUp/PageDown surf
+  channels, `+`/`-` adjust volume, and `F11` toggles fullscreen. Keyboard
+  input for the on-screen keyboard, search, guide, and playback/control menu
+  overlays is still handled before section shortcuts. Removed the previous
+  `H`-playback-controls and `M`-guide-audio shortcuts so they do not conflict.
+- Resolved the three previously reported regression failures without removing
+  assertions: `test_customer_info` and `test_story_v24` now expect the current
+  intentional `Estimated schedule` label instead of the removed
+  `PLACEHOLDER`/`PLACEHOLDER PROGRAMMING` text, and `test_guide_satellite`
+  computes expected slot clock labels with the local timezone instead of
+  hardcoding UTC-formatted times.
+- Validation: focused `xvfb-run -a .venv/bin/python -m unittest` run of
+  `test_customer_info test_story_v24 test_guide_satellite test_v27_remote
+  test_v27_remote_qt test_v27_midnight_guide test_v27_preview_qt
+  test_guide_preview` -> **74 tests OK**; new Qt shortcut tests in
+  `tests/test_v27_remote_qt.py` passed. Isolated full regression suite in a
+  private temporary HOME/XDG/TMP with a private Xvfb -> **Ran 741 tests in
+  159.4 s, OK (0 failures)**. `py_compile` and `git diff --check` passed.
+- Limits: keyboard validation used real Qt key events delivered to the
+  running Qt window under private Xvfb, not physical key presses on the
+  owner's display. On Demand currently reuses the shared movie catalog grid;
+  full media browsing, detail pages, and resume are Milestone 3 work. No
+  production MattFlix, `main`, tty4, XRDP, VulnWatch, R510 storage, or
+  Spotlight hardware files were changed.
+
 ## Midnight Elite Spotlight diagnostics — paused for Kali shutdown (2026-12-29)
 
 - Worktree `/home/matt/CatFlix-midnight-elite`, branch

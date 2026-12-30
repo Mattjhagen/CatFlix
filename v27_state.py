@@ -32,6 +32,7 @@ SECTIONS: Tuple[Tuple[str, str], ...] = (
     ("live", "LIVE TV"),
     ("movies", "MOVIES"),
     ("series", "TV SERIES"),
+    ("ondemand", "ON DEMAND"),
     ("youtube", "YOUTUBE"),
     ("stories", "STORIES"),
     ("news", "NEWS"),
@@ -474,6 +475,10 @@ class PrototypeState:
     def current_channel_item(self) -> Dict[str, Any]:
         return self._channel_by_key.get(self.tuned_channel) or (self._channels[0] if self._channels else {})
 
+    def ondemand_items(self) -> List[UIItem]:
+        """On-demand catalog rows from the same authorized local catalog."""
+        return self.movie_items()
+
     def movie_items(self) -> List[UIItem]:
         query = self.library_query.strip().lower()
         rows: List[UIItem] = []
@@ -761,6 +766,7 @@ class PrototypeState:
             "live": self.channel_items,
             "movies": self.movie_items,
             "series": self.series_items,
+            "ondemand": self.ondemand_items,
             "youtube": self.youtube_items,
             "stories": self.story_items,
             "news": self.news_items,
@@ -853,8 +859,16 @@ class PrototypeState:
     def go_section(self, section: str) -> None:
         if section not in SECTION_LABELS:
             return
-        if self.overlay in ("keyboard", "guide", "remotes"):
+        if self.overlay is not None:
+            previous = self.overlay
             self.overlay = None
+            if previous == "playback":
+                self.playback = {}
+            elif previous == "screensaver":
+                self.screensaver = {}
+            elif previous in ("control_menu", "remote_map"):
+                self._control_menu_return_overlay = None
+                self._guide_return_overlay = None
         self.section = section
         self._notify(f"SECTION: {SECTION_LABELS[section]}")
 
@@ -882,19 +896,21 @@ class PrototypeState:
         if self.overlay == "screensaver":
             return "LEFT/RIGHT SCENE · SPACE PAUSE · ESC RETURN"
         if self.overlay == "playback":
-            return "MIDDLE NEXT CH · BOTTOM PREV CH · TOP CONTROLS · TOP LONG GUIDE · SPACE PAUSE · ESC BACK"
+            return "MIDDLE NEXT CH · BOTTOM PREV CH · TOP CONTROLS · TOP LONG GUIDE · SPACE PAUSE · ESC BACK · H HOME"
         if self.overlay == "control_menu":
             return "MIDDLE NEXT · BOTTOM PREVIOUS · TOP SELECT · TOP LONG BACK"
         if self.overlay == "remote_map":
             return "MIDDLE/BOTTOM BUTTON · LEFT/RIGHT CHANGE · TOP CYCLE · TOP LONG BACK"
         if self.section == "live":
-            return "UP/DOWN SELECT · ENTER WATCH · 1-9 TUNE · PGUP/PGDN CH · Z LAST · / FIND · G GUIDE"
+            return "UP/DOWN SELECT · ENTER WATCH · 1-9 TUNE · PGUP/PGDN CH · Z LAST · S FIND · G GUIDE"
         if self.section == "movies":
-            return "ARROWS BROWSE · ENTER PLAY · / SEARCH · F FAVORITE · TAB SECTION · G GUIDE"
+            return "ARROWS BROWSE · ENTER PLAY · S SEARCH · F FAVORITE · TAB SECTION · G GUIDE"
+        if self.section == "ondemand":
+            return "ARROWS BROWSE · ENTER PLAY · S SEARCH · F FAVORITE · TAB SECTION · G GUIDE"
         if self.section == "series":
             return "UP/DOWN SERIES · LEFT/RIGHT EPISODE · ENTER PLAY · F FAVORITE · TAB SECTION"
         if self.section == "youtube":
-            return "UP/DOWN RESULT · LEFT/RIGHT TAB · ENTER OPEN · / SEARCH · B BOOKMARK · F FAVORITE"
+            return "UP/DOWN RESULT · LEFT/RIGHT TAB · ENTER OPEN · S SEARCH · B BOOKMARK · F FAVORITE"
         if self.section == "stories":
             return "UP/DOWN STORY · ENTER WATCH · F FAVORITE · TAB SECTION · G GUIDE"
         if self.section == "news":
@@ -1006,6 +1022,9 @@ class PrototypeState:
             "escape": self.back,
             "home": self.home,
             "guide": self.open_guide,
+            "movies": lambda: self.go_section("movies"),
+            "series": lambda: self.go_section("series"),
+            "ondemand": lambda: self.go_section("ondemand"),
             "next_section": self.next_section,
             "tab": self.next_section,
             "prev_section": self.prev_section,
@@ -1188,8 +1207,8 @@ class PrototypeState:
             self._notify(f"YOUTUBE · {YT_TABS[self.yt_tab][1]}")
             self.focus["youtube"] = 0
             return
-        if self.section == "movies":
-            items = self.movie_items()
+        if self.section in ("movies", "ondemand"):
+            items = self.items_for_section()
             if not items:
                 return
             cols = self.movie_columns()
@@ -1247,8 +1266,8 @@ class PrototypeState:
                 self._notify("NO CHANNELS AVAILABLE")
                 return
             self._open_channel_playback(items[self.focus_index()])
-        elif self.section == "movies":
-            items = self.movie_items()
+        elif self.section in ("movies", "ondemand"):
+            items = self.items_for_section()
             if items:
                 self._open_playback_item(items[self.focus_index()])
         elif self.section == "series":
@@ -1768,6 +1787,7 @@ class PrototypeState:
             "live": "live",
             "movies": "movies",
             "series": "series",
+            "ondemand": "ondemand",
         }.get(self.section, "youtube")
         self.open_keyboard(target)
 
@@ -1777,12 +1797,14 @@ class PrototypeState:
             "live": "FIND A CHANNEL",
             "movies": "SEARCH MOVIES",
             "series": "SEARCH TV SERIES",
+            "ondemand": "SEARCH ON DEMAND",
         }.get(target, "SEARCH")
         existing = {
             "youtube": self.yt_query,
             "live": self.live_query,
             "movies": self.library_query,
             "series": self.series_query,
+            "ondemand": self.library_query,
         }.get(target, "")
         self.keyboard = {
             "target": target,
@@ -1887,9 +1909,9 @@ class PrototypeState:
             self.section = "live"
             self.set_focus(0)
             self._notify(f"CHANNEL FIND: {query or 'ALL'}")
-        elif target == "movies":
+        elif target in ("movies", "ondemand"):
             self.library_query = query
-            self.section = "movies"
+            self.section = target
             self.set_focus(0)
             self._notify(f"MOVIE SEARCH: {query or 'ALL'}")
         elif target == "series":

@@ -208,7 +208,7 @@ class StoryEngineFeatureTests(unittest.TestCase):
             catflix.draw_guide(g, idx, "mice", 1.0, ascii_only=True, now=1700000000.0)
             text = g.to_text()
             self.assertIn(label, text)
-            self.assertIn("PLACEHOLDER", text)
+            self.assertIn("Estimated schedule", text)
             self.assertGreater(g.nonblank(), 200)
 
 
