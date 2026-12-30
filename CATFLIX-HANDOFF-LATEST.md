@@ -1,5 +1,69 @@
 # MattFlix — Development Handoff (Latest)
 
+## Midnight Elite Spotlight diagnostics — paused for Kali shutdown (2026-12-29)
+
+- Worktree `/home/matt/CatFlix-midnight-elite`, branch
+  `feature/mattflix-v2.7-midnight-elite`, HEAD `ee6faeb`. No app code,
+  profile mapping, or regression tests have changed yet for the pending
+  Spotlight mapping work. Captures were stopped cleanly. Nothing was deployed;
+  `main`, production tty4, and production QuickLaunch were not changed.
+- Added read-only diagnostic script `scripts/capture-spotlight-hid.py`. It
+  discovers the SPOTLIGHT Keyboard/Mouse input nodes and raw HID node by
+  identity, never grabs devices, never takes the ownership lock, logs raw
+  input events and raw HID reports as JSONL, and rescans/reopens devices after
+  Bluetooth disconnect/reconnect. Usage:
+  `python3 scripts/capture-spotlight-hid.py --output artifacts/midnight-elite/spotlight-hid/owner-capture-N.jsonl --seconds 900`.
+- Local capture artifacts are preserved (untracked, not committed because they
+  are input logs): `artifacts/midnight-elite/spotlight-hid/owner-capture*.jsonl`.
+  Root-owned `my-wifi-lab-01.*` files remain untracked and untouched; do not
+  commit them or any input logs.
+- Device: Bluetooth `SPOTLIGHT` `0005:046D:B503`, uniq
+  `f1:37:2f:5c:39:d2`; `/dev/input/event15` = SPOTLIGHT Keyboard,
+  `/dev/input/event16` = SPOTLIGHT Mouse, `/dev/hidraw4` = raw HID node. The
+  current kernel instance after wake/reconnect was `0005:046D:B503.000C`
+  (`input61`/`input62`). Production QuickLaunch PID `1069509` still owns
+  `/run/user/1000/catflix-spotlight.lock` and `event16`; it was left alone.
+  Battery read 100%, Bluetooth connected.
+- Captured actual short-press behavior (owner-capture-8 and capture-10):
+  - Middle short press -> `/dev/input/event15` `KEY_RIGHT` down/up (~56-68 ms),
+    raw HID report ID 1 `01 00 4f 00 00 00 00 00` (HID usage 0x4F, Right Arrow).
+  - Bottom short press -> `/dev/input/event15` `KEY_LEFT` down/up (~48 ms),
+    raw HID report ID 1 `01 00 50 00 00 00 00 00` (HID usage 0x50, Left Arrow).
+  - Top pointer short press -> raw HID report ID 2 mouse button 1
+    (`02 01 00 00 00 00 00 00` press / `02 00 00 00 00 00 00 00` release); it is
+    not observable on `event16` while QuickLaunch owns its exclusive grab.
+  - Pointer motion appears as report ID 2 with button bits zero; ignore it.
+  - `event15` also emits `EV_MSC_4` scan codes; ignore them for mapping.
+- Pending Spotlight unknown: **long-press behavior is not captured or verified**.
+  During the owner tests the remote was off at first; a 2-second Middle hold
+  vibrated and powered it on/reconnected. Later attempts captured short Middle
+  presses and pointer motion but no button events during 2-3 second holds. Do
+  not assume long press produces HID events until a clean capture proves it.
+- Resume instructions:
+  1. Confirm connection: `bluetoothctl info F1:37:2F:5C:39:D2` shows
+     `Connected: yes` and `/proc/bus/input/devices` has SPOTLIGHT entries. If
+     missing, use the existing `scripts/catflix-spotlight-reconnect` helper.
+  2. Start a fresh managed-background capture with the script command above.
+  3. Ask the owner to wake the remote with quick Middle clicks (verify those
+     arrive), then hold one button at a time for a shorter duration (for
+     example 0.5 s, then 1 s, then 2 s), keeping the remote still. Record which
+     holds produce no HID report versus a held down/up duration. Verify Top,
+     Middle, and Bottom separately.
+  4. Stop with SIGTERM to the capture Python PID so `capture_end` is logged, then
+     inspect the JSONL for `event` and `hidraw_report` records with button bits.
+  5. After long-press facts are known, implement the device-specific profile in
+     `spotlight.py`, `v27_state.py`, `v27_qt.py`, and `catflix.py`: GUIDE
+     Middle=next/down, Bottom=previous/up, Top=select, Top hold=back only if
+     HID proves it; fullscreen playback Middle=next channel, Bottom=previous
+     channel, Top=playback control menu, Top hold=return to guide only if
+     proven; menus/on-screen keyboard Middle=next item, Bottom=previous item,
+     Top=activate selected item. Preserve normal keyboard arrows and standard
+     HID D-pad behavior, prevent duplicate Qt/remote events, and make no global
+     remaps or changes to QuickLaunch.
+  6. Add context-aware regression tests in `tests/test_spotlight.py`,
+     `tests/test_v27_remote_qt.py`, and `tests/test_remotes.py`, run focused
+     checks, then do physical acceptance with the owner before commit/push.
+
 ## Midnight Elite Guide 2.0 integration milestone (2026-12-29)
 
 - Worktree `/home/matt/CatFlix-midnight-elite`, branch
