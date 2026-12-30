@@ -1,5 +1,105 @@
 # MattFlix — Development Handoff (Latest)
 
+## End-of-day backup and recovery checkpoint (2026-12-29)
+
+- Worktree `/home/matt/CatFlix-midnight-elite`; branch
+  `feature/mattflix-v2.7-midnight-elite`; remote `origin`
+  `git@github.com:Mattjhagen/CatFlix.git`. Recovered from checkpoint
+  `6a295d8`; branch history is `5d0e11f`, `dcb1536`, `6a295d8`.
+- No legitimate uncommitted code changes existed at backup time. The only
+  untracked files are private diagnostic input/wireless capture artifacts and
+  must stay local: `artifacts/midnight-elite/spotlight-hid/` (raw HID input
+  logs) and root-owned `my-wifi-lab-01.cap`, `my-wifi-lab-01.csv`,
+  `my-wifi-lab-01.kismet.csv`, `my-wifi-lab-01.kismet.netxml`,
+  `my-wifi-lab-01.log.csv`. These were not committed and still need a separate
+  local backup if required.
+- Recovery tag: `midnight-elite-checkpoint-2026-12-29` (annotated, points to
+  the pushed checkpoint commit on `feature/mattflix-v2.7-midnight-elite`).
+  Verified against the remote branch and tag with `git ls-remote`.
+- Completed milestones:
+  1. Milestone 1 keyboard navigation (`5d0e11f`): consistent keyboard shortcuts,
+     guide, search, on-screen keyboard, playback controls, section switching.
+  2. Channel functionality and mouse navigation (`dcb1536`): real shared channel
+     engine preview, single native decoder across guide preview and fullscreen,
+     clickable tabs/rows/poster/episode/guide/settings/footer controls, hover
+     debounced preview, double-click watch, wheel scroll, cursor auto-hide and
+     large pointer settings, passive no-grab Spotlight handling, bounded
+     R510 preview timeout, channel-milestone validation 50/50 isolated and 7/7
+     physical.
+  3. Dynamic program metadata and EPG (`6a295d8`): source-backed metadata,
+     asynchronous cache, NASA schedule/stream verification, live broadcaster
+     verified stream titles, Cinema/Virtual TV local metadata, guide schedule
+     patching, playback metadata sync, six-second channel-change information
+     overlay, `I` key and clickable `INFO` button, preview-safe overlay layout,
+     13 new metadata/overlay tests.
+- Current test baseline: focused Midnight Elite suite 86 tests OK (new metadata
+  tests plus mouse, remote, preview, guide, satellite guide, virtual TV); full
+  isolated regression **Ran 766 tests in 175.0 s, OK (0 failures)** using a
+  private temporary HOME/XDG/TMP/lock directory and private Xvfb. No code
+  changed for this backup checkpoint, so those results remain the last
+  verified baseline.
+- Keyboard controls: arrows navigate; Enter selects/confirms; Escape goes back;
+  `G` guide; `H` home; `M` Movies; `T` TV Series; `O` On Demand; `S` search;
+  `F` favorite; digits tune a channel; Space play/pause; PageUp/PageDown surf
+  previous/next channel; `+`/`-` volume; `F11` fullscreen; `I` show or pin the
+  program information overlay. Overlay/search/keyboard/guide input is handled
+  before section shortcuts.
+- Mouse controls: clickable navigation tabs, Live TV rows, guide channels and
+  program blocks, category filter halves, guide actions, movie/TV posters,
+  series and episode rows, on-screen keyboard keys, settings rows, control menu
+  rows, playback controls (play/pause, volume track, captions), Back/Home
+  footer buttons, and Exit Fullscreen. Hover highlights and updates guide
+  selection with an 800 ms debounced preview; double-click watches fullscreen;
+  wheel scrolls lists/guide and adjusts volume. Pointer auto-hide after three
+  seconds and large high-contrast pointer are persisted in app settings.
+- Launch instructions (isolated worktree; never touches production):
+  `cd /home/matt/CatFlix-midnight-elite && DISPLAY=:0 .venv/bin/python
+  v27_prototype.py --section live`. Windowed option:
+  `--windowed --width 1280 --height 720`. For isolated testing use
+  `scripts/midnight-elite-sandbox`; disable Spotlight with
+  `CATFLIX_DISABLE_SPOTLIGHT=1` for non-hardware checks.
+- Dynamic EPG functionality: `program_metadata.py` provides NASA+, live
+  broadcaster, Cinema/Virtual TV and original-channel metadata with
+  `verified`, `verified_stream`, `estimated`, `unavailable` and `pending`
+  states, source/freshness labels, private cache in
+  `~/.cache/catflix/program_metadata.json`, cached NASA artwork, and
+  daemon-thread refresh. NASA shows official events only when the official
+  video URL matches the selected stream (`LIVE`); otherwise `SCHEDULED EVENT`
+  or the real stream title. Live channels never invent titles. Guide, preview,
+  fullscreen playback and the information overlay share one metadata source;
+  playback refreshes while watching.
+- Outstanding R510 connectivity: read-only `ssh r510` is still blocked on this
+  host by Tailscale SSH interactive auth (`Tailscale SSH requires an additional
+  check`). `tailscale status` lists `r510` at `100.66.125.34` as a peer with no
+  active direct/relay line shown in the captured output. R510 services,
+  security configuration and storage were not modified. Existing read-only
+  catalog/schedule validation used copied private catalog data; live remote
+  movie/episode playback remains unverified until the owner completes Tailscale
+  authorization or otherwise authorizes access.
+- Spotlight limitations: Midnight Elite uses the passive no-lock/no-grab
+  reader and accepts native Spotlight pointer/click events through Qt. The
+  owner must still confirm physical Top/Middle/Bottom and pointer acceptance
+  on the Kali display. Production QuickLaunch may own the pointer grab, so
+  physical Top presses can be consumed by QuickLaunch until it is not the
+  competing grab owner. Long-press behavior remains uncaptured/unverified.
+  Spotlight hardware troubleshooting remains paused; no driver or global
+  remap changes were made.
+- Remaining development milestones:
+  1. Resolve authorized read-only R510 media connectivity and validate real
+     movie/episode playback (current Next Milestone item 1 and 4).
+  2. Complete Movies, TV Series and On Demand interface: actual posters,
+     descriptions, seasons/episodes, genre browsing, search, My List, Recently
+     Added, Continue Watching, persistent watch history, resume playback,
+     automatic next episode, detail pages, fullscreen playback, and keyboard
+     plus mouse navigation (current Next Milestone items 2 and 3).
+  3. Structure viewing history for a future recommendation engine and Smart
+     Downloads (current Next Milestone item 5).
+  4. Run focused tests and full isolated regression, update handoff, commit and
+     push, then repeat physical owner acceptance for mouse/Spotlight on Kali.
+- No production deployment, `main` merge, force-push, R510 service change,
+  VulnWatch/XRDP/tty4 change, Spotlight troubleshooting, or sensitive artifact
+  commit was performed.
+
 ## Midnight Elite dynamic program metadata and EPG (2026-12-29)
 
 - Worktree `/home/matt/CatFlix-midnight-elite`, branch
