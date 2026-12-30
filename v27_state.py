@@ -12,7 +12,7 @@ import math
 import os
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
@@ -872,7 +872,17 @@ class PrototypeState:
             rows = od.browse(section, self.ondemand_filter, self.ondemand_genre, self.library_query)
         except Exception:
             return []
-        return [self._media_ui_item(movie) for movie in rows]
+        items = [self._media_ui_item(movie) for movie in rows]
+        if self.ondemand_filter == "recommended":
+            labelled = []
+            for item in items:
+                reason = od.recommendation_reason(item.extra.get("raw"))
+                if reason:
+                    item.extra["reason"] = reason
+                    item = replace(item, subtitle=reason)
+                labelled.append(item)
+            items = labelled
+        return items
 
     def series_items(self) -> List[UIItem]:
         od = self.ondemand

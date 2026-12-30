@@ -17,6 +17,7 @@ FILTERS: Tuple[Tuple[str, str], ...] = (
     ("continue", "CONTINUE WATCHING"),
     ("mylist", "MY LIST"),
     ("recent", "RECENTLY ADDED"),
+    ("recommended", "FOR YOU"),
 )
 
 GENERIC_GENRES = {"cinema", "movie", "movies", "series", "tv", "episode", "clip", "video"}
@@ -388,6 +389,141 @@ class OnDemandService:
         )
         return rows[: max(1, int(limit))]
 
+    def _movie_genres(self, movie: Any) -> set[str]:
+        genres = set(_norm_genres(getattr(movie, "genres", ()) or ()))
+        movie_id = str(getattr(movie, "movie_id", "") or "")
+        cached = self._info_cache.get(movie_id)
+        if cached is not None:
+            genres.update(_norm_genres(cached.get("genres") or ()))
+        if str(getattr(movie, "media_kind", "")) == "episode":
+            series_cached = self._series_info_cache.get(clean_title(getattr(movie, "series", "")).lower())
+            if series_cached is not None:
+                genres.update(_norm_genres(series_cached.get("genres") or ()))
+        if not genres and str(getattr(movie, "source", "") or "") != "synthetic":
+            try:
+                genres.update(_norm_genres(self.info(movie).get("genres") or ()))
+            except Exception:
+                pass
+        return genres
+
+    def genre_affinity(self) -> Dict[str, float]:
+        """Build a local taste profile from favorites, list and viewing history."""
+        weights: Dict[str, float] = {}
+        state = self.state
+        if state is None:
+            return weights
+        sources: List[Tuple[Sequence[Any], float]] = (
+            (getattr(state, "favorites", ()) or (), 3.0),
+            (getattr(state, "watchlist", ()) or (), 2.0),
+            (getattr(state, "recent", ()) or (), 1.5),
+        )
+        try:
+            progress_ids = list((getattr(state, "progress", {}) or {}).keys())
+        except Exception:
+            progress_ids = []
+        sources = sources + ((progress_ids, 1.0),)
+        for ids, weight in sources:
+            for movie_id in ids:
+                key = str(movie_id or "")
+                if not key:
+                    continue
+                movie = self.find(key)
+                if movie is None:
+                    continue
+                for genre in self._movie_genres(movie):
+                    weights[genre] = weights.get(genre, 0.0) + weight
+        return weights
+
+    def recommendation_reason(self, movie: Any) -> str:
+        profile = self.genre_affinity()
+        matched = sorted(
+            (genre for genre in self._movie_genres(movie) if profile.get(genre, 0.0) > 0.0),
+            key=lambda g: (-profile.get(g, 0.0), g),
+        )
+        if not matched:
+            return ""
+        return f"Because you like {matched[0].title()}"
+
+    def recommended(
+        self,
+        base: Optional[Sequence[Any]] = None,
+        limit: int = 30,
+    ) -> List[Any]:
+        """Return local-only recommendations; no remote calls or downloads."""
+        source = list(base) if base is not None else self.all_media()
+        profile = self.genre_affinity()
+        state = self.state
+        skip: set[str] = set()
+        if state is not None:
+            for attr in ("favorites", "watchlist"):
+                try:
+                    skip.update(str(x) for x in (getattr(state, attr, ()) or ()))
+                except Exception:
+                    pass
+            for movie in source:
+                entry = self.progress_entry(movie)
+                if not entry:
+                    continue
+                try:
+                    pos = float(entry.get("position") or 0.0)
+                except (TypeError, ValueError):
+                    pos = 0.0
+                if entry.get("finished") or pos >= 5.0:
+                    skip.add(str(getattr(movie, "movie_id", "")))
+        # For episodic content, recommend the first episode of each series.
+        first_eps: Dict[str, str] = {}
+        for movie in sorted(
+            [m for m in source if str(getattr(m, "media_kind", "")) == "episode"],
+            key=lambda m: (
+                str(getattr(m, "series", "")).lower(),
+                int(getattr(m, "season", 0) or 0),
+                int(getattr(m, "episode", 0) or 0),
+                str(getattr(m, "movie_id", "")),
+            ),
+        ):
+            series = str(getattr(movie, "series", "") or "").strip().lower()
+            movie_id = str(getattr(movie, "movie_id", "") or "")
+            if series and series not in first_eps and movie_id not in skip:
+                first_eps[series] = movie_id
+        first_ids = set(first_eps.values())
+        scored: List[Tuple[float, float, Any]] = []
+        for movie in source:
+            movie_id = str(getattr(movie, "movie_id", "") or "")
+            if not movie_id or movie_id in skip:
+                continue
+            if str(getattr(movie, "media_kind", "")) == "episode" and movie_id not in first_ids:
+                continue
+            genres = self._movie_genres(movie)
+            score = sum(profile.get(genre, 0.0) for genre in genres)
+            info = self._info_cache.get(movie_id) or {}
+            try:
+                rating = float(info.get("rating") or 0.0)
+            except (TypeError, ValueError):
+                rating = 0.0
+            try:
+                mtime = float(getattr(movie, "mtime", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                mtime = 0.0
+            if profile and score <= 0.0:
+                continue
+            scored.append((score * 10.0 + rating, mtime, movie))
+        if not scored:
+            # Cold start (or no genre overlap): fall back to recent catalog items.
+            scored = [
+                (0.0, float(getattr(m, "mtime", 0.0) or 0.0), m)
+                for m in source
+                if str(getattr(m, "movie_id", "") or "") not in skip
+                and (
+                    str(getattr(m, "media_kind", "")) != "episode"
+                    or str(getattr(m, "movie_id", "") or "") in first_ids
+                )
+            ]
+        scored.sort(key=lambda row: (
+            -row[0], -row[1], str(getattr(row[2], "title", "")).lower(),
+            str(getattr(row[2], "movie_id", "")),
+        ))
+        return [movie for _score, _mtime, movie in scored[: max(1, int(limit))]]
+
     def genres(self) -> List[str]:
         found: set[str] = set()
         for movie in self.all_media():
@@ -437,6 +573,8 @@ class OnDemandService:
             base = self.my_list(base)
         elif key == "recent":
             base = self.recently_added(base, limit=40)
+        elif key == "recommended":
+            base = self.recommended(base, limit=40)
         else:
             base = sorted(
                 base,

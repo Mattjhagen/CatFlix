@@ -113,6 +113,7 @@ def build_catalog():
         _movie("Alpha Movie", "m-alpha", genres=("drama",), mtime=300.0, duration=200.0),
         _movie("Beta Movie", "m-beta", genres=("comedy",), mtime=100.0, duration=100.0),
         _movie("Gamma Movie", "m-gamma", genres=("sci-fi",), mtime=200.0, duration=150.0),
+        _movie("Delta Drama", "m-delta", genres=("drama",), mtime=50.0, duration=160.0),
     ]
     episodes = [
         _movie("Show S01E01", "e-s1-1", kind="episode", series="Show", season=1, episode=1, genres=("comedy",), duration=50.0, mtime=400.0),
@@ -140,7 +141,7 @@ class OnDemandServiceTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_catalog_metadata_series_and_seasons(self):
-        self.assertEqual(len(self.service.movies()), 3)
+        self.assertEqual(len(self.service.movies()), 4)
         self.assertEqual(len(self.service.episodes()), 3)
         info = self.service.info(self.cinema.find_movie("m-alpha"))
         self.assertEqual(info["overview"], "A real matched overview.")
@@ -180,7 +181,7 @@ class OnDemandServiceTests(unittest.TestCase):
         self.assertTrue(self.service.is_in_my_list(beta))
         self.assertEqual([m.movie_id for m in self.service.my_list()], ["m-alpha", "m-beta"])
         self.assertEqual([m.movie_id for m in self.service.browse("movies", "mylist")], ["m-alpha", "m-beta"])
-        self.assertEqual([m.movie_id for m in self.service.browse("movies", "recent")], ["m-alpha", "m-gamma", "m-beta"])
+        self.assertEqual([m.movie_id for m in self.service.browse("movies", "recent")], ["m-alpha", "m-gamma", "m-beta", "m-delta"])
         self.assertEqual([m.movie_id for m in self.service.browse("movies", genre="comedy")], ["m-beta"])
         self.assertEqual([m.movie_id for m in self.service.browse("movies", query="matched overview")], ["m-alpha"])
         self.assertEqual([m.movie_id for m in self.service.browse("movies", query="sci-fi")], ["m-gamma"])
@@ -189,6 +190,22 @@ class OnDemandServiceTests(unittest.TestCase):
         again = OnDemandService(reloaded, self.metadata)
         self.assertTrue(again.is_favorite(reloaded.find_movie("m-alpha")))
         self.assertTrue(again.is_in_my_list(reloaded.find_movie("m-beta")))
+
+    def test_recommendations_from_local_history(self):
+        alpha = self.cinema.find_movie("m-alpha")
+        self.service.toggle_favorite(alpha)
+        self.assertEqual(self.service.genre_affinity().get("drama"), 3.0)
+        rows = self.service.browse("movies", "recommended")
+        self.assertEqual([m.movie_id for m in rows], ["m-delta"])
+        self.assertEqual(self.service.recommendation_reason(rows[0]), "Because you like Drama")
+        # Ongoing viewing history also feeds the local profile without remote calls.
+        show = self.cinema.find_movie("e-s1-1")
+        self.service.record_progress(show, 10.0, 50.0)
+        self.assertGreater(self.service.genre_affinity().get("comedy", 0.0), 0.0)
+        self.assertIn("e-s1-2", [m.movie_id for m in self.service.browse("ondemand", "recommended")])
+        # Completed titles are excluded from recommendations.
+        self.service.record_progress(alpha, 200.0, 200.0, finished=True)
+        self.assertNotIn("m-alpha", [m.movie_id for m in self.service.browse("movies", "recommended")])
 
     def test_next_episode(self):
         first = self.cinema.find_movie("e-s1-1")
@@ -225,7 +242,7 @@ class OnDemandStateTests(unittest.TestCase):
     def test_movie_detail_filters_genres_and_favorites(self):
         state = self.state
         state.go_section("movies")
-        self.assertEqual(len(state.movie_items()), 3)
+        self.assertEqual(len(state.movie_items()), 4)
         self.assertEqual(state.movie_items()[0].extra["info"]["overview"], "A real matched overview.")
         state.key("select")
         self.assertEqual(state.overlay, "detail")
@@ -267,6 +284,17 @@ class OnDemandStateTests(unittest.TestCase):
         state.key("select")
         self.assertEqual(state.overlay, "detail")
         self.assertIn("next_episode", [a["id"] for a in state.detail_actions()])
+
+    def test_recommended_filter_and_reason_in_state(self):
+        state = self.state
+        alpha = self.cinema.find_movie("m-alpha")
+        state.ondemand.toggle_favorite(alpha)
+        state.go_section("movies")
+        state.set_ondemand_filter("recommended")
+        items = state.movie_items()
+        self.assertEqual([i.extra["raw"].movie_id for i in items], ["m-delta"])
+        self.assertEqual(items[0].extra["reason"], "Because you like Drama")
+        self.assertEqual(items[0].subtitle, "Because you like Drama")
 
     def test_search_with_keyboard_filters_movies_and_ondemand(self):
         state = self.state

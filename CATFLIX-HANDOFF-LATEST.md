@@ -1,5 +1,31 @@
 # MattFlix — Development Handoff (Latest)
 
+## Phase 3 — Local recommendations (2026-12-30)
+
+- Added local-only recommendation logic to `ondemand.py` on top of Phase 2's
+  private watch history, favorites, My List and metadata cache:
+  - `genre_affinity()` builds a taste profile from favorites (weight 3),
+    watchlist (2), recent titles (1.5) and progress history (1); no remote
+    calls, no R510 writes.
+  - `recommended()` scores unseen titles by genre affinity plus cached rating/
+    recency, excludes finished, in-progress, favorite and listed titles, and
+    recommends the next unwatched episode for episodic titles. Cold start or no
+    genre overlap falls back to recent catalog items.
+  - `recommendation_reason()` produces a local reason label such as
+    `Because you like Drama`, shown as the grid subtitle in the new `FOR YOU`
+    filter.
+- Added the `recommended` / `FOR YOU` browse filter to the Movies and On Demand
+  filter cycle/click chips; existing filters and ordering are unchanged.
+- Validation: real R510 catalog using an isolated copy of the private cinema
+  state returned 26 recommended movies in 0.22 s with 26 reason labels from a
+  13-genre local profile; no network or R510 access was needed.
+- Tests added in `tests/test_v27_ondemand.py` (now 13 tests): local history
+  profile, recommendation ordering/reasons, ongoing-viewing next episode,
+  completed-title exclusion, and state `FOR YOU` filter subtitle/reason.
+  Focused Midnight Elite + Phase 2/3 suite: 46 tests OK.
+- Remaining: Phase 4 approval-only Smart Downloads and Phase 5 graphical
+  polish/fullscreen and physical owner acceptance.
+
 ## Phase 2 — On Demand completion (2026-12-30)
 
 - Worktree `/home/matt/CatFlix-midnight-elite`, branch
