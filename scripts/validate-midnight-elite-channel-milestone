@@ -1,0 +1,771 @@
+#!/usr/bin/env python3
+"""Validate Midnight Elite channel functionality and mouse navigation.
+
+The parent creates an isolated sandbox (temporary HOME, XDG state, locks), copies
+the owner's read-only R510 Cinema configuration/cache, starts a private Xvfb
+display, and runs the real Qt application in a child process.
+
+Checks include:
+* every registered channel module loads and renders actual animation frames;
+* real live source resolution for CH 34-37, with honest offline state;
+* real R510 catalog and Virtual TV schedule titles in the guide;
+* actual guide and live previews through the shared channel engine;
+* one decoder carried across guide preview, fullscreen, and return;
+* bounded honest unavailable state when R510 SSH does not answer;
+* numeric tuning, channel surfing, and guide return navigation;
+* clickable mouse navigation and hover highlights.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+LAUNCHER = ROOT / "scripts" / "midnight-elite-sandbox"
+DEFAULT_OUTPUT = ROOT / "artifacts" / "midnight-elite" / "channel-milestone"
+
+
+def _load_launcher():
+    loader = importlib.machinery.SourceFileLoader("midnight_elite_sandbox", str(LAUNCHER))
+    spec = importlib.util.spec_from_loader("midnight_elite_sandbox", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def _select_python() -> str:
+    venv = ROOT / ".venv" / "bin" / "python"
+    if venv.is_file() and os.access(venv, os.X_OK):
+        return str(venv)
+    return sys.executable
+
+
+def _processes(pattern: str):
+    result = subprocess.run(["pgrep", "-af", pattern], capture_output=True, text=True, check=False)
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def _copy_real_sandbox_state(sandbox) -> dict:
+    home = Path.home()
+    config = home / ".config" / "catflix" / "cinema.json"
+    state_dir = home / ".config" / "catflix" / "cinema"
+    copied = {}
+    if not config.is_file():
+        raise RuntimeError(f"real R510 cinema config not found: {config}")
+    target_config = sandbox.path / "config" / "catflix" / "cinema.json"
+    shutil.copy2(config, target_config)
+    os.chmod(target_config, 0o600)
+    copied["config"] = str(target_config)
+    for name in ("cinema.sqlite3", "virtual_tv_schedule.json"):
+        source = state_dir / name
+        if not source.is_file():
+            raise RuntimeError(f"real cached cinema file not found: {source}")
+        destination = sandbox.path / "state" / "cinema" / name
+        shutil.copy2(source, destination)
+        os.chmod(destination, 0o600)
+        copied[name] = str(destination)
+    return copied
+
+
+def _real_launch_env(sandbox_module, sandbox, *, display: str, physical: bool = False) -> dict:
+    env = sandbox_module.build_environment(sandbox)
+    env.pop("CATFLIX_CINEMA_TEST_SOURCE", None)
+    env.pop("CATFLIX_CINEMA_LOCAL_DIR", None)
+    env["CATFLIX_DISABLE_SPOTLIGHT"] = "1"
+    env["DISPLAY"] = display
+    if physical:
+        xauthority = Path.home() / ".Xauthority"
+        if xauthority.is_file() and not env.get("XAUTHORITY"):
+            env["XAUTHORITY"] = str(xauthority)
+    else:
+        env["CATFLIX_PLAYER_DISPLAY"] = display
+    return env
+
+
+def _parent(args: argparse.Namespace) -> int:
+    output = Path(args.screenshots_dir).expanduser().resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    sandbox_module = _load_launcher()
+    all_results = {}
+    overall = True
+    before_mpv = _processes("mpv")
+    before_xvfb = _processes("Xvfb")
+
+    sandbox_root = Path(tempfile.mkdtemp(prefix="midnight-elite-channels-"))
+    xvfb = None
+    sandbox = sandbox_module.Sandbox(sandbox_root / "sandbox", explicit=True, keep=True)
+    try:
+        sandbox.create()
+        copied = _copy_real_sandbox_state(sandbox)
+        env = _real_launch_env(sandbox_module, sandbox, display=":99")
+        xvfb = sandbox_module.XvfbDisplay(args.width, args.height, env)
+        display = xvfb.start()
+        env = _real_launch_env(sandbox_module, sandbox, display=display)
+        command = [
+            _select_python(), str(Path(__file__).resolve()), "--child",
+            "--screenshots-dir", str(output), "--width", str(args.width),
+            "--height", str(args.height),
+        ]
+        completed = subprocess.run(
+            command, cwd=str(ROOT), env=env, text=True,
+            capture_output=True, timeout=args.timeout, check=False,
+        )
+        if completed.stderr.strip():
+            print("child stderr:", completed.stderr.strip()[-3000:], file=sys.stderr)
+        match = re.search(r"RESULTS_JSON_START\n(.*?)\nRESULTS_JSON_END", completed.stdout, re.S)
+        if match:
+            result = json.loads(match.group(1))
+            result["isolated_state_copies"] = copied
+            all_results["channels"] = result
+            print(f"[channels] {'PASS' if result.get('all_passed') else 'FAIL'}", flush=True)
+        else:
+            all_results["channels"] = None
+            print("child did not return validation JSON", file=sys.stderr)
+            print(completed.stdout[-2500:], file=sys.stderr)
+    except Exception as exc:
+        print(f"validation error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        all_results["channels"] = None
+    finally:
+        if xvfb is not None:
+            xvfb.stop()
+        sandbox.cleanup()
+        shutil.rmtree(sandbox_root, ignore_errors=True)
+
+    # Optional short physical display :0 launch (never grabs Spotlight).
+    if not args.skip_physical:
+        sandbox_root = Path(tempfile.mkdtemp(prefix="midnight-elite-channels-physical-"))
+        sandbox = sandbox_module.Sandbox(sandbox_root / "sandbox", explicit=True, keep=True)
+        try:
+            sandbox.create()
+            copied = _copy_real_sandbox_state(sandbox)
+            env = _real_launch_env(sandbox_module, sandbox, display=":0", physical=True)
+            command = [
+                _select_python(), str(Path(__file__).resolve()), "--child",
+                "--physical", "--screenshots-dir", str(output),
+                "--width", str(args.width), "--height", str(args.height),
+            ]
+            completed = subprocess.run(
+                command, cwd=str(ROOT), env=env, text=True,
+                capture_output=True, timeout=min(args.timeout, 50.0), check=False,
+            )
+            if completed.stderr.strip():
+                print("physical stderr:", completed.stderr.strip()[-1500:], file=sys.stderr)
+            match = re.search(r"RESULTS_JSON_START\n(.*?)\nRESULTS_JSON_END", completed.stdout, re.S)
+            result = json.loads(match.group(1)) if match else None
+            if result is not None:
+                result["isolated_state_copies"] = copied
+            all_results["physical-display"] = result
+            print(f"[physical-display] {'PASS' if result and result.get('all_passed') else 'FAIL'}", flush=True)
+        except Exception as exc:
+            print(f"physical validation error: {type(exc).__name__}: {exc}", file=sys.stderr)
+            all_results["physical-display"] = None
+        finally:
+            sandbox.cleanup()
+            shutil.rmtree(sandbox_root, ignore_errors=True)
+
+    time.sleep(0.6)
+    leftover_mpv = [line for line in _processes("mpv") if line not in before_mpv]
+    leftover_xvfb = [line for line in _processes("Xvfb") if line not in before_xvfb]
+    for phase, result in all_results.items():
+        if not isinstance(result, dict):
+            overall = False
+            continue
+        checks = list(result.get("checks", []))
+        if phase == "channels":
+            checks.append({"name": "no_orphaned_mpv", "ok": not leftover_mpv, "detail": json.dumps(leftover_mpv)})
+            checks.append({"name": "no_orphaned_xvfb", "ok": not leftover_xvfb, "detail": json.dumps(leftover_xvfb)})
+        if not all(item.get("ok") for item in checks):
+            overall = False
+        result["checks"] = checks
+        print(f"== {phase}: {sum(1 for i in checks if i.get('ok'))}/{len(checks)} checks ==")
+        for item in checks:
+            if not item.get("ok"):
+                print(f"  FAIL {item.get('name')}: {item.get('detail', '')[:300]}")
+    summary_path = output / "milestone-results.json"
+    summary_path.write_text(json.dumps({"all_passed": overall, "phases": all_results}, indent=2, default=str), encoding="utf-8")
+    print(f"results: {summary_path}")
+    print(f"overall: {'PASS' if overall else 'FAIL'}")
+    return 0 if overall else 1
+
+
+# ---------------------------------------------------------------------------
+# Child helpers
+# ---------------------------------------------------------------------------
+
+def _common_helpers(app, display: str, output: Path, checks: list, results: dict):
+    def check(name: str, ok: bool, detail: str = "") -> None:
+        checks.append({"name": name, "ok": bool(ok), "detail": str(detail)})
+        results["CHECK_" + name] = {"ok": bool(ok), "detail": str(detail)}
+
+    def pump(seconds: float, step: float = 0.05) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            app.processEvents()
+            time.sleep(min(step, max(0.0, end - time.monotonic())))
+
+    def wait_until(predicate, timeout: float = 8.0, poll: float = 0.05) -> bool:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            app.processEvents()
+            if predicate():
+                return True
+            time.sleep(poll)
+        app.processEvents()
+        return bool(predicate())
+
+    def shot(name: str) -> Path:
+        path = output / name
+        subprocess.run(
+            ["import", "-display", display, "-window", "root", str(path)],
+            check=True, timeout=20,
+        )
+        return path
+
+    def finish() -> int:
+        summary = {"all_passed": all(item["ok"] for item in checks), "checks": checks, "results": results}
+        print("RESULTS_JSON_START")
+        print(json.dumps(summary, indent=2, default=str))
+        print("RESULTS_JSON_END")
+        return 0
+
+    return check, pump, wait_until, shot, finish
+
+
+def _inventory_channels(state, check, results) -> list:
+    import channels
+    from engine import Frame
+
+    rows = []
+    items = channels.guide_items(False)
+    check("registered_channel_count", len(items) >= 55, f"count={len(items)}")
+    service = state._cinema
+    for item in items:
+        key = str(item.get("key") or "")
+        number = str(item.get("number") or "")
+        name = str(item.get("name") or key)
+        entry = {
+            "number": number, "key": key, "name": name,
+            "category": str(item.get("category") or "original"), "station": str(item.get("station") or ""),
+        }
+        try:
+            channel = channels.create_channel(
+                key, 96, 34, ascii_only=True, ui_visible=False, cinema_service=service,
+            )
+            frames = 0
+            nonempty = False
+            for _ in range(24):
+                channel.update(0.08)
+                frame = Frame(96, 34, ascii_only=True)
+                channel.draw(frame)
+                frames += 1
+                text = "".join(frame.chars)
+                if text.strip(" \x00"):
+                    nonempty = True
+                    break
+            entry["engine"] = type(channel).__name__
+            entry["rendered"] = bool(nonempty)
+            entry["frames"] = frames
+            entry["status"] = "ok" if nonempty else "blank"
+            try:
+                channel.close()
+            except Exception:
+                pass
+        except Exception as exc:
+            entry["engine"] = ""
+            entry["rendered"] = False
+            entry["status"] = f"error: {type(exc).__name__}: {exc}"
+        rows.append(entry)
+    ok_count = sum(1 for row in rows if row["rendered"])
+    check("all_registered_channels_render_animation", ok_count == len(rows), f"{ok_count}/{len(rows)} rendered")
+    results["channel_inventory"] = rows
+
+    # Real live source resolution.
+    live_rows = []
+    from live_sources import resolve_channel_sources
+    for item in items:
+        key = str(item.get("key") or "")
+        if key not in channels.LIVE_KEYS:
+            continue
+        started = time.time()
+        try:
+            resolution = resolve_channel_sources(key)
+            sources = list(getattr(resolution, "sources", []) or [])
+            status = str(getattr(resolution, "status", "") or "")
+            live_rows.append({
+                "key": key, "sources": [{"url": s.url, "label": s.label} for s in sources],
+                "status": status, "resolved": bool(sources), "elapsed": round(time.time() - started, 2),
+            })
+        except Exception as exc:
+            live_rows.append({"key": key, "sources": [], "status": f"error: {exc}", "resolved": False})
+        entry = next((row for row in rows if row["key"] == key), None)
+        if entry is not None:
+            info = live_rows[-1]
+            entry["live_source"] = info
+            entry["status"] = "live source ready" if info["resolved"] else f"honest offline: {info['status'][:90]}"
+    results["live_sources"] = live_rows
+    check("live_channels_have_real_or_honest_source", all(row["resolved"] or bool(row["status"]) for row in live_rows), json.dumps(live_rows)[:500])
+
+    # Real R510 catalog and schedule.
+    cinema_rows = []
+    now = time.time()
+    if service is not None:
+        try:
+            movies = list(service.movies())
+            results["catalog"] = {
+                "count": len(movies), "mode": service.library.mode,
+                "ssh_host": service.library.ssh_client.host,
+                "remote_root": service.library.remote_root,
+                "summary": str(service.source_summary or ""),
+                "sources": sorted({str(getattr(m, "source", "")) for m in movies}),
+            }
+            check("real_r510_catalog_loaded", len(movies) >= 100 and service.library.mode == "ssh", json.dumps(results["catalog"]))
+            check("catalog_is_read_only_r510_source", all(getattr(m, "source", "") == "ssh" for m in movies) and "R510" in str(service.source_summary), str(service.source_summary))
+        except Exception as exc:
+            check("real_r510_catalog_loaded", False, repr(exc))
+        for item in items:
+            key = str(item.get("key") or "")
+            if key not in channels.CINEMA_KEYS:
+                continue
+            try:
+                slot = service.slot_at(now, key)
+                status = str(service.virtual_channel_status(key, now) or "")
+                cinema_rows.append({
+                    "key": key, "title": str(slot.movie.title) if slot else "",
+                    "source": str(slot.movie.source) if slot else "",
+                    "offset": round(float(slot.offset), 1) if slot else None,
+                    "status": status[:160],
+                    "scheduled": slot is not None,
+                })
+            except Exception as exc:
+                cinema_rows.append({"key": key, "title": "", "source": "", "status": f"error: {exc}", "scheduled": False})
+        results["cinema_schedule"] = cinema_rows
+        scheduled = [row for row in cinema_rows if row["scheduled"]]
+        check("virtual_tv_schedule_uses_real_catalog", bool(scheduled) and all(row["source"] == "ssh" for row in scheduled), f"{len(scheduled)} scheduled channels")
+        check("unscheduled_cinema_channels_report_honest_state",
+              all(row["scheduled"] or row["status"] for row in cinema_rows), json.dumps([r for r in cinema_rows if not r["scheduled"]]))
+        for item in items:
+            key = str(item.get("key") or "")
+            entry = next((row for row in rows if row["key"] == key), None)
+            cinema = next((row for row in cinema_rows if row["key"] == key), None)
+            if entry is not None and cinema is not None:
+                entry["cinema_schedule"] = cinema
+                entry["status"] = f"scheduled: {cinema['title']}" if cinema["scheduled"] else f"honest unavailable: {cinema['status'][:80]}"
+    else:
+        check("real_r510_catalog_loaded", False, state.catalog_error or "CinemaService unavailable")
+    return rows
+
+
+def _write_report(output: Path, results: dict) -> None:
+    rows = results.get("channel_inventory", [])
+    lines = [
+        "# Midnight Elite channel-by-channel report",
+        "",
+        "Generated by `scripts/validate-midnight-elite-channel-milestone` in an isolated sandbox.",
+        "Real catalog and schedule are copied read-only from the owner's R510 configuration;",
+        "no R510 file, production service, or `main` branch was modified.",
+        "",
+        "| CH | Channel | Key | Engine | Animation | Source / schedule state |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for row in rows:
+        status = str(row.get("status") or "").replace("|", "/").replace("\n", " ")[:150]
+        lines.append(
+            f"| {str(row.get('number','')).zfill(2)} | {row.get('name','')} | `{row.get('key','')}` | "
+            f"{row.get('engine','')} | {'OK' if row.get('rendered') else 'FAIL'} | {status} |"
+        )
+    lines.append("")
+    live = results.get("live_sources", [])
+    if live:
+        lines.append("## Real live streams")
+        lines.append("")
+        for row in live:
+            if row.get("resolved"):
+                lines.append(f"- `{row['key']}`: resolved `{row['sources'][0]['label']}` from `{row['sources'][0]['url'][:120]}`")
+            else:
+                lines.append(f"- `{row['key']}`: honest unavailable state: {row.get('status','')}")
+        lines.append("")
+    cin = results.get("cinema_schedule", [])
+    if cin:
+        lines.append("## Cinema / Virtual TV schedule (actual R510 catalog)")
+        lines.append("")
+        for row in cin:
+            if row.get("scheduled"):
+                lines.append(f"- `{row['key']}`: now `{row['title']}` ({row['source']})")
+            else:
+                lines.append(f"- `{row['key']}`: honest unavailable state: {row.get('status','')}")
+        lines.append("")
+    lines.append("## Limits")
+    lines.append("")
+    lines.append("- R510 read-only SSH authentication is still blocked by Tailscale interactive auth on this host, so remote movie playback is reported as an honest unavailable state, not as video.")
+    lines.append("- Live and ASCII channels are decoded and displayed through the shared channel engine and embedded native mpv.")
+    lines.append("- Spotlight hardware button presses were not exercised; mouse checks use real Qt pointer events on the running window.")
+    (output / "channel-report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (output / "channel-report.json").write_text(json.dumps(rows, indent=2, default=str), encoding="utf-8")
+
+
+def _child_channels(args: argparse.Namespace) -> int:
+    sys.path.insert(0, str(ROOT))
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QApplication
+
+    import channels
+    from v27_state import PrototypeState
+    from v27_qt import PrototypeWindow
+    from youtube_service import YouTubeService
+
+    output = Path(args.screenshots_dir).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    display = os.environ.get("DISPLAY", "")
+    app = QApplication(["midnight-elite-channel-validation"])
+    checks: list = []
+    results: dict = {}
+    check, pump, wait_until, shot, finish = _common_helpers(app, display, output, checks, results)
+
+    tmp = Path(os.environ["HOME"]) / "youtube-fixture"
+    youtube = YouTubeService(
+        fixture=True, config_dir=str(tmp), state_dir=str(tmp / "state"),
+        config_path=str(tmp / "youtube.json"),
+        token_path=str(tmp / "state" / "token.json"),
+        bookmarks_path=str(tmp / "state" / "bookmarks.json"),
+    )
+    state = PrototypeState(env=os.environ, youtube=youtube, allow_service_writes=False)
+    service = state._cinema
+    check("isolated_cinema_service_loaded", service is not None and service.library.mode == "ssh", f"service={type(service).__name__ if service else None} error={state.catalog_error}")
+    _inventory_channels(state, check, results)
+
+    rows = state.guide_rows()
+    key_to_index = {str(row.extra.get("key") or ""): i for i, row in enumerate(rows)}
+    check("guide_lists_every_registered_channel", len(rows) == len(channels.guide_items(False)), f"guide={len(rows)} registry={len(channels.guide_items(False))}")
+    # Real Cinema schedule titles visible in the guide.
+    guide_schedule = state.guide_schedule(time.time(), slot_count=8)
+    guide_programs = guide_schedule.get("programs", {}) if isinstance(guide_schedule, dict) else {}
+    for key in ("cinema", "cinema_comedy", "cinema_series", "cinema_drama"):
+        row = rows[key_to_index[key]]
+        selected = state.guide_selected_program(row)
+        title = str(getattr(selected, "title", "")) if selected is not None else ""
+        actual = bool(getattr(selected, "actual", False)) if selected is not None else False
+        check(
+            f"guide_real_schedule_{key}",
+            "NOW:" in str(row.meta) and "Unavailable" not in str(row.meta) and actual and bool(title) and "MattFlix" not in title,
+            f"meta={row.meta!r} title={title!r} actual={actual}",
+        )
+
+    window = PrototypeWindow(state, screenshot_mode=False)
+    window.resize(args.width, args.height)
+    window.move(0, 0)
+    window.show()
+    window.raise_()
+    window.activateWindow()
+    window.setFocus()
+    pump(0.5)
+    preview = window._preview
+
+    def refresh() -> None:
+        window.update()
+        app.processEvents()
+        window.repaint()
+        app.processEvents()
+        window._sync_preview()
+        app.processEvents()
+
+    results["window_rect"] = list(window.rect().getRect())
+    check("window_opened_at_expected_size", window.width() == args.width and window.height() == args.height, str(results["window_rect"]))
+
+    # ---- Live TV section: real selected channel preview via shared engine.
+    state.section = "live"
+    state.tuned_channel = "mice"
+    state.focus["live"] = key_to_index["mice"]
+    state.overlay = None
+    refresh()
+    pump(0.3)
+    check("live_preview_rect_present", not window._live_preview_rect.isEmpty(), str(list(window._live_preview_rect.getRect())))
+    live_shot = shot("live-real-preview-mice.png")
+    check("live_real_preview_screenshot", live_shot.is_file() and live_shot.stat().st_size > 2000, str(live_shot))
+    check("live_preview_real_channel_animation",
+          wait_until(lambda: preview.session_key == "mice" and preview.surface._mode == "ascii" and preview.surface._channel is not None, 5.0),
+          f"session_key={preview.session_key} mode={preview.surface._mode} channel={type(preview.surface._channel).__name__ if preview.surface._channel else None}")
+    live_channel_obj = preview.surface._channel
+
+    # ---- Guide preview: real ASCII channel, then fullscreen, then return.
+    state.open_guide()
+    state.guide_index = key_to_index["mice"]
+    state.guide_focus_zone = "channels"
+    refresh()
+    pump(0.35)
+    check("guide_preview_same_ascii_channel_object",
+          preview.session_key == "mice" and preview.surface._channel is live_channel_obj and preview.surface._mode == "ascii",
+          f"same={preview.surface._channel is live_channel_obj} mode={preview.surface._mode}")
+    mice_guide_shot = shot("guide-mice-preview.png")
+    check("guide_mice_preview_screenshot", mice_guide_shot.is_file() and mice_guide_shot.stat().st_size > 2000, str(mice_guide_shot))
+    guide_rect = list(window._guide_preview_rect.getRect())
+    check("guide_preview_in_upper_right_rect", preview.surface.isVisible() and list(preview.surface.geometry().getRect()) == guide_rect, f"geom={list(preview.surface.geometry().getRect())} guide={guide_rect}")
+
+    QTest.keyClick(window, Qt.Key.Key_Return)
+    pump(0.6)
+    check("ascii_preview_to_fullscreen_same_decoder",
+          state.overlay == "playback" and state.tuned_channel == "mice" and preview.surface._channel is live_channel_obj and preview.surface._mode == "ascii",
+          f"overlay={state.overlay} channel={state.tuned_channel} same={preview.surface._channel is live_channel_obj}")
+    check("ascii_fullscreen_surface_covers_window",
+          preview.surface.isVisible() and preview.surface.width() >= window.width() - 4 and preview.surface.height() >= window.height() - 4,
+          f"geom={list(preview.surface.geometry().getRect())} window={window.width()}x{window.height()}")
+    QTest.keyClick(window, Qt.Key.Key_Escape)
+    pump(0.5)
+    check("ascii_fullscreen_back_restores_same_channel",
+          state.overlay == "guide" and preview.surface._channel is live_channel_obj and list(preview.surface.geometry().getRect()) == guide_rect,
+          f"overlay={state.overlay} same={preview.surface._channel is live_channel_obj} geom={list(preview.surface.geometry().getRect())}")
+
+    # ---- Real live video stream in the guide preview and fullscreen.
+    state.guide_index = key_to_index["earth_from_space"]
+    state.guide_focus_zone = "channels"
+    refresh()
+    pump(0.25)
+    check("live_selection_replaces_ascii_engine", preview.target_key == "earth_from_space", f"target={preview.target_key}")
+    live_ready = wait_until(
+        lambda: preview.session_key == "earth_from_space" and preview.session is not None
+        and preview.session.ipc is not None and bool(preview.session.ipc.get_property("video-params")),
+        22.0,
+    )
+    live_session = preview.session
+    params = preview.session.ipc.get_property("video-params") if live_session and live_session.ipc else None
+    check("real_live_video_decodes_in_guide_preview", live_ready and bool(params), f"session_key={preview.session_key} params={params}")
+    earth_guide_shot = shot("guide-live-earth-from-space.png")
+    check("guide_live_earth_screenshot", earth_guide_shot.is_file() and earth_guide_shot.stat().st_size > 2000, str(earth_guide_shot))
+
+    QTest.keyClick(window, Qt.Key.Key_Return)
+    pump(1.2)
+    check("live_preview_to_fullscreen_keeps_same_decoder",
+          state.overlay == "playback" and preview.session is live_session and preview.session_key == "earth_from_space",
+          f"overlay={state.overlay} same={preview.session is live_session}")
+    positions = []
+    for _ in range(3):
+        pump(0.6)
+        if live_session and live_session.ipc:
+            try:
+                positions.append(float(live_session.ipc.get_property("time-pos") or 0.0))
+            except Exception:
+                positions.append(0.0)
+    results["live_positions_fullscreen"] = positions
+    check("live_fullscreen_position_advances", len(positions) >= 2 and positions[-1] > positions[0], str(positions))
+    playback_shot = shot("playback-live-earth-from-space.png")
+    check("live_fullscreen_screenshot", playback_shot.is_file() and playback_shot.stat().st_size > 2000, str(playback_shot))
+
+    QTest.keyClick(window, Qt.Key.Key_Escape)
+    pump(0.8)
+    check("live_fullscreen_back_returns_guide_same_decoder",
+          state.overlay == "guide" and preview.session is live_session and list(preview.surface.geometry().getRect()) == guide_rect,
+          f"overlay={state.overlay} same={preview.session is live_session} geom={list(preview.surface.geometry().getRect())}")
+    return_shot = shot("guide-live-after-return.png")
+    check("guide_live_after_return_screenshot", return_shot.is_file() and return_shot.stat().st_size > 2000, str(return_shot))
+
+    # Switch live channel in guide: old decoder stops, new decoder starts.
+    state.guide_index = key_to_index["wildlife_live"]
+    state.guide_focus_zone = "channels"
+    refresh()
+    pump(0.2)
+    wildlife_ready = wait_until(
+        lambda: preview.session_key == "wildlife_live" and preview.session is not None
+        and preview.session is not live_session,
+        22.0,
+    )
+    check("live_channel_switch_replaces_decoder",
+          wildlife_ready and (live_session.poll() is not None),
+          f"target={preview.target_key} old_poll={live_session.poll() if live_session else None} new={preview.session_key}")
+    wildlife_shot = shot("guide-live-wildlife.png")
+    check("guide_live_wildlife_screenshot", wildlife_shot.is_file() and wildlife_shot.stat().st_size > 2000, str(wildlife_shot))
+
+    # Honest offline state for CH 34 Capitol Live when no official feed is live.
+    capitol_resolution = results.get("live_sources", [])
+    capitol = next((item for item in capitol_resolution if item.get("key") == "capitol_live"), {})
+    if capitol and not capitol.get("resolved"):
+        state.guide_index = key_to_index["capitol_live"]
+        state.guide_focus_zone = "channels"
+        refresh()
+        pump(0.2)
+        unavailable = wait_until(
+            lambda: preview.surface._mode == "status" and preview.session is None and preview.surface._status not in ("Tuning selected channel…", ""),
+            8.0,
+        )
+        results["capitol_status"] = preview.surface._status
+        check("capitol_live_shows_honest_unavailable_state", unavailable, f"status={preview.surface._status!r}")
+        capitol_shot = shot("guide-capitol-live-honest-state.png")
+        check("capitol_honest_state_screenshot", capitol_shot.is_file() and capitol_shot.stat().st_size > 2000, str(capitol_shot))
+
+    # Honest bounded unavailable state for real R510 Cinema when SSH does not answer.
+    scheduled_cinema = next((row["key"] for row in results.get("cinema_schedule", []) if row.get("scheduled")), "cinema")
+    state.guide_index = key_to_index[scheduled_cinema]
+    state.guide_focus_zone = "channels"
+    refresh()
+    pump(0.2)
+    cinema_ready = wait_until(
+        lambda: preview.session is None and preview.surface._mode == "status"
+        and ("unavailable" in preview.surface._status.lower() or "read-only" in preview.surface._status.lower() or "respond" in preview.surface._status.lower()),
+        12.0,
+    )
+    results["cinema_preview_status"] = preview.surface._status
+    check("cinema_channel_honest_state_or_playback", cinema_ready or preview.session is not None,
+          f"status={preview.surface._status!r} has_session={preview.session is not None}")
+    cinema_shot = shot("guide-cinema-honest-state.png")
+    check("guide_cinema_screenshot", cinema_shot.is_file() and cinema_shot.stat().st_size > 2000, str(cinema_shot))
+
+    # ---- Numeric tuning, channel surfing, guide return.
+    state.key("back")  # leave guide to previous overlay (playback) or live
+    pump(0.2)
+    if state.overlay == "playback":
+        state.key("back")
+        pump(0.2)
+    state.overlay = None
+    state.section = "live"
+    QTest.keyClick(window, Qt.Key.Key_3)
+    QTest.keyClick(window, Qt.Key.Key_8)
+    pump(0.4)
+    check("direct_numeric_tuning_ch38", state.tuned_channel == "cinema" and state.overlay == "playback", f"tuned={state.tuned_channel} overlay={state.overlay}")
+    QTest.keyClick(window, Qt.Key.Key_PageDown)
+    pump(0.5)
+    check("page_down_surfs_next_channel", state.tuned_channel == "cinema_comedy", f"tuned={state.tuned_channel}")
+    QTest.keyClick(window, Qt.Key.Key_PageUp)
+    pump(0.5)
+    check("page_up_surfs_previous_channel", state.tuned_channel == "cinema", f"tuned={state.tuned_channel}")
+    QTest.keyClick(window, Qt.Key.Key_G)
+    pump(0.4)
+    check("guide_opens_from_playback", state.overlay == "guide", f"overlay={state.overlay}")
+    QTest.keyClick(window, Qt.Key.Key_Escape)
+    pump(0.4)
+    check("guide_escape_returns_to_playback", state.overlay == "playback" and state.tuned_channel == "cinema", f"overlay={state.overlay} tuned={state.tuned_channel}")
+
+    # ---- Real mouse navigation on the running window.
+    state.key("back")
+    pump(0.2)
+    state.overlay = None
+    state.section = "live"
+    pump(0.2)
+    window.update()
+    pump(0.2)
+    nav_hit = next(((kind, rect, payload) for kind, rect, payload in reversed(window._hit_regions) if kind == "nav" and payload == "movies"), None)
+    if nav_hit:
+        rect = nav_hit[1]
+        QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(int(rect.center().x()), int(rect.center().y())))
+        pump(0.3)
+    check("mouse_click_nav_tab_changes_section", state.section == "movies", f"section={state.section}")
+    window.update()
+    pump(0.2)
+    poster_hit = next(((kind, rect, payload) for kind, rect, payload in reversed(window._hit_regions) if kind == "poster" and payload[1] == 1), None)
+    if poster_hit:
+        rect = poster_hit[1]
+        QTest.mouseMove(window, QPoint(int(rect.center().x()), int(rect.center().y())))
+        pump(0.25)
+        mouse_shot = shot("mouse-movies-hover.png")
+        check("mouse_hover_screenshot", mouse_shot.is_file() and mouse_shot.stat().st_size > 2000, str(mouse_shot))
+        QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(int(rect.center().x()), int(rect.center().y())))
+        pump(0.3)
+    check("mouse_click_poster_focuses_item", state.focus_index("movies") == 1, f"focus={state.focus_index('movies')}")
+    window.update()
+    pump(0.2)
+    home_hit = next(((kind, rect, payload) for kind, rect, payload in reversed(window._hit_regions) if kind == "home"), None)
+    if home_hit:
+        rect = home_hit[1]
+        QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(int(rect.center().x()), int(rect.center().y())))
+        pump(0.3)
+    check("mouse_click_home_returns_live", state.section == "live" and state.overlay is None, f"section={state.section} overlay={state.overlay}")
+    check("mpv_surface_accepts_mouse_navigation", preview.surface.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents), "")
+
+    before_close = preview.session
+    window.close()
+    pump(0.7)
+    check("window_close_stops_decoder", preview.session is None and (before_close is None or before_close.poll() is not None), f"session={preview.session}")
+    _write_report(output, results)
+    return finish()
+
+
+def _child_physical(args: argparse.Namespace) -> int:
+    sys.path.insert(0, str(ROOT))
+    from PyQt6.QtWidgets import QApplication
+
+    from v27_state import PrototypeState
+    from v27_qt import PrototypeWindow
+    from youtube_service import YouTubeService
+
+    output = Path(args.screenshots_dir).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    display = os.environ.get("DISPLAY", ":0")
+    app = QApplication(["midnight-elite-channel-physical"])
+    checks: list = []
+    results: dict = {}
+    check, pump, wait_until, shot, finish = _common_helpers(app, display, output, checks, results)
+    screen = app.primaryScreen()
+    size = screen.size() if screen is not None else None
+    results["screen"] = [size.width(), size.height()] if size is not None else None
+    check("physical_display_is_1920x1200", bool(size) and size.width() == 1920 and size.height() == 1200, str(results["screen"]))
+    tmp = Path(os.environ["HOME"]) / "youtube-fixture"
+    youtube = YouTubeService(
+        fixture=True, config_dir=str(tmp), state_dir=str(tmp / "state"),
+        config_path=str(tmp / "youtube.json"),
+        token_path=str(tmp / "state" / "token.json"),
+        bookmarks_path=str(tmp / "state" / "bookmarks.json"),
+    )
+    state = PrototypeState(env=os.environ, youtube=youtube, allow_service_writes=False)
+    check("physical_launch_uses_real_r510_catalog",
+          state._cinema is not None and state._cinema.library.mode == "ssh" and "R510" in str(state._cinema.source_summary or ""),
+          str(state._cinema.source_summary if state._cinema else state.catalog_error))
+    rows = state.guide_rows()
+    key_to_index = {str(row.extra.get("key") or ""): i for i, row in enumerate(rows)}
+    check("physical_guide_has_real_schedule_title",
+          "NOW:" in str(rows[key_to_index["cinema"]].meta) and "Unavailable" not in str(rows[key_to_index["cinema"]].meta),
+          str(rows[key_to_index["cinema"]].meta))
+    state.section = "live"
+    state.tuned_channel = "mice"
+    state.focus["live"] = key_to_index["mice"]
+    state.overlay = None
+    window = PrototypeWindow(state, screenshot_mode=False)
+    window.resize(1920, 1200)
+    window.move(0, 0)
+    window.showFullScreen()
+    window.raise_()
+    window.activateWindow()
+    window.setFocus()
+    pump(0.9)
+    results["window_rect"] = list(window.rect().getRect())
+    check("physical_window_full_1920x1200", window.isFullScreen() and window.width() == 1920 and window.height() == 1200, str(results["window_rect"]))
+    check("physical_spotlight_grab_disabled", os.environ.get("CATFLIX_DISABLE_SPOTLIGHT") == "1", os.environ.get("CATFLIX_DISABLE_SPOTLIGHT", ""))
+    photo = shot("physical-display-live-preview-1920x1200.png")
+    check("physical_display_screenshot", photo.is_file() and photo.stat().st_size > 3000, str(photo))
+    window.close()
+    pump(0.5)
+    check("physical_window_closed_cleanly", not window.isVisible(), f"visible={window.isVisible()}")
+    return finish()
+
+
+def _parse_args(argv=None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Validate Midnight Elite channel functionality and mouse navigation.")
+    parser.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--physical", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--screenshots-dir", default=str(DEFAULT_OUTPUT))
+    parser.add_argument("--width", type=int, default=1920)
+    parser.add_argument("--height", type=int, default=1200)
+    parser.add_argument("--timeout", type=float, default=150.0)
+    parser.add_argument("--skip-physical", action="store_true")
+    return parser.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    args = _parse_args(argv)
+    if args.child:
+        if args.physical:
+            return _child_physical(args)
+        return _child_channels(args)
+    return _parent(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

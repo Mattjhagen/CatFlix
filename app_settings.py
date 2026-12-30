@@ -98,6 +98,8 @@ class AppSettings:
     youtube_playback_provider: str = "yout-ube-redirect"
     guide_preview_mode: str = "live_muted"
     guide_filter: str = "all"
+    pointer_autohide: bool = True
+    pointer_large: bool = False
     display_geometry_mode: str = "auto"
     display_cell_size: str = "auto"
     remote_button_mappings: Dict[str, str] = dataclasses.field(
@@ -173,6 +175,8 @@ class AppSettings:
             youtube_playback_provider=provider,
             guide_preview_mode=preview_mode,
             guide_filter=guide_filter,
+            pointer_autohide=_bool("pointer_autohide"),
+            pointer_large=_bool("pointer_large"),
             display_geometry_mode=normalize_geometry_mode(raw.get("display_geometry_mode", base.display_geometry_mode)),
             display_cell_size=normalize_cell_size(raw.get("display_cell_size", base.display_cell_size)),
             remote_button_mappings=remote_mappings,

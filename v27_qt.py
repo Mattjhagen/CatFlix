@@ -23,6 +23,7 @@ try:
     from PyQt6.QtGui import (
         QBrush,
         QColor,
+        QCursor,
         QFont,
         QFontMetrics,
         QLinearGradient,
@@ -114,6 +115,7 @@ class PrototypeWindow(QWidget):
         self.screenshot_mode = screenshot_mode
         self.setWindowTitle("MattFlix 2.7 Prototype")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMouseTracking(True)
         self.setMinimumSize(800, 600)
         self.setAutoFillBackground(False)
         self._poster = QPixmap(str(POSTER_PATH))
@@ -126,6 +128,14 @@ class PrototypeWindow(QWidget):
         self._guide_preview_rect = QRect()
         self._guide_preview_program_start = 0.0
         self._guide_preview_program_end = 0.0
+        self._live_preview_rect = QRect()
+        self._hit_regions: List[Tuple[str, QRectF, Any]] = []
+        self._hover: Optional[Tuple[str, Any]] = None
+        self._last_pointer_activity = time.monotonic()
+        self._cursor_hidden = False
+        self._cursor_cache: Dict[bool, Any] = {}
+        self._keyboard_rects: Dict[Tuple[int, int], QRectF] = {}
+        self._playback_controls: Dict[str, QRectF] = {}
         self._playback_controls_visible = False
         self._spotlight: Any = None
         self._spotlight_passive = False
@@ -137,6 +147,7 @@ class PrototypeWindow(QWidget):
         self._mouse_press_at = 0.0
         self._mouse_press_handled = False
         self._preview = NativeGuidePreview(self, state)
+        self._apply_cursor()
         self._shot_path = ""
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
@@ -156,8 +167,68 @@ class PrototypeWindow(QWidget):
             interval = 100
         self._timer.setInterval(interval)
 
+    def _apply_cursor(self) -> None:
+        large = bool(getattr(self.state, "pointer_large", False))
+        if large == getattr(self, "_cursor_large", None) and getattr(self, "_cursor", None) is not None:
+            if not self._cursor_hidden:
+                self.setCursor(self._cursor)
+            return
+        cursor = self._cursor_cache.get(large)
+        if cursor is None:
+            if large:
+                pix = QPixmap(52, 52)
+                pix.fill(QColor(0, 0, 0, 0))
+                painter = QPainter(pix)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                painter.setPen(QPen(QColor(BLACK), 2))
+                painter.setBrush(QBrush(QColor(AMBER)))
+                painter.drawPolygon(QPolygonF([
+                    QPointF(2, 2), QPointF(2, 42), QPointF(13, 32),
+                    QPointF(21, 49), QPointF(30, 45), QPointF(22, 28), QPointF(37, 28),
+                ]))
+                painter.end()
+                cursor = QCursor(pix, 2, 2)
+            else:
+                cursor = QCursor(Qt.CursorShape.ArrowCursor)
+            self._cursor_cache[large] = cursor
+        self._cursor = cursor
+        self._cursor_large = large
+        self._cursor_hidden = False
+        self.setCursor(cursor)
+
+    def _update_cursor_visibility(self) -> None:
+        idle = time.monotonic() - self._last_pointer_activity
+        active = self.state.overlay in ("playback", "guide") or self.isFullScreen() or self.state.section == "live"
+        autohide = bool(getattr(self.state, "pointer_autohide", True))
+        if autohide and active and idle >= 3.0:
+            if not self._cursor_hidden:
+                self._cursor_hidden = True
+                self.setCursor(Qt.CursorShape.BlankCursor)
+        elif self._cursor_hidden:
+            self._cursor_hidden = False
+            self.setCursor(self._cursor)
+
+    def _note_pointer(self) -> None:
+        self._last_pointer_activity = time.monotonic()
+        if self._cursor_hidden:
+            self._cursor_hidden = False
+            self.setCursor(self._cursor)
+
+    def _add_hit(self, kind: str, rect: Any, payload: Any = None) -> None:
+        self._hit_regions.append((kind, QRectF(rect), payload))
+
+    def _hit_at(self, pos: Any) -> Optional[Tuple[str, Any, QRectF]]:
+        for kind, rect, payload in reversed(self._hit_regions):
+            if rect.contains(pos):
+                return kind, payload, rect
+        return None
+
+    def _is_hover(self, kind: str, payload: Any = None) -> bool:
+        return self._hover == (kind, payload)
+
     def _tick(self) -> None:
         self._poll_spotlight()
+        self._update_cursor_visibility()
         self.state.tick()
         self._sync_native_controls()
         if self.state.notice and time.monotonic() - self.state.notice_at > 2.8:
@@ -373,8 +444,8 @@ class PrototypeWindow(QWidget):
             Qt.Key.Key_M: "movies",
             Qt.Key.Key_T: "series",
             Qt.Key.Key_O: "ondemand",
-            Qt.Key.Key_PageUp: "channel_up",
-            Qt.Key.Key_PageDown: "channel_down",
+            Qt.Key.Key_PageUp: "channel_down",
+            Qt.Key.Key_PageDown: "channel_up",
             Qt.Key.Key_Z: "last_channel",
             Qt.Key.Key_Plus: "volume_up",
             Qt.Key.Key_Equal: "volume_up",
@@ -424,6 +495,7 @@ class PrototypeWindow(QWidget):
             self.showFullScreen()
 
     def _after_key(self) -> None:
+        self._apply_cursor()
         self._sync_timer()
         if self.state.notice:
             self.state.notice_at = time.monotonic()
@@ -502,12 +574,32 @@ class PrototypeWindow(QWidget):
     def _sync_preview(self) -> None:
         """Drive the native preview even when it covers the parent window."""
         state = self.state
+        if state.overlay is None and state.section == "live":
+            items = state.channel_items()
+            if not items or self._live_preview_rect.isEmpty():
+                self._preview.update(visible=False)
+                return
+            focus = wrap_index(state.focus_index("live"), len(items))
+            key = str(items[focus].extra.get("key") or "")
+            if not key:
+                self._preview.update(visible=False)
+                return
+            self._preview.set_paused(False)
+            self._preview.update(
+                visible=True, key=key, rect=self._live_preview_rect, fullscreen=False,
+                program_start=0.0, program_end=0.0, force=True,
+            )
+            return
         if state.overlay == "guide":
             rows = state.guide_rows()
-            if not rows or self._guide_preview_rect.isEmpty():
+            if not rows:
                 # No highlighted channel (for example an empty filter): stop the
                 # obsolete decoder immediately and never leave its frame visible.
                 self._preview.update(visible=False)
+                return
+            if self._guide_preview_rect.isEmpty():
+                # Wait for the first guide paint to set the preview rectangle;
+                # do not clear the current decoder during that short gap.
                 return
             focus = wrap_index(state.guide_index, len(rows))
             key = str(rows[focus].extra.get("key") or "")
@@ -540,6 +632,7 @@ class PrototypeWindow(QWidget):
                 visible=True, key=key,
                 rect=self._playback_stage_rect() if controls else self.rect(),
                 fullscreen=not controls, program_start=0.0, program_end=0.0,
+                force=True,
             )
             self._preview.set_paused(paused)
             return
@@ -548,19 +641,20 @@ class PrototypeWindow(QWidget):
     def mousePressEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
         self._mouse_press_at = time.monotonic()
         self._mouse_press_handled = False
+        self._note_pointer()
         left = event.button() == Qt.MouseButton.LeftButton
-        if self.state.overlay is not None:
-            if self._spotlight_passive and left:
-                # Wait for release to distinguish Spotlight Top short vs long.
-                return
-            return super().mousePressEvent(event)
+        if not left:
+            super().mousePressEvent(event)
+            return
         pos = event.position()
-        for section, rect in self._nav_rects:
-            if rect.contains(pos):
-                self._mouse_press_handled = True
-                self.state.go_section(section)
-                self._after_key()
-                return
+        hit = self._hit_at(pos)
+        if hit is not None:
+            self._mouse_press_handled = True
+            self._activate_hit(*hit, pos)
+            return
+        if self._spotlight_passive:
+            # Keep Spotlight native-click fallback when no control was clicked.
+            return
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
@@ -578,6 +672,202 @@ class PrototypeWindow(QWidget):
         self._mouse_press_at = 0.0
         super().mouseReleaseEvent(event)
 
+    def mouseDoubleClickEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        self._note_pointer()
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mouseDoubleClickEvent(event)
+            return
+        hit = self._hit_at(event.position())
+        if hit is None:
+            super().mouseDoubleClickEvent(event)
+            return
+        kind, payload, _rect = hit
+        state = self.state
+        if kind in ("guide_program", "guide_row"):
+            if kind == "guide_program":
+                row_index, segment_index = payload
+                state.guide_index = row_index
+                state.guide_focus_zone = "programs"
+                state.guide_program_index = segment_index
+            else:
+                state.guide_index = payload
+                state.guide_focus_zone = "channels"
+            state._select_guide_channel()
+        elif kind == "live_row":
+            state.set_focus(payload, "live")
+            state.select()
+        elif kind == "poster":
+            section, index = payload
+            state.set_focus(index, section)
+            state.select()
+        elif kind in ("series_row", "episode_row"):
+            if kind == "series_row":
+                state.series_index = payload
+                state.episode_index = 0
+            else:
+                state.episode_index = payload
+            state.select()
+        elif kind in ("playback_stage", "play_pause"):
+            self._toggle_fullscreen()
+        self._after_key()
+
+    def mouseMoveEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        self._note_pointer()
+        hit = self._hit_at(event.position())
+        new_hover = (hit[0], hit[1]) if hit is not None else None
+        changed = new_hover != self._hover
+        self._hover = new_hover
+        state = self.state
+        if hit is not None:
+            kind, payload = hit[0], hit[1]
+            if kind == "guide_row":
+                if state.guide_index != payload or state.guide_focus_zone != "channels":
+                    state.guide_index = payload
+                    state.guide_focus_zone = "channels"
+                    changed = True
+            elif kind == "guide_program":
+                row_index, segment_index = payload
+                if state.guide_index != row_index or state.guide_focus_zone != "programs" or state.guide_program_index != segment_index:
+                    state.guide_index = row_index
+                    state.guide_focus_zone = "programs"
+                    state.guide_program_index = segment_index
+                    changed = True
+            elif kind == "live_row" and state.section == "live" and state.overlay is None:
+                if state.focus_index("live") != payload:
+                    state.set_focus(payload, "live")
+                    changed = True
+            elif kind == "poster":
+                section, index = payload
+                if state.section == section and state.focus_index(section) != index:
+                    state.set_focus(index, section)
+                    changed = True
+            elif kind == "series_row" and state.series_index != payload:
+                state.series_index = payload
+                state.episode_index = 0
+                changed = True
+            elif kind == "episode_row" and state.episode_index != payload:
+                state.episode_index = payload
+                changed = True
+            elif kind == "settings_row" and state.setting_index != payload:
+                state.setting_index = payload
+                changed = True
+            elif kind == "control_menu_row" and state.control_menu_index != payload:
+                state.control_menu_index = payload
+                changed = True
+            elif kind == "keyboard_key":
+                row_index, col_index, _key = payload
+                if state.keyboard.get("row") != row_index or state.keyboard.get("col") != col_index:
+                    state.keyboard["row"] = row_index
+                    state.keyboard["col"] = col_index
+                    changed = True
+        if changed:
+            self.update()
+            self._sync_preview()
+
+    def leaveEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        if self._hover is not None:
+            self._hover = None
+            self.update()
+        super().leaveEvent(event)
+
+    def wheelEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        self._note_pointer()
+        delta = event.angleDelta().y()
+        if delta == 0:
+            super().wheelEvent(event)
+            return
+        direction = -1 if delta > 0 else 1
+        state = self.state
+        if state.overlay == "screensaver":
+            event.accept()
+            return
+        if state.overlay == "playback" and state.playback:
+            state.adjust_volume(5 if direction < 0 else -5)
+        else:
+            for _ in range(abs(int(delta / 120)) or 1):
+                state.key("up" if direction < 0 else "down")
+        self._after_key()
+        event.accept()
+
+    def _activate_hit(self, kind: str, payload: Any, rect: QRectF, pos: Any) -> None:
+        state = self.state
+        if kind == "nav":
+            state.go_section(str(payload))
+        elif kind == "back":
+            if state.overlay == "playback" and self._preview.engaged:
+                self._playback_controls_visible = False
+                state.playback["paused"] = False
+                self._preview.set_paused(False)
+                state.open_guide()
+            else:
+                state.key("back")
+        elif kind == "home":
+            state.home()
+        elif kind == "exit_fullscreen":
+            self._toggle_fullscreen()
+        elif kind == "guide_row":
+            state.guide_index = payload
+            state.guide_focus_zone = "channels"
+        elif kind == "guide_program":
+            row_index, segment_index = payload
+            state.guide_index = row_index
+            state.guide_focus_zone = "programs"
+            state.guide_program_index = segment_index
+        elif kind == "guide_filter":
+            options = state.guide_category_options()
+            if options:
+                delta = -1 if pos.x() < rect.center().x() else 1
+                state.guide_focus_zone = "filter"
+                state.guide_category = wrap_index(state.guide_category + delta, len(options))
+                state.guide_index = 0
+                state._persist_guide_filter()
+        elif kind == "guide_action":
+            index = int(payload)
+            state.guide_focus_zone = "actions"
+            state.guide_action_index = index
+            if index == 2:
+                self._preview.toggle_audio()
+                state.guide_preview_audio = self._preview.mode == "live_audio"
+            elif index == 3:
+                self._preview.cycle_mode()
+            else:
+                state.key("select")
+        elif kind == "live_row":
+            state.set_focus(payload, "live")
+        elif kind == "poster":
+            section, index = payload
+            if state.section == section:
+                state.set_focus(index, section)
+        elif kind == "series_row":
+            state.series_index = payload
+            state.episode_index = 0
+        elif kind == "episode_row":
+            state.episode_index = payload
+        elif kind == "keyboard_key":
+            row_index, col_index, _key = payload
+            state.keyboard["row"] = row_index
+            state.keyboard["col"] = col_index
+            state.key("select")
+        elif kind == "settings_row":
+            state.setting_index = payload
+            state._activate_setting()
+        elif kind == "control_menu_row":
+            state.control_menu_index = payload
+            state._activate_control_menu()
+        elif kind == "playback_stage":
+            if state.playback:
+                state.playback["controls_visible"] = not bool(state.playback.get("controls_visible", False))
+                self._playback_controls_visible = bool(state.playback.get("controls_visible", False))
+        elif kind == "play_pause":
+            state.key("play_pause")
+        elif kind == "volume_track":
+            if state.playback:
+                fraction = clamp((pos.x() - rect.left()) / max(1.0, rect.width()), 0.0, 1.0)
+                state.playback["volume"] = int(round(fraction * 100))
+        elif kind == "subtitles":
+            state.key("subtitles")
+        self._after_key()
+
     # ------------------------------------------------------------------- paint
     def paintEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
         painter = QPainter(self)
@@ -588,6 +878,9 @@ class PrototypeWindow(QWidget):
         painter.fillRect(0, 0, w, h, C(BLACK))
         t = time.monotonic() - self._started
         state = self.state
+        self._hit_regions = []
+        self._keyboard_rects = {}
+        self._playback_controls = {}
 
         if state.overlay == "screensaver":
             self._preview.update(visible=False)
@@ -876,13 +1169,18 @@ class PrototypeWindow(QWidget):
         self._nav_rects = []
         for (section, label), cell_w in zip(labels, widths):
             cell = QRectF(x, rect.top() + nav_h * 0.16, cell_w, nav_h * 0.64)
-            self._nav_rects.append((section, QRectF(x, rect.top(), cell_w, nav_h)))
+            tab_rect = QRectF(x, rect.top(), cell_w, nav_h)
+            self._nav_rects.append((section, tab_rect))
+            self._add_hit("nav", tab_rect, section)
             active = section == self.state.section
+            hovered = self._is_hover("nav", section)
             if active:
                 self._panel(p, cell, fill=AMBER, border="", radius=cell.height() / 2, width=0)
                 self._text(p, cell, label, font, BLACK, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
             else:
-                self._text(p, cell, label, font, MUTED, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
+                if hovered:
+                    self._panel(p, cell, fill=CARD_HOVER, border=AMBER, radius=cell.height() / 2, width=1)
+                self._text(p, cell, label, font, WHITE if hovered else MUTED, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
             x += cell_w + gap
 
     def _draw_footer(self, p: QPainter, w: int, h: int) -> None:
@@ -893,17 +1191,33 @@ class PrototypeWindow(QWidget):
         p.drawLine(0, y, w, y)
         margin = max(18, int(w * 0.024))
         if self.state.overlay == "guide":
-            hint = "MIDDLE NEXT CHANNEL · BOTTOM PREVIOUS CHANNEL · TOP WATCH · TOP LONG BACK · LONG PAGE"
+            hint = "CLICK CHANNEL OR PROGRAM · DOUBLE-CLICK WATCH · WHEEL SCROLL · BACK/HOME"
         else:
             hint = self.state.help_hints()
         font = self._font(max(9, h * 0.0165), bold=False)
-        rect = QRectF(margin, y, w - margin * 2, footer_h)
+        button_font = self._font(max(8, h * 0.0155), bold=True)
+        button_h = max(22, footer_h - 16)
+        button_y = y + (footer_h - button_h) / 2
+        # Visible, clickable navigation controls: Back, Home and fullscreen exit.
+        cursor_x = w - margin
+        home_w = 64
+        home_rect = QRectF(cursor_x - home_w, button_y, home_w, button_h)
+        self._add_hit("home", home_rect)
+        self._pill(p, home_rect, "HOME", button_font, fill=AMBER if self._is_hover("home") else "#171717", fg=BLACK if self._is_hover("home") else IVORY, border=BORDER)
+        cursor_x = home_rect.left() - 6
+        back_w = 60
+        back_rect = QRectF(cursor_x - back_w, button_y, back_w, button_h)
+        self._add_hit("back", back_rect)
+        self._pill(p, back_rect, "BACK", button_font, fill=AMBER if self._is_hover("back") else "#171717", fg=BLACK if self._is_hover("back") else IVORY, border=BORDER)
+        cursor_x = back_rect.left() - 6
+        if self.isFullScreen():
+            exit_w = 128
+            exit_rect = QRectF(cursor_x - exit_w, button_y, exit_w, button_h)
+            self._add_hit("exit_fullscreen", exit_rect)
+            self._pill(p, exit_rect, "EXIT FULLSCREEN", button_font, fill=AMBER if self._is_hover("exit_fullscreen") else "#171717", fg=BLACK if self._is_hover("exit_fullscreen") else IVORY, border=BORDER)
+            cursor_x = exit_rect.left() - 6
+        rect = QRectF(margin, y, max(40, cursor_x - margin), footer_h)
         self._text(p, rect, hint, font, IVORY, elide=True)
-        # Small amber accent at the right edge if room remains.
-        metrics = QFontMetrics(font)
-        if self.state.overlay != "guide" and metrics.horizontalAdvance(hint) + 190 < rect.width():
-            badge = "SPOTLIGHT READY" if self.state.remote_enabled.get("spotlight", True) else "SPOTLIGHT OFF"
-            self._text(p, QRectF(rect.right() - 170, y, 170, footer_h), badge, self._font(max(9, h * 0.015), bold=True), AMBER, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), elide=False)
 
     def _draw_notice(self, p: QPainter, w: int, h: int) -> None:
         notice = self.state.notice
@@ -1138,10 +1452,14 @@ class PrototypeWindow(QWidget):
             item = items[index]
             selected = index == focus
             row = QRectF(left.left() + 8, rows_top + slot * row_h, left.width() - 16, row_h - 4)
+            self._add_hit("live_row", row, index)
+            hovered = self._is_hover("live_row", index)
             if selected:
                 self._panel(p, row, fill=AMBER, border="", radius=8, width=0)
                 title_color, meta_color, num_color = BLACK, "#241A0A", BLACK
             else:
+                if hovered:
+                    self._panel(p, row, fill=CARD_HOVER, border=AMBER, radius=8, width=1)
                 title_color, meta_color, num_color = WHITE, MUTED, AMBER
             number = f"CH {item.number.zfill(2)}"
             num_rect = QRectF(row.left() + 12, row.top(), row.width() * 0.16, row.height())
@@ -1161,10 +1479,13 @@ class PrototypeWindow(QWidget):
         preview_w = right.width() - inner_pad * 2
         preview_h = min(preview_w * 9 / 16, right.height() * 0.44)
         preview = QRectF(right.left() + inner_pad, right.top() + inner_pad, preview_w, preview_h)
-        self._draw_scene(p, preview, key, t)
-        self._panel(p, preview, fill="transparent", border=BORDER, radius=10)
-        self._pill(p, QRectF(preview.left() + 12, preview.top() + 12, max(72, right.width() * 0.20), 26), f"CH {current.number.zfill(2)}", self._font(max(9, preview_h * 0.10), bold=True), fill=AMBER, fg=BLACK)
-        self._text(p, QRectF(preview.left() + 12, preview.bottom() - 32, preview.width() * 0.7, 22), "MINI PREVIEW · NO DECODE", self._font(max(8, preview_h * 0.075), bold=True), IVORY, elide=True)
+        self._live_preview_rect = preview.toRect()
+        # The native preview surface covers this area with the real channel
+        # engine.  This honest canvas is only visible before the surface maps.
+        self._panel(p, preview, fill="#111113", border=BORDER, radius=10)
+        self._text(p, QRectF(preview.left() + 16, preview.top(), preview.width() - 32, preview.height()), "TUNING SELECTED CHANNEL…", self._font(max(8, preview_h * 0.08), bold=True), MUTED, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
+        self._pill(p, QRectF(preview.left() + 12, preview.top() + 12, max(72, right.width() * 0.20), 26), f"CH {str(current.number).zfill(2)}", self._font(max(9, preview_h * 0.10), bold=True), fill=AMBER, fg=BLACK)
+        self._text(p, QRectF(preview.left() + 12, preview.bottom() - 32, preview.width() * 0.80, 22), "ACTUAL CHANNEL · SHARED ENGINE", self._font(max(8, preview_h * 0.075), bold=True), IVORY, elide=True)
 
         info_top = preview.bottom() + 18
         info_w = right.width() - inner_pad * 2
@@ -1231,9 +1552,12 @@ class PrototypeWindow(QWidget):
             selected = index == focus
             poster_h = cell_h - max(44, cell_h * 0.26)
             poster = QRectF(cell.left(), cell.top(), cell.width(), poster_h)
+            self._add_hit("poster", poster, (section, index))
             self._image(p, poster, "poster", radius=9)
             if selected:
                 self._panel(p, poster.adjusted(-2.5, -2.5, 2.5, 2.5), fill="transparent", border=AMBER, radius=10, width=3)
+            elif self._is_hover("poster", (section, index)):
+                self._panel(p, poster, fill="transparent", border=WHITE, radius=9, width=2)
             else:
                 self._panel(p, poster, fill="transparent", border=BORDER, radius=9, width=1)
             self._pill(p, QRectF(poster.right() - 58, poster.bottom() - 28, 50, 20), item.duration or "MOVIE", self._font(max(8, cell_h * 0.06), bold=True), fill="#060606", fg=AMBER, border=BORDER)
@@ -1277,8 +1601,11 @@ class PrototypeWindow(QWidget):
             item = rows[index]
             selected = index == focus
             row = QRectF(left.left() + 8, rows_top + slot * row_h, left.width() - 16, row_h - 5)
+            self._add_hit("series_row", row, index)
             if selected:
                 self._panel(p, row, fill=AMBER, border="", radius=8, width=0)
+            elif self._is_hover("series_row", index):
+                self._panel(p, row, fill=CARD_HOVER, border=AMBER, radius=8, width=1)
             self._text(p, QRectF(row.left() + 12, row.top() + row.height() * 0.12, row.width() * 0.76, row.height() * 0.46), item.title, self._font(max(11, row_h * 0.31), bold=True), BLACK if selected else WHITE)
             self._text(p, QRectF(row.left() + 12, row.top() + row.height() * 0.57, row.width() * 0.82, row.height() * 0.32), item.subtitle, self._font(max(9, row_h * 0.22)), "#2B1F0C" if selected else MUTED)
             if item.id in state.favorites:
@@ -1324,9 +1651,12 @@ class PrototypeWindow(QWidget):
             episode = episodes[index]
             selected = index == ep_focus
             row = QRectF(right.left() + 12, ep_list_top + slot * ep_row_h, right.width() - 24, ep_row_h - 4)
+            self._add_hit("episode_row", row, index)
             if selected:
                 self._panel(p, row, fill="#241B0D", border=AMBER, radius=7, width=1.5)
                 p.fillRect(QRectF(row.left(), row.top() + 4, 4, row.height() - 8), C(AMBER))
+            elif self._is_hover("episode_row", index):
+                self._panel(p, row, fill=CARD_HOVER, border=WHITE, radius=7, width=1)
             title_color = AMBER if selected else WHITE
             self._text(p, QRectF(row.left() + 14, row.top(), row.width() * 0.74, row.height()), episode.title, self._font(max(10, ep_row_h * 0.34), bold=selected), title_color)
             self._text(p, QRectF(row.left() + row.width() * 0.74, row.top(), row.width() * 0.24 - 10, row.height()), episode.duration, self._font(max(9, ep_row_h * 0.27), bold=True), AMBER if selected else MUTED, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), elide=False)
@@ -1718,8 +2048,11 @@ class PrototypeWindow(QWidget):
             for index, row in enumerate(rows):
                 selected = index == focus
                 cell = QRectF(left.left() + 8, rows_top + index * row_h, left.width() - 16, row_h - 4)
+                self._add_hit("settings_row", cell, index)
                 if selected:
                     self._panel(p, cell, fill=AMBER, border="", radius=8, width=0)
+                elif self._is_hover("settings_row", index):
+                    self._panel(p, cell, fill=CARD_HOVER, border=AMBER, radius=8, width=1.4)
                 label_font = self._font(max(9, min(row_h * 0.31, 19)), bold=True)
                 self._text(p, QRectF(cell.left() + 12, cell.top(), cell.width() * 0.55 - 12, cell.height()), row["label"], label_font, BLACK if selected else WHITE)
                 value_color = "#1F1608" if selected else AMBER
@@ -1821,8 +2154,9 @@ class PrototypeWindow(QWidget):
         self._text(p, QRectF(outer.left() + pad, outer.top() + 4, 155, header_h - 5), "Guide", title_font, "#E4B35B")
         filter_w = min(300, outer.width() * 0.28)
         filter_rect = QRectF(outer.right() - filter_w - pad, outer.top() + 5, filter_w, header_h - 10)
-        filter_fill = "#3A2A12" if state.guide_focus_zone == "filter" else "#19191C"
-        self._pill(p, filter_rect, f"‹  {state.guide_category_label().title()}  ›", self._font(max(10, outer.height() * 0.024), bold=True), fill=filter_fill, fg="#E4B35B", border="")
+        self._add_hit("guide_filter", filter_rect)
+        filter_fill = "#3A2A12" if state.guide_focus_zone == "filter" else ("#2A2A2E" if self._is_hover("guide_filter") else "#19191C")
+        self._pill(p, filter_rect, f"‹  {state.guide_category_label().title()}  ›", self._font(max(10, outer.height() * 0.024), bold=True), fill=filter_fill, fg="#E4B35B", border=AMBER if self._is_hover("guide_filter") else "")
         fixture_label = str(getattr(state, "guide_screenshot_fixture", "") or "")
         if fixture_label:
             self._pill(p, QRectF(outer.left() + pad + 150, outer.top() + 7, min(outer.width() * 0.45, 380), header_h - 14), fixture_label, self._font(max(8, outer.height() * 0.018), bold=True), fill="#19191C", fg="#E4B35B", border="")
@@ -1874,9 +2208,13 @@ class PrototypeWindow(QWidget):
             selected = idx == focus
             y = body_top + slot * row_h
             row_rect = QRectF(grid.left() + 6, y + 1, grid.width() - 12, max(1, row_h - 3))
+            self._add_hit("guide_row", row_rect, idx)
+            hovered = self._is_hover("guide_row", idx) or self._is_hover("guide_program", (idx, None))
             if selected:
                 self._panel(p, row_rect, fill="#2B2114", border="#E4B35B", radius=7, width=1.4)
                 p.fillRect(QRectF(row_rect.left(), row_rect.top() + 5, 4, row_rect.height() - 10), C("#E4B35B"))
+            elif hovered:
+                self._panel(p, row_rect, fill="#1F1B14", border="#7A5A28", radius=7, width=1)
             # Original station identity: a compact monogram built from registry data.
             logo_d = min(30, row_rect.height() * 0.56)
             logo = QRectF(row_rect.left() + 9, row_rect.center().y() - logo_d / 2, logo_d, logo_d)
@@ -1918,10 +2256,12 @@ class PrototypeWindow(QWidget):
                 x = time_left + time_w * (clipped_start - timeline_start) / (timeline_end - timeline_start)
                 right = time_left + time_w * (clipped_end - timeline_start) / (timeline_end - timeline_start)
                 block = QRectF(x + 1, row_rect.top() + 3, max(2, right - x - 2), max(1, row_rect.height() - 6))
+                self._add_hit("guide_program", block, (idx, segment_index))
                 is_focused = selected and state.guide_focus_zone == "programs" and segment_index == chosen_segment
+                hovered_block = self._is_hover("guide_program", (idx, segment_index))
                 if selected and state.guide_focus_zone != "programs" and segment_index == current_segment:
                     state.guide_program_index = current_segment
-                self._panel(p, block, fill="#503817" if is_focused else "#28282B", border=AMBER if is_focused else "", radius=5, width=2.4 if is_focused else 0)
+                self._panel(p, block, fill="#503817" if is_focused else ("#3A3124" if hovered_block else "#28282B"), border=AMBER if is_focused else ("#E4B35B" if hovered_block else ""), radius=5, width=2.4 if is_focused else (1.4 if hovered_block else 0))
                 text_rect = block.adjusted(8 if is_focused else 7, 0, -5, 0)
                 label = "Schedule unavailable" if str(getattr(program, "source", "")) in ("cinema-empty", "virtual-unavailable") else str(getattr(program, "title", "Program"))
                 self._text(p, text_rect, label, self._font(max(9, row_rect.height() * 0.27), bold=is_focused or (selected and segment_index == current_segment)), "#FFFFFF" if is_focused else "#EAEAEA", elide=True)
@@ -2065,10 +2405,12 @@ class PrototypeWindow(QWidget):
         for action_index, label in enumerate(action_labels):
             col, row = action_index % action_cols, action_index // action_cols
             button = QRectF(info.left() + 12 + col * (button_w + button_gap_x), buttons_y + row * (button_h + button_gap_y), button_w, button_h)
+            self._add_hit("guide_action", button, action_index)
             selected_action = state.guide_focus_zone == "actions" and state.guide_action_index == action_index
             selected_channel = state.guide_focus_zone == "channels" and action_index == 0
-            fill = "#E4B35B" if selected_action or selected_channel else "#28282B"
-            fg = "#0D0D0F" if selected_action or selected_channel else "#F4F4F5"
+            hovered_action = self._is_hover("guide_action", action_index)
+            fill = "#E4B35B" if selected_action or selected_channel or hovered_action else "#28282B"
+            fg = "#0D0D0F" if selected_action or selected_channel or hovered_action else "#F4F4F5"
             self._pill(p, button, label, self._font(max(8, info.height() * 0.018), bold=True), fill=fill, fg=fg, border="")
 
     def _draw_keyboard(self, p: QPainter, content: QRectF) -> None:
@@ -2109,7 +2451,12 @@ class PrototypeWindow(QWidget):
             for c, key in enumerate(row_keys):
                 cell_w = usable * widths[c] / total_weight
                 cell = QRectF(x, y, cell_w, row_h)
+                self._keyboard_rects[(r, c)] = cell
+                self._add_hit("keyboard_key", cell, (r, c, key))
                 focused = r == focus_row and c == focus_col
+                hovered = self._is_hover("keyboard_key", (r, c, key))
+                if hovered and not focused:
+                    self._panel(p, cell, fill=CARD_HOVER, border=AMBER, radius=7, width=1.4)
                 if focused:
                     self._panel(p, cell, fill=AMBER, border="", radius=7, width=0)
                     self._text(p, cell, key, key_font, BLACK, align=int(Qt.AlignmentFlag.AlignCenter), elide=False)
@@ -2160,9 +2507,12 @@ class PrototypeWindow(QWidget):
         for index, row in enumerate(rows):
             selected = index == focus
             cell = QRectF(panel.left() + 16, rows_top + index * (row_h + 3), panel.width() - 32, row_h)
+            self._add_hit("control_menu_row", cell, index)
             if selected:
                 self._panel(p, cell, fill="#2B2114", border=AMBER, radius=8, width=1.6)
                 p.fillRect(QRectF(cell.left(), cell.top() + 4, 4, cell.height() - 8), C(AMBER))
+            elif self._is_hover("control_menu_row", index):
+                self._panel(p, cell, fill=CARD_HOVER, border=WHITE, radius=8, width=1.2)
             label_font = self._font(max(9, min(15, row_h * 0.36)), bold=True)
             value_font = self._font(max(8, min(12, row_h * 0.28)), bold=True)
             self._text(p, QRectF(cell.left() + 16, cell.top(), cell.width() * 0.62, cell.height()), row["label"], label_font, WHITE if selected else IVORY)
@@ -2210,7 +2560,9 @@ class PrototypeWindow(QWidget):
         self._text(p, QRectF(w * 0.34, 10, w * 0.34, header_h - 16), pb.get("title", "Playback"), self._font(max(12, h * 0.027), bold=True), WHITE, align=int(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter))
         back_font = self._font(max(8, h * 0.016), bold=True)
         back_w = QFontMetrics(back_font).horizontalAdvance("ESC BACK") + 28
-        self._pill(p, QRectF(w - margin - back_w, header_h * 0.28, back_w, header_h * 0.36), "ESC BACK", back_font, fill="#171717", fg=IVORY, border=BORDER)
+        back_rect = QRectF(w - margin - back_w, header_h * 0.28, back_w, header_h * 0.36)
+        self._add_hit("back", back_rect)
+        self._pill(p, back_rect, "ESC BACK", back_font, fill=AMBER if self._is_hover("back") else "#171717", fg=BLACK if self._is_hover("back") else IVORY, border=BORDER)
         note = str(pb.get("note") or "")
         if note:
             self._text(p, QRectF(margin, header_h + 2, w - margin * 2, max(20, h * 0.032)), note, self._font(max(8.5, h * 0.019)), MUTED, align=int(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter))
@@ -2220,8 +2572,13 @@ class PrototypeWindow(QWidget):
         stage_w = min(w - margin * 2, stage_h * 16 / 9)
         stage = QRectF((w - stage_w) / 2, header_h + (h - header_h - stage_h) * 0.34, stage_w, stage_h)
         kind = str(pb.get("kind") or "movie")
+        self._add_hit("playback_stage", stage)
         if kind == "channel":
-            self._draw_scene(p, stage, str(pb.get("channel_key") or "cinema"), 0.0 if pb.get("paused") else t)
+            # The shared native channel surface paints above this canvas; it
+            # stays transparent for pointer events so this region remains
+            # clickable and never swallows navigation clicks.
+            p.fillRect(stage, C("#050505"))
+            self._text(p, stage, "TUNING CHANNEL…", self._font(max(10, h * 0.022), bold=True), MUTED, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
         else:
             self._image(p, stage, "poster" if kind in ("movie", "episode") else "backdrop", radius=4)
             # Cinematic overlay.
@@ -2278,6 +2635,9 @@ class PrototypeWindow(QWidget):
                 p.drawRoundedRect(QRectF(track.left(), track.top(), max(4.0, track.width() * frac), track.height()), 2.5, 2.5)
             self._text(p, QRectF(bar.right() - 124, bar.top() + 8, 110, 28), f"{format_clock(position)} / {format_clock(duration) if duration else '--:--'}", self._font(max(8, h * 0.017), bold=True), IVORY, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), elide=False)
         controls = QRectF(bar.left() + 14, bar.top() + 32, bar.width() - 28, bar.height() - 38)
+        play_rect = QRectF(controls.left() + 4, controls.top(), 116, controls.height())
+        self._add_hit("play_pause", play_rect)
+        self._playback_controls["play_pause"] = play_rect
         # Play/pause icon.
         paused = bool(pb.get("paused", False))
         if paused:
@@ -2291,6 +2651,9 @@ class PrototypeWindow(QWidget):
         vol_x = controls.left() + 128
         self._speaker_icon(p, vol_x + 10, controls.center().y(), 18, IVORY if not muted else MUTED, muted=muted)
         vtrack = QRectF(vol_x + 28, controls.center().y() - 2, 96, 4)
+        volume_hit = QRectF(vtrack.left() - 6, controls.top(), vtrack.width() + 12, controls.height())
+        self._add_hit("volume_track", volume_hit)
+        self._playback_controls["volume_track"] = volume_hit
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(C("#262626")))
         p.drawRoundedRect(vtrack, 2, 2)
@@ -2298,7 +2661,9 @@ class PrototypeWindow(QWidget):
         p.drawRoundedRect(QRectF(vtrack.left(), vtrack.top(), vtrack.width() * (volume / 100.0 if not muted else 0), vtrack.height()), 2, 2)
         self._text(p, QRectF(vtrack.right() + 8, controls.top(), 72, controls.height()), f"{volume}%", bar_font, IVORY)
         subs_on = bool(pb.get("subtitles", False))
-        self._pill(p, QRectF(controls.right() - 238, controls.top() + 2, 80, controls.height() - 4), "CC ON" if subs_on else "CC OFF", bar_font, fill=AMBER if subs_on else "#171717", fg=BLACK if subs_on else MUTED, border="" if subs_on else BORDER)
+        cc_rect = QRectF(controls.right() - 238, controls.top() + 2, 80, controls.height() - 4)
+        self._add_hit("subtitles", cc_rect)
+        self._pill(p, cc_rect, "CC ON" if subs_on else "CC OFF", bar_font, fill=AMBER if subs_on or self._is_hover("subtitles") else "#171717", fg=BLACK if subs_on or self._is_hover("subtitles") else MUTED, border="" if subs_on else BORDER)
         remote_hint = "TOP MENU · LONG GUIDE" if pb.get("controls_visible") else "NOTE: PHASE 4 / 5"
         self._pill(p, QRectF(controls.right() - 148, controls.top() + 2, 148, controls.height() - 4), remote_hint, self._font(max(7, h * 0.014), bold=True), fill="#171717", fg=AMBER if pb.get("controls_visible") else MUTED, border=BORDER)
 
@@ -2388,12 +2753,11 @@ def _spotlight_disabled() -> bool:
 
 
 def create_spotlight_controller() -> Tuple[Any, bool]:
-    """Create raw Spotlight input without disturbing production QuickLaunch.
+    """Create passive Spotlight input without grabbing or disturbing QuickLaunch.
 
-    Normal mode takes the global Spotlight lock and grabs both interfaces.  If
-    production QuickLaunch already owns the lock, switch to a passive
-    read-only button/pointer reader (no lock, no grab), so production tty4 is
-    untouched; HID/Qt dedupe in the window prevents double actions.
+    The app always uses a no-lock, no-grab button/pointer reader so the mouse
+    is never exclusively grabbed.  Qt receives native pointer movement and
+    clicks; HID/Qt dedupe in the window prevents double actions.
     """
     if _spotlight_disabled():
         return None, False
@@ -2402,30 +2766,10 @@ def create_spotlight_controller() -> Tuple[Any, bool]:
     except Exception:
         return None, False
     long_ms = 650
-    force_passive = str(os.environ.get("CATFLIX_SPOTLIGHT_PASSIVE", "")).strip().lower() in ("1", "true", "yes", "on")
-    if not force_passive:
-        active = SpotlightInput(
-            long_press_ms=long_ms,
-            semantic_buttons=True,
-            roles=("buttons", "pointer"),
-            grab=True,
-            ownership_label="midnight-elite",
-        )
-        try:
-            active.start()
-        except Exception:
-            try:
-                active.stop()
-            except Exception:
-                pass
-        else:
-            connection = active.connection_state()
-            if connection not in ("owned_by_other", "ownership_unavailable"):
-                return active, False
-            try:
-                active.stop()
-            except Exception:
-                pass
+    # Midnight Elite accepts Spotlight native mouse movement and clicks through
+    # Qt and reads button HID events passively.  It never takes the global
+    # ownership lock or exclusively grabs the pointer, so it cannot block a
+    # conventional mouse, touchpad, air mouse, or production QuickLaunch.
     passive = SpotlightInput(
         long_press_ms=long_ms,
         semantic_buttons=True,

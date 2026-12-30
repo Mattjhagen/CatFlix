@@ -275,8 +275,9 @@ class NativeGuidePreview:
     def update(
         self, *, visible: bool, key: str = "", rect: Optional[QRect] = None,
         fullscreen: bool = False, program_start: float = 0.0, program_end: float = 0.0,
+        force: bool = False,
     ) -> None:
-        if not visible or self.mode == "off":
+        if not visible or (self.mode == "off" and not force):
             self.engaged = False if not visible else self.engaged
             self.surface.hide()
             if not visible:
@@ -409,6 +410,42 @@ class NativeGuidePreview:
             result = {"status": "Preview unavailable"}
         self.results.put((generation, key, result))
 
+    def _bounded_materialize(self, service: Any, movie: Any) -> Any:
+        """Resolve remote catalog media with a bounded wait and honest timeout.
+
+        A read-only R510 SSH fetch must never leave the guide preview stuck on
+        Tuning forever.  When the remote does not answer quickly, cancel the
+        active transfer and report an unavailable state.
+        """
+        try:
+            timeout = max(1.0, float(os.environ.get("CATFLIX_PREVIEW_LIBRARY_TIMEOUT", "6") or 6.0))
+        except (TypeError, ValueError):
+            timeout = 6.0
+        result: Dict[str, Any] = {}
+        done = threading.Event()
+
+        def worker() -> None:
+            try:
+                result["path"] = service.materialize_movie(movie)
+            except Exception as exc:
+                result["error"] = str(exc) or type(exc).__name__
+            finally:
+                done.set()
+
+        thread = threading.Thread(target=worker, name="mattflix-preview-materialize", daemon=True)
+        thread.start()
+        if not done.wait(timeout):
+            stopper = getattr(service, "stop_active_transfers", None)
+            if callable(stopper):
+                try:
+                    stopper()
+                except Exception:
+                    pass
+            raise TimeoutError(f"read-only library did not respond in {int(timeout)}s")
+        if "error" in result:
+            raise RuntimeError(result["error"])
+        return result.get("path")
+
     def _resolve(self, key: str, start_over: bool) -> Dict[str, Any]:
         import channels
 
@@ -442,7 +479,11 @@ class NativeGuidePreview:
             duration = float(getattr(movie, "effective_duration", 0.0) or 0.0)
             if not start_over and duration > 0 and position >= duration:
                 return {"status": "Scheduled intermission"}
-            path = service.materialize_movie(movie)
+            try:
+                path = self._bounded_materialize(service, movie)
+            except Exception as exc:
+                reason = str(exc or type(exc).__name__).replace("\n", " ").strip()
+                return {"status": f"Scheduled program unavailable · {reason}"[:110]}
             if not path or not os.path.isfile(path):
                 return {"status": "Scheduled program unavailable"}
             from playback import PlaybackMedia

@@ -1,0 +1,758 @@
+[
+  {
+    "number": "0",
+    "key": "vulnwatch",
+    "name": "VulnWatch",
+    "category": "utility",
+    "station": "VULN",
+    "engine": "VulnWatchChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "1",
+    "key": "mice",
+    "name": "Mouse Hunt",
+    "category": "original",
+    "station": "MICE",
+    "engine": "MouseHuntChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "2",
+    "key": "aquarium",
+    "name": "Fish Tank",
+    "category": "original",
+    "station": "FISH",
+    "engine": "AquariumChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "3",
+    "key": "birds",
+    "name": "Bird Watch",
+    "category": "original",
+    "station": "BIRD",
+    "engine": "BirdWatchChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "4",
+    "key": "bugs",
+    "name": "Bug Invasion",
+    "category": "original",
+    "station": "BUGS",
+    "engine": "BugInvasionChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "5",
+    "key": "space",
+    "name": "Space Cats",
+    "category": "original",
+    "station": "SPACE",
+    "engine": "SpaceChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "6",
+    "key": "fireplace",
+    "name": "Cozy Fireplace",
+    "category": "ambient",
+    "station": "FIRE",
+    "engine": "FireplaceChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "7",
+    "key": "laser",
+    "name": "Laser Chase",
+    "category": "original",
+    "station": "LASR",
+    "engine": "LaserChaseChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "8",
+    "key": "winter",
+    "name": "Winter Wonderland",
+    "category": "original",
+    "station": "WINT",
+    "engine": "WinterChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "9",
+    "key": "city",
+    "name": "Cat City",
+    "category": "original",
+    "station": "CITY",
+    "engine": "CatCityChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "10",
+    "key": "rainforest",
+    "name": "Rainforest",
+    "category": "original",
+    "station": "RAIN",
+    "engine": "RainforestChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "11",
+    "key": "deepsea",
+    "name": "Deep Sea",
+    "category": "original",
+    "station": "DEEP",
+    "engine": "DeepSeaChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "12",
+    "key": "farm",
+    "name": "Farm Life",
+    "category": "original",
+    "station": "FARM",
+    "engine": "FarmChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "13",
+    "key": "maze",
+    "name": "Mouse Maze",
+    "category": "original",
+    "station": "MAZE",
+    "engine": "MazeChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "14",
+    "key": "haunted",
+    "name": "Haunted House",
+    "category": "original",
+    "station": "HAUN",
+    "engine": "HauntedChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "15",
+    "key": "dinosaur",
+    "name": "Dinosaur World",
+    "category": "original",
+    "station": "DINO",
+    "engine": "DinosaurChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "16",
+    "key": "duckpond",
+    "name": "Duck Pond",
+    "category": "original",
+    "station": "DUCK",
+    "engine": "DuckPondChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "17",
+    "key": "arcade",
+    "name": "MattFlix Arcade",
+    "category": "original",
+    "station": "ARCD",
+    "engine": "ArcadeChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "18",
+    "key": "news",
+    "name": "MattFlix News Network",
+    "category": "original",
+    "station": "NEWS",
+    "engine": "NewsChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "19",
+    "key": "fireplace247",
+    "name": "Fireplace 24/7",
+    "category": "ambient",
+    "station": "FLAME",
+    "engine": "Fireplace247Channel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "25",
+    "key": "bible",
+    "name": "Bible Stories TV",
+    "category": "original",
+    "station": "BIBLE",
+    "engine": "BibleStoriesChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "26",
+    "key": "classics",
+    "name": "The Classics",
+    "category": "original",
+    "station": "CLAS",
+    "engine": "ClassicsChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "20",
+    "key": "rainy_night",
+    "name": "Rainy Night",
+    "category": "ambient",
+    "station": "RAINY",
+    "engine": "AmbientCollectionChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "21",
+    "key": "old_library",
+    "name": "The Old Library",
+    "category": "ambient",
+    "station": "LIBRY",
+    "engine": "AmbientCollectionChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "22",
+    "key": "midnight_express",
+    "name": "Midnight Express",
+    "category": "ambient",
+    "station": "EXPRS",
+    "engine": "AmbientCollectionChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "23",
+    "key": "mountain_retreat",
+    "name": "Mountain Retreat",
+    "category": "ambient",
+    "station": "MTN",
+    "engine": "AmbientCollectionChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "24",
+    "key": "late_night_cafe",
+    "name": "Late Night Cafe",
+    "category": "ambient",
+    "station": "CAFE",
+    "engine": "AmbientCollectionChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "27",
+    "key": "lighthouse",
+    "name": "Lighthouse",
+    "category": "ambient",
+    "station": "LIGHT",
+    "engine": "AmbientCollectionChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "28",
+    "key": "zen_garden",
+    "name": "Zen Garden",
+    "category": "ambient",
+    "station": "ZEN",
+    "engine": "AmbientCollectionChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "29",
+    "key": "northern_lights",
+    "name": "Northern Lights",
+    "category": "ambient",
+    "station": "AUROR",
+    "engine": "AmbientCollectionChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "30",
+    "key": "orbital_observatory",
+    "name": "Orbital Observatory",
+    "category": "ambient",
+    "station": "ORBIT",
+    "engine": "AmbientCollectionChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "31",
+    "key": "back_to_2002",
+    "name": "Back to 2002",
+    "category": "ambient",
+    "station": "2002",
+    "engine": "AmbientCollectionChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "32",
+    "key": "quiet_sanctuary",
+    "name": "Quiet Sanctuary",
+    "category": "ambient",
+    "station": "SANCT",
+    "engine": "AmbientCollectionChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "33",
+    "key": "ocean_sunset",
+    "name": "Ocean Sunset",
+    "category": "ambient",
+    "station": "OCEAN",
+    "engine": "AmbientCollectionChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "34",
+    "key": "capitol_live",
+    "name": "Capitol Live",
+    "category": "live",
+    "station": "CAPTL",
+    "engine": "LiveTVChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "honest offline: NOT IN SESSION OR NO OFFICIAL LIVE FEED: HOUSE SOURCE CHECK FAILED (TimeoutError) | SENATE",
+    "live_source": {
+      "key": "capitol_live",
+      "sources": [],
+      "status": "NOT IN SESSION OR NO OFFICIAL LIVE FEED: HOUSE SOURCE CHECK FAILED (TimeoutError) | SENATE FLOOR STREAM OFFLINE",
+      "resolved": false,
+      "elapsed": 5.47
+    }
+  },
+  {
+    "number": "35",
+    "key": "earth_from_space",
+    "name": "Earth from Space",
+    "category": "live",
+    "station": "NASA",
+    "engine": "LiveTVChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "live source ready",
+    "live_source": {
+      "key": "earth_from_space",
+      "sources": [
+        {
+          "url": "https://ntv1.akamaized.net/hls/live/2004905/spacewk122926/master.m3u8",
+          "label": "NASA ISS LIVE: SPACEWALK 104 12.29.26"
+        },
+        {
+          "url": "https://ee119c17e6ed643893ff6ae377fe0693.7wzuvg.channel-assembly.mediatailor.us-east-1.amazonaws.com/v1/channel/NASAPrime/NASAPlus.m3u8",
+          "label": "NASA+ LIVE (OFFICIAL)"
+        }
+      ],
+      "status": "",
+      "resolved": true,
+      "elapsed": 0.68
+    }
+  },
+  {
+    "number": "36",
+    "key": "wildlife_live",
+    "name": "Wildlife Live",
+    "category": "live",
+    "station": "WILD",
+    "engine": "LiveTVChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "live source ready",
+    "live_source": {
+      "key": "wildlife_live",
+      "sources": [
+        {
+          "url": "https://live.hdontap.com/hls/hosb6/osprey_fobwr.stream/playlist.m3u8?t=ugPfRZ5PLRDW-cGitZhy2g&e=1798641487",
+          "label": "BLACKWATER WILDLIFE REFUGE OSPREYS"
+        }
+      ],
+      "status": "",
+      "resolved": true,
+      "elapsed": 1.41
+    }
+  },
+  {
+    "number": "37",
+    "key": "omaha_live",
+    "name": "Omaha Live",
+    "category": "live",
+    "station": "OMAH",
+    "engine": "LiveTVChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "live source ready",
+    "live_source": {
+      "key": "omaha_live",
+      "sources": [
+        {
+          "url": "https://content.uplynk.com/channel/81bd8c4f6fe84af29e87a0ae0c9acc08.m3u8",
+          "label": "KETV SKYCAM: CHRISTMASLAND (OFFICIAL)"
+        }
+      ],
+      "status": "",
+      "resolved": true,
+      "elapsed": 0.31
+    }
+  },
+  {
+    "number": "38",
+    "key": "cinema",
+    "name": "MattFlix Cinema",
+    "category": "cinema",
+    "station": "CINE",
+    "engine": "CinemaChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "scheduled: Family Guy 3 S05E16",
+    "cinema_schedule": {
+      "key": "cinema",
+      "title": "Family Guy 3 S05E16",
+      "source": "ssh",
+      "offset": 54.4,
+      "status": "R510 READ-ONLY LIBRARY - 760 ITEM(S)",
+      "scheduled": true
+    }
+  },
+  {
+    "number": "40",
+    "key": "cinema_comedy",
+    "name": "MattFlix Comedy",
+    "category": "cinema",
+    "station": "COM",
+    "engine": "CinemaChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "scheduled: Back to the Future Part III 455 360p",
+    "cinema_schedule": {
+      "key": "cinema_comedy",
+      "title": "Back to the Future Part III 455 360p",
+      "source": "ssh",
+      "offset": 5182.6,
+      "status": "VIRTUAL LINEAR TV READY",
+      "scheduled": true
+    }
+  },
+  {
+    "number": "41",
+    "key": "cinema_scifi",
+    "name": "MattFlix Sci-Fi",
+    "category": "cinema",
+    "station": "SCFI",
+    "engine": "CinemaChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "scheduled: Project Hail Mary 74993 360p",
+    "cinema_schedule": {
+      "key": "cinema_scifi",
+      "title": "Project Hail Mary 74993 360p",
+      "source": "ssh",
+      "offset": 52.9,
+      "status": "VIRTUAL LINEAR TV READY",
+      "scheduled": true
+    }
+  },
+  {
+    "number": "42",
+    "key": "cinema_classics",
+    "name": "MattFlix Classics",
+    "category": "cinema",
+    "station": "CLSC",
+    "engine": "CinemaChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "honest unavailable: MATTFLIX CLASSICS: NO VERIFIED CLASSICS TITLES - NOTHING SCHEDULED",
+    "cinema_schedule": {
+      "key": "cinema_classics",
+      "title": "",
+      "source": "",
+      "offset": null,
+      "status": "MATTFLIX CLASSICS: NO VERIFIED CLASSICS TITLES - NOTHING SCHEDULED",
+      "scheduled": false
+    }
+  },
+  {
+    "number": "43",
+    "key": "cinema_documentary",
+    "name": "MattFlix Documentary",
+    "category": "cinema",
+    "station": "DOC",
+    "engine": "CinemaChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "scheduled: The Case for Heaven 67564 360p",
+    "cinema_schedule": {
+      "key": "cinema_documentary",
+      "title": "The Case for Heaven 67564 360p",
+      "source": "ssh",
+      "offset": 3827.0,
+      "status": "VIRTUAL LINEAR TV READY",
+      "scheduled": true
+    }
+  },
+  {
+    "number": "44",
+    "key": "cinema_late_night",
+    "name": "MattFlix Late Night",
+    "category": "cinema",
+    "station": "LATE",
+    "engine": "CinemaChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "honest unavailable: MATTFLIX LATE NIGHT: NO VERIFIED LATE-NIGHT TITLES - NOTHING SCHEDULED",
+    "cinema_schedule": {
+      "key": "cinema_late_night",
+      "title": "",
+      "source": "",
+      "offset": null,
+      "status": "MATTFLIX LATE NIGHT: NO VERIFIED LATE-NIGHT TITLES - NOTHING SCHEDULED",
+      "scheduled": false
+    }
+  },
+  {
+    "number": "45",
+    "key": "cinema_series",
+    "name": "MattFlix Series",
+    "category": "cinema",
+    "station": "SERI",
+    "engine": "CinemaChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "scheduled: House 119 S08E21",
+    "cinema_schedule": {
+      "key": "cinema_series",
+      "title": "House 119 S08E21",
+      "source": "ssh",
+      "offset": 1006.4,
+      "status": "VIRTUAL LINEAR TV READY",
+      "scheduled": true
+    }
+  },
+  {
+    "number": "46",
+    "key": "cinema_shorts",
+    "name": "MattFlix Shorts",
+    "category": "cinema",
+    "station": "SHOR",
+    "engine": "CinemaChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "honest unavailable: MATTFLIX SHORTS: NO VERIFIED SHORT TITLES - NOTHING SCHEDULED",
+    "cinema_schedule": {
+      "key": "cinema_shorts",
+      "title": "",
+      "source": "",
+      "offset": null,
+      "status": "MATTFLIX SHORTS: NO VERIFIED SHORT TITLES - NOTHING SCHEDULED",
+      "scheduled": false
+    }
+  },
+  {
+    "number": "47",
+    "key": "aviation_live",
+    "name": "Aviation Live",
+    "category": "live",
+    "station": "AVIA",
+    "engine": "AviationChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "48",
+    "key": "cinema_action_live",
+    "name": "MattFlix Action",
+    "category": "cinema",
+    "station": "ACTN",
+    "engine": "CinemaChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "scheduled: The Book of Eli 1750 360p",
+    "cinema_schedule": {
+      "key": "cinema_action_live",
+      "title": "The Book of Eli 1750 360p",
+      "source": "ssh",
+      "offset": 2853.0,
+      "status": "VIRTUAL LINEAR TV READY",
+      "scheduled": true
+    }
+  },
+  {
+    "number": "49",
+    "key": "cinema_drama",
+    "name": "MattFlix Drama",
+    "category": "cinema",
+    "station": "DRAM",
+    "engine": "CinemaChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "scheduled: Paul, Apostle of Christ 79 360p",
+    "cinema_schedule": {
+      "key": "cinema_drama",
+      "title": "Paul, Apostle of Christ 79 360p",
+      "source": "ssh",
+      "offset": 3604.0,
+      "status": "VIRTUAL LINEAR TV READY",
+      "scheduled": true
+    }
+  },
+  {
+    "number": "50",
+    "key": "cinema_thriller",
+    "name": "MattFlix Thriller",
+    "category": "cinema",
+    "station": "THRL",
+    "engine": "CinemaChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "scheduled: The Book of Eli 1750 360p",
+    "cinema_schedule": {
+      "key": "cinema_thriller",
+      "title": "The Book of Eli 1750 360p",
+      "source": "ssh",
+      "offset": 1850.3,
+      "status": "VIRTUAL LINEAR TV READY",
+      "scheduled": true
+    }
+  },
+  {
+    "number": "51",
+    "key": "cinema_family",
+    "name": "MattFlix Family",
+    "category": "cinema",
+    "station": "FAM",
+    "engine": "CinemaChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "scheduled: The Good Dinosaur 2068 360p",
+    "cinema_schedule": {
+      "key": "cinema_family",
+      "title": "The Good Dinosaur 2068 360p",
+      "source": "ssh",
+      "offset": 303.6,
+      "status": "VIRTUAL LINEAR TV READY",
+      "scheduled": true
+    }
+  },
+  {
+    "number": "52",
+    "key": "cinema_animation",
+    "name": "MattFlix Animation",
+    "category": "cinema",
+    "station": "ANIM",
+    "engine": "CinemaChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "scheduled: The Good Dinosaur 2068 360p",
+    "cinema_schedule": {
+      "key": "cinema_animation",
+      "title": "The Good Dinosaur 2068 360p",
+      "source": "ssh",
+      "offset": 303.6,
+      "status": "VIRTUAL LINEAR TV READY",
+      "scheduled": true
+    }
+  },
+  {
+    "number": "97",
+    "key": "dailybrief",
+    "name": "Daily Briefing Broadcast",
+    "category": "original",
+    "station": "BRF",
+    "engine": "DailyBriefingChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "98",
+    "key": "tasks",
+    "name": "Interactive Daily Dashboard",
+    "category": "original",
+    "station": "TASK",
+    "engine": "DailyTasksChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  },
+  {
+    "number": "99",
+    "key": "customerinfo",
+    "name": "Customer Information Network",
+    "category": "original",
+    "station": "INFO",
+    "engine": "CustomerInformationChannel",
+    "rendered": true,
+    "frames": 1,
+    "status": "ok"
+  }
+]

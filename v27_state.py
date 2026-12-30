@@ -261,10 +261,16 @@ class PrototypeState:
             self._guide_settings_store = AppSettingsStore(path=settings_path)
             loaded_settings = self._guide_settings_store.load()
             self.guide_filter_key = loaded_settings.guide_filter
+            self.pointer_autohide = bool(getattr(loaded_settings, "pointer_autohide", True))
+            self.pointer_large = bool(getattr(loaded_settings, "pointer_large", False))
             self.remote_mappings = dict(DEFAULT_REMOTE_BUTTON_MAPPINGS)
             self.remote_mappings.update(dict(getattr(loaded_settings, "remote_button_mappings", {}) or {}))
         except Exception:
             self._guide_settings_store = None
+        if not hasattr(self, "pointer_autohide"):
+            self.pointer_autohide = True
+        if not hasattr(self, "pointer_large"):
+            self.pointer_large = False
         self.guide_index = 0
         self.guide_focus_zone = "channels"  # channels | filter | actions
         self.guide_action_index = 0
@@ -649,6 +655,10 @@ class PrototypeState:
              "description": "Configure what the Spotlight Middle, Bottom and Top buttons do on short and long press. Context default follows the active screen."},
             {"id": "screensaver", "label": "DEFAULT SCREENSAVER", "value": self.default_screensaver.replace("_", " ").upper(), "kind": "cycle",
              "description": "The scene used when the screensaver starts from this prototype."},
+            {"id": "pointer_autohide", "label": "HIDE IDLE POINTER", "value": "ON" if self.pointer_autohide else "OFF", "kind": "cycle",
+             "description": "Hide the mouse pointer after three seconds without movement during playback and fullscreen. Any movement shows it again."},
+            {"id": "pointer_large", "label": "LARGE HIGH-CONTRAST POINTER", "value": "ON" if self.pointer_large else "OFF", "kind": "cycle",
+             "description": "Use a larger amber pointer that is easier to see from across the room on a television."},
             {"id": "theme", "label": "THEME", "value": "MIDNIGHT", "kind": "static",
              "description": "True black background, white text, amber focus highlight. No blue base background."},
             {"id": "privacy", "label": "PRIVACY & SECRETS", "value": "PRIVATE FILES", "kind": "static",
@@ -1427,8 +1437,8 @@ class PrototypeState:
             "subtitles": bool(self.playback.get("subtitles", False)),
             "paused": bool(self.playback.get("paused", False)) if self.overlay == "playback" else False,
             "controls_visible": False,
-            "state": "LIVE PLAYBACK SURFACE · PROTOTYPE",
-            "note": "Lightweight painted preview. The existing channel engine renders this channel in the unified window in Phase 6.",
+            "state": "CHANNEL ENGINE ACTIVE",
+            "note": "Shared channel engine · one decoder stays active across guide preview and fullscreen.",
             "channel_key": key,
             "channel_number": number,
         }
@@ -1607,7 +1617,7 @@ class PrototypeState:
         else:
             kind = self.playback.get("kind")
             if kind == "channel":
-                self.playback["state"] = "LIVE PLAYBACK SURFACE · PROTOTYPE"
+                self.playback["state"] = "CHANNEL ENGINE ACTIVE"
             elif kind == "youtube":
                 self.playback["state"] = "SAMPLE ITEM · FICTIONAL DATA · NO PLAYBACK" if self.playback.get("fixture") else "OFFICIAL YOUTUBE EMBED READY · PHASE 5"
             else:
@@ -2459,6 +2469,18 @@ class PrototypeState:
             index = keys.index(self.default_screensaver) if self.default_screensaver in keys else 0
             self.default_screensaver = keys[_wrap_index(index + delta, len(keys))]
             self._notify(f"DEFAULT SCREENSAVER: {self.default_screensaver.replace('_', ' ').upper()}")
+            return
+        if row_id in ("pointer_autohide", "pointer_large"):
+            attr = row_id
+            setattr(self, attr, not bool(getattr(self, attr, False)))
+            if self._guide_settings_store is not None:
+                try:
+                    settings = self._guide_settings_store.load()
+                    setattr(settings, attr, bool(getattr(self, attr)))
+                    self._guide_settings_store.save(settings)
+                except Exception:
+                    pass
+            self._notify(f"{'HIDE IDLE POINTER' if row_id == 'pointer_autohide' else 'LARGE POINTER'} {'ON' if getattr(self, attr) else 'OFF'}")
 
     def _cycle_setting(self, delta: int) -> None:
         row = self.current_setting_row()
@@ -2470,7 +2492,7 @@ class PrototypeState:
         if row is None:
             return
         rid = row["id"]
-        if rid in ("eco", "engine", "screensaver"):
+        if rid in ("eco", "engine", "screensaver", "pointer_autohide", "pointer_large"):
             self.cycle_setting(rid, 1)
         elif rid == "remotes":
             self.open_remotes()

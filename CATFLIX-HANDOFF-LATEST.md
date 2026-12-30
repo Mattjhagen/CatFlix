@@ -1,5 +1,75 @@
 # MattFlix — Development Handoff (Latest)
 
+## Midnight Elite channel functionality and mouse navigation (2026-12-29)
+
+- Worktree `/home/matt/CatFlix-midnight-elite`, branch
+  `feature/mattflix-v2.7-midnight-elite`, based on Milestone 1 commit `5d0e11f`.
+  Production MattFlix, `main`, R510, VulnWatch, XRDP, tty4, and Spotlight
+  hardware diagnostics were not changed.
+- Milestone 2 channel functionality: the Live TV section now uses the real
+  shared channel engine preview (previous simulated vector mini-preview and
+  `MINI PREVIEW · NO DECODE` label removed). The guide preview and fullscreen
+  playback share one `NativeGuidePreview`/`PlaybackSession`; opening the guide
+  no longer clears the active decoder while the first paint sets preview
+  geometry. `guide_preview_mode=off` hides only the guide preview and no longer
+  disables fullscreen playback. PageUp now surfs to the previous channel and
+  PageDown to the next channel. R510 Cinema/Virtual TV preview materialization
+  is bounded by `CATFLIX_PREVIEW_LIBRARY_TIMEOUT` (default 6 s) and reports an
+  honest unavailable state when read-only SSH does not answer; transfer
+  processes are cancelled on timeout.
+- Added `scripts/validate-midnight-elite-channel-milestone`. Isolated phase
+  passed **50/50** checks and physical display `:0` phase passed **7/7** checks
+  (1920×1200, Spotlight grab disabled, real R510 catalog/schedule). It
+  validated all 55 registered channels load and render actual animation, real
+  live source resolution (earth_from_space, wildlife_live, omaha_live resolved;
+  capitol_live honest offline state), real R510 catalog 760 items / real
+  Virtual TV schedule titles in the guide, real live video decoding in the
+  guide preview and fullscreen with the same decoder and position advance,
+  ASCII preview fullscreen/return continuity, numeric tuning CH 38, channel
+  surfing, guide return, mouse clicks/hover/home, and clean decoder stop.
+  Screenshots and the channel-by-channel report are in
+  `artifacts/midnight-elite/channel-milestone/`
+  (`channel-report.md`, `channel-report.json`, `milestone-results.json`).
+- Mouse and pointer navigation added to `v27_qt.py`: hit regions are recorded
+  during painting so they stay synchronized with rendered geometry at all
+  sizes. Clickable navigation tabs, Live TV rows, guide channel rows and
+  program blocks, category filter (left/right half), guide actions, movie/TV
+  posters, series and episode rows, on-screen keyboard keys, settings rows,
+  control menu rows, playback controls (stage controls toggle, play/pause,
+  volume track, captions), and always-visible Back/Home footer buttons plus an
+  Exit Fullscreen button when fullscreen. Hover highlighting updates guide
+  channel/program selection and uses the existing 800 ms debounced preview;
+  double-click on guide programs/channels, live rows, posters, series and
+  episodes watches fullscreen. Mouse wheel scrolls lists/guide and adjusts
+  playback volume. Cursor auto-hide after three seconds of inactivity is on by
+  default; Settings has `HIDE IDLE POINTER` and `LARGE HIGH-CONTRAST POINTER`
+  options persisted in app settings. The embedded MPV surface keeps
+  `WA_TransparentForMouseEvents`, so video never swallows navigation clicks and
+  Back returns to the guide with the same decoder.
+- Spotlight: `create_spotlight_controller()` now always uses the passive
+  no-lock, no-grab reader, so Midnight Elite never exclusively grabs the mouse
+  and accepts native Spotlight pointer movement/click events through Qt while
+  preserving existing button mappings and HID/Qt deduplication. No keyboard
+  arrow remaps, Bluetooth, or USB driver changes were made.
+- Added `tests/test_v27_mouse_qt.py` (12 Qt tests) covering clickable tabs,
+  Back/Home, guide hover/debounced preview/double-click watch, filter/actions,
+  wheel scrolling, posters/series/episodes/keyboard, settings/control menu,
+  playback controls and transparent MPV surface, fullscreen exit, cursor
+  auto-hide/large cursor, real live-section channel engine preview, preview off
+  vs fullscreen playback, bounded library timeout, numeric tuning/surfing/guide
+  return. Focused run of mouse/remote/guide/preview/regression tests: **88
+  tests OK**.
+- Isolated full regression suite (private temporary HOME/XDG/TMP/locks and private Xvfb): **Ran 753 tests in 171.1 s, OK (0 failures)**. The previous two full runs hit unrelated PTY/Xvfb timing flakes under high host load (`test_v22`, `test_cli`, `test_midnight_elite_sandbox`); a stale Midnight Elite sandbox process left from an earlier session was stopped and the clean isolated run passed. No production service was touched.
+- Limits: R510 read-only SSH on this host is still blocked by Tailscale
+  interactive auth, so remote movie playback is reported as an honest
+  unavailable state (catalog/schedule integration is validated; remote video
+  playback was not observed). Validation screenshots used the isolated Xvfb
+  and a short physical display `:0` launch with Spotlight disabled. Physical
+  mouse clicks were tested with real Qt pointer events on the running window
+  under Xvfb; the owner still needs to confirm physical mouse and Spotlight
+  pointer acceptance on the Kali display. No production deployment or merges.
+
+
 ## Midnight Elite functional completion — Milestone 1 keyboard navigation (2026-12-29)
 
 - Worktree `/home/matt/CatFlix-midnight-elite`, branch
