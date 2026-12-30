@@ -1,5 +1,72 @@
 # MattFlix — Development Handoff (Latest)
 
+## Phase 2 — On Demand completion (2026-12-30)
+
+- Worktree `/home/matt/CatFlix-midnight-elite`, branch
+  `feature/mattflix-v2.7-midnight-elite`. Built on Phase 1 (`c67321a`).
+- Added `ondemand.py` (`OnDemandService`): real R510 movie/episode catalog,
+  per-title and per-series metadata cache, genres, search, filters (`all`,
+  `continue`, `mylist`, `recent`), watch progress/resume, favorites and My List,
+  Recently Added, next episode, and catalog path lookup. Private progress,
+  favorites and list live in the existing private cinema `state.json`; no
+  viewing data was committed.
+- Movies, TV Series and On Demand now use real data in `v27_state.py`,
+  `v27_qt.py` and `v27_preview.py`:
+  - Movies and On Demand grids show real artwork when metadata cache has it,
+    fallback artwork otherwise, title, duration, metadata/description, progress
+    bars, `RESUME` badges, `FAV` and `MY LIST` badges.
+  - Filters and genres are clickable and keyboard-driven (`B` cycles filter,
+    `[`/`]` cycles genre); search (`S`) supports title and matched description/
+    genre matches; keyboard and mouse opening of detail pages works.
+  - Detail overlay shows poster/backdrop artwork, title, metadata, description,
+    watched progress, and actions `WATCH NOW` / `RESUME`, favorite, My List,
+    next episode and Back. Actions are keyboard- and mouse-clickable.
+  - TV Series shows season tabs (`[`/`]` or click), real episode lists,
+    descriptions, real series artwork and per-episode detail pages.
+  - Real on-demand playback resolves the R510 file through the existing
+    read-only `SshfsMount` and embedded `mpv`; player position, pause, seek,
+    volume and mute are wired to the Qt overlay. Progress saves every ~5 s and
+    on Back/end; reopening resumes from the saved position; finishing an
+    episode auto-advances to the next episode. Back from playback returns to the
+    detail page and normal Back returns to the catalog.
+  - Help hints and the detail action row were updated; source artwork/metadata
+    fallbacks remain available for unmatched items.
+- Validation on real R510 catalog (isolated copy of private state, read-only
+  SSHFS on a private Xvfb display; R510 untouched):
+  - Movie `1917 20509 360P` opened in the real Qt GUI, started via read-only
+    SSHFS/mpv, advanced from ~0.27 s to 2.96 s, and saved position 2.96 s on
+    Back.
+  - Resume test: seeded progress at 30 s; detail button showed `RESUME 0:30`,
+    player started at 30.27 s, and Back returned to detail.
+  - Episode `A Bit of Fry & Laurie` S01E01 played (0.52 s to 1.0 s); finishing
+    it auto-advanced to S01E02.
+  - UI captures on the real catalog were inspected for Movies, On Demand, TV
+    Series and detail pages (captures kept local; not committed because they
+    contain private library titles/artwork).
+- Tests added in `tests/test_v27_ondemand.py` (11): catalog/metadata/series/
+  seasons, progress/resume persistence, favorites/My List/filters/genres/search,
+  next episode, state detail actions, series seasons, keyboard search, movie
+  resume/seek/start-over, episode auto-next/finish, playback controls, and Qt
+  clickable filter chips/detail actions/season tabs.
+- Focused result: `tests.test_v27_mouse_qt tests.test_v27_remote_qt
+  tests.test_v27_program_metadata` = 33 tests OK; `tests.test_v27_ondemand` = 11
+  tests OK.
+- Full isolated regression: 777 tests ran; 771 passed, 6 failed outside Phase 2
+  code (all in pre-existing PTY/sandbox tests under current host load ~14 with
+  pre-existing production/idle mpv processes using ~200% CPU):
+  `test_cli.PtyIntegrationTests.test_christmas_fireplace_option_and_key_six`,
+  `test_cli.PtyIntegrationTests.test_ctrl_c_restores_the_terminal`,
+  `test_cli.PtyIntegrationTests.test_default_logo_then_home_guide_then_escape`,
+  `test_midnight_elite_sandbox...test_screenshot_uses_private_xvfb_and_isolated_state`
+  (Xvfb `-displayfd` startup race), `test_v22...test_native_term_linux_80x30_guide_and_news`,
+  and `test_vulnwatch_dual_v24...test_readonly_ch00_ascii_80x30_terminal_restore_and_exit`.
+  Some of these passed on retry; they fail because PTY tests send keys before
+  Python finishes importing under load and Xvfb displayfd sometimes exits
+  before writing its display number. No Phase 2-related failures occurred.
+- Known follow-ups for later phases: visual/fullscreen polish and physical
+  mouse/Spotlight acceptance remain for Phase 5; recommendations and
+  approval-only Smart Downloads are Phases 3–4.
+
 ## Phase 1 — R510 media connectivity (2026-12-30)
 
 - Resumed from verified checkpoint `6b2ca17` on `feature/mattflix-v2.7-midnight-elite`.
@@ -31,9 +98,9 @@
   `A Bit of Fry and Laurie` S01E01 (432x360 yuv420p, duration 1756.6 s)
   advanced `16.75 -> 18.67 s`. Both resumed at 15 s, reported non-paused video,
   and closed cleanly. The mount was unmounted and no player or mount was left.
-- Remaining Phase 1 note: on-demand GUI playback still uses the prototype
-  playback slate; wiring the real playback path into the Movies/TV/On Demand
-  interface is Phase 2 work.
+- Phase 1 note resolved by Phase 2: the Movies/TV/On Demand GUI now uses the
+  real read-only SSHFS + embedded mpv playback path; the prototype slate is
+  only used for synthetic/non-catalog fixtures.
 
 ## End-of-day backup and recovery checkpoint (2026-12-29)
 

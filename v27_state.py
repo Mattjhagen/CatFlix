@@ -210,6 +210,13 @@ class PrototypeState:
 
         # Existing engine services (read-only unless explicitly allowed).
         self._cinema = cinema
+        self._ondemand: Any = None
+        self.ondemand_filter = "all"
+        self.ondemand_genre = ""
+        self.series_season_index = 0
+        self.detail: Dict[str, Any] = {}
+        self.detail_action_index = 0
+        self._last_ondemand_save = 0.0
         self.youtube = youtube
         self._news = news
         self._remotes = remotes
@@ -398,6 +405,24 @@ class PrototypeState:
         import cinema
 
         return cinema.CinemaService()
+
+    @property
+    def ondemand(self) -> Any:
+        """Lazy local on-demand catalog and watch-state service."""
+        if self._ondemand is None:
+            try:
+                from ondemand import OnDemandService
+
+                self._ondemand = OnDemandService(
+                    self._cinema, getattr(self._cinema, "metadata_service", None) if self._cinema is not None else None,
+                )
+            except Exception:
+                self._ondemand = None
+        elif self._ondemand is not None and self._ondemand.metadata_service is None and self._cinema is not None:
+            meta = getattr(self._cinema, "metadata_service", None)
+            if meta is not None:
+                self._ondemand.metadata_service = meta
+        return self._ondemand
 
     def _init_program_metadata(self) -> None:
         cinema_service = self._cinema
@@ -766,44 +791,121 @@ class PrototypeState:
     def current_channel_item(self) -> Dict[str, Any]:
         return self._channel_by_key.get(self.tuned_channel) or (self._channels[0] if self._channels else {})
 
+    def _media_ui_item(self, movie: Any, *, prefix: Optional[str] = None) -> UIItem:
+        od = self.ondemand
+        info = od.info(movie) if od is not None else {}
+        kind = str(getattr(movie, "media_kind", "movie") or "movie")
+        movie_id = str(getattr(movie, "movie_id", "") or clean_title(getattr(movie, "title", "")))
+        prefix = prefix or ("episode" if kind == "episode" else "movie")
+        title = str(info.get("title") or clean_title(getattr(movie, "title", "")))
+        if kind == "episode":
+            title = clean_title(getattr(movie, "title", "")) or title
+        series = clean_series_title(str(info.get("series") or getattr(movie, "series", "") or ""))
+        season = int(getattr(movie, "season", 0) or 0)
+        number = int(getattr(movie, "episode", 0) or 0)
+        genres = [str(g) for g in (info.get("genres") or ())]
+        genres_text = ", ".join(g.title() for g in genres[:4])
+        duration = format_duration(getattr(movie, "duration", 0.0))
+        overview = str(info.get("overview") or "").strip()
+        if not overview:
+            if kind == "episode" and series:
+                overview = f"Episode {number} of season {season} from {series}. No description is available for this title."
+            else:
+                overview = "No description is available for this title."
+        year = int(info.get("year", 0) or 0)
+        rating = float(info.get("rating", 0.0) or 0.0)
+        if kind == "episode":
+            row_title = ep_title = title
+            full_title = f"{series} · S{season:02d}E{number:02d}" if series else title
+            subtitle = full_title if series else (genres_text or "Personal Cinema")
+            meta = f"{duration} · S{season:02d}E{number:02d}" + (f" · {year}" if year else "")
+            badge = "EPISODE"
+        else:
+            full_title = title
+            row_title = title
+            subtitle = " · ".join(part for part in (genres_text or "Personal Cinema", str(year) if year else "") if part)
+            meta = f"{duration} · LOCAL LIBRARY" + (f" · ★ {rating:.1f}" if rating > 0 else "")
+            badge = "MOVIE"
+        extra: Dict[str, Any] = {
+            "raw": movie,
+            "info": info,
+            "poster": str(info.get("poster") or ""),
+            "backdrop": str(info.get("backdrop") or ""),
+            "favorite": bool(od.is_favorite(movie)) if od is not None else False,
+            "mylist": bool(od.is_in_my_list(movie)) if od is not None else False,
+            "progress": float(od.progress_fraction(movie)) if od is not None else 0.0,
+            "resume": float(od.resume_position(movie)) if od is not None else 0.0,
+            "episode_title": ep_title if kind == "episode" else "",
+        }
+        return UIItem(
+            id=f"{prefix}:{movie_id}", title=row_title, subtitle=subtitle,
+            meta=meta, description=overview, badge=badge, artwork="poster",
+            kind="episode" if kind == "episode" else "movie", duration=duration,
+            extra=extra,
+        )
+
+    def ondemand_filter_options(self) -> List[Tuple[str, str]]:
+        from ondemand import FILTERS
+
+        return list(FILTERS)
+
+    def ondemand_genre_options(self) -> List[str]:
+        options = [""]
+        try:
+            options.extend(self.ondemand.genres())
+        except Exception:
+            pass
+        return options
+
     def ondemand_items(self) -> List[UIItem]:
-        """On-demand catalog rows from the same authorized local catalog."""
-        return self.movie_items()
+        """On-demand catalog rows: movies and episodes from the shared catalog."""
+        return self._browse_media_items("ondemand")
 
     def movie_items(self) -> List[UIItem]:
-        query = self.library_query.strip().lower()
+        return self._browse_media_items("movies")
+
+    def _browse_media_items(self, section: str) -> List[UIItem]:
+        od = self.ondemand
+        if od is None:
+            return []
+        try:
+            rows = od.browse(section, self.ondemand_filter, self.ondemand_genre, self.library_query)
+        except Exception:
+            return []
+        return [self._media_ui_item(movie) for movie in rows]
+
+    def series_items(self) -> List[UIItem]:
+        od = self.ondemand
         rows: List[UIItem] = []
-        for movie in self.movies:
-            title = clean_title(getattr(movie, "title", ""))
-            genres = ", ".join(str(g) for g in (getattr(movie, "genres", ()) or ()))
-            duration = format_duration(getattr(movie, "duration", 0.0))
-            haystack = f"{title} {genres}".lower()
-            if query and query not in haystack:
-                continue
+        try:
+            source = od.series_browse(self.series_query) if od is not None else self.series
+        except Exception:
+            source = self.series
+        for series in source:
+            raw_title = str(getattr(series, "title", "") or "")
+            title = clean_series_title(raw_title)
+            count = int(getattr(series, "episode_count", 0) or 0)
+            seasons = int(getattr(series, "season_count", 0) or 0)
+            episodes = od.episodes_for(raw_title) if od is not None else []
+            info = od.info(episodes[0]) if od is not None and episodes else {}
+            overview = str(info.get("overview") or "").strip()
+            if not overview:
+                overview = f"{seasons} season(s) and {count} episode(s). No description is available for this series."
             rows.append(UIItem(
-                id=f"movie:{getattr(movie, 'movie_id', title)}", title=title,
-                subtitle=genres or "Personal Cinema", meta=f"{duration} · LOCAL LIBRARY",
-                description="Authorized local library movie from the existing CinemaService catalog. Native mpv playback is wired in Phase 4.",
-                badge="MOVIE", artwork="poster", kind="movie", duration=duration,
-                extra={"raw": movie},
+                id=f"series:{title}", title=title, subtitle=f"{seasons} SEASON(S) · {count} EPISODE(S)",
+                meta=f"{info.get('year')} · PERSONAL CINEMA" if info.get("year") else "PERSONAL CINEMA",
+                description=overview, badge="SERIES", artwork="poster", kind="series",
+                extra={"raw": series, "info": info, "poster": str(info.get("poster") or ""), "backdrop": str(info.get("backdrop") or ""), "raw_title": raw_title},
             ))
         return rows
 
-    def series_items(self) -> List[UIItem]:
-        query = self.series_query.strip().lower()
-        rows: List[UIItem] = []
-        for series in self.series:
-            title = clean_series_title(getattr(series, "title", ""))
-            if query and query not in title.lower():
-                continue
-            count = int(getattr(series, "episode_count", 0) or 0)
-            seasons = int(getattr(series, "season_count", 0) or 0)
-            rows.append(UIItem(
-                id=f"series:{title}", title=title, subtitle=f"{seasons} SEASON(S) · {count} EPISODE(S)",
-                meta="PERSONAL CINEMA", description="Select a series and use Left/Right to pick an episode.",
-                badge="SERIES", artwork="poster", kind="series", extra={"raw": series},
-            ))
-        return rows
+    def _series_seasons(self, raw_title: str) -> List[int]:
+        od = self.ondemand
+        if od is not None:
+            seasons = od.seasons_for(raw_title)
+            if seasons:
+                return seasons
+        return sorted({int(getattr(m, "season", 0) or 0) for m in self._episodes_by_series.get(raw_title, [])})
 
     def selected_series(self) -> Optional[Any]:
         rows = self.series_items()
@@ -811,24 +913,39 @@ class PrototypeState:
             return None
         return rows[_wrap_index(self.series_index, len(rows))].extra.get("raw")
 
+    def selected_series_title(self) -> str:
+        rows = self.series_items()
+        if not rows:
+            return ""
+        item = rows[_wrap_index(self.series_index, len(rows))]
+        return str(item.extra.get("raw_title") or getattr(item.extra.get("raw"), "title", "") or "")
+
+    def series_season_numbers(self) -> List[int]:
+        return self._series_seasons(self.selected_series_title()) if self.selected_series_title() else []
+
+    def selected_series_season(self) -> int:
+        seasons = self.series_season_numbers()
+        if not seasons:
+            return 0
+        self.series_season_index = _clamp(self.series_season_index, 0, len(seasons) - 1)
+        return seasons[self.series_season_index]
+
     def series_episode_items(self) -> List[UIItem]:
         series = self.selected_series()
         if series is None:
             return []
-        title = str(getattr(series, "title", ""))
-        shown_series = clean_series_title(title)
+        raw_title = self.selected_series_title()
+        shown_series = clean_series_title(raw_title)
+        episodes = self.ondemand.episodes_for(raw_title, self.selected_series_season()) if self.ondemand is not None else self._episodes_by_series.get(raw_title, [])
+        if not episodes:
+            episodes = self._episodes_by_series.get(raw_title, [])
         rows: List[UIItem] = []
-        for episode in self._episodes_by_series.get(title, []):
-            ep_title = clean_title(getattr(episode, "title", ""))
-            season = int(getattr(episode, "season", 0) or 0)
-            number = int(getattr(episode, "episode", 0) or 0)
-            duration = format_duration(getattr(episode, "duration", 0.0))
+        for episode in episodes:
+            item = self._media_ui_item(episode, prefix="episode")
             rows.append(UIItem(
-                id=f"episode:{getattr(episode, 'movie_id', ep_title)}", title=ep_title,
-                subtitle=f"S{season:02d}E{number:02d} · {shown_series}", meta=f"{duration} · PERSONAL CINEMA",
-                description=f"Episode {number} of season {season} from {shown_series}. Playback uses the existing native mpv path in Phase 4.",
-                badge="EPISODE", artwork="backdrop", kind="episode", duration=duration,
-                extra={"raw": episode},
+                id=item.id, title=item.title, subtitle=f"S{int(getattr(episode, 'season', 0) or 0):02d}E{int(getattr(episode, 'episode', 0) or 0):02d} · {shown_series}",
+                meta=item.meta, description=item.description, badge="EPISODE",
+                artwork="backdrop", kind="episode", duration=item.duration, extra=item.extra,
             ))
         return rows
 
@@ -1151,6 +1268,9 @@ class PrototypeState:
                     self._sync_program_metadata(refresh=True)
                 except Exception:
                     pass
+        if self.overlay == "playback" and self.playback.get("ondemand_key") and not self.playback.get("paused"):
+            if current - self._last_ondemand_save >= 5.0:
+                self._save_ondemand_progress(finished=False)
 
     # ---------------------------------------------------------------- navigation
     def next_section(self) -> None:
@@ -1202,6 +1322,8 @@ class PrototypeState:
                 return
 
     def help_hints(self) -> str:
+        if self.overlay == "detail":
+            return "ARROWS CHOOSE ACTION · ENTER CONFIRM · F FAVORITE · ESC BACK"
         if self.overlay == "keyboard":
             return "MIDDLE NEXT · BOTTOM PREVIOUS · TOP SELECT · TOP LONG CANCEL · TYPE OR ARROWS"
         if self.overlay == "guide":
@@ -1219,11 +1341,11 @@ class PrototypeState:
         if self.section == "live":
             return "UP/DOWN SELECT · ENTER WATCH · 1-9 TUNE · PGUP/PGDN CH · I INFO · G GUIDE"
         if self.section == "movies":
-            return "ARROWS BROWSE · ENTER PLAY · S SEARCH · F FAVORITE · TAB SECTION · G GUIDE"
+            return "ARROWS BROWSE · ENTER DETAILS · B FILTER · [ ] GENRE · S SEARCH · F FAVORITE"
         if self.section == "ondemand":
-            return "ARROWS BROWSE · ENTER PLAY · S SEARCH · F FAVORITE · TAB SECTION · G GUIDE"
+            return "ARROWS BROWSE · ENTER DETAILS · B FILTER · [ ] GENRE · S SEARCH · F FAVORITE"
         if self.section == "series":
-            return "UP/DOWN SERIES · LEFT/RIGHT EPISODE · ENTER PLAY · F FAVORITE · TAB SECTION"
+            return "UP/DOWN SERIES · [ ] SEASON · LEFT/RIGHT EPISODE · ENTER DETAILS · F FAVORITE"
         if self.section == "youtube":
             return "UP/DOWN RESULT · LEFT/RIGHT TAB · ENTER OPEN · S SEARCH · B BOOKMARK · F FAVORITE"
         if self.section == "stories":
@@ -1300,6 +1422,13 @@ class PrototypeState:
         if key == "filters":
             self.open_filters()
             return
+        if key in ("genre_prev", "genre_next"):
+            delta = -1 if key == "genre_prev" else 1
+            if self.section == "series" and self.overlay is None:
+                self._series_season_step(delta)
+            else:
+                self.cycle_ondemand_genre(delta)
+            return
         if key == "settings":
             self.overlay = None
             self.go_section("settings")
@@ -1328,6 +1457,9 @@ class PrototypeState:
             return
         if self.overlay == "remote_map":
             self._key_remote_map(key)
+            return
+        if self.overlay == "detail":
+            self._key_detail(key)
             return
 
         handlers = {
@@ -1504,6 +1636,7 @@ class PrototypeState:
                 return
             self.series_index = _wrap_index(self.series_index + delta, len(rows))
             self.episode_index = 0
+            self.series_season_index = 0
             return
         if self.section == "movies" and self.library_query.strip():
             pass
@@ -1578,6 +1711,9 @@ class PrototypeState:
         if self.overlay == "remote_map":
             self._cycle_remote_mapping(1)
             return
+        if self.overlay == "detail":
+            self._activate_detail_action()
+            return
 
         if self.section == "live":
             items = self.channel_items()
@@ -1588,11 +1724,11 @@ class PrototypeState:
         elif self.section in ("movies", "ondemand"):
             items = self.items_for_section()
             if items:
-                self._open_playback_item(items[self.focus_index()])
+                self.open_detail(items[self.focus_index()])
         elif self.section == "series":
             episode = self.current_episode_item()
             if episode is not None:
-                self._open_playback_item(episode)
+                self.open_detail(episode)
             else:
                 self._notify("NO EPISODES FOR THIS SERIES")
         elif self.section == "youtube":
@@ -1660,7 +1796,19 @@ class PrototypeState:
             self.screensaver = {}
             self._notify("SCREENSAVER CLOSED")
             return
+        if self.overlay == "detail":
+            self.detail = {}
+            self.overlay = None
+            self._notify("BACK TO CATALOG")
+            return
         if self.overlay == "playback":
+            if self.playback.get("ondemand_key"):
+                self._save_ondemand_progress(finished=False)
+                had_detail = bool(self.detail)
+                self.playback = {}
+                self.overlay = "detail" if had_detail else None
+                self._notify("RESUME LATER FROM YOUR CATALOG" if had_detail else "RETURNED TO CATALOG")
+                return
             self.overlay = None
             self.playback = {}
             self._notify("RETURNED TO MATTFLIX")
@@ -1672,13 +1820,257 @@ class PrototypeState:
         else:
             self._notify("LIVE TV HOME")
 
+    # ---------------------------------------------------------------- on-demand UI
+    def _series_season_step(self, delta: int) -> None:
+        seasons = self.series_season_numbers()
+        if not seasons:
+            return
+        self.series_season_index = _wrap_index(self.series_season_index + delta, len(seasons))
+        self.episode_index = 0
+        self._notify(f"SEASON {seasons[self.series_season_index]}")
+
+    def cycle_ondemand_filter(self, delta: int = 1) -> None:
+        options = [key for key, _label in self.ondemand_filter_options()]
+        if not options:
+            return
+        current = self.ondemand_filter if self.ondemand_filter in options else options[0]
+        self.ondemand_filter = options[_wrap_index(options.index(current) + delta, len(options))]
+        self.focus["movies"] = 0
+        self.focus["ondemand"] = 0
+        label = dict(self.ondemand_filter_options()).get(self.ondemand_filter, self.ondemand_filter)
+        self._notify(f"BROWSE · {label}")
+
+    def set_ondemand_filter(self, key: str) -> None:
+        options = [value for value, _label in self.ondemand_filter_options()]
+        if key not in options:
+            return
+        self.ondemand_filter = key
+        self.focus["movies"] = 0
+        self.focus["ondemand"] = 0
+        label = dict(self.ondemand_filter_options()).get(key, key)
+        self._notify(f"BROWSE · {label}")
+
+    def cycle_ondemand_genre(self, delta: int = 1) -> None:
+        options = self.ondemand_genre_options()
+        current = self.ondemand_genre if self.ondemand_genre in options else ""
+        self.ondemand_genre = options[_wrap_index(options.index(current) + delta, len(options))]
+        self.focus["movies"] = 0
+        self.focus["ondemand"] = 0
+        self._notify(f"GENRE · {self.ondemand_genre.title() if self.ondemand_genre else 'ALL'}")
+
+    def set_ondemand_genre(self, genre: str) -> None:
+        value = str(genre or "").strip().lower()
+        options = [item.lower() for item in self.ondemand_genre_options()]
+        if value not in options:
+            value = ""
+        self.ondemand_genre = value
+        self.focus["movies"] = 0
+        self.focus["ondemand"] = 0
+        self._notify(f"GENRE · {value.title() if value else 'ALL'}")
+
+    def open_detail(self, item: UIItem) -> None:
+        self.detail = {"item": item}
+        self.detail_action_index = 0
+        self.overlay = "detail"
+        self._notify(f"DETAILS · {item.title.upper()}"[:140])
+
+    def detail_actions(self) -> List[Dict[str, str]]:
+        item = self.detail.get("item") if isinstance(self.detail, Mapping) else None
+        if item is None:
+            return []
+        raw = item.extra.get("raw") if isinstance(item.extra, Mapping) else None
+        od = self.ondemand
+        resume = float(od.resume_position(raw)) if raw is not None and od is not None else 0.0
+        favorite = bool(od.is_favorite(raw)) if raw is not None and od is not None else False
+        in_list = bool(od.is_in_my_list(raw)) if raw is not None and od is not None else False
+        actions: List[Dict[str, str]] = [
+            {"id": "watch", "label": f"RESUME {format_clock(resume)}" if resume > 0 else "WATCH NOW"},
+            {"id": "favorite", "label": "REMOVE FAVORITE" if favorite else "ADD TO FAVORITES"},
+            {"id": "mylist", "label": "REMOVE FROM MY LIST" if in_list else "ADD TO MY LIST"},
+        ]
+        if (
+            raw is not None and od is not None
+            and str(getattr(raw, "media_kind", "")) == "episode"
+            and od.next_episode(raw) is not None
+        ):
+            actions.append({"id": "next_episode", "label": "PLAY NEXT EPISODE"})
+        actions.append({"id": "back", "label": "BACK"})
+        return actions
+
+    def _activate_detail_action(self) -> None:
+        item = self.detail.get("item") if isinstance(self.detail, Mapping) else None
+        actions = self.detail_actions()
+        if item is None or not actions:
+            return
+        action = actions[_clamp(self.detail_action_index, 0, len(actions) - 1)]
+        raw = item.extra.get("raw") if isinstance(item.extra, Mapping) else None
+        od = self.ondemand
+        action_id = action.get("id")
+        if action_id == "watch":
+            self._open_playback_item(item)
+        elif action_id == "favorite":
+            self.toggle_favorite()
+        elif action_id == "mylist":
+            if raw is not None and od is not None:
+                active = od.toggle_my_list(raw)
+                self._notify("ADDED TO MY LIST" if active else "REMOVED FROM MY LIST")
+        elif action_id == "next_episode":
+            if raw is not None and od is not None:
+                nxt = od.next_episode(raw)
+                if nxt is not None:
+                    self.detail = {"item": self._media_ui_item(nxt, prefix="episode")}
+                    self.detail_action_index = 0
+                    self._notify("NEXT EPISODE SELECTED")
+        elif action_id == "back":
+            self.back()
+
+    def _key_detail(self, key: str) -> None:
+        actions = self.detail_actions()
+        if key in ("back", "escape"):
+            self.back()
+        elif key in ("left", "up"):
+            if actions:
+                self.detail_action_index = _wrap_index(self.detail_action_index - 1, len(actions))
+        elif key in ("right", "down"):
+            if actions:
+                self.detail_action_index = _wrap_index(self.detail_action_index + 1, len(actions))
+        elif key in ("select", "enter", "play_pause"):
+            self._activate_detail_action()
+        elif key == "favorite":
+            self.toggle_favorite()
+        elif key == "search":
+            self.open_keyboard_for_section()
+        elif key == "home":
+            self.home()
+        elif key == "guide":
+            self.open_guide()
+
+    def _ondemand_context_item(self) -> Optional[UIItem]:
+        if self.overlay == "detail":
+            item = self.detail.get("item") if isinstance(self.detail, Mapping) else None
+            return item if isinstance(item, UIItem) else None
+        if self.overlay in ("playback", "control_menu") and self.playback.get("movie_id"):
+            od = self.ondemand
+            raw = od.find(str(self.playback.get("movie_id"))) if od is not None else None
+            if raw is not None:
+                kind = "episode" if str(getattr(raw, "media_kind", "")) == "episode" else "movie"
+                return self._media_ui_item(raw, prefix=kind)
+            return None
+        if self.overlay is not None:
+            return None
+        if self.section == "series":
+            return self.current_episode_item()
+        if self.section in ("movies", "ondemand"):
+            items = self.items_for_section()
+            if items:
+                return items[self.focus_index()]
+        return None
+
+    def play_selected_directly(self) -> None:
+        """Start playback from a double-click without opening the detail page."""
+        if self.section in ("movies", "ondemand"):
+            items = self.items_for_section()
+            if items:
+                self._open_playback_item(items[self.focus_index()])
+        elif self.section == "series":
+            episode = self.current_episode_item()
+            if episode is not None:
+                self._open_playback_item(episode)
+
+    def _save_ondemand_progress(self, *, finished: bool = False) -> None:
+        if not self.playback.get("ondemand_key") or self.ondemand is None:
+            return
+        raw = self.ondemand.find(str(self.playback.get("movie_id") or ""))
+        if raw is None:
+            return
+        position = float(self.playback.get("position") or 0.0)
+        duration = float(self.playback.get("duration") or 0.0)
+        self.ondemand.record_progress(raw, position, duration, finished=finished)
+        self._last_ondemand_save = self.clock()
+
+    def update_ondemand_playback(self, position: float, duration: float = 0.0) -> None:
+        """Sync embedded player position and persist progress periodically."""
+        if not self.playback.get("ondemand_key"):
+            return
+        try:
+            self.playback["position"] = max(0.0, float(position))
+            if float(duration or 0.0) > 0.0:
+                self.playback["duration"] = float(duration)
+        except (TypeError, ValueError):
+            return
+        if self.playback.get("paused"):
+            self.playback["state"] = "PAUSED"
+        else:
+            self.playback["state"] = "PLAYING"
+        if self.clock() - self._last_ondemand_save >= 5.0:
+            self._save_ondemand_progress(finished=False)
+
+    def finish_ondemand_playback(self) -> bool:
+        """Handle natural end of a movie/episode and auto-play the next episode."""
+        if not self.playback.get("ondemand_key") or getattr(self, "_ondemand_eof_handled", False):
+            return False
+        self._ondemand_eof_handled = True
+        raw = self.ondemand.find(str(self.playback.get("movie_id") or "")) if self.ondemand is not None else None
+        if raw is not None:
+            self._save_ondemand_progress(finished=True)
+        nxt = None
+        if raw is not None and str(getattr(raw, "media_kind", "")) == "episode" and self.ondemand is not None:
+            nxt = self.ondemand.next_episode(raw)
+        if nxt is not None:
+            item = self._media_ui_item(nxt, prefix="episode")
+            self._open_playback_item(item)
+            self._notify(f"NEXT EPISODE · {item.title.upper()}"[:140])
+            return True
+        had_detail = bool(self.detail)
+        self.playback = {}
+        self.overlay = "detail" if had_detail else None
+        self._notify("PLAYBACK FINISHED")
+        return False
+
     # ---------------------------------------------------------------- playback overlay
     def _open_playback_item(self, item: UIItem) -> None:
         kind = item.kind
         duration = 0.0
         raw = item.extra.get("raw")
+        od = self.ondemand
         if kind in ("movie", "episode") and raw is not None:
-            duration = float(getattr(raw, "duration", 0.0) or 0.0)
+            duration = float(getattr(raw, "effective_duration", getattr(raw, "duration", 0.0)) or 0.0)
+        if kind in ("movie", "episode") and raw is not None and str(getattr(raw, "source", "") or "") in ("ssh", "local"):
+            movie_id = str(getattr(raw, "movie_id", "") or item.id.split(":", 1)[-1])
+            resume = float(od.resume_position(raw)) if od is not None else 0.0
+            info = od.info(raw) if od is not None else {}
+            title = str(info.get("title") or item.title)
+            self.playback = {
+                "kind": kind,
+                "item_id": item.id,
+                "movie_id": movie_id,
+                "ondemand_key": f"ondemand:{movie_id}",
+                "title": title,
+                "subtitle": item.subtitle,
+                "meta": item.meta,
+                "description": item.description,
+                "badge": item.badge,
+                "artwork": item.artwork,
+                "url": "",
+                "embed_url": "",
+                "live": False,
+                "duration": duration,
+                "position": resume,
+                "resume_position": resume,
+                "volume": int(self.playback.get("volume", 70)) if self.playback else 70,
+                "muted": bool(self.playback.get("muted", False)) if self.playback else False,
+                "subtitles": bool(self.playback.get("subtitles", False)) if self.playback else False,
+                "paused": False,
+                "controls_visible": False,
+                "seek_request": None,
+                "state": "RESUMING" if resume > 0 else "LOADING",
+                "note": (f"RESUMING AT {format_clock(resume)} · READ-ONLY R510 STREAM" if resume > 0 else "AUTHORIZED PERSONAL LIBRARY · NATIVE PLAYBACK"),
+            }
+            self._ondemand_eof_handled = False
+            self._last_ondemand_save = self.clock()
+            self.overlay = "playback"
+            self._notify((f"RESUMING {title.upper()} AT {format_clock(resume)}" if resume > 0 else f"PLAYING {title.upper()}")[:140])
+            return
         self.playback = {
             "kind": kind,
             "item_id": item.id,
@@ -1693,19 +2085,15 @@ class PrototypeState:
             "live": bool(item.live),
             "duration": duration,
             "position": 0.0,
-            "volume": int(self.playback.get("volume", 70)),
-            "muted": bool(self.playback.get("muted", False)),
-            "subtitles": bool(self.playback.get("subtitles", False)),
+            "volume": int(self.playback.get("volume", 70)) if self.playback else 70,
+            "muted": bool(self.playback.get("muted", False)) if self.playback else False,
+            "subtitles": bool(self.playback.get("subtitles", False)) if self.playback else False,
             "paused": False,
             "controls_visible": False,
             "state": "PLAYBACK SURFACE READY · PROTOTYPE",
             "note": "",
         }
-        if kind == "movie":
-            self.playback["note"] = "Authorized local library movie. Native fullscreen mpv integrates in Phase 4 via the existing verified playback path."
-        elif kind == "episode":
-            self.playback["note"] = "Personal Cinema episode. Season/episode order and resume use the existing CinemaService in Phase 6."
-        elif kind == "story":
+        if kind == "story":
             self.playback["note"] = "Original ASCII storytelling episode. The existing story engine renders this channel in Phase 6."
         elif kind == "news":
             self.playback["note"] = "Cached news headline readout. CH 18 news broadcast integrates in Phase 6."
@@ -1897,6 +2285,8 @@ class PrototypeState:
             return
         self.playback["position"] = 0.0
         self.playback["paused"] = False
+        if self.playback.get("ondemand_key"):
+            self.playback["seek_request"] = 0.0
         self._notify("START OVER · FROM THE BEGINNING")
 
     def go_live_playback(self) -> None:
@@ -1931,6 +2321,8 @@ class PrototypeState:
                 self.playback["state"] = "CHANNEL ENGINE ACTIVE"
             elif kind == "youtube":
                 self.playback["state"] = "SAMPLE ITEM · FICTIONAL DATA · NO PLAYBACK" if self.playback.get("fixture") else "OFFICIAL YOUTUBE EMBED READY · PHASE 5"
+            elif self.playback.get("ondemand_key"):
+                self.playback["state"] = "PLAYING"
             else:
                 self.playback["state"] = "PLAYBACK SURFACE READY · PROTOTYPE"
             self._notify("PLAYBACK RESUMED")
@@ -1949,6 +2341,8 @@ class PrototypeState:
         else:
             position = max(0.0, position)
         self.playback["position"] = position
+        if self.playback.get("ondemand_key"):
+            self.playback["seek_request"] = position
         self._notify(f"SEEK {format_clock(position)}" + (f" / {format_clock(duration)}" if duration else ""))
 
     def adjust_volume(self, delta: int) -> None:
@@ -1987,6 +2381,16 @@ class PrototypeState:
             self.select()
 
     def toggle_favorite(self) -> None:
+        context = self._ondemand_context_item()
+        raw = context.extra.get("raw") if context is not None and isinstance(context.extra, Mapping) else None
+        if raw is not None and self.ondemand is not None:
+            active = bool(self.ondemand.toggle_favorite(raw))
+            if active:
+                self.favorites.add(context.id)
+            else:
+                self.favorites.discard(context.id)
+            self._notify("ADDED TO FAVORITES" if active else "REMOVED FROM FAVORITES")
+            return
         item_id = self.current_id()
         if not item_id:
             self._notify("NOTHING TO FAVORITE")
@@ -1999,6 +2403,9 @@ class PrototypeState:
             self._notify("ADDED TO FAVORITES")
 
     def toggle_bookmark(self) -> None:
+        if self.overlay is None and self.section in ("movies", "ondemand"):
+            self.cycle_ondemand_filter(1)
+            return
         if self.overlay != "playback" and self.section == "youtube":
             items = self.youtube_items()
             if items:

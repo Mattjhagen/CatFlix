@@ -146,6 +146,7 @@ class PrototypeWindow(QWidget):
         self._remote_long_seconds = 0.65
         self._remote_dedupe_count = 0
         self._native_control_sync: Dict[str, Any] = {"session": None}
+        self._art_cache: Dict[str, Any] = {}
         self._mouse_press_at = 0.0
         self._mouse_press_handled = False
         self._preview = NativeGuidePreview(self, state)
@@ -233,6 +234,7 @@ class PrototypeWindow(QWidget):
         self._update_cursor_visibility()
         self.state.tick()
         self._sync_native_controls()
+        self._sync_ondemand_playback()
         if self.state.notice and time.monotonic() - self.state.notice_at > 2.8:
             self.state.clear_notice()
         self._sync_timer()
@@ -370,8 +372,10 @@ class PrototypeWindow(QWidget):
             self.dispatch_remote("middle" if key == Qt.Key.Key_Right else "bottom", source="qt")
             return
 
-        if state.overlay == "playback" and self._preview.engaged and key in (
-            Qt.Key.Key_Escape, Qt.Key.Key_Backspace, getattr(Qt.Key, "Key_Back", Qt.Key.Key_Escape),
+        if (
+            state.overlay == "playback" and self._preview.engaged
+            and state.playback.get("kind") == "channel"
+            and key in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, getattr(Qt.Key, "Key_Back", Qt.Key.Key_Escape))
         ):
             # The preview player remains attached to its Qt host; Back returns
             # to the guide and restores the exact selection/timeline viewport.
@@ -453,6 +457,8 @@ class PrototypeWindow(QWidget):
             Qt.Key.Key_Equal: "volume_up",
             Qt.Key.Key_Minus: "volume_down",
             Qt.Key.Key_Underscore: "volume_down",
+            Qt.Key.Key_BracketLeft: "genre_prev",
+            Qt.Key.Key_BracketRight: "genre_next",
             Qt.Key.Key_F: "favorite",
             Qt.Key.Key_I: "info",
             Qt.Key.Key_B: "bookmark",
@@ -592,6 +598,44 @@ class PrototypeWindow(QWidget):
             preview_h,
         ).toRect()
 
+    def _sync_ondemand_playback(self) -> None:
+        """Sync embedded movie/episode position, seeks and natural end."""
+        state = self.state
+        pb = state.playback
+        if state.overlay != "playback" or not pb or not pb.get("ondemand_key"):
+            return
+        session = self._preview.session
+        if session is None:
+            return
+        try:
+            session.poll()
+        except Exception:
+            pass
+        try:
+            position = float(session.position() or 0.0)
+            duration = float(session.duration() or 0.0)
+            if duration > 0.0 and abs((pb.get("duration") or 0.0) - duration) > 0.5:
+                pb["duration"] = duration
+            state.update_ondemand_playback(position, duration)
+        except Exception:
+            pass
+        pending_seek = pb.get("seek_request")
+        if pending_seek is not None:
+            pb["seek_request"] = None
+            try:
+                session.seek_absolute(float(pending_seek))
+            except Exception:
+                pass
+        eof = False
+        try:
+            if session.ipc is not None:
+                eof = bool(session.ipc.properties.get("eof-reached"))
+            eof = eof or bool(getattr(session, "_eof", False))
+        except Exception:
+            eof = False
+        if eof and not pb.get("paused"):
+            state.finish_ondemand_playback()
+
     def _sync_preview(self) -> None:
         """Drive the native preview even when it covers the parent window."""
         state = self.state
@@ -649,13 +693,14 @@ class PrototypeWindow(QWidget):
         if state.overlay == "playback" and (
             self._preview.engaged
             or (state.playback.get("kind") == "channel" and state.playback.get("channel_key"))
+            or state.playback.get("ondemand_key")
         ):
-            key = str(state.playback.get("channel_key") or "")
+            key = str(state.playback.get("channel_key") or state.playback.get("ondemand_key") or "")
             if not key:
                 self._preview.update(visible=False)
                 return
             paused = bool(state.playback.get("paused", False))
-            if state.info_overlay_open:
+            if state.info_overlay_open and state.playback.get("kind") == "channel":
                 # Keep the single decoder alive in an upper-right preview so
                 # the painted information overlay is never hidden by the
                 # native video surface.
@@ -741,14 +786,15 @@ class PrototypeWindow(QWidget):
         elif kind == "poster":
             section, index = payload
             state.set_focus(index, section)
-            state.select()
+            state.play_selected_directly()
         elif kind in ("series_row", "episode_row"):
             if kind == "series_row":
                 state.series_index = payload
                 state.episode_index = 0
+                state.series_season_index = 0
             else:
                 state.episode_index = payload
-            state.select()
+            state.play_selected_directly()
         elif kind in ("playback_stage", "play_pause"):
             self._toggle_fullscreen()
         self._after_key()
@@ -836,7 +882,7 @@ class PrototypeWindow(QWidget):
         if kind == "nav":
             state.go_section(str(payload))
         elif kind == "back":
-            if state.overlay == "playback" and self._preview.engaged:
+            if state.overlay == "playback" and self._preview.engaged and state.playback.get("kind") == "channel":
                 self._playback_controls_visible = False
                 state.playback["paused"] = False
                 self._preview.set_paused(False)
@@ -910,6 +956,27 @@ class PrototypeWindow(QWidget):
                 state.playback["volume"] = int(round(fraction * 100))
         elif kind == "subtitles":
             state.key("subtitles")
+        elif kind == "filter_chip":
+            state.set_ondemand_filter(str(payload))
+        elif kind == "genre_chip":
+            delta = -1 if pos.x() < rect.center().x() else 1
+            state.cycle_ondemand_genre(delta)
+        elif kind == "season_tab":
+            state.series_season_index = int(payload)
+            state.episode_index = 0
+            state._notify(f"SEASON {state.selected_series_season()}")
+        elif kind == "detail_action":
+            state.detail_action_index = int(payload)
+            state._activate_detail_action()
+        elif kind == "open_detail":
+            if state.section in ("movies", "ondemand"):
+                items = state.items_for_section()
+                if items:
+                    state.open_detail(items[state.focus_index()])
+            elif state.section == "series":
+                episode = state.current_episode_item()
+                if episode is not None:
+                    state.open_detail(episode)
         self._after_key()
 
     # ------------------------------------------------------------------- paint
@@ -970,7 +1037,8 @@ class PrototypeWindow(QWidget):
             "screensavers": self._draw_screensavers,
         }
         drawer = dispatch.get(state.section, self._draw_live)
-        drawer(painter, content, t)
+        if state.overlay != "detail":
+            drawer(painter, content, t)
 
         if state.overlay == "guide":
             self._draw_guide(painter, content)
@@ -982,6 +1050,8 @@ class PrototypeWindow(QWidget):
             self._draw_control_menu(painter, content)
         elif state.overlay == "remote_map":
             self._draw_remote_map(painter, content)
+        elif state.overlay == "detail":
+            self._draw_detail(painter, content, t)
 
         if state.info_overlay_open and (state.overlay == "guide" or state.section == "live"):
             self._draw_info_overlay(painter, content)
@@ -1100,8 +1170,21 @@ class PrototypeWindow(QWidget):
         self._pill(p, QRectF(x, y, width, height), text, font, fill=fill, fg=fg, border=border)
         return width
 
-    def _image(self, p: QPainter, rect: QRectF, kind: str, radius: float = 10.0) -> None:
-        pixmap = self._poster if kind == "poster" else self._backdrop
+    def _art_pixmap(self, path: str) -> Any:
+        value = str(path or "")
+        if not value or not os.path.isfile(value):
+            return None
+        cached = self._art_cache.get(value)
+        if cached is not None:
+            return cached
+        pixmap = QPixmap(value)
+        self._art_cache[value] = pixmap
+        return pixmap
+
+    def _image(self, p: QPainter, rect: QRectF, kind: str, radius: float = 10.0, path: str = "") -> None:
+        pixmap = self._art_pixmap(path) if path else None
+        if pixmap is None:
+            pixmap = self._poster if kind == "poster" else self._backdrop
         p.save()
         path = QPainterPath()
         path.addRoundedRect(rect, radius, radius)
@@ -1666,26 +1749,48 @@ class PrototypeWindow(QWidget):
     def _draw_catalog_grid(self, p: QPainter, content: QRectF, section: str, title: str, noun: str) -> None:
         state = self.state
         items = state.items_for_section(section)
-        header_h = max(28, content.height() * 0.06)
+        header_h = max(26, content.height() * 0.055)
+        chips_h = max(30, content.height() * 0.062)
         query = state.library_query.strip()
-        self._text(p, QRectF(content.left(), content.top(), content.width() * 0.6, header_h), f"{title}  ·  {len(items)} TITLES", self._font(content.height() * 0.033, bold=True), AMBER)
+        self._text(p, QRectF(content.left(), content.top(), content.width() * 0.56, header_h), f"{title}  ·  {len(items)} {noun}", self._font(content.height() * 0.031, bold=True), AMBER)
         if query:
-            self._text(p, QRectF(content.left() + content.width() * 0.6, content.top(), content.width() * 0.4, header_h), f"SEARCH: {query.upper()}  /  CLEAR WITH /", self._font(max(10, content.height() * 0.025), bold=True), IVORY, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
+            self._text(p, QRectF(content.left() + content.width() * 0.56, content.top(), content.width() * 0.44, header_h), f"SEARCH: {query.upper()}  /  CLEAR WITH /", self._font(max(9, content.height() * 0.022), bold=True), IVORY, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
+        # Filter chips (mouse clickable) and genre selector.
+        chip_font = self._font(max(8, content.height() * 0.022), bold=True)
+        cx = content.left()
+        chip_y = content.top() + header_h + 2
+        chip_h = chips_h - 8
+        for key, label in state.ondemand_filter_options():
+            width = QFontMetrics(chip_font).horizontalAdvance(label) + 22
+            rect = QRectF(cx, chip_y, width, chip_h)
+            active = state.ondemand_filter == key
+            self._add_hit("filter_chip", rect, key)
+            self._pill(p, rect, label, chip_font,
+                       fill=AMBER if active else (CARD_HOVER if self._is_hover("filter_chip", key) else "#171717"),
+                       fg=BLACK if active else IVORY, border="" if active else BORDER)
+            cx += width + 6
+        genre_label = state.ondemand_genre.title() if state.ondemand_genre else "ALL"
+        genre_w = max(170.0, content.width() * 0.17)
+        genre_rect = QRectF(content.right() - genre_w, chip_y, genre_w, chip_h)
+        self._add_hit("genre_chip", genre_rect)
+        self._pill(p, genre_rect, f"‹ GENRE · {genre_label.upper()} ›", chip_font,
+                   fill="#171717", fg=AMBER, border=AMBER if state.ondemand_genre else BORDER)
         if not items:
-            self._panel(p, content.adjusted(0, header_h + 8, 0, 0), fill=PANEL, border=BORDER, radius=14)
-            self._wrapped(p, content.adjusted(40, header_h + 60, -40, -60), f"NO {noun} MATCH THIS SEARCH.\nPRESS S TO SEARCH AGAIN.", self._font(content.height() * 0.05, bold=True), MUTED, align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignVCenter))
+            self._panel(p, content.adjusted(0, header_h + chips_h + 6, 0, 0), fill=PANEL, border=BORDER, radius=14)
+            self._wrapped(p, content.adjusted(40, header_h + chips_h + 50, -40, -50), f"NO {noun} MATCH THIS FILTER.\nPRESS B TO CHANGE FILTER · [ ] GENRE · S TO SEARCH.", self._font(content.height() * 0.045, bold=True), MUTED, align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignVCenter))
             return
-        detail_h = max(86, content.height() * 0.20)
-        grid_rect = QRectF(content.left(), content.top() + header_h + 4, content.width(), content.height() - header_h - detail_h - 14)
+        detail_h = max(92, content.height() * 0.21)
+        grid_top = content.top() + header_h + chips_h + 4
+        grid_rect = QRectF(content.left(), grid_top, content.width(), content.height() - (header_h + chips_h) - detail_h - 16)
         cols = state.movie_columns()
         rows_visible = 2
-        gap = max(12, content.width() * 0.014)
+        gap = max(10, content.width() * 0.013)
         cell_w = (grid_rect.width() - gap * (cols - 1)) / cols
         cell_h = (grid_rect.height() - gap) / rows_visible
         focus = state.focus_index(section)
         first_row = (focus // cols // rows_visible) * rows_visible
-        title_font = self._font(max(11, cell_h * 0.085), bold=True)
-        meta_font = self._font(max(9, cell_h * 0.066))
+        title_font = self._font(max(10, cell_h * 0.082), bold=True)
+        meta_font = self._font(max(8, cell_h * 0.062))
         for offset in range(cols * rows_visible):
             index = first_row * cols + offset
             if index >= len(items):
@@ -1695,28 +1800,106 @@ class PrototypeWindow(QWidget):
             row = offset // cols
             cell = QRectF(grid_rect.left() + col * (cell_w + gap), grid_rect.top() + row * (cell_h + gap), cell_w, cell_h)
             selected = index == focus
-            poster_h = cell_h - max(44, cell_h * 0.26)
+            poster_h = cell_h - max(42, cell_h * 0.25)
             poster = QRectF(cell.left(), cell.top(), cell.width(), poster_h)
             self._add_hit("poster", poster, (section, index))
-            self._image(p, poster, "poster", radius=9)
+            self._image(p, poster, "poster", radius=9, path=str(item.extra.get("poster") or ""))
             if selected:
                 self._panel(p, poster.adjusted(-2.5, -2.5, 2.5, 2.5), fill="transparent", border=AMBER, radius=10, width=3)
             elif self._is_hover("poster", (section, index)):
                 self._panel(p, poster, fill="transparent", border=WHITE, radius=9, width=2)
             else:
                 self._panel(p, poster, fill="transparent", border=BORDER, radius=9, width=1)
-            self._pill(p, QRectF(poster.right() - 58, poster.bottom() - 28, 50, 20), item.duration or "MOVIE", self._font(max(8, cell_h * 0.06), bold=True), fill="#060606", fg=AMBER, border=BORDER)
-            if item.id in state.favorites:
-                self._pill(p, QRectF(poster.left() + 6, poster.top() + 6, 36, 18), "FAV", self._font(max(8, cell_h * 0.055), bold=True), fill=AMBER, fg=BLACK)
-            self._text(p, QRectF(cell.left(), poster.bottom() + 5, cell.width(), cell_h * 0.10), item.title, title_font, AMBER if selected else WHITE)
-            self._text(p, QRectF(cell.left(), poster.bottom() + 5 + cell_h * 0.10, cell.width(), cell_h * 0.09), item.subtitle, meta_font, MUTED)
-        # Selected movie detail strip.
+            if item.duration:
+                self._pill(p, QRectF(poster.right() - 58, poster.bottom() - 26, 50, 18), item.duration, self._font(max(7, cell_h * 0.055), bold=True), fill="#060606", fg=AMBER, border=BORDER)
+            favorite = bool(item.extra.get("favorite")) or item.id in state.favorites
+            if favorite:
+                self._pill(p, QRectF(poster.left() + 6, poster.top() + 6, 36, 18), "FAV", self._font(max(7, cell_h * 0.052), bold=True), fill=AMBER, fg=BLACK)
+            if item.extra.get("mylist"):
+                self._pill(p, QRectF(poster.left() + 46, poster.top() + 6, 52, 18), "MY LIST", self._font(max(7, cell_h * 0.048), bold=True), fill="#171717", fg=AMBER, border=AMBER)
+            progress = float(item.extra.get("progress") or 0.0)
+            resume = float(item.extra.get("resume") or 0.0)
+            if progress > 0.0:
+                track = QRectF(poster.left() + 6, poster.bottom() - 9, max(10.0, poster.width() - 12), 4)
+                p.fillRect(track, C("#262626"))
+                p.fillRect(QRectF(track.left(), track.top(), max(3.0, track.width() * min(1.0, progress)), 4), C(AMBER))
+            if resume > 0.0:
+                self._pill(p, QRectF(poster.left() + 6, poster.bottom() - 30, 92, 18), f"RESUME {format_clock(resume)}", self._font(max(7, cell_h * 0.05), bold=True), fill="#060606", fg=IVORY, border=AMBER)
+            self._text(p, QRectF(cell.left(), poster.bottom() + 4, cell.width(), cell_h * 0.095), item.title, title_font, AMBER if selected else WHITE)
+            self._text(p, QRectF(cell.left(), poster.bottom() + 4 + cell_h * 0.095, cell.width(), cell_h * 0.075), item.subtitle, meta_font, MUTED)
+        # Selected title detail strip (click to open the full detail page).
         current = items[focus]
         detail = QRectF(content.left(), content.bottom() - detail_h, content.width(), detail_h)
-        self._panel(p, detail, fill=PANEL, border=BORDER, radius=12)
-        self._text(p, QRectF(detail.left() + 18, detail.top() + 10, detail.width() - 36, detail_h * 0.32), current.title, self._font(max(13, detail_h * 0.20), bold=True), WHITE)
-        self._text(p, QRectF(detail.left() + 18, detail.top() + 10 + detail_h * 0.30, detail.width() - 36, detail_h * 0.22), f"{current.meta}  ·  {current.subtitle}", self._font(max(9, detail_h * 0.125), bold=True), AMBER)
-        self._wrapped(p, QRectF(detail.left() + 18, detail.top() + 10 + detail_h * 0.54, detail.width() - 36, detail_h * 0.40), current.description, self._font(max(9, detail_h * 0.125)), MUTED)
+        self._add_hit("open_detail", detail)
+        self._panel(p, detail, fill=PANEL, border=AMBER if self._is_hover("open_detail") else BORDER, radius=12)
+        self._text(p, QRectF(detail.left() + 18, detail.top() + 8, detail.width() - 220, detail_h * 0.30), current.title, self._font(max(13, detail_h * 0.19), bold=True), WHITE)
+        meta_line = f"{current.meta}  ·  {current.subtitle}"
+        resume = float(current.extra.get("resume") or 0.0)
+        if resume > 0.0:
+            meta_line += f"  ·  RESUME {format_clock(resume)}"
+        self._text(p, QRectF(detail.left() + 18, detail.top() + 8 + detail_h * 0.28, detail.width() - 36, detail_h * 0.20), meta_line, self._font(max(9, detail_h * 0.115), bold=True), AMBER)
+        self._wrapped(p, QRectF(detail.left() + 18, detail.top() + 8 + detail_h * 0.50, detail.width() - 36, detail_h * 0.42), current.description, self._font(max(8.5, detail_h * 0.115)), MUTED)
+        self._pill(p, QRectF(detail.right() - 190, detail.top() + 12, 172, 26), "ENTER · DETAILS", chip_font, fill=AMBER, fg=BLACK)
+
+    def _draw_detail(self, p: QPainter, content: QRectF, t: float) -> None:
+        state = self.state
+        item = state.detail.get("item") if isinstance(state.detail, dict) else None
+        if item is None:
+            return
+        info = item.extra.get("info") if isinstance(item.extra, dict) else {}
+        poster_w = min(content.width() * 0.26, content.height() * 0.52)
+        poster_h = min(content.height() * 0.82, poster_w * 1.5)
+        poster_w = poster_h / 1.5
+        poster = QRectF(content.left() + 16, content.top() + 16, poster_w, poster_h)
+        self._panel(p, content, fill=PANEL, border=BORDER, radius=14)
+        self._image(p, poster, "poster", radius=10, path=str(item.extra.get("poster") or ""))
+        self._panel(p, poster, fill="transparent", border=AMBER, radius=10, width=1.5)
+        right_left = poster.right() + 26
+        text_w = max(100.0, content.right() - right_left - 20)
+        self._text(p, QRectF(right_left, content.top() + 18, text_w, 44), item.title, self._font(max(18, content.height() * 0.058), bold=True), WHITE)
+        series_line = str(info.get("series") or "")
+        if series_line and item.kind == "episode":
+            series_line = f"{series_line}  ·  S{int(info.get('season') or 0):02d}E{int(info.get('episode') or 0):02d}"
+        meta_bits = [part for part in (
+            series_line,
+            str(info.get("year") or ""),
+            f"★ {float(info.get('rating') or 0):.1f}" if float(info.get("rating") or 0) > 0 else "",
+            item.duration,
+            (", ".join(str(g).title() for g in (info.get("genres") or ()))) or "",
+            str(info.get("resolution") or ""),
+        ) if part]
+        self._text(p, QRectF(right_left, content.top() + 64, text_w, 26), "  ·  ".join(meta_bits), self._font(max(9, content.height() * 0.025), bold=True), AMBER)
+        progress = float(item.extra.get("progress") or 0.0)
+        resume = float(item.extra.get("resume") or 0.0)
+        desc_top = content.top() + 102
+        if progress > 0.0:
+            track = QRectF(right_left, desc_top, min(text_w, 520), 6)
+            p.fillRect(track, C("#262626"))
+            p.fillRect(QRectF(track.left(), track.top(), max(4.0, track.width() * min(1.0, progress)), 6), C(AMBER))
+            progress_text = f"WATCHED {int(round(progress * 100))}%" + (f"  ·  RESUME {format_clock(resume)}" if resume > 0 else "  ·  FINISHED" if progress >= 0.98 else "")
+            self._text(p, QRectF(right_left + min(text_w, 520) + 12, desc_top - 8, text_w - min(text_w, 520) - 12, 22), progress_text, self._font(max(8, content.height() * 0.021), bold=True), AMBER)
+            desc_top += 22
+        overview_rect = QRectF(right_left, desc_top, text_w, max(60.0, content.height() * 0.30))
+        self._wrapped(p, overview_rect, item.description, self._font(max(10, content.height() * 0.028)), IVORY, align_h=int(Qt.AlignmentFlag.AlignLeft), align_v=int(Qt.AlignmentFlag.AlignTop))
+        actions = state.detail_actions()
+        if actions:
+            action_h = max(38, content.height() * 0.085)
+            action_w = min(240.0, (text_w - 12 * (len(actions) - 1)) / max(1, len(actions)))
+            ay = content.bottom() - action_h - 34
+            ax = right_left
+            focus = int(state.detail_action_index)
+            for index, action in enumerate(actions):
+                rect = QRectF(ax, ay, action_w, action_h)
+                self._add_hit("detail_action", rect, index)
+                active = index == focus
+                hover = self._is_hover("detail_action", index)
+                self._pill(p, rect, action.get("label", ""), self._font(max(8, action_h * 0.27), bold=True),
+                           fill=AMBER if active else (CARD_HOVER if hover else "#171717"),
+                           fg=BLACK if active else IVORY, border="" if active else BORDER)
+                ax += action_w + 12
+        self._text(p, QRectF(right_left, content.bottom() - 26, text_w, 18), "ARROWS CHOOSE ACTION  ·  ENTER CONFIRM  ·  F FAVORITE  ·  ESC BACK", self._font(max(8, content.height() * 0.021), bold=True), MUTED)
+        source_line = "READ-ONLY R510 LIBRARY" if str(info.get("metadata_status") or "") else "PERSONAL CINEMA"
+        self._text(p, QRectF(poster.left(), poster.bottom() + 10, poster.width(), max(18.0, content.bottom() - poster.bottom() - 18)), source_line, self._font(max(8, content.height() * 0.020), bold=True), MUTED, align=int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop), elide=False)
 
     # -------------------------------------------------------------------- series
     def _draw_series(self, p: QPainter, content: QRectF, t: float) -> None:
@@ -1759,9 +1942,9 @@ class PrototypeWindow(QWidget):
         # Right panel: series hero plus episode list.
         self._panel(p, right, fill=PANEL, border=BORDER, radius=14)
         current_series = rows[focus]
-        hero_h = min(right.height() * 0.30, right.width() * 0.24)
+        hero_h = min(right.height() * 0.26, right.width() * 0.20)
         hero = QRectF(right.left() + 12, right.top() + 12, right.width() - 24, hero_h)
-        self._image(p, hero, "backdrop", radius=10)
+        self._image(p, hero, "backdrop", radius=10, path=str(current_series.extra.get("backdrop") or current_series.extra.get("poster") or ""))
         overlay_grad = QLinearGradient(QPointF(hero.left(), hero.top()), QPointF(hero.right(), hero.top()))
         overlay_grad.setColorAt(0.0, C(BLACK, 215))
         overlay_grad.setColorAt(0.7, C(BLACK, 80))
@@ -1775,13 +1958,30 @@ class PrototypeWindow(QWidget):
         self._panel(p, hero, fill="transparent", border=BORDER, radius=10)
         self._text(p, QRectF(hero.left() + 18, hero.top() + 10, hero.width() * 0.68, hero_h * 0.42), current_series.title, self._font(max(14, hero_h * 0.20), bold=True), WHITE)
         self._text(p, QRectF(hero.left() + 18, hero.top() + 10 + hero_h * 0.40, hero.width() * 0.68, hero_h * 0.28), current_series.subtitle, self._font(max(9, hero_h * 0.115), bold=True), AMBER)
-        self._text(p, QRectF(hero.left() + 18, hero.bottom() - hero_h * 0.26, hero.width() * 0.68, hero_h * 0.20), "UP/DOWN SERIES · LEFT/RIGHT EPISODE · ENTER PLAY", self._font(max(8, hero_h * 0.095), bold=True), IVORY)
+        self._text(p, QRectF(hero.left() + 18, hero.bottom() - hero_h * 0.26, hero.width() * 0.76, hero_h * 0.20), "UP/DOWN SERIES · [ ] SEASON · LEFT/RIGHT EPISODE · ENTER DETAILS", self._font(max(7, hero_h * 0.090), bold=True), IVORY)
 
         episodes = state.series_episode_items()
-        ep_top = hero.bottom() + 12
+        seasons = state.series_season_numbers()
+        season_top = hero.bottom() + 8
+        season_h = max(24, right.height() * 0.050)
+        sx = right.left() + 14
+        season_font = self._font(max(8, season_h * 0.50), bold=True)
+        for index, season in enumerate(seasons):
+            label = f"SEASON {int(season)}"
+            sw = QFontMetrics(season_font).horizontalAdvance(label) + 22
+            srect = QRectF(sx, season_top, sw, season_h)
+            selected_season = index == int(state.series_season_index)
+            self._add_hit("season_tab", srect, index)
+            self._pill(p, srect, label, season_font,
+                       fill=AMBER if selected_season else "#171717", fg=BLACK if selected_season else IVORY,
+                       border="" if selected_season else BORDER)
+            sx += sw + 6
+            if sx > right.right() - 70:
+                break
+        ep_top = season_top + season_h + 6
         ep_bottom = right.bottom() - 10
-        self._text(p, QRectF(right.left() + 16, ep_top, right.width() - 32, 26), f"EPISODES · {len(episodes)}", self._font(max(10, right.height() * 0.027), bold=True), AMBER)
-        ep_list_top = ep_top + 28
+        self._text(p, QRectF(right.left() + 16, ep_top, right.width() - 32, 24), f"SEASON {state.selected_series_season()} · {len(episodes)} EPISODES", self._font(max(9, right.height() * 0.024), bold=True), AMBER)
+        ep_list_top = ep_top + 26
         if not episodes:
             self._text(p, QRectF(right.left() + 16, ep_list_top, right.width() - 32, 40), "NO EPISODES AVAILABLE", self._font(max(10, right.height() * 0.028), bold=True), MUTED)
             return
@@ -1803,11 +2003,24 @@ class PrototypeWindow(QWidget):
             elif self._is_hover("episode_row", index):
                 self._panel(p, row, fill=CARD_HOVER, border=WHITE, radius=7, width=1)
             title_color = AMBER if selected else WHITE
-            self._text(p, QRectF(row.left() + 14, row.top(), row.width() * 0.74, row.height()), episode.title, self._font(max(10, ep_row_h * 0.34), bold=selected), title_color)
+            row_title = str(episode.extra.get("episode_title") or episode.title)
+            if episode.extra.get("favorite") or episode.id in state.favorites:
+                row_title = "★ " + row_title
+            resume = float(episode.extra.get("resume") or 0.0)
+            if resume > 0.0:
+                row_title += f"  ·  RESUME {format_clock(resume)}"
+            self._text(p, QRectF(row.left() + 14, row.top(), row.width() * 0.74, row.height()), row_title, self._font(max(10, ep_row_h * 0.34), bold=selected), title_color)
             self._text(p, QRectF(row.left() + row.width() * 0.74, row.top(), row.width() * 0.24 - 10, row.height()), episode.duration, self._font(max(9, ep_row_h * 0.27), bold=True), AMBER if selected else MUTED, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), elide=False)
+            progress = float(episode.extra.get("progress") or 0.0)
+            if progress > 0.0:
+                p.fillRect(QRectF(row.left() + 14, row.bottom() - 2, max(4.0, (row.width() - 28) * min(1.0, progress)), 2), C(AMBER))
         current_ep = episodes[ep_focus]
-        desc_h = max(26, right.height() * 0.07)
-        self._text(p, QRectF(right.left() + 16, right.bottom() - desc_h + 4, right.width() - 32, desc_h - 4), f"SELECTED: {current_ep.title}  |  {current_ep.meta}", self._font(max(8, right.height() * 0.024)), MUTED)
+        desc_h = max(30, right.height() * 0.075)
+        desc_text = f"{current_ep.title}  ·  {current_ep.meta}"
+        overview = str(current_ep.description or "").strip()
+        if overview and "No description is available" not in overview:
+            desc_text = f"{overview[:120]}  ·  {current_ep.meta}"
+        self._text(p, QRectF(right.left() + 16, right.bottom() - desc_h + 2, right.width() - 32, desc_h - 2), desc_text, self._font(max(8, right.height() * 0.023)), MUTED)
 
     # ------------------------------------------------------------------- youtube
     def _draw_youtube(self, p: QPainter, content: QRectF, t: float) -> None:

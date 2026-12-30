@@ -147,6 +147,9 @@ class NativeGuidePreview:
         self.engaged = False
         self._last_status = ""
         self._start_over = False
+        self._ondemand_mount: Any = None
+        self._ondemand_mount_key = ""
+        self._ondemand_mount_lock = threading.Lock()
         self._resolve_thread: Optional[threading.Thread] = None
         self._settings_store: Any = None
         self.settings: Any = None
@@ -271,6 +274,89 @@ class NativeGuidePreview:
         self._stop_player()
         self.surface.set_channel(None)
         self.surface.hide()
+        self._close_ondemand_mount()
+
+    def _close_ondemand_mount(self) -> None:
+        with self._ondemand_mount_lock:
+            mount = self._ondemand_mount
+            self._ondemand_mount = None
+            self._ondemand_mount_key = ""
+        if mount is not None:
+            try:
+                mount.unmount()
+            except Exception:
+                pass
+
+    def _ondemand_local_path(self, movie: Any, service: Any) -> str:
+        source = str(getattr(movie, "source", "") or "")
+        path = str(getattr(movie, "path", "") or "")
+        if source == "local":
+            return path if path and os.path.isfile(path) else ""
+        if source != "ssh":
+            return ""
+        cinema = getattr(self.state, "_cinema", None)
+        library = getattr(cinema, "library", None) if cinema is not None else None
+        if library is None:
+            return ""
+        try:
+            library.validate_remote_path(path)
+        except Exception:
+            return ""
+        host = str(getattr(getattr(library, "ssh_client", None), "host", "") or "r510")
+        root = str(getattr(library, "remote_root", "") or "/srv/storage/MBMovies/MBDownload")
+        mount_key = f"{host}:{root}"
+        with self._ondemand_mount_lock:
+            mount = self._ondemand_mount
+            if mount is None or self._ondemand_mount_key != mount_key:
+                old = mount
+                mount = None
+            else:
+                old = None
+        if old is not None:
+            try:
+                old.unmount()
+            except Exception:
+                pass
+        if mount is None:
+            from playback import SshfsMount
+
+            candidate = SshfsMount(host, root)
+            mounted = candidate.mount()
+            if not mounted:
+                return ""
+            with self._ondemand_mount_lock:
+                self._ondemand_mount = candidate
+                self._ondemand_mount_key = mount_key
+            mount = candidate
+        resolve = getattr(service, "resolve_local_path", None)
+        try:
+            if callable(resolve):
+                return str(resolve(movie, mount) or "")
+            return str(mount.local_path(path) or "")
+        except Exception:
+            return ""
+
+    def _resolve_ondemand(self, key: str, start_over: bool) -> Dict[str, Any]:
+        movie_id = key.split(":", 1)[1]
+        service = getattr(self.state, "ondemand", None)
+        if service is None:
+            return {"status": "On-demand library unavailable"}
+        movie = service.find(movie_id)
+        if movie is None:
+            return {"status": "Title is not in the catalog"}
+        path = self._ondemand_local_path(movie, service)
+        if not path or not os.path.isfile(path):
+            return {"status": "Title file is unavailable right now"}
+        from playback import PlaybackMedia
+
+        info = service.info(movie)
+        resume = 0.0 if start_over else float(service.resume_position(movie))
+        title = str(info.get("title") or getattr(movie, "title", "Program"))
+        duration = float(getattr(movie, "effective_duration", getattr(movie, "duration", 0.0)) or 0.0)
+        return {"media": PlaybackMedia(
+            kind="movie", title=title, source=path, start_position=resume,
+            duration=duration, movie_id=movie_id, schedule_key="ondemand",
+        )}
 
     def update(
         self, *, visible: bool, key: str = "", rect: Optional[QRect] = None,
@@ -449,6 +535,8 @@ class NativeGuidePreview:
     def _resolve(self, key: str, start_over: bool) -> Dict[str, Any]:
         import channels
 
+        if str(key).startswith("ondemand:"):
+            return self._resolve_ondemand(key, start_over)
         from channels import CINEMA_KEYS, LIVE_KEYS
         if key in LIVE_KEYS:
             from live_sources import resolve_channel_sources
