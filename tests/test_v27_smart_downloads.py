@@ -555,15 +555,22 @@ class SmartDownloadsStateAndQtTests(SmartDownloadsBase):
         state.go_section("downloads")
 
         def paint():
-            window.resize(1280, 720)
-            if not window.isVisible():
-                window.show()
-            window.raise_()
-            window.activateWindow()
-            window.setFocus()
-            app.processEvents()
-            window.repaint()
-            app.processEvents()
+            before = window._paint_count
+            deadline = time.monotonic() + 3.0
+            while True:
+                window.resize(1280, 720)
+                if not window.isVisible():
+                    window.show()
+                window.raise_()
+                window.activateWindow()
+                window.setFocus()
+                app.processEvents()
+                window.repaint()
+                app.processEvents()
+                if window._paint_count > before or time.monotonic() >= deadline:
+                    break
+                time.sleep(0.01)
+            self.assertGreater(window._paint_count, before, "window did not paint")
 
         def hit(kind, predicate=None):
             for hk, rect, payload in reversed(window._hit_regions):
@@ -622,18 +629,22 @@ class SmartDownloadsStateAndQtTests(SmartDownloadsBase):
         except Exception:
             pass
         try:
+            window._preview.surface.hide()
             window._preview.close()
         except Exception:
             pass
         try:
             window.close()
             window.hide()
+            window.deleteLater()
         except Exception:
             pass
         try:
             from PyQt6.QtWidgets import QApplication
             app = QApplication.instance()
             if app is not None:
+                from PyQt6.QtCore import QEvent
+                app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 app.processEvents()
         except Exception:
             pass

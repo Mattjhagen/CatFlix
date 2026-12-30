@@ -132,6 +132,8 @@ class PrototypeWindow(QWidget):
         self._live_preview_rect = QRect()
         self._playback_preview_rect = QRect()
         self._hit_regions: List[Tuple[str, QRectF, Any]] = []
+        self._focus_rects: Dict[str, QRectF] = {}
+        self._focus_rings: List[QRectF] = []
         self._hover: Optional[Tuple[str, Any]] = None
         self._last_pointer_activity = time.monotonic()
         self._cursor_hidden = False
@@ -153,6 +155,7 @@ class PrototypeWindow(QWidget):
         self._preview = NativeGuidePreview(self, state)
         self._apply_cursor()
         self._shot_path = ""
+        self._paint_count = 0
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._sync_timer()
@@ -254,7 +257,28 @@ class PrototypeWindow(QWidget):
 
     def resizeEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
+        self.state.set_viewport(self.width(), self.height())
         self._sync_preview()
+
+    def _register_focus(self, key: str, rect: Any) -> None:
+        if key:
+            self._focus_rects[str(key)] = QRectF(rect)
+
+    def _draw_focus_ring(self, p: QPainter, rect: Any, key: str = "", *, radius: float = 8.0) -> None:
+        """Draw the unmistakable amber focus outline around the focused control."""
+        if key:
+            self._register_focus(key, rect)
+        ring = QRectF(rect).adjusted(-4.0, -4.0, 4.0, 4.0)
+        self._focus_rings.append(ring)
+        p.save()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(C(BLACK, 220), 6.0))
+        p.drawRoundedRect(ring.adjusted(-2.0, -2.0, 2.0, 2.0), radius + 6.0, radius + 6.0)
+        pen = QPen(C(AMBER), 3.5)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        p.drawRoundedRect(ring, radius + 4.0, radius + 4.0)
+        p.restore()
 
     def _content_rect(self, w: float, h: float) -> QRectF:
         margin = max(18, int(w * 0.024))
@@ -488,9 +512,9 @@ class PrototypeWindow(QWidget):
                 mapping[qt_key] = logical
 
         if key == Qt.Key.Key_Tab:
-            state.key("prev_section" if mods & Qt.KeyboardModifier.ShiftModifier else "next_section")
+            state.key("prev_region" if mods & Qt.KeyboardModifier.ShiftModifier else "next_region")
         elif key == Qt.Key.Key_Backtab:
-            state.key("prev_section")
+            state.key("prev_region")
         elif Qt.Key.Key_0 <= key <= Qt.Key.Key_9:
             state.key(f"digit:{key - Qt.Key.Key_0}")
         elif key in mapping:
@@ -800,6 +824,18 @@ class PrototypeWindow(QWidget):
             state.play_selected_directly()
         elif kind in ("playback_stage", "play_pause"):
             self._toggle_fullscreen()
+        elif kind == "youtube_row":
+            state.focus_region = "content"
+            state.focus["youtube"] = int(payload)
+            state.select()
+        elif kind in ("story_row", "news_row", "myday_row", "vulnwatch_row", "screensaver_row"):
+            section_for_kind = {
+                "story_row": "stories", "news_row": "news", "myday_row": "myday",
+                "vulnwatch_row": "vulnwatch", "screensaver_row": "screensavers",
+            }[kind]
+            state.focus_region = "content"
+            state.set_focus(int(payload), section_for_kind)
+            state.select()
         self._after_key()
 
     def mouseMoveEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
@@ -839,6 +875,17 @@ class PrototypeWindow(QWidget):
             elif kind == "episode_row" and state.episode_index != payload:
                 state.episode_index = payload
                 changed = True
+            elif kind == "youtube_row" and state.focus_index("youtube") != payload:
+                state.focus["youtube"] = int(payload)
+                changed = True
+            elif kind in ("story_row", "news_row", "myday_row", "vulnwatch_row", "screensaver_row"):
+                section_for_kind = {
+                    "story_row": "stories", "news_row": "news", "myday_row": "myday",
+                    "vulnwatch_row": "vulnwatch", "screensaver_row": "screensavers",
+                }[kind]
+                if state.focus_index(section_for_kind) != payload:
+                    state.set_focus(int(payload), section_for_kind)
+                    changed = True
             elif kind == "settings_row" and state.setting_index != payload:
                 state.setting_index = payload
                 changed = True
@@ -926,22 +973,42 @@ class PrototypeWindow(QWidget):
             else:
                 state.key("select")
         elif kind == "live_row":
+            state.focus_region = "content"
             state.set_focus(payload, "live")
         elif kind == "poster":
             section, index = payload
             if state.section == section:
+                state.focus_region = "content"
                 state.set_focus(index, section)
         elif kind == "series_row":
+            state.focus_region = "content"
+            state.series_focus = "series"
             state.series_index = payload
             state.episode_index = 0
         elif kind == "episode_row":
+            state.focus_region = "content"
+            state.series_focus = "episodes"
             state.episode_index = payload
+        elif kind == "youtube_row":
+            state.focus_region = "content"
+            state.focus["youtube"] = int(payload)
+        elif kind == "youtube_search_prompt":
+            state.focus_region = "search"
+            state.open_keyboard_for_section()
+        elif kind in ("story_row", "news_row", "myday_row", "vulnwatch_row", "screensaver_row"):
+            state.focus_region = "content"
+            section_for_kind = {
+                "story_row": "stories", "news_row": "news", "myday_row": "myday",
+                "vulnwatch_row": "vulnwatch", "screensaver_row": "screensavers",
+            }[kind]
+            state.set_focus(int(payload), section_for_kind)
         elif kind == "keyboard_key":
             row_index, col_index, _key = payload
             state.keyboard["row"] = row_index
             state.keyboard["col"] = col_index
             state.key("select")
         elif kind == "settings_row":
+            state.focus_region = "settings"
             state.setting_index = payload
             state._activate_setting()
         elif kind == "control_menu_row":
@@ -952,23 +1019,40 @@ class PrototypeWindow(QWidget):
                 state.playback["controls_visible"] = not bool(state.playback.get("controls_visible", False))
                 self._playback_controls_visible = bool(state.playback.get("controls_visible", False))
         elif kind == "play_pause":
+            if state.overlay == "playback":
+                state.focus_region = "playback_controls"
+                state.playback_control_index = 0
             state.key("play_pause")
         elif kind == "volume_track":
             if state.playback:
+                state.focus_region = "playback_controls"
+                state.playback_control_index = 1
                 fraction = clamp((pos.x() - rect.left()) / max(1.0, rect.width()), 0.0, 1.0)
                 state.playback["volume"] = int(round(fraction * 100))
         elif kind == "subtitles":
+            if state.overlay == "playback":
+                state.focus_region = "playback_controls"
+                state.playback_control_index = 2
             state.key("subtitles")
         elif kind == "filter_chip":
+            state.focus_region = "filters"
+            state.bar_focus_index = state.catalog_bar_index(f"filter:{payload}")
             state.set_ondemand_filter(str(payload))
         elif kind == "genre_chip":
+            state.focus_region = "filters"
+            state.bar_focus_index = state.catalog_bar_index("genre")
             delta = -1 if pos.x() < rect.center().x() else 1
             state.cycle_ondemand_genre(delta)
+        elif kind == "search_chip":
+            state.focus_region = "search"
+            state.bar_focus_index = state.catalog_bar_index("search")
+            state.open_keyboard_for_section()
         elif kind == "season_tab":
             state.series_season_index = int(payload)
             state.episode_index = 0
             state._notify(f"SEASON {state.selected_series_season()}")
         elif kind == "detail_action":
+            state.focus_region = "detail"
             state.detail_action_index = int(payload)
             state._activate_detail_action()
         elif kind == "open_detail":
@@ -983,28 +1067,38 @@ class PrototypeWindow(QWidget):
         elif kind == "download_tab":
             if state.section != "downloads":
                 state.go_section("downloads")
+            state.focus_region = "downloads_tabs"
             state.set_downloads_tab(str(payload))
         elif kind == "download_row":
             payload_tab, payload_index = payload if isinstance(payload, (tuple, list)) else (state.downloads_tab, payload)
             if state.section == "downloads" and state.downloads_tab == str(payload_tab):
+                state.focus_region = "downloads_rows"
                 state.focus["downloads"] = int(payload_index)
                 state._activate_download_row()
         elif kind == "download_action":
             if state.section == "downloads":
+                state.focus_region = "downloads_actions"
+                actions = state.current_download_actions()
+                if str(payload) in actions:
+                    state.download_action_index = actions.index(str(payload))
                 state._downloads_action(str(payload))
         self._after_key()
 
     # ------------------------------------------------------------------- paint
     def paintEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        self._paint_count += 1
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         w, h = self.width(), self.height()
+        self.state.set_viewport(w, h)
         painter.fillRect(0, 0, w, h, C(BLACK))
         t = time.monotonic() - self._started
         state = self.state
         self._hit_regions = []
+        self._focus_rects = {}
+        self._focus_rings = []
         self._keyboard_rects = {}
         self._playback_controls = {}
         self._info_overlay_rect = QRectF()
@@ -1012,6 +1106,7 @@ class PrototypeWindow(QWidget):
         if state.overlay == "screensaver":
             self._preview.update(visible=False)
             self._draw_screensaver(painter, QRectF(0, 0, w, h), t)
+            state.register_focus_geometry(self._focus_rects)
             painter.end()
             return
 
@@ -1034,6 +1129,7 @@ class PrototypeWindow(QWidget):
                 self._draw_info_overlay(painter, full.adjusted(margin, header_h, -margin, -footer_h))
             self._draw_footer(painter, w, h)
             self._draw_notice(painter, w, h)
+            state.register_focus_geometry(self._focus_rects)
             painter.end()
             self._sync_preview()
             return
@@ -1074,6 +1170,7 @@ class PrototypeWindow(QWidget):
 
         self._draw_footer(painter, w, h)
         self._draw_notice(painter, w, h)
+        state.register_focus_geometry(self._focus_rects)
         painter.end()
         self._sync_preview()
 
@@ -1317,20 +1414,28 @@ class PrototypeWindow(QWidget):
         font = self._font(max(9, min(h * 0.0185, w * 0.0125)), bold=True)
         x = rect.left()
         self._nav_rects = []
-        for (section, label), cell_w in zip(labels, widths):
+        nav_region = self.state.focus_region == "nav"
+        for index, ((section, label), cell_w) in enumerate(zip(labels, widths)):
             cell = QRectF(x, rect.top() + nav_h * 0.16, cell_w, nav_h * 0.64)
             tab_rect = QRectF(x, rect.top(), cell_w, nav_h)
             self._nav_rects.append((section, tab_rect))
             self._add_hit("nav", tab_rect, section)
             active = section == self.state.section
+            focused = nav_region and int(self.state.nav_index) == index
             hovered = self._is_hover("nav", section)
             if active:
                 self._panel(p, cell, fill=AMBER, border="", radius=cell.height() / 2, width=0)
                 self._text(p, cell, label, font, BLACK, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
+            elif focused:
+                self._panel(p, cell, fill=AMBER_SOFT, border=AMBER, radius=cell.height() / 2, width=1.5)
+                self._text(p, cell, label, font, AMBER, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
             else:
                 if hovered:
                     self._panel(p, cell, fill=CARD_HOVER, border=AMBER, radius=cell.height() / 2, width=1)
                 self._text(p, cell, label, font, WHITE if hovered else MUTED, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
+            self._register_focus(f"nav:{section}", cell)
+            if focused:
+                self._draw_focus_ring(p, cell, f"nav:{section}", radius=cell.height() / 2)
             x += cell_w + gap
 
     def _draw_footer(self, p: QPainter, w: int, h: int) -> None:
@@ -1697,6 +1802,7 @@ class PrototypeWindow(QWidget):
             selected = index == focus
             row = QRectF(left.left() + 8, rows_top + slot * row_h, left.width() - 16, row_h - 4)
             self._add_hit("live_row", row, index)
+            self._register_focus(f"content:live:{index}", row)
             hovered = self._is_hover("live_row", index)
             if selected:
                 self._panel(p, row, fill=AMBER, border="", radius=8, width=0)
@@ -1705,6 +1811,8 @@ class PrototypeWindow(QWidget):
                 if hovered:
                     self._panel(p, row, fill=CARD_HOVER, border=AMBER, radius=8, width=1)
                 title_color, meta_color, num_color = WHITE, MUTED, AMBER
+            if selected and state.focus_region == "content" and state.overlay is None:
+                self._draw_focus_ring(p, row, f"content:live:{index}", radius=8)
             number = f"CH {item.number.zfill(2)}"
             num_rect = QRectF(row.left() + 12, row.top(), row.width() * 0.16, row.height())
             self._text(p, num_rect, number, num_font, num_color, elide=False)
@@ -1771,26 +1879,52 @@ class PrototypeWindow(QWidget):
         self._text(p, QRectF(content.left(), content.top(), content.width() * 0.56, header_h), f"{title}  ·  {len(items)} {noun}", self._font(content.height() * 0.031, bold=True), AMBER)
         if query:
             self._text(p, QRectF(content.left() + content.width() * 0.56, content.top(), content.width() * 0.44, header_h), f"SEARCH: {query.upper()}  /  CLEAR WITH /", self._font(max(9, content.height() * 0.022), bold=True), IVORY, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
-        # Filter chips (mouse clickable) and genre selector.
+        # Filter chips, search chip and genre selector (mouse clickable).
         chip_font = self._font(max(8, content.height() * 0.022), bold=True)
         cx = content.left()
         chip_y = content.top() + header_h + 2
         chip_h = chips_h - 8
+        bar_region = state.section == section and state.focus_region in ("filters", "search")
+        focused_bar_key = state.current_filter_bar_key() if bar_region else ""
         for key, label in state.ondemand_filter_options():
             width = QFontMetrics(chip_font).horizontalAdvance(label) + 22
             rect = QRectF(cx, chip_y, width, chip_h)
             active = state.ondemand_filter == key
+            focused = focused_bar_key == f"filter:{key}"
             self._add_hit("filter_chip", rect, key)
+            self._register_focus(f"filter:{key}", rect)
             self._pill(p, rect, label, chip_font,
-                       fill=AMBER if active else (CARD_HOVER if self._is_hover("filter_chip", key) else "#171717"),
-                       fg=BLACK if active else IVORY, border="" if active else BORDER)
+                       fill=AMBER if active else (AMBER_SOFT if focused else (CARD_HOVER if self._is_hover("filter_chip", key) else "#171717")),
+                       fg=BLACK if active else (AMBER if focused else IVORY), border=AMBER if focused else ("" if active else BORDER))
+            if focused:
+                self._draw_focus_ring(p, rect, f"filter:{key}", radius=rect.height() / 2)
             cx += width + 6
         genre_label = state.ondemand_genre.title() if state.ondemand_genre else "ALL"
         genre_w = max(170.0, content.width() * 0.17)
         genre_rect = QRectF(content.right() - genre_w, chip_y, genre_w, chip_h)
+        search_label = "SEARCH"
+        search_w = min(
+            QFontMetrics(chip_font).horizontalAdvance(search_label) + 22,
+            max(56.0, genre_rect.left() - 6 - cx),
+        )
+        search_rect = QRectF(cx, chip_y, max(1.0, search_w), chip_h)
+        search_focused = focused_bar_key == "search"
+        self._add_hit("search_chip", search_rect)
+        self._register_focus("search", search_rect)
+        self._pill(p, search_rect, search_label, chip_font,
+                   fill=AMBER if search_focused else (CARD_HOVER if self._is_hover("search_chip") else "#171717"),
+                   fg=BLACK if search_focused else (IVORY if not state.library_query.strip() else AMBER),
+                   border=AMBER if search_focused or state.library_query.strip() else BORDER)
+        if search_focused:
+            self._draw_focus_ring(p, search_rect, "search", radius=chip_h / 2)
+        genre_focused = focused_bar_key == "genre"
         self._add_hit("genre_chip", genre_rect)
+        self._register_focus("genre", genre_rect)
         self._pill(p, genre_rect, f"‹ GENRE · {genre_label.upper()} ›", chip_font,
-                   fill="#171717", fg=AMBER, border=AMBER if state.ondemand_genre else BORDER)
+                   fill=AMBER if genre_focused else "#171717", fg=BLACK if genre_focused else AMBER,
+                   border=AMBER if genre_focused or state.ondemand_genre else BORDER)
+        if genre_focused:
+            self._draw_focus_ring(p, genre_rect, "genre", radius=chip_h / 2)
         if not items:
             self._panel(p, content.adjusted(0, header_h + chips_h + 6, 0, 0), fill=PANEL, border=BORDER, radius=14)
             self._wrapped(p, content.adjusted(40, header_h + chips_h + 50, -40, -50), f"NO {noun} MATCH THIS FILTER.\nPRESS B TO CHANGE FILTER · [ ] GENRE · S TO SEARCH.", self._font(content.height() * 0.045, bold=True), MUTED, align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignVCenter))
@@ -1826,6 +1960,9 @@ class PrototypeWindow(QWidget):
                 self._panel(p, poster, fill="transparent", border=WHITE, radius=9, width=2)
             else:
                 self._panel(p, poster, fill="transparent", border=BORDER, radius=9, width=1)
+            self._register_focus(f"content:{section}:{index}", poster)
+            if selected and state.focus_region == "content":
+                self._draw_focus_ring(p, poster, f"content:{section}:{index}", radius=9)
             if item.duration:
                 self._pill(p, QRectF(poster.right() - 58, poster.bottom() - 26, 50, 18), item.duration, self._font(max(7, cell_h * 0.055), bold=True), fill="#060606", fg=AMBER, border=BORDER)
             favorite = bool(item.extra.get("favorite")) or item.id in state.favorites
@@ -1879,10 +2016,14 @@ class PrototypeWindow(QWidget):
             width = QFontMetrics(chip_font).horizontalAdvance(label) + 22
             rect = QRectF(cx, chip_y, width, chip_h)
             active = key == tab
+            focused = active and state.focus_region == "downloads_tabs"
             self._add_hit("download_tab", rect, key)
+            self._register_focus(f"download_tab:{key}", rect)
             self._pill(p, rect, label, chip_font,
                        fill=AMBER if active else (CARD_HOVER if self._is_hover("download_tab", key) else "#171717"),
                        fg=BLACK if active else IVORY, border="" if active else BORDER)
+            if focused:
+                self._draw_focus_ring(p, rect, f"download_tab:{key}", radius=rect.height() / 2)
             cx += width + 6
         list_top = content.top() + header_h + tabs_h + 6
         gap = max(14, content.width() * 0.014)
@@ -1917,10 +2058,13 @@ class PrototypeWindow(QWidget):
                 selected = index == focus
                 row = QRectF(left.left() + 8, rows_top + slot * row_h, left.width() - 16, row_h - 5)
                 self._add_hit("download_row", row, (tab, index))
+                self._register_focus(f"download_row:{index}", row)
                 if selected:
                     self._panel(p, row, fill=AMBER, border="", radius=8, width=0)
                 elif self._is_hover("download_row", (tab, index)):
                     self._panel(p, row, fill=CARD_HOVER, border=AMBER, radius=8, width=1)
+                if selected and state.focus_region == "downloads_rows":
+                    self._draw_focus_ring(p, row, f"download_row:{index}", radius=8)
                 fg = BLACK if selected else WHITE
                 sub_fg = "#2B1F0C" if selected else MUTED
                 meta_fg = "#2B1F0C" if selected else AMBER
@@ -1943,7 +2087,10 @@ class PrototypeWindow(QWidget):
                 width = QFontMetrics(btn_font).horizontalAdvance(label) + 26
                 rect = QRectF(inner.left(), right.bottom() - 48, width, max(26.0, min(34.0, content.height() * 0.045)))
                 self._add_hit("download_action", rect, "refresh")
+                self._register_focus("download_action:refresh", rect)
                 self._pill(p, rect, label, btn_font, fill=AMBER, fg=BLACK)
+                if state.focus_region == "downloads_actions":
+                    self._draw_focus_ring(p, rect, "download_action:refresh", radius=rect.height() / 2)
             return
         current = items[focus]
         action_y = right.bottom() - 48
@@ -2038,17 +2185,21 @@ class PrototypeWindow(QWidget):
         ax = inner.left()
         ay = action_y
         btn_font = self._font(max(8.5, content.height() * 0.020), bold=True)
-        for action_id, label in actions:
+        for action_index, (action_id, label) in enumerate(actions):
             width = QFontMetrics(btn_font).horizontalAdvance(label) + 26
             rect = QRectF(ax, ay, width, max(26.0, min(34.0, content.height() * 0.045)))
             if ax + width > inner.right():
                 break
             self._add_hit("download_action", rect, action_id)
+            self._register_focus(f"download_action:{action_id}", rect)
+            focused = state.focus_region == "downloads_actions" and int(state.download_action_index) == action_index
             hovered = self._is_hover("download_action", action_id)
             self._pill(p, rect, label, btn_font,
-                       fill=AMBER if (action_id == "primary" or hovered) else "#171717",
-                       fg=BLACK if (action_id == "primary" or hovered) else IVORY,
-                       border="" if action_id == "primary" else BORDER)
+                       fill=AMBER if (action_id == "primary" or hovered or focused) else "#171717",
+                       fg=BLACK if (action_id == "primary" or hovered or focused) else IVORY,
+                       border="" if (action_id == "primary" or focused) else BORDER)
+            if focused:
+                self._draw_focus_ring(p, rect, f"download_action:{action_id}", radius=rect.height() / 2)
             ax += width + 8
 
     def _draw_detail(self, p: QPainter, content: QRectF, t: float) -> None:
@@ -2106,6 +2257,9 @@ class PrototypeWindow(QWidget):
                 self._pill(p, rect, action.get("label", ""), self._font(max(8, action_h * 0.27), bold=True),
                            fill=AMBER if active else (CARD_HOVER if hover else "#171717"),
                            fg=BLACK if active else IVORY, border="" if active else BORDER)
+                self._register_focus(f"detail:{index}", rect)
+                if active and state.focus_region == "detail":
+                    self._draw_focus_ring(p, rect, f"detail:{index}", radius=rect.height() / 2)
                 ax += action_w + 12
         self._text(p, QRectF(right_left, content.bottom() - 26, text_w, 18), "ARROWS CHOOSE ACTION  ·  ENTER CONFIRM  ·  F FAVORITE  ·  ESC BACK", self._font(max(8, content.height() * 0.021), bold=True), MUTED)
         source_line = "READ-ONLY R510 LIBRARY" if str(info.get("metadata_status") or "") else "PERSONAL CINEMA"
@@ -2140,10 +2294,13 @@ class PrototypeWindow(QWidget):
             selected = index == focus
             row = QRectF(left.left() + 8, rows_top + slot * row_h, left.width() - 16, row_h - 5)
             self._add_hit("series_row", row, index)
+            self._register_focus(f"content:series:{index}", row)
             if selected:
                 self._panel(p, row, fill=AMBER, border="", radius=8, width=0)
             elif self._is_hover("series_row", index):
                 self._panel(p, row, fill=CARD_HOVER, border=AMBER, radius=8, width=1)
+            if selected and state.focus_region == "content" and state.series_focus == "series":
+                self._draw_focus_ring(p, row, f"content:series:{index}", radius=8)
             self._text(p, QRectF(row.left() + 12, row.top() + row.height() * 0.12, row.width() * 0.76, row.height() * 0.46), item.title, self._font(max(11, row_h * 0.31), bold=True), BLACK if selected else WHITE)
             self._text(p, QRectF(row.left() + 12, row.top() + row.height() * 0.57, row.width() * 0.82, row.height() * 0.32), item.subtitle, self._font(max(9, row_h * 0.22)), "#2B1F0C" if selected else MUTED)
             if item.id in state.favorites:
@@ -2207,11 +2364,14 @@ class PrototypeWindow(QWidget):
             selected = index == ep_focus
             row = QRectF(right.left() + 12, ep_list_top + slot * ep_row_h, right.width() - 24, ep_row_h - 4)
             self._add_hit("episode_row", row, index)
+            self._register_focus(f"content:episode:{index}", row)
             if selected:
                 self._panel(p, row, fill="#241B0D", border=AMBER, radius=7, width=1.5)
                 p.fillRect(QRectF(row.left(), row.top() + 4, 4, row.height() - 8), C(AMBER))
             elif self._is_hover("episode_row", index):
                 self._panel(p, row, fill=CARD_HOVER, border=WHITE, radius=7, width=1)
+            if selected and state.focus_region == "content" and state.series_focus == "episodes":
+                self._draw_focus_ring(p, row, f"content:episode:{index}", radius=7)
             title_color = AMBER if selected else WHITE
             row_title = str(episode.extra.get("episode_title") or episode.title)
             if episode.extra.get("favorite") or episode.id in state.favorites:
@@ -2245,11 +2405,14 @@ class PrototypeWindow(QWidget):
         x = content.left()
         for index, ((_key, label), cell_w) in enumerate(zip(YT_TABS, widths)):
             cell = QRectF(x, content.top(), cell_w, tabs_h * 0.78)
-            if index == state.yt_tab:
-                self._panel(p, cell, fill=AMBER, border="", radius=cell.height() / 2, width=0)
-                self._text(p, cell, label, font, BLACK, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
-            else:
-                self._text(p, cell, label, font, MUTED, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
+            focused_tab = index == state.yt_tab and state.focus_region == "filters"
+            self._register_focus(f"youtube_tab:{index}", cell)
+            self._pill(p, cell, label, font,
+                       fill=AMBER if index == state.yt_tab else (AMBER_SOFT if focused_tab else "transparent"),
+                       fg=BLACK if index == state.yt_tab else (AMBER if focused_tab else MUTED),
+                       border=AMBER if focused_tab else "")
+            if focused_tab:
+                self._draw_focus_ring(p, cell, f"youtube_tab:{index}", radius=cell.height() / 2)
             x += cell_w + gap
         body_top = content.top() + tabs_h + 4
         body = QRectF(content.left(), body_top, content.width(), content.height() - tabs_h - 4)
@@ -2267,6 +2430,7 @@ class PrototypeWindow(QWidget):
         first = items[focus]
         if first.kind == "youtube_info":
             self._draw_youtube_prompt(p, left, first)
+            self._add_hit("youtube_search_prompt", left)
         else:
             row_h = max(64, min(92, (left.height() - 16) / 5.2))
             visible = max(1, int((left.height() - 16) // row_h))
@@ -2281,8 +2445,12 @@ class PrototypeWindow(QWidget):
                 item = items[index]
                 selected = index == focus
                 row = QRectF(left.left() + 8, left.top() + 8 + slot * row_h, left.width() - 16, row_h - 5)
+                self._add_hit("youtube_row", row, index)
+                self._register_focus(f"content:youtube:{index}", row)
                 if selected:
                     self._panel(p, row, fill="#241B0D", border=AMBER, radius=8, width=1.5)
+                if selected and state.focus_region == "content":
+                    self._draw_focus_ring(p, row, f"content:youtube:{index}", radius=8)
                 thumb_w = row_h * 1.55
                 thumb = QRectF(row.left() + 8, row.top() + 6, thumb_w, row.height() - 12)
                 self._image(p, thumb, "thumb", radius=6)
@@ -2404,8 +2572,12 @@ class PrototypeWindow(QWidget):
             item = items[index]
             selected = index == focus
             row = QRectF(left.left() + 8, left.top() + header_h + 6 + slot * row_h, left.width() - 16, row_h - 5)
+            self._add_hit("story_row", row, index)
+            self._register_focus(f"content:stories:{index}", row)
             if selected:
                 self._panel(p, row, fill=AMBER, border="", radius=8, width=0)
+            if selected and state.focus_region == "content":
+                self._draw_focus_ring(p, row, f"content:stories:{index}", radius=8)
             badge_font = self._font(max(7, row_h * 0.17), bold=True)
             badge_w = QFontMetrics(badge_font).horizontalAdvance(item.badge) + 18
             self._pill(p, QRectF(row.left() + 10, row.top() + 5, badge_w, 17), item.badge, badge_font, fill=BLACK if selected else "#171717", fg=AMBER if selected else IVORY, border="" if selected else BORDER)
@@ -2470,8 +2642,12 @@ class PrototypeWindow(QWidget):
             item = items[index]
             selected = index == focus
             row = QRectF(left.left() + 8, rows_top + slot * row_h, left.width() - 16, row_h - 5)
+            self._add_hit("news_row", row, index)
+            self._register_focus(f"content:news:{index}", row)
             if selected:
                 self._panel(p, row, fill=AMBER, border="", radius=8, width=0)
+            if selected and state.focus_region == "content":
+                self._draw_focus_ring(p, row, f"content:news:{index}", radius=8)
             self._text(p, QRectF(row.left() + 10, row.top() + row.height() * 0.08, row.width() - 20, row.height() * 0.28), item.subtitle, self._font(max(8, row_h * 0.20), bold=True), "#2B1F0C" if selected else AMBER)
             self._text(p, QRectF(row.left() + 10, row.top() + row.height() * 0.35, row.width() - 20, row.height() * 0.42), item.title, self._font(max(10, row_h * 0.27), bold=True), BLACK if selected else WHITE)
             self._text(p, QRectF(row.left() + 10, row.top() + row.height() * 0.76, row.width() - 20, row.height() * 0.20), item.meta, self._font(max(8, row_h * 0.18)), "#2B1F0C" if selected else DIM)
@@ -2530,8 +2706,12 @@ class PrototypeWindow(QWidget):
             item = items[index]
             selected = index == focus
             row = QRectF(left.left() + 8, rows_top + slot * row_h, left.width() - 16, row_h - 6)
+            self._add_hit("myday_row", row, index)
+            self._register_focus(f"content:myday:{index}", row)
             if selected:
                 self._panel(p, row, fill="#241B0D", border=AMBER, radius=8, width=1.5)
+            if selected and state.focus_region == "content":
+                self._draw_focus_ring(p, row, f"content:myday:{index}", radius=8)
             task = item.extra.get("task", {}) if isinstance(item.extra, dict) else {}
             checked = bool(task.get("done", False))
             box_size = max(16.0, row.height() * 0.32)
@@ -2586,7 +2766,11 @@ class PrototypeWindow(QWidget):
             for index, item in enumerate(items[:3]):
                 selected = index == focus
                 row = QRectF(panel.left() + 20, rows_top + index * (row_h + 8), panel.width() - 40, row_h)
+                self._add_hit("vulnwatch_row", row, index)
+                self._register_focus(f"content:vulnwatch:{index}", row)
                 self._panel(p, row, fill="#241B0D" if selected else "#0A0A0A", border=AMBER if selected else BORDER, radius=10, width=1.5 if selected else 1)
+                if selected and state.focus_region == "content":
+                    self._draw_focus_ring(p, row, f"content:vulnwatch:{index}", radius=10)
                 badge_font = self._font(max(7.5, row_h * 0.16), bold=True)
                 badge_w = QFontMetrics(badge_font).horizontalAdvance(item.badge) + 20
                 self._pill(p, QRectF(row.left() + 12, row.top() + 10, badge_w, 20), item.badge, badge_font, fill=AMBER if selected else "#171717", fg=BLACK if selected else IVORY, border="" if selected else BORDER)
@@ -2621,6 +2805,9 @@ class PrototypeWindow(QWidget):
                     self._panel(p, cell, fill=AMBER, border="", radius=8, width=0)
                 elif self._is_hover("settings_row", index):
                     self._panel(p, cell, fill=CARD_HOVER, border=AMBER, radius=8, width=1.4)
+                self._register_focus(f"settings:{index}", cell)
+                if selected and state.focus_region == "settings":
+                    self._draw_focus_ring(p, cell, f"settings:{index}", radius=8)
                 label_font = self._font(max(9, min(row_h * 0.31, 19)), bold=True)
                 self._text(p, QRectF(cell.left() + 12, cell.top(), cell.width() * 0.55 - 12, cell.height()), row["label"], label_font, BLACK if selected else WHITE)
                 value_color = "#1F1608" if selected else AMBER
@@ -2669,8 +2856,12 @@ class PrototypeWindow(QWidget):
         for index, item in enumerate(items):
             selected = index == focus
             row = QRectF(left.left() + 8, left.top() + header_h + 8 + index * row_h, left.width() - 16, row_h - 5)
+            self._add_hit("screensaver_row", row, index)
+            self._register_focus(f"content:screensavers:{index}", row)
             if selected:
                 self._panel(p, row, fill=AMBER, border="", radius=8, width=0)
+            if selected and state.focus_region == "content":
+                self._draw_focus_ring(p, row, f"content:screensavers:{index}", radius=8)
             self._text(p, QRectF(row.left() + 12, row.top() + row.height() * 0.18, row.width() - 24, row.height() * 0.44), item.title, self._font(max(11, row_h * 0.32), bold=True), BLACK if selected else WHITE)
             self._text(p, QRectF(row.left() + 12, row.top() + row.height() * 0.58, row.width() - 24, row.height() * 0.30), item.subtitle, self._font(max(8, row_h * 0.21)), "#2B1F0C" if selected else MUTED)
         self._panel(p, right, fill=PANEL, border=BORDER, radius=14)
@@ -2724,7 +2915,10 @@ class PrototypeWindow(QWidget):
         filter_rect = QRectF(outer.right() - filter_w - pad, outer.top() + 5, filter_w, header_h - 10)
         self._add_hit("guide_filter", filter_rect)
         filter_fill = "#3A2A12" if state.guide_focus_zone == "filter" else ("#2A2A2E" if self._is_hover("guide_filter") else "#19191C")
-        self._pill(p, filter_rect, f"‹  {state.guide_category_label().title()}  ›", self._font(max(10, outer.height() * 0.024), bold=True), fill=filter_fill, fg="#E4B35B", border=AMBER if self._is_hover("guide_filter") else "")
+        self._pill(p, filter_rect, f"‹  {state.guide_category_label().title()}  ›", self._font(max(10, outer.height() * 0.024), bold=True), fill=filter_fill, fg="#E4B35B", border=AMBER if state.guide_focus_zone == "filter" else "")
+        self._register_focus("guide:filter", filter_rect)
+        if state.guide_focus_zone == "filter":
+            self._draw_focus_ring(p, filter_rect, "guide:filter", radius=filter_rect.height() / 2)
         fixture_label = str(getattr(state, "guide_screenshot_fixture", "") or "")
         if fixture_label:
             self._pill(p, QRectF(outer.left() + pad + 150, outer.top() + 7, min(outer.width() * 0.45, 380), header_h - 14), fixture_label, self._font(max(8, outer.height() * 0.018), bold=True), fill="#19191C", fg="#E4B35B", border="")
@@ -2778,11 +2972,14 @@ class PrototypeWindow(QWidget):
             row_rect = QRectF(grid.left() + 6, y + 1, grid.width() - 12, max(1, row_h - 3))
             self._add_hit("guide_row", row_rect, idx)
             hovered = self._is_hover("guide_row", idx) or self._is_hover("guide_program", (idx, None))
+            self._register_focus(f"guide:row:{idx}", row_rect)
             if selected:
                 self._panel(p, row_rect, fill="#2B2114", border="#E4B35B", radius=7, width=1.4)
                 p.fillRect(QRectF(row_rect.left(), row_rect.top() + 5, 4, row_rect.height() - 10), C("#E4B35B"))
             elif hovered:
                 self._panel(p, row_rect, fill="#1F1B14", border="#7A5A28", radius=7, width=1)
+            if selected and state.guide_focus_zone in ("channels", "programs"):
+                self._draw_focus_ring(p, row_rect, f"guide:row:{idx}", radius=7)
             # Original station identity: a compact monogram built from registry data.
             logo_d = min(30, row_rect.height() * 0.56)
             logo = QRectF(row_rect.left() + 9, row_rect.center().y() - logo_d / 2, logo_d, logo_d)
@@ -2830,6 +3027,8 @@ class PrototypeWindow(QWidget):
                 if selected and state.guide_focus_zone != "programs" and segment_index == current_segment:
                     state.guide_program_index = current_segment
                 self._panel(p, block, fill="#503817" if is_focused else ("#3A3124" if hovered_block else "#28282B"), border=AMBER if is_focused else ("#E4B35B" if hovered_block else ""), radius=5, width=2.4 if is_focused else (1.4 if hovered_block else 0))
+                if is_focused:
+                    self._draw_focus_ring(p, block, f"guide:program:{idx}:{segment_index}", radius=5)
                 text_rect = block.adjusted(8 if is_focused else 7, 0, -5, 0)
                 label = "Schedule unavailable" if str(getattr(program, "source", "")) in ("cinema-empty", "virtual-unavailable") else str(getattr(program, "title", "Program"))
                 self._text(p, text_rect, label, self._font(max(9, row_rect.height() * 0.27), bold=is_focused or (selected and segment_index == current_segment)), "#FFFFFF" if is_focused else "#EAEAEA", elide=True)
@@ -3006,6 +3205,8 @@ class PrototypeWindow(QWidget):
             fill = "#E4B35B" if selected_action or selected_channel or hovered_action else "#28282B"
             fg = "#0D0D0F" if selected_action or selected_channel or hovered_action else "#F4F4F5"
             self._pill(p, button, label, self._font(max(8, info.height() * 0.018), bold=True), fill=fill, fg=fg, border="")
+            if selected_action:
+                self._draw_focus_ring(p, button, f"guide:action:{action_index}", radius=button.height() / 2)
 
     def _draw_keyboard(self, p: QPainter, content: QRectF) -> None:
         state = self.state
@@ -3053,6 +3254,7 @@ class PrototypeWindow(QWidget):
                     self._panel(p, cell, fill=CARD_HOVER, border=AMBER, radius=7, width=1.4)
                 if focused:
                     self._panel(p, cell, fill=AMBER, border="", radius=7, width=0)
+                    self._draw_focus_ring(p, cell, f"keyboard:{r}:{c}", radius=7)
                     self._text(p, cell, key, key_font, BLACK, align=int(Qt.AlignmentFlag.AlignCenter), elide=False)
                 else:
                     special = key in ("SEARCH", "CANCEL", "CLEAR", "BACKSPACE")
@@ -3077,6 +3279,7 @@ class PrototypeWindow(QWidget):
             cell = QRectF(panel.left() + 16, rows_top + index * row_h, panel.width() - 32, row_h - 6)
             if selected:
                 self._panel(p, cell, fill="#241B0D", border=AMBER, radius=8, width=1.4)
+                self._draw_focus_ring(p, cell, f"remotes:{index}", radius=8)
             box = QRectF(cell.left() + 12, cell.center().y() - 11, 22, 22)
             self._check_box(p, box, bool(row["enabled"]), AMBER, BLACK)
             self._text(p, QRectF(box.right() + 12, cell.top() + 2, cell.width() * 0.60, cell.height() * 0.55), row["name"], self._font(max(10, row_h * 0.30), bold=True), WHITE)
@@ -3105,6 +3308,7 @@ class PrototypeWindow(QWidget):
             if selected:
                 self._panel(p, cell, fill="#2B2114", border=AMBER, radius=8, width=1.6)
                 p.fillRect(QRectF(cell.left(), cell.top() + 4, 4, cell.height() - 8), C(AMBER))
+                self._draw_focus_ring(p, cell, f"control_menu:{index}", radius=8)
             elif self._is_hover("control_menu_row", index):
                 self._panel(p, cell, fill=CARD_HOVER, border=WHITE, radius=8, width=1.2)
             label_font = self._font(max(9, min(15, row_h * 0.36)), bold=True)
@@ -3132,6 +3336,7 @@ class PrototypeWindow(QWidget):
             cell = QRectF(panel.left() + 18, rows_top + index * row_h, panel.width() - 36, row_h - 6)
             if selected:
                 self._panel(p, cell, fill="#2B2114", border=AMBER, radius=9, width=1.5)
+                self._draw_focus_ring(p, cell, f"remote_map:{index}", radius=9)
             self._text(p, QRectF(cell.left() + 16, cell.top(), cell.width() * 0.42, cell.height()), row["label"], self._font(max(10, row_h * 0.28), bold=True), WHITE if selected else IVORY)
             value_color = AMBER if selected else "#C7C7CC"
             self._text(p, QRectF(cell.left() + cell.width() * 0.42, cell.top(), cell.width() * 0.44, cell.height()), row["value"], self._font(max(9, row_h * 0.25), bold=True), value_color, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
@@ -3157,6 +3362,9 @@ class PrototypeWindow(QWidget):
         back_rect = QRectF(w - margin - back_w, header_h * 0.28, back_w, header_h * 0.36)
         self._add_hit("back", back_rect)
         self._pill(p, back_rect, "ESC BACK", back_font, fill=AMBER if self._is_hover("back") else "#171717", fg=BLACK if self._is_hover("back") else IVORY, border=BORDER)
+        self._register_focus("playback:back", back_rect)
+        if state.focus_region == "playback_controls" and int(state.playback_control_index) == 3:
+            self._draw_focus_ring(p, back_rect, "playback:back", radius=back_rect.height() / 2)
         note = str(pb.get("note") or "")
         if note:
             self._text(p, QRectF(margin, header_h + 2, w - margin * 2, max(20, h * 0.032)), note, self._font(max(8.5, h * 0.019)), MUTED, align=int(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter))
@@ -3253,6 +3461,9 @@ class PrototypeWindow(QWidget):
         play_rect = QRectF(controls.left() + 4, controls.top(), 116, controls.height())
         self._add_hit("play_pause", play_rect)
         self._playback_controls["play_pause"] = play_rect
+        self._register_focus("playback:play_pause", play_rect)
+        if state.focus_region == "playback" or (state.focus_region == "playback_controls" and int(state.playback_control_index) == 0):
+            self._draw_focus_ring(p, play_rect, "playback:play_pause", radius=6)
         # Play/pause icon.
         paused = bool(pb.get("paused", False))
         if paused:
@@ -3269,6 +3480,9 @@ class PrototypeWindow(QWidget):
         volume_hit = QRectF(vtrack.left() - 6, controls.top(), vtrack.width() + 12, controls.height())
         self._add_hit("volume_track", volume_hit)
         self._playback_controls["volume_track"] = volume_hit
+        self._register_focus("playback:volume_track", volume_hit)
+        if state.focus_region == "playback_controls" and int(state.playback_control_index) == 1:
+            self._draw_focus_ring(p, volume_hit, "playback:volume_track", radius=6)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(C("#262626")))
         p.drawRoundedRect(vtrack, 2, 2)
@@ -3279,6 +3493,9 @@ class PrototypeWindow(QWidget):
         cc_rect = QRectF(controls.right() - 238, controls.top() + 2, 80, controls.height() - 4)
         self._add_hit("subtitles", cc_rect)
         self._pill(p, cc_rect, "CC ON" if subs_on else "CC OFF", bar_font, fill=AMBER if subs_on or self._is_hover("subtitles") else "#171717", fg=BLACK if subs_on or self._is_hover("subtitles") else MUTED, border="" if subs_on else BORDER)
+        self._register_focus("playback:subtitles", cc_rect)
+        if state.focus_region == "playback_controls" and int(state.playback_control_index) == 2:
+            self._draw_focus_ring(p, cc_rect, "playback:subtitles", radius=6)
         remote_hint = "TOP MENU · LONG GUIDE" if pb.get("controls_visible") else "NOTE: PHASE 4 / 5"
         self._pill(p, QRectF(controls.right() - 148, controls.top() + 2, 148, controls.height() - 4), remote_hint, self._font(max(7, h * 0.014), bold=True), fill="#171717", fg=AMBER if pb.get("controls_visible") else MUTED, border=BORDER)
 

@@ -42,9 +42,16 @@ class MidnightRemoteQtTests(unittest.TestCase):
         self.window = PrototypeWindow(self.state)
 
     def tearDown(self):
+        from PyQt6.QtCore import QEvent
+
         self.window.stop_spotlight()
+        self.window._preview.surface.hide()
         self.window._preview.close()
         self.window.close()
+        self.window.hide()
+        self.window.deleteLater()
+        self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self.app.processEvents()
         self._temp.cleanup()
 
     def test_sparse_guide_rows_never_stretch(self):

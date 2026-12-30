@@ -1,5 +1,84 @@
 # MattFlix — Development Handoff (Latest)
 
+## Release-blocking fix — Unified spatial focus navigation (2026-12-30)
+
+- Worktree `/home/matt/CatFlix-midnight-elite`, branch
+  `feature/mattflix-v2.7-midnight-elite`, based on `4bbbc01`. No production
+  deployment, `main` merge, R510 write, or system/service change was done.
+- Defect: physical keyboard acceptance found that On Demand filtering and the
+  global navigation tabs were unreachable with arrow keys because focus state
+  and directional movement did not follow rendered Qt geometry.
+- Unified spatial focus model (`v27_state.py`):
+  - Added explicit focus regions (`nav`, `filters`, `search`, `content`,
+    `detail`, `playback`, `playback_controls`, `guide` zones including filter,
+    channels, programs and actions, `settings`, `downloads_tabs`,
+    `downloads_rows`, `downloads_actions`) plus `focus_geometry` populated from
+    the actual Qt paint pass (`set_viewport`, `register_focus_geometry`).
+  - `move_focus()` now drives every arrow key from current region and rendered
+    geometry: Up from first content row reaches filters; Up from filters
+    reaches global nav; Down reverses both paths. Left/Right follow the visible
+    nav/filter/list ordering.
+  - Catalog grid navigation uses the responsive `movie_columns()` count (not a
+    hardcoded offset); focus scrolling keeps the selected poster/list row
+    visible at every window size.
+  - Enter activates only the focused element (filter chip, nav tab, poster,
+    detail action, download row/action, setting row, guide item, playback
+    control). Tab and Shift+Tab cycle focus regions; Escape closes the current
+    overlay/filter/search/nav layer and restores the previous selection.
+  - Mouse clicks and keyboard share the same selection/focus state; clicking a
+    nav tab, filter, poster, download item, detail action, guide item or
+    playback control updates the corresponding focus region/index.
+  - Preserved direct numeric channel tuning, search text entry, playback
+    shortcuts (seek/volume/play-pause/subtitles), existing guide arrow behavior
+    and on-screen keyboard input. Playback shortcuts stay active in the
+    `playback` region; Tab enters `playback_controls` for focused control
+    activation.
+- Qt rendering (`v27_qt.py`):
+  - Registers painted geometry for nav tabs, search, filter chips/genre,
+    posters/list rows, series/episodes, detail actions, settings rows, downloads
+    tabs/rows/actions, live list, YouTube items, guide rows/programs/actions,
+    keyboard keys, remote/control/overlay controls and playback controls.
+  - Draws an unmistakable amber focus outline (3.5 px amber over a black halo)
+    around the focused element in all of these regions. Verified in an isolated
+    rendered screenshot at 1280×720 (`/tmp/midnight-elite-ondemand-focus.png`).
+- Tests:
+  - Added `tests/test_v27_spatial_navigation.py` (14 tests): exact owner
+    validation sequences `O → title grid → Up → filters → Up → global tabs`,
+    global tabs → Movies → Enter, Movies → filters → Continue Watching → Enter,
+    My List → title → Enter → detail → playback → Escape, YouTube reachability,
+    Smart Downloads reachability, Tab/Shift+Tab region cycling, Escape selection
+    restoration, painted amber ring checks, nav/filter visible ordering, and
+    responsive columns/scroll visibility at 800×600, 1280×720 and 1920×1080
+    (3/5/6 columns).
+  - Hardened Qt test teardowns (`test_v27_mouse_qt`, `test_v27_ondemand`,
+    `test_v27_remote_qt`, `test_v27_smart_downloads`, `test_v27_spatial_navigation`)
+    to hide/delete windows and flush DeferredDelete, and made Qt paint helpers
+    wait for an actual `paintEvent` (`_paint_count`) so full-suite load does not
+    skip paint assertions.
+  - Focused Midnight Elite suites (`test_v27_remote`, `test_v27_remote_qt`,
+    `test_v27_midnight_guide`, `test_v27_ondemand`, `test_v27_mouse_qt`,
+    `test_v27_smart_downloads`, `test_v27_spatial_navigation`,
+    `test_v27_program_metadata`): **85 tests OK**.
+  - Full isolated regression (private HOME/XDG/TMP/locks and private Xvfb):
+    805 tests run; all 14 new spatial tests and all affected v27 suites
+    passed in every full run. Full-suite runs under the current loaded owner
+    session showed unrelated timing-sensitive failures in untouched baseline
+    modules: `test_cinema` (synthetic player close-state race and ffmpeg decoder
+    3 s startup) and `test_black_background_pty` (5 s startup/resize terminal
+    snapshot). The two `test_cinema` tests pass individually; the PTY startup
+    assertion remains load-sensitive. No spatial/navigation regression was
+    seen in any full run.
+- Owner testing launch: started the corrected app on the owner display `:0` in
+  an isolated sandbox with fixture data:
+  `scripts/midnight-elite-sandbox --display :0 --section ondemand --width 1280 --height 720 --keep-sandbox`
+  (sandbox `/tmp/midnight-elite-sandbox-0yfjpipt`, app PID `560531`, started
+  2026-12-30 17:20). It uses isolated HOME/XDG/state/locks and does not touch
+  production state; the pre-existing owner fullscreen guide session was left
+  untouched.
+- Limits: physical keyboard/remote acceptance on the owner console remains an
+  owner action; no production code/state, R510, main branch or services were
+  modified.
+
 ## Phase 4 — Smart Downloads and discovery (2026-12-30)
 
 - Worktree `/home/matt/CatFlix-midnight-elite`, branch

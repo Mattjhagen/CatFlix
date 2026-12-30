@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -404,19 +405,31 @@ class OnDemandQtTests(unittest.TestCase):
         self.window = PrototypeWindow(self.state)
 
     def tearDown(self):
+        from PyQt6.QtCore import QEvent
+
         self.window.stop_spotlight()
+        self.window._preview.surface.hide()
         self.window._preview.close()
         self.window.close()
         self.window.hide()
+        self.window.deleteLater()
+        self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         self.app.processEvents()
         self._tmp.cleanup()
 
     def _paint(self):
-        self.window.resize(1280, 720)
-        if not self.window.isVisible():
-            self.window.show()
-        self.window.raise_(); self.window.activateWindow(); self.window.setFocus()
-        self.app.processEvents(); self.window.repaint(); self.app.processEvents()
+        before = self.window._paint_count
+        deadline = time.monotonic() + 3.0
+        while True:
+            self.window.resize(1280, 720)
+            if not self.window.isVisible():
+                self.window.show()
+            self.window.raise_(); self.window.activateWindow(); self.window.setFocus()
+            self.app.processEvents(); self.window.repaint(); self.app.processEvents()
+            if self.window._paint_count > before or time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
+        self.assertGreater(self.window._paint_count, before, "window did not paint")
 
     def _hit(self, kind, predicate=None):
         for hk, rect, payload in reversed(self.window._hit_regions):

@@ -62,24 +62,36 @@ class MidnightMouseQtTests(unittest.TestCase):
         self.window = PrototypeWindow(self.state)
 
     def tearDown(self):
+        from PyQt6.QtCore import QEvent
+
         self.window.stop_spotlight()
+        self.window._preview.surface.hide()
         self.window._preview.close()
         self.window.close()
         self.window.hide()
+        self.window.deleteLater()
+        self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         self.app.processEvents()
         self._temp.cleanup()
 
     def _paint(self) -> None:
-        if not self.window.isFullScreen():
-            self.window.resize(1280, 720)
-        if not self.window.isVisible():
-            self.window.show()
-        self.window.raise_()
-        self.window.activateWindow()
-        self.window.setFocus()
-        self.app.processEvents()
-        self.window.repaint()
-        self.app.processEvents()
+        before = self.window._paint_count
+        deadline = time.monotonic() + 3.0
+        while True:
+            if not self.window.isFullScreen():
+                self.window.resize(1280, 720)
+            if not self.window.isVisible():
+                self.window.show()
+            self.window.raise_()
+            self.window.activateWindow()
+            self.window.setFocus()
+            self.app.processEvents()
+            self.window.repaint()
+            self.app.processEvents()
+            if self.window._paint_count > before or time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
+        self.assertGreater(self.window._paint_count, before, "window did not paint")
 
     def _find(self, kind: str, predicate=None):
         for hit_kind, rect, payload in reversed(self.window._hit_regions):

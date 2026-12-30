@@ -246,6 +246,16 @@ class PrototypeState:
         # Navigation state.
         self.section = "live"
         self.focus: Dict[str, int] = {key: 0 for key, _ in SECTIONS}
+        self.focus_region = "content"
+        self.view_width = 1280
+        self.view_height = 720
+        self.nav_index = 0
+        self.bar_focus_index = 0
+        self.download_action_index = 0
+        self.playback_control_index = 0
+        self.series_focus = "series"
+        self.focus_geometry: Dict[str, Tuple[float, float, float, float]] = {}
+        self._detail_return_region = "content"
         self.series_index = 0
         self.episode_index = 0
         self.setting_index = 0
@@ -1543,6 +1553,7 @@ class PrototypeState:
             return
         index = [key for key, _ in SECTIONS].index(self.section)
         self.section = SECTIONS[_wrap_index(index + 1, len(SECTIONS))][0]
+        self._sync_section_focus()
         self.digit_buffer = ""
         self._notify(f"SECTION: {SECTION_LABELS[self.section]}")
 
@@ -1551,8 +1562,19 @@ class PrototypeState:
             return
         index = [key for key, _ in SECTIONS].index(self.section)
         self.section = SECTIONS[_wrap_index(index - 1, len(SECTIONS))][0]
+        self._sync_section_focus()
         self.digit_buffer = ""
         self._notify(f"SECTION: {SECTION_LABELS[self.section]}")
+
+    def _sync_section_focus(self) -> None:
+        keys = [key for key, _ in SECTIONS]
+        self.nav_index = keys.index(self.section) if self.section in keys else 0
+        if self.section == "settings":
+            self.focus_region = "settings"
+        elif self.section == "downloads":
+            self.focus_region = "downloads_rows"
+        else:
+            self.focus_region = "content"
 
     def go_section(self, section: str) -> None:
         if section not in SECTION_LABELS:
@@ -1568,6 +1590,7 @@ class PrototypeState:
                 self._control_menu_return_overlay = None
                 self._guide_return_overlay = None
         self.section = section
+        self._sync_section_focus()
         if section != "live":
             self.close_info_overlay()
         self._notify(f"SECTION: {SECTION_LABELS[section]}")
@@ -1576,6 +1599,7 @@ class PrototypeState:
         self.overlay = None
         self.digit_buffer = ""
         self.section = "live"
+        self._sync_section_focus()
         self._sync_live_focus()
         self._notify("HOME · LIVE TV")
 
@@ -1603,14 +1627,18 @@ class PrototypeState:
             return "MIDDLE NEXT · BOTTOM PREVIOUS · TOP SELECT · TOP LONG BACK"
         if self.overlay == "remote_map":
             return "MIDDLE/BOTTOM BUTTON · LEFT/RIGHT CHANGE · TOP CYCLE · TOP LONG BACK"
+        if self.focus_region == "nav":
+            return "LEFT/RIGHT CHOOSE SECTION · ENTER OPEN · DOWN CONTENT · TAB REGION · ESC BACK"
+        if self.focus_region in ("filters", "search") and self.section in ("movies", "ondemand"):
+            return "LEFT/RIGHT FILTER · ENTER APPLY · UP NAVIGATION · DOWN CONTENT · TAB REGION"
         if self.section == "live":
             return "UP/DOWN SELECT · ENTER WATCH · 1-9 TUNE · PGUP/PGDN CH · I INFO · G GUIDE"
         if self.section == "movies":
-            return "ARROWS BROWSE · ENTER DETAILS · B FILTER · [ ] GENRE · S SEARCH · F FAVORITE"
+            return "ARROWS BROWSE · ENTER DETAILS · UP FILTERS · B FILTER · [ ] GENRE · S SEARCH · F FAVORITE"
         if self.section == "ondemand":
-            return "ARROWS BROWSE · ENTER DETAILS · B FILTER · [ ] GENRE · S SEARCH · F FAVORITE"
+            return "ARROWS BROWSE · ENTER DETAILS · UP FILTERS · B FILTER · [ ] GENRE · S SEARCH · F FAVORITE"
         if self.section == "downloads":
-            return "LEFT/RIGHT TAB · UP/DOWN ROW · ENTER ACTION · R REFRESH/RETRY · X CANCEL · TAB SECTION"
+            return "UP TABS/NAV · DOWN ROWS/ACTIONS · LEFT/RIGHT CHOOSE · ENTER ACTION · R REFRESH · X CANCEL · TAB REGION"
         if self.section == "series":
             return "UP/DOWN SERIES · [ ] SEASON · LEFT/RIGHT EPISODE · ENTER DETAILS · F FAVORITE"
         if self.section == "youtube":
@@ -1675,6 +1703,10 @@ class PrototypeState:
             self._key_keyboard(key)
             return
 
+        if key in ("next_region", "prev_region", "focus_next", "focus_prev"):
+            self.cycle_focus_region(1 if key in ("next_region", "focus_next") else -1)
+            return
+
         if key.startswith("digit:") or (len(key) == 1 and key.isdigit()):
             digit = key.split(":", 1)[-1]
             self._press_digit(digit)
@@ -1730,10 +1762,10 @@ class PrototypeState:
             return
 
         handlers = {
-            "up": lambda: self._move_vertical(-1),
-            "down": lambda: self._move_vertical(1),
-            "left": lambda: self._move_horizontal(-1),
-            "right": lambda: self._move_horizontal(1),
+            "up": lambda: self.move_focus("up"),
+            "down": lambda: self.move_focus("down"),
+            "left": lambda: self.move_focus("left"),
+            "right": lambda: self.move_focus("right"),
             "select": self.select,
             "enter": self.select,
             "back": self.back,
@@ -1901,6 +1933,379 @@ class PrototypeState:
             return
         self._move_vertical(direction * 5)
 
+    # ------------------------------------------------------- spatial focus navigation
+    def set_viewport(self, width: float, height: float) -> None:
+        try:
+            self.view_width = max(320, int(width))
+            self.view_height = max(240, int(height))
+        except (TypeError, ValueError):
+            pass
+
+    def register_focus_geometry(self, rects: Mapping[str, Any]) -> None:
+        merged: Dict[str, Tuple[float, float, float, float]] = {}
+        for key, rect in dict(rects or {}).items():
+            try:
+                if hasattr(rect, "x"):
+                    merged[str(key)] = (float(rect.x()), float(rect.y()), float(rect.width()), float(rect.height()))
+                else:
+                    x, y, w, h = rect
+                    merged[str(key)] = (float(x), float(y), float(w), float(h))
+            except Exception:
+                continue
+        self.focus_geometry = merged
+
+    def catalog_bar_keys(self) -> List[str]:
+        options = [key for key, _label in self.ondemand_filter_options()]
+        return [f"filter:{key}" for key in options] + ["search", "genre"]
+
+    def catalog_bar_index(self, key: str) -> int:
+        keys = self.catalog_bar_keys()
+        return keys.index(key) if key in keys else 0
+
+    def current_filter_bar_key(self) -> str:
+        keys = self.catalog_bar_keys()
+        if not keys:
+            return ""
+        return keys[_clamp(self.bar_focus_index, 0, len(keys) - 1)]
+
+    def _filter_bar_label(self, key: str) -> str:
+        if key.startswith("filter:"):
+            value = key.split(":", 1)[1]
+            return dict(self.ondemand_filter_options()).get(value, value.upper())
+        if key == "search":
+            return "SEARCH"
+        if key == "genre":
+            label = self.ondemand_genre.title() if self.ondemand_genre else "ALL"
+            return f"GENRE · {label.upper()}"
+        return key.upper()
+
+    def _activate_nav(self) -> None:
+        keys = [key for key, _label in SECTIONS]
+        if not keys:
+            return
+        self.nav_index = _clamp(self.nav_index, 0, len(keys) - 1)
+        self.go_section(keys[self.nav_index])
+
+    def _activate_filter_bar(self) -> None:
+        key = self.current_filter_bar_key()
+        if key.startswith("filter:"):
+            self.focus_region = "filters"
+            self.set_ondemand_filter(key.split(":", 1)[1])
+        elif key == "search":
+            self.focus_region = "search"
+            self.open_keyboard_for_section()
+        elif key == "genre":
+            self.focus_region = "filters"
+            self.cycle_ondemand_genre(1)
+
+    def current_download_actions(self) -> List[str]:
+        tab = self.downloads_tab
+        items = self.downloads_items()
+        if tab == "settings":
+            current = self._current_downloads_item()
+            if current is not None and str(current.extra.get("setting_id") or "") != "staging":
+                return ["primary"]
+            return []
+        if tab in ("discover", "recommended"):
+            return (["primary"] if items else []) + ["refresh"]
+        if tab in ("queue", "active", "failed"):
+            return ["primary", "cancel"]
+        if tab == "completed":
+            return ["primary"]
+        return []
+
+    def _activate_download_action(self) -> None:
+        actions = self.current_download_actions()
+        if not actions:
+            return
+        action = actions[_clamp(self.download_action_index, 0, len(actions) - 1)]
+        self._downloads_action(action)
+
+    def _enter_focus_region(self, region: str) -> None:
+        region = str(region or "content")
+        if region == "nav":
+            keys = [key for key, _label in SECTIONS]
+            self.nav_index = keys.index(self.section) if self.section in keys else 0
+            self.focus_region = "nav"
+            return
+        if region == "filters":
+            if self.section in ("movies", "ondemand"):
+                self.bar_focus_index = self.catalog_bar_index(f"filter:{self.ondemand_filter}")
+                self.focus_region = "filters"
+                return
+            if self.section == "youtube":
+                self.focus_region = "filters"
+                return
+            if self.section == "downloads":
+                self.focus_region = "downloads_tabs"
+                return
+        if region == "search" and self.section in ("movies", "ondemand"):
+            self.bar_focus_index = self.catalog_bar_index("search")
+            self.focus_region = "search"
+            return
+        if region == "downloads_tabs" and self.section == "downloads":
+            self.focus_region = "downloads_tabs"
+            return
+        if region == "downloads_rows" and self.section == "downloads":
+            self.focus_region = "downloads_rows"
+            return
+        if region == "downloads_actions" and self.section == "downloads":
+            self.download_action_index = 0
+            self.focus_region = "downloads_actions"
+            return
+        if region == "settings" and self.section == "settings":
+            self.focus_region = "settings"
+            return
+        if region == "playback_controls" and self.overlay == "playback":
+            self.playback_control_index = 0
+            self.focus_region = "playback_controls"
+            return
+        self.focus_region = "settings" if self.section == "settings" and region == "content" else "content"
+
+    def focus_regions(self) -> List[str]:
+        if self.overlay == "detail":
+            return ["detail"]
+        if self.overlay == "playback":
+            return ["playback", "playback_controls"]
+        if self.overlay == "guide":
+            return ["filters", "guide_channels", "guide_programs", "guide_actions"]
+        if self.overlay is not None:
+            return ["content"]
+        if self.section in ("movies", "ondemand"):
+            return ["nav", "filters", "search", "content"]
+        if self.section == "youtube":
+            return ["nav", "filters", "content"]
+        if self.section == "downloads":
+            return ["nav", "downloads_tabs", "downloads_rows", "downloads_actions"]
+        if self.section == "settings":
+            return ["nav", "settings"]
+        return ["nav", "content"]
+
+    def cycle_focus_region(self, delta: int = 1) -> None:
+        if self.overlay == "guide":
+            zones = ["filter", "channels", "programs", "actions"]
+            current = self.guide_focus_zone if self.guide_focus_zone in zones else "channels"
+            target = zones[_wrap_index(zones.index(current) + (1 if delta >= 0 else -1), len(zones))]
+            self.guide_focus_zone = target
+            self._notify(f"GUIDE FOCUS · {target.upper()}")
+            return
+        if self.overlay == "playback":
+            if self.focus_region == "playback_controls":
+                self.focus_region = "playback"
+                self._notify("PLAYBACK SHORTCUTS")
+            else:
+                self.playback_control_index = 0
+                self.focus_region = "playback_controls"
+                self._notify("PLAYBACK CONTROLS")
+            return
+        regions = self.focus_regions()
+        if len(regions) <= 1:
+            return
+        current = self.focus_region
+        if current not in regions:
+            current = "content" if "content" in regions else regions[0]
+        target = regions[_wrap_index(regions.index(current) + (1 if delta >= 0 else -1), len(regions))]
+        self._enter_focus_region(target)
+        self._notify(f"FOCUS · {target.replace('_', ' ').upper()}")
+
+    def _at_first_content_row(self) -> bool:
+        if self.section in ("movies", "ondemand"):
+            return self.focus_index() < self.movie_columns()
+        if self.section == "series":
+            return self.series_index <= 0
+        if self.section == "settings":
+            return self.setting_index <= 0
+        if self.section == "downloads":
+            return self.focus.get("downloads", 0) <= 0
+        return self.focus_index() <= 0
+
+    def move_focus(self, direction: str) -> None:
+        direction = str(direction or "").lower()
+        if self.overlay is not None or direction not in ("up", "down", "left", "right"):
+            return
+        section = self.section
+        if self.focus_region == "nav":
+            keys = [key for key, _label in SECTIONS]
+            if direction in ("left", "right") and keys:
+                delta = -1 if direction == "left" else 1
+                self.nav_index = _clamp(self.nav_index + delta, 0, len(keys) - 1)
+                self._notify(f"SECTION · {SECTION_LABELS[keys[self.nav_index]]}")
+            elif direction == "down":
+                if section in ("movies", "ondemand"):
+                    self._enter_focus_region("filters")
+                elif section == "youtube":
+                    self._enter_focus_region("filters")
+                elif section == "downloads":
+                    self._enter_focus_region("downloads_tabs")
+                elif section == "settings":
+                    self._enter_focus_region("settings")
+                else:
+                    self.focus_region = "content"
+            return
+        if section in ("movies", "ondemand") and self.focus_region in ("filters", "search"):
+            keys = self.catalog_bar_keys()
+            if direction in ("left", "right") and keys:
+                delta = -1 if direction == "left" else 1
+                self.bar_focus_index = _clamp(self.bar_focus_index + delta, 0, len(keys) - 1)
+                key = keys[self.bar_focus_index]
+                self.focus_region = "search" if key == "search" else "filters"
+                self._notify(self._filter_bar_label(key))
+            elif direction == "up":
+                self._enter_focus_region("nav")
+            elif direction == "down":
+                self.focus_region = "content"
+            return
+        if section == "youtube" and self.focus_region == "filters":
+            if direction in ("left", "right"):
+                self.yt_tab = _wrap_index(self.yt_tab + (-1 if direction == "left" else 1), len(YT_TABS))
+                self.yt_index = 0
+                self.focus["youtube"] = 0
+                self._load_youtube_tab()
+                self._notify(f"YOUTUBE · {YT_TABS[self.yt_tab][1]}")
+            elif direction == "up":
+                self._enter_focus_region("nav")
+            elif direction == "down":
+                self.focus_region = "content"
+            return
+        if section == "downloads":
+            if self.focus_region == "downloads_tabs":
+                if direction in ("left", "right"):
+                    self.cycle_downloads_tab(-1 if direction == "left" else 1)
+                elif direction == "down":
+                    self.focus_region = "downloads_rows" if self.downloads_items() else "downloads_actions"
+                elif direction == "up":
+                    self._enter_focus_region("nav")
+                return
+            if self.focus_region == "downloads_actions":
+                actions = self.current_download_actions()
+                if direction in ("left", "right") and actions:
+                    self.download_action_index = _wrap_index(
+                        self.download_action_index + (-1 if direction == "left" else 1), len(actions))
+                elif direction in ("up", "down"):
+                    self.focus_region = "downloads_rows"
+                return
+            items = self.downloads_items()
+            if direction in ("left", "right"):
+                # Keep the existing tab cycling gesture on the horizontal tab row.
+                self.cycle_downloads_tab(-1 if direction == "left" else 1)
+            elif direction == "up":
+                if not items or self.focus.get("downloads", 0) <= 0:
+                    self._enter_focus_region("downloads_tabs")
+                else:
+                    self.focus["downloads"] = self.focus.get("downloads", 0) - 1
+            elif direction == "down":
+                if items and self.focus.get("downloads", 0) < len(items) - 1:
+                    self.focus["downloads"] = self.focus.get("downloads", 0) + 1
+                else:
+                    self.download_action_index = 0
+                    self.focus_region = "downloads_actions"
+            return
+        if section == "settings" and self.focus_region in ("settings", "content"):
+            rows = self.settings_rows()
+            if not rows:
+                return
+            self.focus_region = "settings"
+            if direction == "up":
+                if self.setting_index <= 0:
+                    self._enter_focus_region("nav")
+                else:
+                    self.setting_index -= 1
+            elif direction == "down":
+                self.setting_index = min(len(rows) - 1, self.setting_index + 1)
+            elif direction in ("left", "right"):
+                self._cycle_setting(-1 if direction == "left" else 1)
+            return
+        if direction == "up" and self._at_first_content_row():
+            if section in ("movies", "ondemand"):
+                self._enter_focus_region("filters")
+            elif section == "youtube":
+                self._enter_focus_region("filters")
+            else:
+                self._enter_focus_region("nav")
+            return
+        if section in ("movies", "ondemand"):
+            self._move_catalog_grid(direction)
+        elif section == "series":
+            self._move_series_content(direction)
+        elif section == "youtube":
+            if direction in ("left", "right"):
+                self.yt_tab = _wrap_index(self.yt_tab + (-1 if direction == "left" else 1), len(YT_TABS))
+                self.yt_index = 0
+                self.focus["youtube"] = 0
+                self._load_youtube_tab()
+                self._notify(f"YOUTUBE · {YT_TABS[self.yt_tab][1]}")
+            else:
+                self._move_vertical_content(direction)
+        else:
+            self._move_vertical_content(direction)
+
+    def _move_vertical_content(self, direction: str) -> None:
+        items = self.items_for_section()
+        if not items:
+            return
+        index = self.focus_index()
+        if direction == "up":
+            if index <= 0:
+                self._enter_focus_region("nav")
+            else:
+                self.set_focus(index - 1)
+        elif direction == "down":
+            self.set_focus(min(len(items) - 1, index + 1))
+
+    def _move_series_content(self, direction: str) -> None:
+        rows = self.series_items()
+        if not rows:
+            return
+        if direction in ("up", "down"):
+            self.series_focus = "series"
+            if direction == "up":
+                if self.series_index <= 0:
+                    self._enter_focus_region("nav")
+                else:
+                    self.series_index -= 1
+                    self.episode_index = 0
+                    self.series_season_index = 0
+            else:
+                if self.series_index < len(rows) - 1:
+                    self.series_index += 1
+                    self.episode_index = 0
+                    self.series_season_index = 0
+            return
+        episodes = self.series_episode_items()
+        if episodes:
+            self.series_focus = "episodes"
+            delta = -1 if direction == "left" else 1
+            self.episode_index = _clamp(self.episode_index + delta, 0, len(episodes) - 1)
+
+    def _move_catalog_grid(self, direction: str) -> None:
+        items = self.items_for_section()
+        if not items:
+            return
+        cols = self.movie_columns()
+        count = len(items)
+        index = self.focus_index()
+        row, col = divmod(index, cols)
+        target = index
+        if direction == "left":
+            if col > 0:
+                target = index - 1
+        elif direction == "right":
+            last_col = min(cols, count - row * cols) - 1
+            if col < last_col:
+                target = index + 1
+        elif direction == "up":
+            if row > 0:
+                target = index - cols
+        elif direction == "down":
+            candidate = index + cols
+            if candidate < count:
+                target = candidate
+            else:
+                next_row_start = (row + 1) * cols
+                if next_row_start < count:
+                    target = count - 1
+        self.set_focus(_clamp(target, 0, count - 1))
+
     # -------------------------------------------------------------- focus movement
     def _move_vertical(self, delta: int) -> None:
         if self.section == "series":
@@ -1962,7 +2367,13 @@ class PrototypeState:
             return
 
     def movie_columns(self) -> int:
-        return 4
+        """Responsive column count derived from the rendered viewport width."""
+        width = max(320, int(getattr(self, "view_width", 1280) or 1280))
+        margin = max(18, int(width * 0.024))
+        content_w = max(100, width - margin * 2)
+        gap = max(10, content_w * 0.013)
+        cols = int((content_w + gap) // (230.0 + gap))
+        return max(2, min(6, cols))
 
     # -------------------------------------------------------------- section select
     def select(self) -> None:
@@ -1979,7 +2390,10 @@ class PrototypeState:
             self._toggle_screensaver_pause()
             return
         if self.overlay == "playback":
-            self._toggle_playback_pause()
+            if self.focus_region == "playback_controls":
+                self._activate_playback_control()
+            else:
+                self._toggle_playback_pause()
             return
         if self.overlay == "control_menu":
             self._activate_control_menu()
@@ -1990,6 +2404,25 @@ class PrototypeState:
         if self.overlay == "detail":
             self._activate_detail_action()
             return
+
+        # Focus regions: Enter activates only the focused region element.
+        if self.focus_region == "nav":
+            self._activate_nav()
+            return
+        if self.section in ("movies", "ondemand") and self.focus_region in ("filters", "search"):
+            self._activate_filter_bar()
+            return
+        if self.section == "youtube" and self.focus_region == "filters":
+            self._load_youtube_tab()
+            self._notify(f"YOUTUBE · {YT_TABS[_wrap_index(self.yt_tab, len(YT_TABS))][1]}")
+            return
+        if self.section == "downloads":
+            if self.focus_region == "downloads_tabs":
+                self._notify(f"SMART DOWNLOADS · {self.downloads_tab_label()}")
+                return
+            if self.focus_region == "downloads_actions":
+                self._activate_download_action()
+                return
 
         if self.section == "live":
             items = self.channel_items()
@@ -2042,6 +2475,23 @@ class PrototypeState:
                 self.open_screensaver(scene)
 
     def back(self) -> None:
+        if self.overlay is None:
+            if self.focus_region == "nav":
+                self._sync_section_focus()
+                self._notify("BACK TO CONTENT")
+                return
+            if self.section in ("movies", "ondemand") and self.focus_region in ("filters", "search"):
+                self.focus_region = "content"
+                self._notify("BACK TO CONTENT")
+                return
+            if self.section == "youtube" and self.focus_region == "filters":
+                self.focus_region = "content"
+                self._notify("BACK TO RESULTS")
+                return
+            if self.section == "downloads" and self.focus_region in ("downloads_tabs", "downloads_actions"):
+                self.focus_region = "downloads_rows"
+                self._notify("BACK TO DOWNLOAD LIST")
+                return
         if self.overlay == "keyboard":
             self.overlay = None
             self.keyboard = {}
@@ -2077,6 +2527,7 @@ class PrototypeState:
         if self.overlay == "detail":
             self.detail = {}
             self.overlay = None
+            self.focus_region = getattr(self, "_detail_return_region", "content") or "content"
             self._notify("BACK TO CATALOG")
             return
         if self.overlay == "playback":
@@ -2085,14 +2536,17 @@ class PrototypeState:
                 had_detail = bool(self.detail)
                 self.playback = {}
                 self.overlay = "detail" if had_detail else None
+                self.focus_region = "detail" if had_detail else "content"
                 self._notify("RESUME LATER FROM YOUR CATALOG" if had_detail else "RETURNED TO CATALOG")
                 return
             self.overlay = None
             self.playback = {}
+            self.focus_region = "content"
             self._notify("RETURNED TO MATTFLIX")
             return
         if self.section != "live":
             self.section = "live"
+            self._sync_section_focus()
             self._sync_live_focus()
             self._notify("BACK TO LIVE TV")
         else:
@@ -2150,6 +2604,8 @@ class PrototypeState:
         self.detail = {"item": item}
         self.detail_action_index = 0
         self.overlay = "detail"
+        self._detail_return_region = self.focus_region if self.focus_region not in ("nav", "filters", "search") else "content"
+        self.focus_region = "detail"
         self._notify(f"DETAILS · {item.title.upper()}"[:140])
 
     def detail_actions(self) -> List[Dict[str, str]]:
@@ -2347,6 +2803,8 @@ class PrototypeState:
             self._ondemand_eof_handled = False
             self._last_ondemand_save = self.clock()
             self.overlay = "playback"
+            self.focus_region = "playback"
+            self.playback_control_index = 0
             self._notify((f"RESUMING {title.upper()} AT {format_clock(resume)}" if resume > 0 else f"PLAYING {title.upper()}")[:140])
             return
         self.playback = {
@@ -2379,6 +2837,8 @@ class PrototypeState:
             self.playback["state"] = "READ-ONLY SLATE · NO SESSION STARTED"
             self.playback["note"] = "The prototype never starts the interactive VulnWatch remote dashboard."
         self.overlay = "playback"
+        self.focus_region = "playback"
+        self.playback_control_index = 0
 
     def _open_channel_playback(self, item: UIItem) -> None:
         raw = item.extra.get("raw") if isinstance(item.extra, Mapping) else item
@@ -2418,6 +2878,8 @@ class PrototypeState:
             "channel_number": number,
         }
         self.overlay = "playback"
+        self.focus_region = "playback"
+        self.playback_control_index = 0
         self._sync_program_metadata(refresh=True)
         self.show_info_overlay()
 
@@ -2449,6 +2911,8 @@ class PrototypeState:
                 "note": "Guest mode opens the official YouTube search page in managed fullscreen Chromium and returns to MattFlix with selection preserved.",
             }
             self.overlay = "playback"
+            self.focus_region = "playback"
+            self.playback_control_index = 0
             return
 
         video_id = str(item.extra.get("video_id") or "")
@@ -2492,8 +2956,46 @@ class PrototypeState:
             "fixture": fixture,
         }
         self.overlay = "playback"
+        self.focus_region = "playback"
+        self.playback_control_index = 0
+
+    def playback_control_keys(self) -> List[str]:
+        return ["play_pause", "volume_track", "subtitles", "back"]
+
+    def _activate_playback_control(self) -> None:
+        keys = self.playback_control_keys()
+        if not keys:
+            return
+        key = keys[_clamp(self.playback_control_index, 0, len(keys) - 1)]
+        if key == "play_pause":
+            self._toggle_playback_pause()
+        elif key == "volume_track":
+            self.toggle_mute()
+        elif key == "subtitles":
+            self.toggle_subtitles()
+        elif key == "back":
+            self.back()
 
     def _key_playback(self, key: str) -> None:
+        if self.focus_region == "playback_controls":
+            keys = self.playback_control_keys()
+            if key in ("back", "escape"):
+                self.back()
+            elif key in ("left", "right", "up", "down") and keys:
+                delta = -1 if key in ("left", "up") else 1
+                self.playback_control_index = _wrap_index(self.playback_control_index + delta, len(keys))
+                self._notify(f"PLAYBACK CONTROL · {keys[self.playback_control_index].replace('_', ' ').upper()}")
+            elif key in ("select", "enter"):
+                self._activate_playback_control()
+            elif key == "home":
+                self.home()
+            elif key == "play_pause":
+                self._toggle_playback_pause()
+            elif key == "subtitles":
+                self.toggle_subtitles()
+            elif key == "mute":
+                self.toggle_mute()
+            return
         if key in ("back", "escape"):
             self.back()
         elif key == "home":
@@ -2908,21 +3410,25 @@ class PrototypeState:
             self.yt_index = 0
             self.focus["youtube"] = 0
             self.section = "youtube"
+            self._sync_section_focus()
             self._load_youtube_tab()
             self._notify(f"YOUTUBE SEARCH: {query or 'EMPTY'}")
         elif target == "live":
             self.live_query = query
             self.section = "live"
+            self._sync_section_focus()
             self.set_focus(0)
             self._notify(f"CHANNEL FIND: {query or 'ALL'}")
         elif target in ("movies", "ondemand"):
             self.library_query = query
             self.section = target
+            self._sync_section_focus()
             self.set_focus(0)
             self._notify(f"MOVIE SEARCH: {query or 'ALL'}")
         elif target == "series":
             self.series_query = query
             self.section = "series"
+            self._sync_section_focus()
             self.series_index = 0
             self.episode_index = 0
             self._notify(f"SERIES SEARCH: {query or 'ALL'}")
