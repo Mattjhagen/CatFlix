@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 import subprocess
@@ -370,6 +371,56 @@ class NativeConfigurationTests(unittest.TestCase):
                 app._release_remote_mounts()
                 self.assertTrue(app._sshfs_mounts == [])
             service.materialize_movie.assert_not_called()
+
+    def test_r510_lan_host_discovery_prefers_direct_lan_endpoint(self):
+        payload = {
+            "Peer": {
+                "key": {
+                    "HostName": "r510",
+                    "DNSName": "r510.tail3f2448.ts.net.",
+                    "CurAddr": "192.168.0.169:41641",
+                    "Endpoints": ["100.66.125.34:41641", "[2600::1]:41641"],
+                }
+            }
+        }
+        with mock.patch.object(playback.shutil, "which", return_value="/usr/bin/tailscale"), mock.patch.object(
+            playback.subprocess, "run",
+            return_value=SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr=""),
+        ) as run:
+            host = playback.discover_r510_lan_host("r510", env={"PATH": "/usr/bin"})
+        self.assertEqual(host, "192.168.0.169")
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/tailscale", "status", "--json"])
+        # Explicit configuration wins and does not run the local query.
+        with mock.patch.object(playback.subprocess, "run") as unused:
+            self.assertEqual(
+                playback.discover_r510_lan_host("r510", env={"CATFLIX_R510_LAN_HOST": "192.168.0.170"}),
+                "192.168.0.170",
+            )
+        unused.assert_not_called()
+        self.assertEqual(
+            playback.r510_host_candidates("r510", env={"CATFLIX_R510_LAN_HOST": "192.168.0.170"}),
+            ["192.168.0.170", "r510"],
+        )
+
+    def test_persistent_mount_health_check_and_force_unmount(self):
+        with tempfile.TemporaryDirectory() as td:
+            mount_dir = Path(td) / "mounts"
+            sshfs = Path(td) / "fake-sshfs"
+            sshfs.write_text(
+                "#!/bin/sh\nmkdir -p \"$3\"\nexit 0\n", encoding="utf-8",
+            )
+            sshfs.chmod(0o755)
+            env = {"PATH": td, "CATFLIX_SSHFS_BIN": str(sshfs), "CATFLIX_SSHFS_MOUNT_DIR": str(mount_dir)}
+            mount = playback.SshfsMount("r510", "/srv/movies", env=env)
+            with mock.patch.object(mount, "is_mounted", return_value=True):
+                self.assertFalse(mount.health_check(timeout=0.2))
+            mount.mounted = True
+            mount._we_mounted = False
+            with mock.patch.object(playback.subprocess, "run") as run:
+                run.return_value = SimpleNamespace(returncode=0)
+                mount.unmount(force=True)
+            run.assert_called()
+            self.assertFalse(mount.mounted)
 
     def test_sshfs_mount_is_read_only_and_cleans_up(self):
         with tempfile.TemporaryDirectory() as td:

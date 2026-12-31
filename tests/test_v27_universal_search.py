@@ -323,9 +323,17 @@ class UniversalSearchProviderTests(UniversalSearchBase):
         self.assertEqual(tasks[0].status, "awaiting_approval")
         self.assertEqual(tasks[0].quality, "4k")
         self.assertEqual(manager.settings.mode, "approval")
-        # Duplicate requests are blocked by the existing manager.
+        self.assertIn(
+            "APPROVE DOWNLOAD",
+            [row["label"] for row in state.search_result_actions(result)],
+        )
+        # A second activation approves/starts the existing task; no duplicate
+        # is created and the search detail stays synchronized.
         state._activate_search_result_action("request_download", result)
         self.assertEqual(len(manager.queue.tasks.values()), 1)
+        self.assertIn("APPROVED", state.notice)
+        self.assertTrue(manager.wait_task(tasks[0].task_id, timeout=5.0))
+        self.assertEqual(manager.get(tasks[0].task_id).status, "imported")
         # My List, like and dislike are local-only states.
         state._activate_search_result_action("mylist", result)
         state._activate_search_result_action("like", result)
@@ -336,6 +344,36 @@ class UniversalSearchProviderTests(UniversalSearchBase):
         self.assertIn("NO AUTHORIZED", state.notice)
         state._activate_search_result_action("episodes", result)
         self.assertIn("NO LOCAL EPISODES", state.notice)
+
+    def test_search_watch_local_plays_downloaded_file_outside_catalog(self):
+        self.attach_manager()
+        path = self.library / "Downloaded Film 1080p.mp4"
+        path.write_bytes(b"authorized-local-download")
+        state = self.state
+        state.universal_search("Downloaded")
+        self.assertTrue(state.search_service.wait(3.0))
+        items = state.search_items()
+        self.assertEqual(len(items), 1)
+        result = items[0].extra["result"]
+        self.assertIn("local_downloads", result.providers)
+        actions = state.search_result_actions(result)
+        self.assertIn("WATCH LOCALLY", [row["label"] for row in actions])
+        state._activate_search_result_action("watch_local", result)
+        self.assertEqual(state.overlay, "playback")
+        movie_id = str(state.playback.get("movie_id") or "")
+        self.assertTrue(movie_id.startswith("download:"))
+        raw = state.ondemand.find(movie_id)
+        self.assertIsNotNone(raw)
+        self.assertEqual(raw.source, "local")
+        self.assertEqual(raw.path, str(path.resolve()))
+        # A path outside the Smart Downloads library is rejected.
+        outside = self.tmp / "outside.mp4"
+        outside.write_bytes(b"not-in-library")
+        fake = SearchResult(
+            key="downloaded:outside", title="Outside", providers=("local_downloads",),
+            local_paths=(str(outside),), downloaded=True, kind="movie",
+        )
+        self.assertIsNone(state._downloaded_local_raw(fake))
 
     def test_search_actions_watch_local_resume_episodes_and_restore_after_playback(self):
         alpha = self.cinema.find_movie("m-alpha")

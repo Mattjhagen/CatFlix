@@ -6,6 +6,8 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+
+import playback
 from types import SimpleNamespace
 from unittest import mock
 
@@ -30,6 +32,8 @@ except Exception:  # pragma: no cover - Qt runtime unavailable
 class FakeMount:
     instances = []
     fail_remaining = 0
+    fail_hosts = set()
+    existing_mounted_hosts = set()
     mapping = {}
 
     def __init__(self, host, root, **kwargs):
@@ -38,18 +42,32 @@ class FakeMount:
         self.error = ""
         self.mount_calls = 0
         self.unmount_calls = 0
+        self.healthy = True
         self._mounted = False
         self._we_mounted = False
         FakeMount.instances.append(self)
 
     def is_mounted(self):
-        return self._mounted
+        return self._mounted or self.host in FakeMount.existing_mounted_hosts
+
+    def adopt_if_mounted(self):
+        if self.is_mounted():
+            self._mounted = True
+            self._we_mounted = False
+            return True
+        return False
+
+    def health_check(self, timeout=2.0):
+        return bool(self.is_mounted() and self.healthy)
 
     def mount(self):
         self.mount_calls += 1
         if FakeMount.fail_remaining > 0:
             FakeMount.fail_remaining -= 1
             self.error = "SSHFS MOUNT FAILED"
+            return ""
+        if self.host in FakeMount.fail_hosts:
+            self.error = "SSHFS MOUNT FAILED: Permission denied (publickey,password)"
             return ""
         self._mounted = True
         self._we_mounted = True
@@ -58,10 +76,13 @@ class FakeMount:
     def local_path(self, path):
         return FakeMount.mapping.get(str(path), "")
 
-    def unmount(self):
+    def unmount(self, force=False):
         self.unmount_calls += 1
+        if not self._we_mounted and not force:
+            return
         self._mounted = False
         self._we_mounted = False
+        FakeMount.existing_mounted_hosts.discard(self.host)
 
 
 @unittest.skipIf(NativeGuidePreview is None, "PyQt6 and its native runtime libraries are unavailable")
@@ -73,7 +94,12 @@ class GuidePreviewMediaTests(unittest.TestCase):
     def setUp(self):
         FakeMount.instances = []
         FakeMount.fail_remaining = 0
+        FakeMount.fail_hosts = set()
+        FakeMount.existing_mounted_hosts = set()
         FakeMount.mapping = {}
+        discover = mock.patch("playback.discover_r510_lan_host", return_value="")
+        discover.start()
+        self.addCleanup(discover.stop)
         self._tmp = tempfile.TemporaryDirectory(prefix="midnight-guide-preview-media-")
         self.tmp = Path(self._tmp.name)
         self.host = QWidget()
@@ -160,17 +186,114 @@ class GuidePreviewMediaTests(unittest.TestCase):
             self.assertIn("Scheduled program unavailable", failed["status"])
             self.assertIn("R510 library unavailable", failed["status"])
             self.assertEqual(len(FakeMount.instances), 1)
-            # No reconnect attempt while the bounded backoff is active.
-            again = self.preview._resolve("cinema_family", False)
-            self.assertIn("R510 library unavailable", again["status"])
+            # No reconnect attempt while the bounded backoff is active, even
+            # while the user keeps highlighting other channels in the Guide.
+            for key in ("cinema_action_live", "cinema_drama", "cinema_thriller"):
+                again = self.preview._resolve(key, False)
+                self.assertIn("R510 library unavailable", again["status"])
             self.assertEqual(len(FakeMount.instances), 1)
-            # Once the backoff elapses, the same preview recovers.
-            self.preview._mount_retry_after = 0.0
+            self.preview._media_connection.retry_after = 0.0
+            # Once the backoff elapses, the same shared connection recovers.
             recovered = self.preview._resolve("cinema_family", False)
         self.assertNotIn("status", recovered)
         self.assertEqual(recovered["media"].source, str(actual))
         self.assertEqual(len(FakeMount.instances), 2)
-        self.assertEqual(self.preview._mount_failures, 0)
+        self.assertEqual(self.preview._media_connection.failures, 0)
+
+    def test_lan_host_is_preferred_and_tailscale_alias_is_fallback(self):
+        actual = self.tmp / "movie.mp4"
+        actual.write_bytes(b"authorized media test placeholder")
+        remote = "/srv/storage/MBMovies/MBDownload/The Good Dinosaur_2068_360p.mp4"
+        FakeMount.mapping = {remote: str(actual)}
+        movie = self._movie(remote)
+        self.state._cinema = self._service(movie)
+        with mock.patch("playback.discover_r510_lan_host", return_value="192.168.0.169"), mock.patch("playback.SshfsMount", FakeMount):
+            result = self.preview._resolve("cinema_family", False)
+        self.assertNotIn("status", result)
+        self.assertEqual([m.host for m in FakeMount.instances], ["192.168.0.169", "r510"])
+        self.assertEqual([m.mount_calls for m in FakeMount.instances], [1, 0])
+        self.assertEqual(self.preview._media_connection.host, "192.168.0.169")
+
+        # If LAN authentication is unavailable, the configured Tailscale alias
+        # is tried and used; no key or host-key checking is weakened.
+        FakeMount.instances = []
+        FakeMount.fail_hosts = {"192.168.0.169"}
+        self.preview._close_ondemand_mount()
+        with mock.patch("playback.discover_r510_lan_host", return_value="192.168.0.169"), mock.patch("playback.SshfsMount", FakeMount):
+            fallback = self.preview._resolve("cinema_family", False)
+        self.assertNotIn("status", fallback)
+        self.assertEqual([m.host for m in FakeMount.instances], ["192.168.0.169", "r510"])
+        self.assertEqual([m.mount_calls for m in FakeMount.instances], [1, 1])
+        self.assertEqual(self.preview._media_connection.host, "r510")
+
+    def test_existing_live_mount_is_adopted_without_new_authentication(self):
+        actual = self.tmp / "movie.mp4"
+        actual.write_bytes(b"authorized media test placeholder")
+        remote = "/srv/storage/MBMovies/MBDownload/The Good Dinosaur_2068_360p.mp4"
+        FakeMount.mapping = {remote: str(actual)}
+        FakeMount.existing_mounted_hosts = {"r510"}
+        movie = self._movie(remote)
+        self.state._cinema = self._service(movie)
+        with mock.patch("playback.SshfsMount", FakeMount):
+            result = self.preview._resolve("cinema_family", False)
+            second = self.preview._resolve("cinema_action_live", False)
+        self.assertNotIn("status", result)
+        self.assertNotIn("status", second)
+        self.assertEqual(FakeMount.instances[0].mount_calls, 0)
+        self.assertEqual(len(FakeMount.instances), 1)
+        self.assertEqual(self.preview._media_connection.failures, 0)
+
+    def test_media_health_monitor_drops_dead_mount_and_recovers(self):
+        actual = self.tmp / "movie.mp4"
+        actual.write_bytes(b"authorized media test placeholder")
+        remote = "/srv/storage/MBMovies/MBDownload/The Good Dinosaur_2068_360p.mp4"
+        FakeMount.mapping = {remote: str(actual)}
+        movie = self._movie(remote)
+        service = self._service(movie)
+        self.state._cinema = service
+
+        class FakeSession:
+            ipc = None
+            def __init__(self):
+                self.stopped = False
+                self.closed = False
+            def stop(self):
+                self.stopped = True
+            def close(self):
+                self.closed = True
+
+        with mock.patch("playback.SshfsMount", FakeMount):
+            result = self.preview._resolve("cinema_family", False)
+            self.assertNotIn("status", result)
+            connection = self.preview._media_connection
+            first_mount = connection.mount
+            first_mount.healthy = False
+            fake_session = FakeSession()
+            self.preview.session = fake_session
+            self.preview.session_key = "cinema_family"
+            self.preview.target_key = "cinema_family"
+            self.preview._health_check_at = 0.0
+            self.preview._monitor_media_health()
+            deadline = time.monotonic() + 2.0
+            while not self.preview._media_unhealthy and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(self.preview._media_unhealthy)
+            self.assertIsNone(connection.mount)
+            now = time.time()
+            self.preview.update(
+                visible=True, key="cinema_family", rect=QRect(0, 0, 300, 160),
+                program_start=now - 10.0, program_end=now + 100.0,
+            )
+            self.assertTrue(fake_session.stopped)
+            self.assertTrue(fake_session.closed)
+            self.assertIn("reconnecting", self.preview.status_text)
+            # Recovery uses the shared connection after the retry window.
+            connection.retry_after = 0.0
+            self.preview.failed_key = ""
+            recovered = self.preview._resolve("cinema_family", False)
+        self.assertNotIn("status", recovered)
+        self.assertEqual(len(FakeMount.instances), 2)
+        self.assertIsNot(connection.mount, first_mount)
 
     def test_stale_request_cancelled_debounce_preserved_and_backoff_bounded(self):
         now = time.time()

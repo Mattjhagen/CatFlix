@@ -7,6 +7,7 @@ The PyQt6 view is in ``v27_qt.py``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -1207,8 +1208,18 @@ class PrototypeState:
             progress = max(progress, float(task["progress"].get("progress") or 0.0))
         if downloaded or local_ids:
             download_label = "ALREADY DOWNLOADED"
-        elif status in ("downloading", "paused", "approved", "awaiting_approval"):
-            download_label = f"DOWNLOAD {status.replace('_', ' ').upper()} {int(round(progress * 100))}%"
+        elif status == "awaiting_approval":
+            download_label = "APPROVE DOWNLOAD"
+        elif status == "approved":
+            download_label = "START DOWNLOAD"
+        elif status == "downloading":
+            download_label = "PAUSE DOWNLOAD"
+        elif status == "paused":
+            download_label = "RESUME DOWNLOAD"
+        elif status in ("failed", "cancelled"):
+            download_label = "RETRY DOWNLOAD"
+        elif status == "duplicate":
+            download_label = "DUPLICATE BLOCKED"
         else:
             download_label = "REQUEST DOWNLOAD"
         watch_local_label = f"RESUME {format_clock(resume)}" if resume > 0 else "WATCH LOCALLY"
@@ -1231,6 +1242,66 @@ class PrototypeState:
             {"id": "back", "label": "BACK"},
         ]
 
+    def _downloaded_local_raw(self, result: Any) -> Optional[Any]:
+        """Build a verified local media handle for a downloaded search result.
+
+        Imported downloads may not yet be in the on-demand catalog.  Only
+        regular media files inside the Smart Downloads library are accepted;
+        the handle is registered in memory for playback and never written back
+        to the catalog.
+        """
+        od = self.ondemand
+        manager = self._downloads
+        if od is None or manager is None:
+            return None
+        root = os.path.realpath(str(getattr(manager, "library_dir", "") or ""))
+        if not root or not os.path.isdir(root):
+            return None
+        ext_ok = {".mp4", ".mkv", ".avi", ".mov", ".m4v", ".webm", ".ts", ".mpg", ".mpeg", ".wmv"}
+        for candidate in tuple(_result_get(result, "local_paths", ()) or ()):
+            text = str(candidate or "")
+            if not text or os.path.islink(text):
+                continue
+            real = os.path.realpath(text)
+            if not real.startswith(root + os.sep):
+                continue
+            try:
+                if not os.path.isfile(real) or os.path.getsize(real) <= 0:
+                    continue
+            except OSError:
+                continue
+            name = os.path.basename(real)
+            ext = os.path.splitext(name)[1].lower()
+            if not name or name.startswith(".") or ext not in ext_ok:
+                continue
+            from types import SimpleNamespace
+
+            kind = str(_result_get(result, "kind", "movie") or "movie")
+            media_kind = "episode" if kind in ("episode", "series") else "movie"
+            title = str(_result_get(result, "title", "") or os.path.splitext(name)[0])
+            movie_id = "download:" + hashlib.sha1(real.encode("utf-8")).hexdigest()[:12]
+            try:
+                mtime = float(os.path.getmtime(real))
+                size = int(os.path.getsize(real))
+            except OSError:
+                mtime, size = 0.0, 0
+            raw = SimpleNamespace(
+                movie_id=movie_id, title=title, source="local", path=real,
+                media_kind=media_kind,
+                series=str(_result_get(result, "series", "") or ""),
+                season=int(_result_get(result, "season", 0) or 0),
+                episode=int(_result_get(result, "episode", 0) or 0),
+                genres=tuple(_result_get(result, "genres", ()) or ()),
+                duration=0.0, effective_duration=0.0, metadata_known=True,
+                width=0, height=0, size=size, extension=ext, mtime=mtime,
+                episode_title="",
+            )
+            register = getattr(od, "register_local_media", None)
+            if callable(register):
+                register(raw)
+            return raw
+        return None
+
     def _find_local_raw(self, result: Any) -> Optional[Any]:
         od = self.ondemand
         if od is None:
@@ -1251,7 +1322,7 @@ class PrototypeState:
             }
             if (title_key and title_key in candidates) or (series_key and series_key in candidates):
                 return movie
-        return None
+        return self._downloaded_local_raw(result)
 
     def _activate_search_result_action(self, action_id: str, result: Any) -> None:
         key = str(_result_get(result, "key", "") or "")
@@ -1289,6 +1360,43 @@ class PrototypeState:
                 return
             if bool(_result_get(result, "downloaded", False)) or tuple(_result_get(result, "local_movie_ids", ()) or ()):
                 self._notify("ALREADY AVAILABLE LOCALLY")
+                return
+            existing_task = self._search_task_for(result)
+            existing_id = str(existing_task.get("task_id") or "")
+            current = manager.get(existing_id) if existing_id else None
+            if current is not None:
+                status = str(current.status or "")
+                if status == "awaiting_approval":
+                    if manager.approve(existing_id):
+                        started = manager.start_task(existing_id)
+                        self._notify("DOWNLOAD APPROVED · STARTED" if started else "DOWNLOAD APPROVED · READY TO START")
+                    else:
+                        self._notify("TASK IS NOT AWAITING APPROVAL")
+                elif status == "approved":
+                    started = manager.start_task(existing_id)
+                    self._notify("DOWNLOAD STARTED" if started else "DOWNLOAD ALREADY STARTING")
+                elif status == "downloading":
+                    manager.pause(existing_id)
+                    self._notify("DOWNLOAD PAUSED")
+                elif status == "paused":
+                    if manager.resume(existing_id):
+                        started = manager.start_task(existing_id)
+                        self._notify("DOWNLOAD RESUMED" if started else "DOWNLOAD READY TO RESUME")
+                    else:
+                        self._notify("TASK CANNOT BE RESUMED")
+                elif status in ("failed", "cancelled"):
+                    if manager.retry(existing_id):
+                        started = manager.start_task(existing_id)
+                        self._notify("DOWNLOAD RETRIED · STARTED" if started else "DOWNLOAD RETRIED")
+                    else:
+                        self._notify("TASK CANNOT BE RETRIED")
+                elif status == "imported":
+                    self._notify("ALREADY DOWNLOADED")
+                elif status == "duplicate":
+                    self._notify("DUPLICATE REQUEST BLOCKED")
+                else:
+                    self._notify(f"DOWNLOAD {status.replace('_', ' ').upper()}"[:140])
+                self._refresh_search_detail_item(key)
                 return
             entry = _result_get(result, "download_entry", {}) or {}
             if not isinstance(entry, Mapping) or not entry:

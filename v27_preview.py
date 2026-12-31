@@ -176,13 +176,12 @@ class NativeGuidePreview:
         self._last_status = ""
         self._start_over = False
         self._ondemand_mount: Any = None
-        self._ondemand_mount_key = ""
-        self._ondemand_mount_lock = threading.Lock()
-        self._mount_attempt_lock = threading.Lock()
-        self._mount_failures = 0
-        self._mount_retry_after = 0.0
-        self._mount_retry_key = ""
+        self._media_connection: Any = None
+        self._media_connection_key = ""
         self._mount_error = ""
+        self._health_check_pending = False
+        self._health_check_at = 0.0
+        self._media_unhealthy = False
         self._failure_counts: Dict[str, int] = {}
         self._resolve_thread: Optional[threading.Thread] = None
         self._settings_store: Any = None
@@ -331,13 +330,13 @@ class NativeGuidePreview:
         self._close_ondemand_mount()
 
     def _close_ondemand_mount(self) -> None:
-        with self._ondemand_mount_lock:
-            mount = self._ondemand_mount
-            self._ondemand_mount = None
-            self._ondemand_mount_key = ""
-        if mount is not None:
+        connection = self._media_connection
+        self._media_connection = None
+        self._media_connection_key = ""
+        self._ondemand_mount = None
+        if connection is not None:
             try:
-                mount.unmount()
+                connection.close()
             except Exception:
                 pass
 
@@ -345,67 +344,58 @@ class NativeGuidePreview:
         host = str(getattr(getattr(library, "ssh_client", None), "host", "") or "r510")
         root = str(getattr(library, "remote_root", "") or "/srv/storage/MBMovies/MBDownload")
         mount_key = f"{host}:{root}"
-        with self._ondemand_mount_lock:
-            mount = self._ondemand_mount
-            if mount is not None and self._ondemand_mount_key == mount_key:
+        if generation and generation != self.generation:
+            return None
+        connection = self._media_connection
+        if connection is None or self._media_connection_key != mount_key:
+            if connection is not None:
                 try:
-                    if mount.is_mounted():
-                        self._mount_error = ""
-                        return mount
+                    connection.close()
                 except Exception:
                     pass
-        with self._mount_attempt_lock:
-            if generation and generation != self.generation:
-                return None
-            now = time.monotonic()
-            with self._ondemand_mount_lock:
-                mount = self._ondemand_mount
-                if mount is not None and self._ondemand_mount_key == mount_key:
-                    try:
-                        if mount.is_mounted():
-                            self._mount_error = ""
-                            return mount
-                    except Exception:
-                        pass
-                    old = mount
-                    self._ondemand_mount = None
-                    self._ondemand_mount_key = ""
-                else:
-                    old = mount if mount is not None else None
-                    if old is not None:
-                        self._ondemand_mount = None
-                        self._ondemand_mount_key = ""
-            if old is not None:
-                try:
-                    old.unmount()
-                except Exception:
-                    pass
-            if self._mount_retry_key == mount_key and now < self._mount_retry_after:
-                self._mount_error = "R510 library unavailable"
-                return None
-            from playback import SshfsMount
+            from playback import PersistentMediaMount
 
             try:
                 timeout = max(1.0, float(os.environ.get("CATFLIX_PREVIEW_MOUNT_TIMEOUT", "8") or 8.0))
             except (TypeError, ValueError):
                 timeout = 8.0
-            candidate = SshfsMount(host, root, timeout=timeout)
-            mounted = candidate.mount()
-            if not mounted:
-                delay = (2.0, 4.0, 8.0, 15.0)[min(self._mount_failures, 3)]
-                self._mount_failures += 1
-                self._mount_retry_key = mount_key
-                self._mount_retry_after = time.monotonic() + delay
-                self._mount_error = str(getattr(candidate, "error", "") or "R510 library unavailable")
-                return None
-            with self._ondemand_mount_lock:
-                self._ondemand_mount = candidate
-                self._ondemand_mount_key = mount_key
-            self._mount_failures = 0
-            self._mount_retry_after = 0.0
-            self._mount_retry_key = ""
+            connection = PersistentMediaMount(host, root, timeout=timeout)
+            self._media_connection = connection
+            self._media_connection_key = mount_key
+        mount = connection.acquire()
+        self._ondemand_mount = connection.mount
+        if mount is None:
+            self._mount_error = str(getattr(connection, "error", "") or "R510 library unavailable")
+        elif connection.retry_after > time.monotonic():
+            self._mount_error = "R510 library unavailable"
+        else:
             self._mount_error = ""
-            return candidate
+        return mount
+
+    def _monitor_media_health(self) -> None:
+        """Probe the shared media mount in the background while a stream runs."""
+        connection = self._media_connection
+        if self.session is None or connection is None or self._health_check_pending:
+            return
+        now = time.monotonic()
+        if now - self._health_check_at < 4.0:
+            return
+        self._health_check_at = now
+        self._health_check_pending = True
+
+        def worker() -> None:
+            try:
+                healthy = bool(connection.check_health())
+            except Exception:
+                healthy = False
+            finally:
+                self._health_check_pending = False
+            if not healthy:
+                self._media_unhealthy = True
+
+        threading.Thread(
+            target=worker, name="mattflix-media-health", daemon=True,
+        ).start()
 
     @staticmethod
     def _bounded_isfile(path: str, timeout: float = 2.0) -> bool:
@@ -516,6 +506,14 @@ class NativeGuidePreview:
             self.surface.setGeometry(rect)
         self.surface.show()
         self._drain_results()
+        self._monitor_media_health()
+        if self._media_unhealthy:
+            self._media_unhealthy = False
+            if self.session is not None:
+                self._stop_player()
+                self._ondemand_mount = None
+                self.surface.set_channel(None)
+                self._fail(key or self.target_key, "R510 connection lost · reconnecting")
 
         key_changed = bool(key and key != self.target_key)
         start_changed = bool(
@@ -784,6 +782,7 @@ class NativeGuidePreview:
         self.session = session
         self.session_key = key
         self.failed_key = ""
+        self._media_unhealthy = False
         self._failure_counts.pop(key, None)
         self.surface.set_video()
 

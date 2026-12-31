@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import ipaddress
 import json
 import os
 import shutil
@@ -73,6 +74,8 @@ DEFAULT_CHROMIUM_PROFILE = "~/.cache/catflix/chromium-player"
 MPV_IPC_ENV = "CATFLIX_MPV_IPC_DIR"
 SSHFS_BIN_ENV = "CATFLIX_SSHFS_BIN"
 SSHFS_MOUNT_ENV = "CATFLIX_SSHFS_MOUNT_DIR"
+R510_LAN_HOST_ENV = "CATFLIX_R510_LAN_HOST"
+R510_LAN_DISCOVERY_ENV = "CATFLIX_R510_LAN_DISCOVERY"
 DRI_DIR_ENV = "CATFLIX_DRI_DIR"
 POLL_SECONDS = 0.05
 
@@ -1792,6 +1795,45 @@ class SshfsMount:
             return False
         return False
 
+    def adopt_if_mounted(self) -> bool:
+        """Adopt an existing read-only mount without creating a new SSH session."""
+        try:
+            if self.is_mounted():
+                self.mounted = True
+                self._we_mounted = False
+                return True
+        except Exception:
+            pass
+        return False
+
+    def health_check(self, timeout: float = 2.0) -> bool:
+        """Bounded probe so a stale FUSE mount cannot block the Guide."""
+        try:
+            if not self.is_mounted():
+                self.mounted = False
+                return False
+        except Exception:
+            return False
+        result: Dict[str, bool] = {}
+        done = threading.Event()
+
+        def probe() -> None:
+            try:
+                with os.scandir(self.mountpoint) as entries:
+                    next(entries, None)
+                result["ok"] = True
+            except Exception:
+                result["ok"] = False
+            finally:
+                done.set()
+
+        threading.Thread(target=probe, name="catflix-sshfs-health", daemon=True).start()
+        done.wait(max(0.2, float(timeout)))
+        healthy = bool(result.get("ok", False))
+        if not healthy:
+            self.mounted = False
+        return healthy
+
     def mount(self) -> str:
         if not self.host or not self.sshfs_bin:
             self.error = "SSHFS NOT AVAILABLE"
@@ -1852,11 +1894,11 @@ class SshfsMount:
         except OSError:
             pass
 
-    def unmount(self) -> None:
-        if not self.mounted:
+    def unmount(self, force: bool = False) -> None:
+        if not self.mounted and not self.is_mounted():
             return
         self.mounted = False
-        if not self._we_mounted:
+        if not self._we_mounted and not force:
             return
         self._we_mounted = False
         for binary in ("fusermount3", "fusermount"):
@@ -1879,6 +1921,273 @@ class SshfsMount:
             )
         except Exception:
             pass
+
+
+def discover_r510_lan_host(
+    configured_host: str = "r510",
+    env: Optional[Mapping[str, str]] = None,
+    timeout: float = 1.5,
+) -> str:
+    """Find the R510 LAN address for a host alias, without authenticating.
+
+    An explicit ``CATFLIX_R510_LAN_HOST`` always wins.  Otherwise the local
+    Tailscale status (a local read-only query) supplies the direct endpoint
+    when it is a private LAN IPv4 address.  Host-key verification stays
+    strict; this only chooses the network address.
+    """
+    env_map = os.environ if env is None else env
+    explicit = str(env_map.get(R510_LAN_HOST_ENV, "") or "").strip()
+    if explicit:
+        return explicit
+    if str(env_map.get(R510_LAN_DISCOVERY_ENV, "") or "").strip().lower() in ("0", "false", "no", "off"):
+        return ""
+    target = str(configured_host or "").strip().lower().rstrip(".")
+    if not target:
+        return ""
+    try:
+        ipaddress.ip_address(target)
+        return ""
+    except ValueError:
+        pass
+    binary = shutil.which("tailscale")
+    if not binary:
+        return ""
+    try:
+        proc = subprocess.run(
+            [binary, "status", "--json"], stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, timeout=max(0.2, float(timeout)), env=dict(env_map),
+        )
+        data = json.loads(proc.stdout or "{}")
+    except Exception:
+        return ""
+    peers = data.get("Peer") or {}
+    if not isinstance(peers, dict):
+        return ""
+    cgnat = ipaddress.ip_network("100.64.0.0/10")
+    for peer in peers.values():
+        if not isinstance(peer, dict):
+            continue
+        names = {
+            str(peer.get("HostName") or "").strip().lower(),
+            str(peer.get("DNSName") or "").strip().lower().rstrip("."),
+        }
+        if target not in names and not any(name.startswith(target + ".") for name in names if name):
+            continue
+        endpoints = [peer.get("CurAddr")]
+        endpoints.extend(peer.get("Endpoints") or [])
+        for endpoint in endpoints:
+            raw = str(endpoint or "").strip()
+            if not raw:
+                continue
+            host = raw.rsplit(":", 1)[0] if raw.count(":") == 1 else raw
+            host = host.strip("[]")
+            try:
+                address = ipaddress.ip_address(host)
+            except ValueError:
+                continue
+            if address.version != 4 or not address.is_private or address in cgnat:
+                continue
+            return str(address)
+    return ""
+
+
+def r510_host_candidates(
+    configured_host: str = "r510",
+    env: Optional[Mapping[str, str]] = None,
+) -> List[str]:
+    """Order media hosts LAN first, then the existing SSH/Tailscale alias."""
+    env_map = os.environ if env is None else env
+    hosts: List[str] = []
+    for value in (discover_r510_lan_host(configured_host, env_map), configured_host):
+        clean = str(value or "").strip()
+        if clean and clean not in hosts:
+            hosts.append(clean)
+    return hosts or ["r510"]
+
+
+def _mount_is_healthy(mount: Any, deep: bool = True) -> bool:
+    try:
+        if not bool(mount.is_mounted()):
+            return False
+        if deep:
+            checker = getattr(mount, "health_check", None)
+            if callable(checker):
+                return bool(checker())
+        return True
+    except Exception:
+        return False
+
+
+class PersistentMediaMount:
+    """One shared read-only R510 connection with health/recovery backoff.
+
+    The connection tries a reachable LAN address first (strict host-key
+    checking), keeps the existing SSH/Tailscale alias as fallback, and adopts
+    an already healthy mount so highlighting channels never re-authenticates.
+    Failed mounts use one global backoff for all sections; concurrent callers
+    share one in-flight mount attempt.
+    """
+
+    BACKOFF_SECONDS: Tuple[float, ...] = (2.0, 4.0, 8.0, 15.0, 30.0, 60.0)
+    AUTH_BACKOFF_SECONDS = 60.0
+
+    def __init__(
+        self,
+        configured_host: str,
+        remote_root: str,
+        *,
+        hosts: Optional[Sequence[str]] = None,
+        env: Optional[Mapping[str, str]] = None,
+        mount_root: str = "",
+        sshfs_bin: Optional[str] = None,
+        timeout: float = 8.0,
+    ) -> None:
+        self.env = dict(os.environ if env is None else env)
+        self.configured_host = str(configured_host or "r510").strip() or "r510"
+        self.remote_root = str(remote_root or "").strip() or "/"
+        self.hosts = [str(h).strip() for h in (hosts or r510_host_candidates(self.configured_host, self.env)) if str(h).strip()]
+        if not self.hosts:
+            self.hosts = [self.configured_host]
+        self.mount_root = mount_root
+        self.sshfs_bin = sshfs_bin
+        self.timeout = max(1.0, float(timeout))
+        self._lock = threading.RLock()
+        self.mount: Any = None
+        self.host = ""
+        self.state = "disconnected"
+        self.error = ""
+        self.failures = 0
+        self.retry_after = 0.0
+        self._last_deep_check = 0.0
+
+    def _new_mount(self, host: str) -> Any:
+        kwargs: Dict[str, Any] = {
+            "env": self.env,
+            "mount_root": self.mount_root,
+            "timeout": self.timeout,
+        }
+        if self.sshfs_bin:
+            kwargs["sshfs_bin"] = self.sshfs_bin
+        return SshfsMount(host, self.remote_root, **kwargs)
+
+    @staticmethod
+    def _adopt(candidate: Any) -> bool:
+        adopter = getattr(candidate, "adopt_if_mounted", None)
+        try:
+            if callable(adopter):
+                return bool(adopter())
+            if bool(candidate.is_mounted()):
+                candidate.mounted = True
+                candidate._we_mounted = False
+                return True
+        except Exception:
+            pass
+        return False
+
+    @staticmethod
+    def _release(candidate: Any, force: bool = False) -> None:
+        if candidate is None:
+            return
+        try:
+            try:
+                candidate.unmount(force=True if force else False)
+            except TypeError:
+                candidate.unmount()
+        except Exception:
+            pass
+
+    def _set_connected(self, candidate: Any, host: str) -> Any:
+        self.mount = candidate
+        self.host = host
+        self.state = "connected"
+        self.error = ""
+        self.failures = 0
+        self.retry_after = 0.0
+        self._last_deep_check = time.monotonic()
+        return candidate
+
+    def _record_failure(self, error: str) -> None:
+        now = time.monotonic()
+        self.failures += 1
+        delay = self.BACKOFF_SECONDS[min(self.failures - 1, len(self.BACKOFF_SECONDS) - 1)]
+        lowered = str(error or "").lower()
+        if any(marker in lowered for marker in (
+            "auth", "permission denied", "publickey", "requires an additional check",
+            "host key", "realpath",
+        )):
+            delay = max(delay, self.AUTH_BACKOFF_SECONDS)
+        self.retry_after = now + delay
+        self.state = "unavailable"
+        self.error = str(error or "R510 library unavailable")
+
+    def acquire(self) -> Any:
+        with self._lock:
+            now = time.monotonic()
+            if self.mount is not None:
+                deep = (now - self._last_deep_check) >= 2.0
+                if _mount_is_healthy(self.mount, deep):
+                    if deep:
+                        self._last_deep_check = now
+                    self.state = "connected"
+                    self.error = ""
+                    return self.mount
+                old = self.mount
+                self.mount = None
+                self.host = ""
+                self.state = "recovering"
+                self.error = "R510 connection lost"
+                self._release(old, force=True)
+            if now < self.retry_after:
+                return None
+            candidates = [(host, self._new_mount(host)) for host in self.hosts]
+            # Adopt an existing healthy mount first: no new SSH authentication.
+            for host, candidate in candidates:
+                if self._adopt(candidate):
+                    if _mount_is_healthy(candidate, True):
+                        return self._set_connected(candidate, host)
+                    self._release(candidate, force=True)
+            last_error = "R510 library unavailable"
+            for host, candidate in candidates:
+                try:
+                    mounted = candidate.mount()
+                except Exception as exc:
+                    mounted = ""
+                    candidate.error = f"SSHFS FAILED: {type(exc).__name__}"
+                if mounted and _mount_is_healthy(candidate, True):
+                    return self._set_connected(candidate, host)
+                last_error = str(getattr(candidate, "error", "") or last_error)
+                if mounted:
+                    self._release(candidate, force=True)
+            self._record_failure(last_error)
+            return None
+
+    def check_health(self) -> bool:
+        """Background health probe; drop a dead mount so recovery can run."""
+        with self._lock:
+            if self.mount is None:
+                return True
+            if _mount_is_healthy(self.mount, True):
+                self._last_deep_check = time.monotonic()
+                self.state = "connected"
+                return True
+            old = self.mount
+            self.mount = None
+            self.host = ""
+            self.state = "recovering"
+            self.error = "R510 connection lost"
+            self._release(old, force=True)
+            return False
+
+    def close(self) -> None:
+        with self._lock:
+            old = self.mount
+            self.mount = None
+            self.host = ""
+            self.state = "disconnected"
+            if old is not None:
+                # Only release mounts this process created; adopted mounts stay.
+                self._release(old, force=False)
 
 
 # ---------------------------------------------------------------------------
@@ -2062,9 +2371,14 @@ __all__ = [
     "PLAYBACK_SHORT_LABELS",
     "PlaybackMedia",
     "PlaybackResult",
+    "PersistentMediaMount",
     "PlaybackSession",
     "PlayerAvailability",
+    "R510_LAN_DISCOVERY_ENV",
+    "R510_LAN_HOST_ENV",
     "SshfsMount",
+    "discover_r510_lan_host",
+    "r510_host_candidates",
     "browser_uri",
     "build_command",
     "detect_all_players",

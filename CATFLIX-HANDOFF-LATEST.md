@@ -1,5 +1,100 @@
 # MattFlix — Development Handoff (Latest)
 
+## Persistent R510 media connection, real channel previews and Universal Search / Smart Downloads integration (2026-12-31)
+
+- Starting commit `26916fd` on `feature/mattflix-v2.7-midnight-elite`.
+- R510 connectivity audit (read-only; no R510 service, permission, firewall or
+  authentication change):
+  - Existing SSHFS configuration: host alias `r510` -> Tailscale
+    `100.66.125.34`, user `matt`, remote root
+    `/srv/storage/MBMovies/MBDownload`, private mount root
+    `~/.cache/catflix/sshfs`. One existing read-only mount
+    (`r510-4db50fbcd2`) was live and readable. Tailscale reported the direct
+    LAN endpoint `192.168.0.169:41641`; ICMP to `192.168.0.169` worked (about
+    0.3 ms), port 22 answered, and the host key is already present in
+    `~/.ssh/known_hosts` (ed25519/rsa/ecdsa). No other R510 LAN IP was shown.
+  - LAN SSH evaluation with strict host-key checking and BatchMode: existing
+    `id_ed25519` and `id_ed25519_borg` keys were denied
+    (`Permission denied (publickey,password)`). `id_ed25519_borg_auto` was
+    accepted over LAN but is a forced `borg serve` key, so it cannot provide
+    SSHFS/SFTP media access. Therefore reliable LAN media access is not
+    available with current R510 authorizations; enabling it needs an owner
+    approved R510 credential change (not made). Tailscale SSH for new sessions
+    still requires the additional check; the existing mounted connection was
+    reused without new authentication.
+- Connection management in `playback.py`:
+  - Added `PersistentMediaMount`: one shared read-only connection for Guide,
+    Cinema/Virtual TV and On Demand. It adopts an existing healthy mount
+    without starting SSH, prefers a private LAN IPv4 address when configured
+    (`CATFLIX_R510_LAN_HOST`) or discoverable from local
+    `tailscale status --json` (`CurAddr`), and falls back to the configured
+    SSH/Tailscale alias. `CATFLIX_R510_LAN_DISCOVERY=0` disables discovery.
+  - All mounts keep `BatchMode=yes`, `ro`, `reconnect`,
+    `ServerAliveInterval=15`, `ServerAliveCountMax=3`,
+    `StrictHostKeyChecking=yes` and `ConnectTimeout=8`. No authentication or
+    host-key verification was weakened.
+  - Added bounded FUSE health checks (daemon-thread directory probe), forced
+    release only for stale/adopted recovery, and one global exponential
+    backoff (2/4/8/15/30/60 s; auth/host-key failures at least 60 s). Concurrent
+    callers share one single-flight mount attempt; highlighting other channels
+    during backoff does not create new SSH authentication requests.
+  - `SshfsMount` now supports adopting an existing mount, health checks and
+    force-unmount for recovery; adopted production mounts are not unmounted on
+    app close.
+- Preview integration in `v27_preview.py`: replaced per-highlight mount logic
+  with the shared `PersistentMediaMount`. While a stream runs, a background
+  health probe runs at most every 4 s; a dead mount stops the decoder, reports
+  `R510 connection lost · reconnecting`, then recovers through the same
+  backoff without blocking the Guide UI.
+- Real media validation (isolated private app state and Xvfb, copied read-only
+  cinema catalog, existing production read-only mount reused; R510 and
+  production state untouched):
+  - Channels 48, 49, 50, 51 and 52 each started an embedded MPV session with a
+    real mounted R510 file; playback positions advanced by 0.85s, 0.75s, 0.93s,
+    0.71s and 1.98s during the checks, with screenshots saved under
+    `/tmp/catflix-r510-val-env-BG2818/.../shots/` (not committed).
+  - Preview -> fullscreen -> Guide on CH 51 reused the exact same decoder
+    session; guide/fullscreen/guide rectangles were `(797,73,403,165)` ->
+    `(0,0,1279,719)` -> `(797,73,403,165)` and positions advanced monotonically
+    from 4507.46s to 4512.13s.
+  - All five channels shared the same adopted mount, with 0 mount failures;
+    the production mount remained mounted after the validation app closed.
+    Validation log: `/tmp/validate_r510_channels_48_52.log`.
+- Universal Search and Smart Downloads integration continued in `v27_state.py`
+  and `ondemand.py`:
+  - Search result download actions are now context-aware for an existing queue
+    task: `REQUEST DOWNLOAD` -> `APPROVE DOWNLOAD` (owner confirmation),
+    then start/pause/resume/retry control, without creating duplicate tasks.
+    `request_download` labels for approved/downloading/paused/failed/cancelled
+    and duplicate states match the action behavior.
+  - `OnDemandService.register_local_media()` provides an in-memory playback
+    handle for a verified regular media file inside the Smart Downloads
+    library; no catalog or R510 write occurs. Search `watch_local` now plays a
+    downloaded file even when it is not yet in the on-demand catalog, and
+    paths outside the library or symlinks are rejected.
+  - Real catalog validation with the isolated copied catalog: search `Nemo`
+    returned `local_r510` result `Finding Nemo 902 360p` in 0.048 s. Isolated
+    discovery `Owner Test Film` request -> `APPROVE DOWNLOAD` -> import
+    (SHA-256 verified, one queue task, no duplicate) -> `local_downloads`
+    result -> `watch_local` playback handle matched the imported library path.
+    Validation log output from `/tmp/validate_search_downloads_integration.py`.
+- Tests/regression:
+  - Focused suites (`test_v27_guide_preview_media`, `test_native_playback`,
+    `test_v27_universal_search`, `test_v27_smart_downloads`, `test_v27_ondemand`,
+    `test_discover_acquisition`): **83 tests OK**.
+  - Broader navigation/playback/search suites (input routing, playback
+    navigation, spatial navigation, mouse Qt, remote state/Qt, midnight guide,
+    playback, plus the focused suites): **170 tests OK**.
+  - New tests cover LAN-first preference with Tailscale fallback, adoption of
+    an existing live mount without authentication, global highlighting
+    backoff, background health loss/recovery, LAN discovery parsing, mount
+    health/forced unmount, queue control from search and safe local
+    downloaded-file playback.
+- Not changed: R510 services/permissions/firewall/authentication, production
+  state, production mount, `main`, no deployment. Physical owner display
+  acceptance remains pending; to get LAN SSHFS media access, the owner must
+  authorize a LAN-usable read-only SSH credential/key on R510.
+
 ## Guide action-panel 2D spatial navigation and multi-button panel audit (2026-12-31)
 
 - Root cause: after Tab entered the Guide action panel, `_key_guide` still used

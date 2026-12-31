@@ -63,6 +63,7 @@ class OnDemandService:
         self.metadata_service = metadata_service
         self._info_cache: Dict[str, Dict[str, Any]] = {}
         self._series_info_cache: Dict[str, Dict[str, Any]] = {}
+        self._local_overrides: Dict[str, Any] = {}
 
     # ------------------------------------------------------------------ catalog
     def _raw_movies(self) -> List[Any]:
@@ -88,10 +89,20 @@ class OnDemandService:
     def all_media(self) -> List[Any]:
         return self.movies() + self.episodes()
 
+    def register_local_media(self, movie: Any) -> Any:
+        """Expose one verified local download to playback without catalog writes."""
+        movie_id = str(getattr(movie, "movie_id", "") or "")
+        if movie_id:
+            self._local_overrides[movie_id] = movie
+            self._info_cache.pop(movie_id, None)
+        return movie
+
     def find(self, movie_id: str) -> Optional[Any]:
         needle = str(movie_id or "")
         if not needle:
             return None
+        if needle in self._local_overrides:
+            return self._local_overrides[needle]
         if self.service is not None:
             try:
                 found = self.service.find_movie(needle)
