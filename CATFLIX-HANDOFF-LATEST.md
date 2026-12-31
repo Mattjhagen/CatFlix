@@ -1,5 +1,56 @@
 # MattFlix — Development Handoff (Latest)
 
+## Guide action-panel 2D spatial navigation and multi-button panel audit (2026-12-31)
+
+- Root cause: after Tab entered the Guide action panel, `_key_guide` still used
+  a flat action-index wrap and Up/Down left the panel (`up -> filter`,
+  `down -> programs`). Passive Spotlight interception also rewrote Qt
+  Left/Right into channel navigation for most contexts, and Escape closed the
+  whole Guide while the action panel was focused.
+- Fix in `v27_state.py` / `v27_qt.py`:
+  - Added `spatial_neighbor()` using the actual rendered rectangles in
+    `focus_geometry`, selecting the nearest control in the requested direction
+    with a row/column penalty, plus a 3-column fallback only when no paint has
+    registered geometry (state-only tests).
+  - All six Guide action buttons now register `guide:action:<index>` geometry
+    during paint, and the amber focus ring follows the focused action.
+  - Left/Right move between adjacent action buttons; Up/Down move between the
+    two action rows. Arrow/channel keys never change `guide_index`,
+    `guide_time_offset` or category while actions are focused.
+  - Tab and Shift+Tab continue cycling focus regions; Escape now returns focus
+    from the action panel to the Guide channel list, and a second Escape closes
+    the Guide normally.
+  - Enter activates the focused action through `_activate_guide_action`; mouse
+    hover and click both synchronize `guide_focus_zone` and
+    `guide_action_index`. Preview Off switches the native preview to `off`,
+    and Preview Live restores `live_muted` with matching state flags/labels.
+  - Spotlight Middle/Bottom and passive Qt arrows stay inside the action
+    panel when it is focused (no channel or timeline change and no double
+    HID/Qt action).
+  - Multi-button panel audit found the same passive-arrow interception defect
+    in horizontal button rows. Passive Qt Left/Right now go directly to the
+    state handler for Downloads action chips and tabs, universal search tabs,
+    catalog filter chips (Movies/On Demand/YouTube), Settings value cycling,
+    and Remote button mappings, while existing Guide channel/playback remote
+    routing stays intact.
+- Regression tests added/updated in `tests/test_v27_guide_preview_media.py` and
+  `tests/test_v27_midnight_guide.py`:
+  - spatial Right/Right/Down/Left/Left/Up path reaches all six actions from Tab
+    using rendered geometry, with amber ring-following checks; passive
+    Spotlight attached;
+  - arrows in the action panel leave channel/timeline/category unchanged;
+  - Tab/Shift+Tab region cycling; Escape returns focus before closing;
+  - mouse hover/click synchronize keyboard focus;
+  - keyboard-only activation of Watch Live, Start Over, Audio Muted/On,
+    Preview Off/Live (off then on), Watch Later and Cast;
+  - passive horizontal navigation regression checks for Downloads actions/tabs,
+    search tabs, remote mappings, catalog filters and Settings.
+- Verification: focused Guide action suite 8 tests OK; related navigation,
+  remote, input-routing, mouse, spatial and preview suite 78 tests OK; follow-up
+  action/input/mouse suite 35 tests OK. No production deployment was done and
+  remote R510 media validation was not rerun (Tailscale SSH re-auth remained
+  blocked from the prior handoff).
+
 ## Regression fix — Guide live preview and Guide details layout (2026-12-30)
 
 - Root cause: scheduled Cinema/Virtual TV Guide preview called the legacy

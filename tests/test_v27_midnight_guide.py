@@ -60,8 +60,7 @@ class MidnightGuideTests(unittest.TestCase):
     def test_remote_zones_reach_filters_actions_and_timeline(self):
         state = self.state
         state.open_guide()
-        state.key("left")
-        state.key("up")
+        state.key("prev_region")
         self.assertEqual(state.guide_focus_zone, "filter")
         state.guide_category = next(i for i, pair in enumerate(state.guide_category_options()) if pair[0] == "live")
         self.assertEqual(state.guide_category_label(), "LIVE TV")
@@ -109,8 +108,7 @@ class MidnightGuideTests(unittest.TestCase):
             "CATFLIX_CINEMA_LOCAL_DIR": str(self.tmp_path / "empty-media"),
         })
         state.open_guide()
-        state.key("left")
-        state.key("up")
+        state.key("prev_region")
         state.key("right")
         self.assertEqual(state.guide_category_label(), "FAVORITES")
 

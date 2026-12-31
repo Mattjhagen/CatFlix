@@ -519,12 +519,23 @@ class PrototypeWindow(QWidget):
         # the Spotlight Middle/Bottom as Left/Right keys.  Route those Qt
         # events through the same remote action; dispatch_remote suppresses
         # whichever copy arrives second.  Real keyboard arrows keep working.
+        horizontal_panel = (
+            (state.overlay is None and state.section == "downloads" and state.focus_region in ("downloads_tabs", "downloads_actions"))
+            or (state.overlay is None and state.section == "search" and state.focus_region == "search_tabs")
+            or (state.overlay is None and state.section == "settings" and state.focus_region == "settings")
+            or (state.overlay is None and state.section in ("movies", "ondemand") and state.focus_region in ("filters", "search"))
+            or (state.overlay is None and state.section == "youtube" and state.focus_region == "filters")
+            or state.overlay == "remote_map"
+        )
         if (
             self._spotlight_passive
             and key in (Qt.Key.Key_Right, Qt.Key.Key_Left)
             and state.overlay != "keyboard"
-            and not (state.overlay == "guide" and state.guide_focus_zone == "actions")
+            and not horizontal_panel
         ):
+            # Guide actions are also handled through the remote path: the
+            # remote handler moves spatially inside the action panel and never
+            # changes channels or the timeline.
             self.dispatch_remote("middle" if key == Qt.Key.Key_Right else "bottom", source="qt")
             return
 
@@ -1061,6 +1072,13 @@ class PrototypeWindow(QWidget):
                     state.guide_index = row_index
                     state.guide_focus_zone = "programs"
                     state.guide_program_index = segment_index
+                    changed = True
+            elif kind == "guide_action":
+                action_count = state.guide_action_count()
+                action_index = wrap_index(int(payload), action_count) if action_count else 0
+                if state.guide_focus_zone != "actions" or int(state.guide_action_index) != action_index:
+                    state.guide_focus_zone = "actions"
+                    state.guide_action_index = action_index
                     changed = True
             elif kind == "live_row" and state.section == "live" and state.overlay is None:
                 if state.focus_index("live") != payload:
@@ -3656,6 +3674,7 @@ class PrototypeWindow(QWidget):
             col, row = action_index % action_cols, action_index // action_cols
             button = QRectF(info.left() + 12 + col * (button_w + button_gap_x), buttons_y + row * (button_h + button_gap_y), button_w, button_h)
             self._add_hit("guide_action", button, action_index)
+            self._register_focus(f"guide:action:{action_index}", button)
             selected_action = state.guide_focus_zone == "actions" and state.guide_action_index == action_index
             selected_channel = state.guide_focus_zone == "channels" and action_index == 0
             hovered_action = self._is_hover("guide_action", action_index)

@@ -13,8 +13,8 @@ from cinema import clean_display_title
 from v27_state import clean_title
 
 try:
-    from PyQt6.QtCore import QPoint, QRect, QRectF, QEvent, Qt
-    from PyQt6.QtGui import QKeyEvent
+    from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, QEvent, Qt
+    from PyQt6.QtGui import QKeyEvent, QMouseEvent
     from PyQt6.QtTest import QTest
     from PyQt6.QtWidgets import QApplication, QWidget
     from v27_preview import NativeGuidePreview
@@ -393,6 +393,7 @@ class GuideActionPanelTests(unittest.TestCase):
             "CATFLIX_CINEMA_LOCAL_DIR": str(self.tmp / "empty-media"),
             "CATFLIX_YOUTUBE_FIXTURE": "1",
         })
+        self.state._guide_selected_movie = lambda: self.movie
         self.state._chromecast_service = SimpleNamespace(
             discovery_state="idle", discovery_active=lambda: False,
             start_discovery=lambda *args: None, devices=lambda: [],
@@ -450,18 +451,197 @@ class GuideActionPanelTests(unittest.TestCase):
             ["Watch Live", "Start Over", "Audio Muted", "Preview Off", "Watch Later", "Cast"],
         )
         self.assertEqual(self.state.guide_action_count(), 6)
+        self._paint()
+        for index in range(6):
+            self.assertIn(f"guide:action:{index}", self.state.focus_geometry)
         QTest.keyClick(self.window, Qt.Key.Key_Tab)
         QTest.keyClick(self.window, Qt.Key.Key_Tab)
         self.assertEqual(self.state.guide_focus_zone, "actions")
         self.assertEqual(self.state.guide_action_index, 0)
-        for expected in (1, 2, 3, 4, 5):
-            QTest.keyClick(self.window, Qt.Key.Key_Right)
+        visited = {0}
+        # Actual rendered layout: 3 columns x 2 rows.
+        for key, expected in (
+            (Qt.Key.Key_Right, 1),
+            (Qt.Key.Key_Right, 2),
+            (Qt.Key.Key_Down, 5),
+            (Qt.Key.Key_Left, 4),
+            (Qt.Key.Key_Left, 3),
+            (Qt.Key.Key_Up, 0),
+        ):
+            QTest.keyClick(self.window, key)
             self.assertEqual(self.state.guide_focus_zone, "actions")
             self.assertEqual(self.state.guide_action_index, expected)
-        QTest.keyClick(self.window, Qt.Key.Key_Right)
-        self.assertEqual(self.state.guide_action_index, 0)
+            visited.add(expected)
+            self._paint()
+            focused = self.state.focus_geometry[f"guide:action:{expected}"]
+            fx, fy, fw, fh = focused
+            ring_centres = [(ring.center().x(), ring.center().y()) for ring in self.window._focus_rings]
+            self.assertTrue(
+                any(abs(cx - (fx + fw / 2.0)) <= 4 and abs(cy - (fy + fh / 2.0)) <= 4 for cx, cy in ring_centres),
+                f"amber focus ring does not follow action {expected}",
+            )
+        self.assertEqual(visited, set(range(6)))
+
+    def test_arrow_keys_in_actions_do_not_change_channel_timeline_or_category(self) -> None:
+        from types import SimpleNamespace as NS
+
+        self._reset_guide()
+        self.window.attach_spotlight(NS(drain_actions=lambda: []), passive=True)
+        self.state.guide_index = min(1, len(self.state.guide_rows()) - 1)
+        self.state.guide_time_offset = 4
+        category = self.state.guide_category
+        channel = self.state.guide_index
+        self._paint()
+        for key in (
+            Qt.Key.Key_Right, Qt.Key.Key_Right, Qt.Key.Key_Down,
+            Qt.Key.Key_Left, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left,
+        ):
+            QTest.keyClick(self.window, key)
+        self.assertEqual(self.state.overlay, "guide")
+        self.assertEqual(self.state.guide_focus_zone, "actions")
+        self.assertEqual(self.state.guide_index, channel)
+        self.assertEqual(self.state.guide_time_offset, 4)
+        self.assertEqual(self.state.guide_category, category)
+
+    def test_tab_and_shift_tab_cycle_focus_regions_from_actions(self) -> None:
+        self._reset_guide()
+        self._paint()
+        QTest.keyClick(self.window, Qt.Key.Key_Tab)
+        self.assertEqual(self.state.guide_focus_zone, "filter")
+        self._reset_guide()
+        self._paint()
+        QTest.keyClick(self.window, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
+        self.assertEqual(self.state.guide_focus_zone, "programs")
+
+    def test_escape_returns_focus_to_guide_before_closing(self) -> None:
+        self.state.open_guide()
+        self.state.guide_index = min(2, len(self.state.guide_rows()) - 1)
+        self.state.guide_focus_zone = "actions"
+        self.state.guide_action_index = 3
+        self._paint()
+        QTest.keyClick(self.window, Qt.Key.Key_Escape)
+        self.assertEqual(self.state.overlay, "guide")
+        self.assertEqual(self.state.guide_focus_zone, "channels")
+        self.assertEqual(self.state.guide_index, min(2, len(self.state.guide_rows()) - 1))
+        QTest.keyClick(self.window, Qt.Key.Key_Escape)
+        self.assertIsNone(self.state.overlay)
+
+    def test_mouse_hover_and_click_synchronize_action_focus(self) -> None:
+        self._reset_guide()
+        self._paint()
+        rects = {
+            payload: rect for kind, rect, payload in self.window._hit_regions
+            if kind == "guide_action"
+        }
+        watch_later = rects[4]
+        local = QPointF(int(watch_later.center().x()), int(watch_later.center().y()))
+        self.window.mouseMoveEvent(QMouseEvent(
+            QEvent.Type.MouseMove, local, local, Qt.MouseButton.NoButton,
+            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+        ))
+        self.app.processEvents()
+        self.assertEqual(self.state.guide_focus_zone, "actions")
+        self.assertEqual(self.state.guide_action_index, 4)
         QTest.keyClick(self.window, Qt.Key.Key_Left)
-        self.assertEqual(self.state.guide_action_index, 5)
+        self.assertEqual(self.state.guide_action_index, 3)
+        preview_off = rects[3]
+        QTest.mouseClick(
+            self.window, Qt.MouseButton.LeftButton,
+            pos=QPoint(int(preview_off.center().x()), int(preview_off.center().y())),
+        )
+        self.app.processEvents()
+        self.assertEqual(self.state.guide_focus_zone, "actions")
+        self.assertEqual(self.state.guide_action_index, 3)
+        self.assertEqual(self.window._preview.mode, "off")
+
+    def test_preview_off_and_on_toggle_via_keyboard_only(self) -> None:
+        self.watchlist.clear()
+        self.window._preview._save_mode("live_muted")
+        self.state.guide_preview_audio = False
+        self.state.guide_preview_enabled = True
+        self.state.playback = {}
+        self.state.playback_overlay_visible = False
+        self.state.open_guide()
+        self.state.guide_focus_zone = "channels"
+        self.state.guide_action_index = 0
+        self._paint()
+        QTest.keyClick(self.window, Qt.Key.Key_Tab)
+        QTest.keyClick(self.window, Qt.Key.Key_Tab)
+        QTest.keyClick(self.window, Qt.Key.Key_Down)
+        self.assertEqual(self.state.guide_action_index, 3)
+        QTest.keyClick(self.window, Qt.Key.Key_Return)
+        self.app.processEvents()
+        self.assertEqual(self.window._preview.mode, "off")
+        self.assertFalse(self.state.guide_preview_enabled)
+        self.assertEqual(self.state.guide_actions()[3]["label"], "Preview Live")
+        QTest.keyClick(self.window, Qt.Key.Key_Return)
+        self.app.processEvents()
+        self.assertEqual(self.window._preview.mode, "live_muted")
+        self.assertTrue(self.state.guide_preview_enabled)
+        self.assertEqual(self.state.guide_actions()[3]["label"], "Preview Off")
+
+    def test_passive_arrows_do_not_trap_other_horizontal_button_panels(self) -> None:
+        from types import SimpleNamespace as NS
+        from unittest import mock
+
+        self.window.attach_spotlight(NS(drain_actions=lambda: []), passive=True)
+
+        # Smart Downloads action buttons stay horizontal.
+        self.state.overlay = None
+        self.state.section = "downloads"
+        self.state.focus_region = "downloads_actions"
+        self.state.download_action_index = 0
+        with mock.patch.object(self.state, "current_download_actions", return_value=["primary", "cancel"]):
+            QTest.keyClick(self.window, Qt.Key.Key_Right)
+            self.assertEqual(self.state.focus_region, "downloads_actions")
+            self.assertEqual(self.state.download_action_index, 1)
+            QTest.keyClick(self.window, Qt.Key.Key_Left)
+            self.assertEqual(self.state.download_action_index, 0)
+
+        # Downloads tabs and universal search tabs move horizontally.
+        self.state.focus_region = "downloads_tabs"
+        before_tab = self.state.downloads_tab
+        QTest.keyClick(self.window, Qt.Key.Key_Right)
+        self.assertEqual(self.state.focus_region, "downloads_tabs")
+        self.assertNotEqual(self.state.downloads_tab, before_tab)
+        self.state.go_section("search")
+        self.state.focus_region = "search_tabs"
+        before_source = self.state.search_source
+        QTest.keyClick(self.window, Qt.Key.Key_Right)
+        self.assertEqual(self.state.focus_region, "search_tabs")
+        self.assertNotEqual(self.state.search_source, before_source)
+
+        # Remote map Left/Right changes the mapping instead of the row.
+        self.state.overlay = None
+        self.state.open_remote_map()
+        before_row = self.state.remote_map_index
+        before_value = self.state.remote_map_rows()[0]["value"]
+        QTest.keyClick(self.window, Qt.Key.Key_Right)
+        self.assertEqual(self.state.remote_map_index, before_row)
+        self.assertNotEqual(self.state.remote_map_rows()[0]["value"], before_value)
+        QTest.keyClick(self.window, Qt.Key.Key_Left)
+        self.assertEqual(self.state.remote_map_rows()[0]["value"], before_value)
+
+        # Catalog filter chips move horizontally instead of dropping to content.
+        self.state.overlay = None
+        self.state.go_section("movies")
+        self.state.focus_region = "filters"
+        self.state.bar_focus_index = 0
+        before_bar = self.state.current_filter_bar_key()
+        QTest.keyClick(self.window, Qt.Key.Key_Right)
+        self.assertNotEqual(self.state.current_filter_bar_key(), before_bar)
+        self.assertIn(self.state.focus_region, ("filters", "search"))
+        self.assertEqual(self.state.bar_focus_index, 1)
+
+        # Settings Left/Right cycles the selected value, not the row.
+        self.state.overlay = None
+        self.state.go_section("settings")
+        self.state.focus_region = "settings"
+        self.state.setting_index = 0
+        with mock.patch.object(self.state, "_cycle_setting") as cycle:
+            QTest.keyClick(self.window, Qt.Key.Key_Right)
+        cycle.assert_called_once_with(1)
+        self.assertEqual(self.state.focus_region, "settings")
 
     def test_all_six_guide_actions_work_with_keyboard_and_mouse(self) -> None:
         from unittest import mock
@@ -480,8 +660,19 @@ class GuideActionPanelTests(unittest.TestCase):
                     self.window._paint_count = 0
                     self._paint()
                     if mode == "keyboard":
-                        self.state.guide_action_index = index
-                        self.app.processEvents()
+                        paths = {
+                            0: (),
+                            1: (Qt.Key.Key_Right,),
+                            2: (Qt.Key.Key_Right, Qt.Key.Key_Right),
+                            3: (Qt.Key.Key_Down,),
+                            4: (Qt.Key.Key_Down, Qt.Key.Key_Right),
+                            5: (Qt.Key.Key_Down, Qt.Key.Key_Right, Qt.Key.Key_Right),
+                        }
+                        self.state.guide_focus_zone = "actions"
+                        self.state.guide_action_index = 0
+                        for key in paths[index]:
+                            QTest.keyClick(self.window, key)
+                        self.assertEqual(self.state.guide_action_index, index)
                         QTest.keyClick(self.window, Qt.Key.Key_Return)
                         self.app.processEvents()
                     else:

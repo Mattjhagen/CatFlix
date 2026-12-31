@@ -2442,6 +2442,17 @@ class PrototypeState:
                 self.toggle_info_overlay()
             return
         if self.overlay == "guide":
+            if self.guide_focus_zone == "actions":
+                # Spotlight Middle/Bottom and passive Qt arrows stay inside the
+                # action panel; they never surf channels or move the timeline.
+                if button == "top":
+                    if long:
+                        self.key("back")
+                    else:
+                        self.key("select")
+                else:
+                    self.key("right" if button == "middle" else "left")
+                return
             if button == "top":
                 if long:
                     self.key("back")
@@ -2548,6 +2559,84 @@ class PrototypeState:
             except Exception:
                 continue
         self.focus_geometry = merged
+
+    def spatial_neighbor(
+        self,
+        keys: Sequence[str],
+        current: int,
+        direction: str,
+        *,
+        fallback_cols: int = 0,
+    ) -> int:
+        """Return the adjacent control in one direction using screen geometry.
+
+        Rendered rectangles come from ``focus_geometry``.  The nearest control
+        in the requested direction wins, with a strong penalty for drifting to
+        another row or column.  If no rendered geometry is available (for
+        example in state-only tests), an optional uniform grid is used.
+        """
+        ordered = [str(key) for key in keys]
+        if not ordered:
+            return 0
+        current = _clamp(int(current), 0, len(ordered) - 1)
+        direction = str(direction or "").lower()
+        rects: List[Optional[Tuple[float, float, float, float]]] = []
+        for key in ordered:
+            raw = self.focus_geometry.get(key) if isinstance(self.focus_geometry, Mapping) else None
+            try:
+                rect = (float(raw[0]), float(raw[1]), float(raw[2]), float(raw[3])) if raw is not None else None
+            except (TypeError, ValueError, IndexError):
+                rect = None
+            rects.append(rect)
+        if all(rect is not None for rect in rects):
+            cx, cy = rects[current][0] + rects[current][2] / 2.0, rects[current][1] + rects[current][3] / 2.0
+            best_index = current
+            best_score = float("inf")
+            for index, rect in enumerate(rects):
+                if index == current or rect is None:
+                    continue
+                nx, ny = rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0
+                dx, dy = nx - cx, ny - cy
+                if direction == "left" and dx < -0.5:
+                    score = -dx + abs(dy) * 8.0
+                elif direction == "right" and dx > 0.5:
+                    score = dx + abs(dy) * 8.0
+                elif direction == "up" and dy < -0.5:
+                    score = -dy + abs(dx) * 8.0
+                elif direction == "down" and dy > 0.5:
+                    score = dy + abs(dx) * 8.0
+                else:
+                    continue
+                if score < best_score:
+                    best_score = score
+                    best_index = index
+            return best_index
+        cols = int(fallback_cols or 0)
+        if cols <= 0:
+            if direction in ("left", "up"):
+                return max(0, current - 1)
+            if direction in ("right", "down"):
+                return min(len(ordered) - 1, current + 1)
+            return current
+        row, col = divmod(current, cols)
+        count = len(ordered)
+        if direction == "left":
+            return current - 1 if col > 0 else current
+        if direction == "right":
+            row_end = min(count - 1, row * cols + cols - 1)
+            return current + 1 if current < row_end else current
+        if direction == "up":
+            if row <= 0:
+                return current
+            target = (row - 1) * cols + col
+            return target if target < count else current
+        if direction == "down":
+            target = (row + 1) * cols + col
+            return target if target < count else current
+        return current
+
+    def guide_action_keys(self) -> List[str]:
+        return [f"guide:action:{index}" for index in range(self.guide_action_count())]
 
     def catalog_bar_keys(self) -> List[str]:
         options = [key for key, _label in self.ondemand_filter_options()]
@@ -5769,12 +5858,29 @@ class PrototypeState:
 
     def _key_guide(self, key: str) -> None:
         if key in ("back", "escape", "guide"):
+            if self.guide_focus_zone == "actions":
+                # Escape leaves the action panel and returns focus to the Guide
+                # channel list instead of closing the Guide.
+                self.guide_focus_zone = "channels"
+                self._notify("GUIDE FOCUS · CHANNELS")
+                return
             self.overlay = self._guide_return_overlay
             self._guide_return_overlay = None
             if self.overlay == "playback" and not self.playback:
                 self.overlay = None
             return
         rows = self.guide_rows()
+        if self.guide_focus_zone == "actions" and key in ("up", "down", "left", "right"):
+            actions = self.guide_actions()
+            if actions:
+                keys = [f"guide:action:{index}" for index in range(len(actions))]
+                self.guide_action_index = self.spatial_neighbor(
+                    keys, self.guide_action_index, key, fallback_cols=3,
+                )
+                self.guide_action_index = _clamp(self.guide_action_index, 0, len(actions) - 1)
+            return
+        if self.guide_focus_zone == "actions" and key in ("channel_up", "channel_down"):
+            return
         if key == "up":
             if self.guide_focus_zone == "channels":
                 self.guide_index = _wrap_index(self.guide_index - 1, len(rows)) if rows else 0
