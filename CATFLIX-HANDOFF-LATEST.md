@@ -1,5 +1,85 @@
 # MattFlix — Development Handoff (Latest)
 
+## Release blocker fix — Unified fullscreen playback overlay and navigation (2026-12-30)
+
+- Worktree `/home/matt/CatFlix-midnight-elite`, branch
+  `feature/mattflix-v2.7-midnight-elite`. Chromecast work from `efddc7e` and
+  the spatial-navigation fix from `a43ed66` were preserved. No deploy, `main`
+  merge, R510 write or production service change was done.
+- Defect addressed: during fullscreen playback the only controls were painted
+  in the parent Qt canvas behind the native MPV window, so there was no
+  obvious keyboard/mouse route to controls, Start Over, library/Guide return,
+  Home, episodes, channels, audio tracks or Program Information. Backend
+  actions existed but were not exposed as a unified, reachable overlay.
+- State model (`v27_state.py`):
+  - Added `playback_controls()` content-aware model with stable IDs and
+    disabled reasons for Live TV/channels, Cinema/Virtual TV channels, movies,
+    TV episodes, On Demand, YouTube and active Chromecast playback. Controls:
+    Back to Guide/Library, Home, Play/Pause, Start Over, Rewind 10s, Forward
+    10s, interactive seek bar, Previous/Next Episode, Previous/Next Channel,
+    Volume slider and +/- , Mute, Captions, Audio Track, Program Info, Cast,
+    Exit Fullscreen (F11 request) and Stop Watching. Unsupported controls stay
+    reachable and explain why they are unavailable.
+  - Added `playback_overlay_visible` state and `show_playback_overlay`,
+    `hide_playback_overlay`, `toggle_playback_overlay`. Enter reveals the
+    overlay when hidden; Escape closes the overlay first and a second Escape
+    returns to the previous screen; Space toggles Play/Pause; R/refresh starts
+    over when supported; G opens Guide; H opens Home and saves progress.
+  - Added interactive `seek_playback_to()`, `cycle_audio_track()` with
+    request handoff to embedded MPV, `_episode_neighbor()`/
+    `_episode_step()` for Previous/Next Episode, and channel controls that keep
+    the overlay open while tuning. `start_over_playback()` refuses Live TV and
+    YouTube with a clear notice.
+  - Playback state preservation: `_capture_browse_context()` snapshots section,
+    focus, filter/genre, series/season/episode indices and detail state. Movie/
+    episode progress is saved on Back, Back-to-Library, Home, Guide, Stop
+    Watching and app close; reopening restores the saved resume position and
+    detail action label. Live Back-to-Guide preserves tuned channel, guide
+    selection and the single active preview session; Home ends playback.
+- Qt/MPV integration (`v27_qt.py`, `v27_preview.py`, `playback.py`):
+  - Added native `PlaybackOverlaySurface` sibling stacked above the MPV
+    `PreviewSurface`; fullscreen video geometry is kept full-window (one-pixel
+    edge retained for Qt parent hit registration) instead of shrinking when
+    controls appear. The overlay paints the content-aware controls and a
+    persistent hint pill (`ENTER · CONTROLS | MOVE MOUSE | ESC · BACK | G · GUIDE`)
+    when controls are hidden.
+  - Mouse movement reveals controls; overlay/controls and MPV surface are all
+    `WA_TransparentForMouseEvents` and `NoFocus`, so clicks reach Qt hit regions
+    and MPV cannot take keyboard focus. MPV common args now also include
+    `--input-vo-keyboard=no` (alongside existing `--input-terminal=no` and
+    `--input-default-bindings=no`).
+  - Added Qt hit routing for all new controls, seek-bar click-to-seek,
+    volume slider click, keyboard activation (`_activate_overlay_control`),
+    Escape overlay-first handling for live channels, and audio-track sync in
+    `_sync_native_controls`. `_launch_player()` now stops any existing session
+    before launching a replacement, preventing duplicate playback processes.
+- Tests: added `tests/test_v27_playback_navigation.py` (13 tests):
+  content-aware control model and disabled reasons for movies/channels/YouTube,
+  Enter/Escape overlay-first navigation and exact library/filter/detail
+  restore, Back-to-Library preservation, Previous/Next Episode, seek/Start
+  Over, audio-track request and embedded sync, live G/H/Start-Over behavior,
+  Home progress save, fullscreen MPV/overlay geometry and mouse transparency,
+  keyboard-only reachability, mouse-only reveal/seek/start-over/stop,
+  single-decoder continuity across controls, and replacement launch cleanup.
+- Validation run (isolated private HOME/XDG/TMP/runtime and private Xvfb):
+  focused playback/navigation/MPV/v27 suites **120 tests OK** (includes the 13
+  new tests plus spatial, mouse, remote, ondemand, guide, Chromecast, program
+  metadata and native playback suites). Full isolated regression with repo on
+  `PYTHONPATH`: **830 tests run**; all playback navigation, Chromecast and v27
+  suites passed. The only failure was the known load-sensitive untouched
+  baseline subcase `test_black_background_pty` (`cinema_documentary` cold
+  frame), matching the previously recorded timing-flaky list; no playback or
+  navigation regression appeared. The existing network-bound channel sweep
+  was excluded from the full run per baseline practice and passed separately
+  with the project `CATFLIX_LIVE_TEST_SOURCE=1` hook (**1 test OK**).
+- Not validated physically: owner physical acceptance of workflows 1-8 (movie
+  controls/Start Over, Escape to library, live G to Guide, live H to Home,
+  episode Next, seek/exit/resume, arrows/Enter/Escape-only, mouse-only) has
+  **not** been performed by this agent. The overlay needs visual confirmation
+  above real MPV on the owner display, with compositor/translucency behavior
+  checked on the target system. Do not deploy to production until owner
+  acceptance.
+
 ## Feature — Google Chromecast integration (2026-12-30)
 
 - Worktree `/home/matt/CatFlix-midnight-elite`, branch

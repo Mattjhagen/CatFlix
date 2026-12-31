@@ -60,7 +60,7 @@ from v27_state import (
     format_clock,
     format_duration,
 )
-from v27_preview import NativeGuidePreview
+from v27_preview import NativeGuidePreview, PlaybackOverlaySurface
 from smart_downloads import SMART_DOWNLOAD_TABS, format_bytes, format_eta
 
 BLACK = "#000000"
@@ -153,6 +153,8 @@ class PrototypeWindow(QWidget):
         self._mouse_press_at = 0.0
         self._mouse_press_handled = False
         self._preview = NativeGuidePreview(self, state)
+        self._playback_overlay = PlaybackOverlaySurface(self, self)
+        self._playback_overlay.hide()
         self._apply_cursor()
         self._shot_path = ""
         self._paint_count = 0
@@ -264,12 +266,13 @@ class PrototypeWindow(QWidget):
         if key:
             self._focus_rects[str(key)] = QRectF(rect)
 
-    def _draw_focus_ring(self, p: QPainter, rect: Any, key: str = "", *, radius: float = 8.0) -> None:
+    def _draw_focus_ring(self, p: QPainter, rect: Any, key: str = "", *, radius: float = 8.0, record: bool = True) -> None:
         """Draw the unmistakable amber focus outline around the focused control."""
-        if key:
+        if key and record:
             self._register_focus(key, rect)
         ring = QRectF(rect).adjusted(-4.0, -4.0, 4.0, 4.0)
-        self._focus_rings.append(ring)
+        if record:
+            self._focus_rings.append(ring)
         p.save()
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(C(BLACK, 220), 6.0))
@@ -397,22 +400,26 @@ class PrototypeWindow(QWidget):
             self.dispatch_remote("middle" if key == Qt.Key.Key_Right else "bottom", source="qt")
             return
 
+        if key == Qt.Key.Key_F11:
+            self._toggle_fullscreen()
+            return
+
         if (
             state.overlay == "playback" and self._preview.engaged
             and state.playback.get("kind") == "channel"
             and key in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, getattr(Qt.Key, "Key_Back", Qt.Key.Key_Escape))
         ):
-            # The preview player remains attached to its Qt host; Back returns
-            # to the guide and restores the exact selection/timeline viewport.
-            self._playback_controls_visible = False
-            state.playback["paused"] = False
-            self._preview.set_paused(False)
-            state.open_guide()
+            # First Escape closes the controls overlay; next Escape returns to
+            # Guide with the selected channel and preview preserved.
+            if state.playback_overlay_visible:
+                state.key("back")
+            else:
+                state.playback_overlay_visible = False
+                state.playback["controls_visible"] = False
+                state.playback["paused"] = False
+                self._preview.set_paused(False)
+                state.open_guide()
             self._after_key()
-            return
-
-        if key == Qt.Key.Key_F11:
-            self._toggle_fullscreen()
             return
 
         if state.overlay == "guide" and key == Qt.Key.Key_P:
@@ -535,12 +542,17 @@ class PrototypeWindow(QWidget):
         self._sync_timer()
         if self.state.notice:
             self.state.notice_at = time.monotonic()
+        if self.state.playback.pop("fullscreen_toggle_request", False) and self.state.overlay == "playback":
+            self._toggle_fullscreen()
         if self.state.overlay == "guide":
             self._playback_controls_visible = False
-        elif self.state.overlay in ("playback", "control_menu"):
+        elif self.state.overlay == "playback":
+            self._playback_controls_visible = bool(getattr(self.state, "playback_overlay_visible", False))
+        elif self.state.overlay == "control_menu":
             self._playback_controls_visible = bool(self.state.playback.get("controls_visible", False))
         self._sync_preview()
         self._sync_native_controls()
+        self._sync_playback_overlay()
         self.update()
 
     def _sync_native_controls(self) -> None:
@@ -571,7 +583,7 @@ class PrototypeWindow(QWidget):
             state.playback["muted"] = muted
             state.playback["volume"] = volume
             state.playback["subtitles"] = captions_on
-            return
+            sync = self._native_control_sync
         desired_muted = bool(state.playback.get("muted", False))
         if desired_muted != bool(sync["muted"]):
             if preview.set_muted(desired_muted):
@@ -598,6 +610,25 @@ class PrototypeWindow(QWidget):
                 state._notify(label or "CAPTIONS ON")
             state.playback["subtitles"] = actual
             sync["subtitles"] = actual
+        request = state.playback.pop("audio_track_request", None)
+        if request is not None and session is not None:
+            try:
+                lister = getattr(session, "list_audio_tracks", None)
+                tracks = list(lister()) if callable(lister) else []
+                real = [track for track in tracks if isinstance(track, dict) and track.get("id") is not None]
+                if not real:
+                    state._notify("NO AUDIO TRACKS AVAILABLE")
+                else:
+                    index = int(request) % len(real)
+                    setter = getattr(session, "set_audio_track", None)
+                    if callable(setter):
+                        setter(real[index].get("id"))
+                    labels = [str(track.get("label") or f"TRACK {i + 1}") for i, track in enumerate(real)]
+                    state.playback["audio_tracks"] = labels
+                    state.playback["audio_track_index"] = index
+                    state._notify(f"AUDIO TRACK · {labels[index].upper()}"[:140])
+            except Exception:
+                state._notify("AUDIO TRACK UNAVAILABLE")
 
     def _playback_stage_rect(self) -> QRect:
         w, h = self.width(), self.height()
@@ -744,18 +775,22 @@ class PrototypeWindow(QWidget):
                     force=True,
                 )
                 self._preview.set_paused(paused)
+                self._sync_playback_overlay()
                 return
             self._playback_preview_rect = QRect()
-            controls = paused or self._playback_controls_visible
+            # The video keeps the full window; the native playback overlay is
+            # a sibling window stacked above it, so controls never shrink video.
+            # Leave a one-pixel edge so Qt still paints/registers the parent
+            # hit regions while the opaque native video window is attached.
             self._preview.update(
-                visible=True, key=key,
-                rect=self._playback_stage_rect() if controls else self.rect(),
-                fullscreen=not controls, program_start=0.0, program_end=0.0,
-                force=True,
+                visible=True, key=key, rect=self.rect().adjusted(0, 0, -1, -1),
+                fullscreen=False, program_start=0.0, program_end=0.0, force=True,
             )
             self._preview.set_paused(paused)
+            self._sync_playback_overlay()
             return
         self._preview.update(visible=False)
+        self._sync_playback_overlay()
 
     def mousePressEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
         self._mouse_press_at = time.monotonic()
@@ -850,6 +885,9 @@ class PrototypeWindow(QWidget):
         changed = new_hover != self._hover
         self._hover = new_hover
         state = self.state
+        if state.overlay == "playback" and state.playback and not getattr(state, "playback_overlay_visible", False):
+            state.show_playback_overlay()
+            changed = True
         if hit is not None:
             kind, payload = hit[0], hit[1]
             if kind == "guide_row":
@@ -940,6 +978,18 @@ class PrototypeWindow(QWidget):
         self._after_key()
         event.accept()
 
+    def _activate_overlay_control(self, control_id: str) -> None:
+        state = self.state
+        keys = state.playback_control_keys()
+        if control_id in keys:
+            state.focus_region = "playback_controls"
+            state.playback_control_index = keys.index(control_id)
+        row = state._control_model_row(control_id)
+        if not row.get("enabled"):
+            state._notify(f"{row.get('label', control_id).upper()} UNAVAILABLE · {str(row.get('reason') or 'NOT SUPPORTED').upper()}"[:140])
+            return
+        state._activate_playback_control()
+
     def _activate_hit(self, kind: str, payload: Any, rect: QRectF, pos: Any) -> None:
         state = self.state
         if kind == "nav":
@@ -963,11 +1013,8 @@ class PrototypeWindow(QWidget):
                 state._cast_selected_id = str(row.get("device_id") or row.get("id") or "")
             state._activate_cast_row()
         elif kind == "back":
-            if state.overlay == "playback" and self._preview.engaged and state.playback.get("kind") == "channel":
-                self._playback_controls_visible = False
-                state.playback["paused"] = False
-                self._preview.set_paused(False)
-                state.open_guide()
+            if state.overlay == "playback" and state.playback:
+                self._activate_overlay_control("back")
             else:
                 state.key("back")
         elif kind == "home":
@@ -1047,8 +1094,37 @@ class PrototypeWindow(QWidget):
             state._activate_control_menu()
         elif kind == "playback_stage":
             if state.playback:
-                state.playback["controls_visible"] = not bool(state.playback.get("controls_visible", False))
-                self._playback_controls_visible = bool(state.playback.get("controls_visible", False))
+                state.toggle_playback_overlay()
+                self._playback_controls_visible = bool(getattr(state, "playback_overlay_visible", False))
+        elif kind == "close_overlay":
+            state.hide_playback_overlay()
+        elif kind == "seek_bar":
+            pb = state.playback
+            if pb:
+                row = state._control_model_row("seek_bar")
+                if not row.get("enabled"):
+                    state._notify(f"SEEK BAR UNAVAILABLE · {str(row.get('reason') or 'NOT SUPPORTED').upper()}"[:140])
+                else:
+                    duration = float(pb.get("duration") or 0.0)
+                    fraction = clamp((pos.x() - rect.left()) / max(1.0, rect.width()), 0.0, 1.0)
+                    state.seek_playback_to(fraction * duration)
+        elif kind in (
+            "start_over", "rewind", "forward", "prev_episode", "next_episode",
+            "prev_channel", "next_channel", "mute", "volume_down", "volume_up",
+            "audio_track", "info", "exit_fullscreen", "stop_watching", "subtitles",
+            "cast_control", "home",
+        ):
+            control_id = {"cast_control": "cast"}.get(kind, kind)
+            if state.overlay == "playback" and state.playback:
+                self._activate_overlay_control(control_id)
+            elif kind == "home":
+                state.home()
+            elif kind == "info":
+                state.toggle_info_overlay()
+            elif kind == "exit_fullscreen":
+                self._toggle_fullscreen()
+            elif kind == "subtitles":
+                state.key("subtitles")
         elif kind == "play_pause":
             if state.overlay == "playback":
                 state.focus_region = "playback_controls"
@@ -1216,6 +1292,11 @@ class PrototypeWindow(QWidget):
 
     def closeEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
         self.stop_spotlight()
+        try:
+            self.state._leave_playback_saving()
+        except Exception:
+            pass
+        self._playback_overlay.hide()
         self._preview.close()
         try:
             self.state.close_chromecast()
@@ -3476,6 +3557,225 @@ class PrototypeWindow(QWidget):
             self._text(p, QRectF(cell.right() - 26, cell.top(), 22, cell.height()), "‹›", self._font(max(8, row_h * 0.24), bold=True), AMBER if selected else MUTED, align=int(Qt.AlignmentFlag.AlignCenter), elide=False)
         self._text(p, QRectF(panel.left() + 20, panel.bottom() - 26, panel.width() - 40, 18), "LEFT/RIGHT CHANGE · TOP/ENTER CYCLE · TOP LONG BACK", self._font(max(8, panel_h * 0.026), bold=True), AMBER, align=int(Qt.AlignmentFlag.AlignCenter))
 
+    def _playback_hint_rect(self) -> QRect:
+        w, h = max(1, self.width()), max(1, self.height())
+        width = min(620, max(260, w - 80))
+        height = 38
+        x = (w - width) // 2
+        y = h - height - 18
+        return QRect(int(x), int(y), int(width), int(height))
+
+    def _sync_playback_overlay(self) -> None:
+        """Schedule native overlay placement outside the parent paint pass."""
+        if getattr(self, "_playback_overlay_pending", False):
+            return
+        self._playback_overlay_pending = True
+        QTimer.singleShot(0, self._apply_playback_overlay)
+
+    def _apply_playback_overlay(self) -> None:
+        self._playback_overlay_pending = False
+        overlay = getattr(self, "_playback_overlay", None)
+        if overlay is None:
+            return
+        try:
+            state = self.state
+            info_preview = bool(state.info_overlay_open and state.playback.get("kind") == "channel")
+            if (
+                state.overlay == "playback" and state.playback
+                and not state.cast_active and not info_preview
+            ):
+                visible = bool(getattr(state, "playback_overlay_visible", False))
+                target = (self.rect().adjusted(0, 0, -1, -1) if visible else self._playback_hint_rect())
+                if overlay.geometry() != target:
+                    overlay.setGeometry(target)
+                if not overlay.isVisible():
+                    overlay.show()
+                overlay.raise_()
+                overlay.update()
+            elif overlay.isVisible():
+                overlay.hide()
+        except RuntimeError:
+            return
+
+    def _paint_playback_hint(self, p: QPainter, rect: QRectF) -> None:
+        p.fillRect(rect, QColor(0, 0, 0, 220))
+        self._panel(p, rect, fill="#080808", border=AMBER, radius=rect.height() / 2, width=1.1, alpha=235)
+        hint = "ENTER · CONTROLS   |   MOVE MOUSE   |   ESC · BACK   |   G · GUIDE"
+        self._text(
+            p, rect.adjusted(14, 0, -14, 0), hint,
+            self._font(max(8.5, rect.height() * 0.34), bold=True), IVORY,
+            align=int(Qt.AlignmentFlag.AlignCenter),
+        )
+
+    def _paint_playback_overlay(self, p: QPainter, rect: QRectF) -> None:
+        state = self.state
+        if state.overlay != "playback" or not state.playback:
+            return
+        if not getattr(state, "playback_overlay_visible", False):
+            self._paint_playback_hint(p, rect)
+            return
+        self._paint_playback_controls(p, rect, record=False, scrim=True, include_header=True)
+
+    def _paint_playback_controls(
+        self, p: QPainter, rect: QRectF, *, record: bool = True,
+        scrim: bool = False, include_header: bool = True,
+    ) -> None:
+        state = self.state
+        pb = state.playback
+        if not pb:
+            return
+        model = state.playback_controls()
+        by_id = {row["id"]: row for row in model}
+        keys = [row["id"] for row in model]
+        w, h = rect.width(), rect.height()
+        if w <= 0 or h <= 0:
+            return
+        margin = max(14, int(w * 0.022))
+        footer_h = int(h * 0.062)
+        if scrim:
+            p.fillRect(rect, QColor(0, 0, 0, 132))
+        if include_header:
+            header_h = max(48, int(h * 0.082))
+            header = QRectF(rect.left(), rect.top(), w, header_h)
+            p.fillRect(header, QColor(6, 6, 6, 232))
+            p.setPen(QPen(C(BORDER), 1))
+            p.drawLine(QPointF(header.left(), header.bottom()), QPointF(header.right(), header.bottom()))
+            badge = str(pb.get("badge") or "PLAYBACK")[:22]
+            self._pill_auto(
+                p, margin, header_h * 0.28, header_h * 0.38, badge,
+                self._font(max(8, h * 0.016), bold=True),
+                fill=LIVE if pb.get("live") else AMBER,
+                fg=WHITE if pb.get("live") else BLACK,
+                max_width=w * 0.20,
+            )
+            self._text(
+                p, QRectF(margin + w * 0.22, 4, w * 0.50, header_h - 8),
+                pb.get("title", "Playback"), self._font(max(12, h * 0.026), bold=True), WHITE,
+                align=int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            )
+            close_w = min(170, max(104, int(w * 0.14)))
+            close_rect = QRectF(rect.right() - margin - close_w, header_h * 0.26, close_w, header_h * 0.42)
+            if record:
+                self._add_hit("close_overlay", close_rect)
+            self._pill(
+                p, close_rect, "HIDE CONTROLS", self._font(max(8, h * 0.0155), bold=True),
+                fill=AMBER if self._is_hover("close_overlay") else "#171717",
+                fg=BLACK if self._is_hover("close_overlay") else IVORY, border=BORDER,
+            )
+        panel_h = min(250, max(176, int(h * 0.34)))
+        panel_bottom = rect.bottom() - footer_h - 8
+        panel = QRectF(rect.left() + margin, panel_bottom - panel_h, w - margin * 2, panel_h)
+        self._panel(p, panel, fill="#080808", border=AMBER, radius=14, width=1.2, alpha=236)
+        inner = panel.adjusted(14, 10, -14, -10)
+        seek_h = 26
+        seek_hit = QRectF(inner.left(), inner.top(), inner.width(), seek_h)
+        if record:
+            self._add_hit("seek_bar", seek_hit)
+            self._playback_controls["seek_bar"] = seek_hit
+        seek_row = by_id.get("seek_bar", {"enabled": False, "reason": "Seek unavailable"})
+        duration = float(pb.get("duration") or 0.0)
+        position = float(pb.get("position") or 0.0)
+        track = QRectF(inner.left(), inner.top() + 10, max(60, inner.width() - 168), 6)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(C("#262626")))
+        p.drawRoundedRect(track, 3, 3)
+        if seek_row.get("enabled") and duration > 0:
+            frac = clamp(position / duration, 0.0, 1.0)
+            p.setBrush(QBrush(C(AMBER)))
+            p.drawRoundedRect(QRectF(track.left(), track.top(), max(5.0, track.width() * frac), track.height()), 3, 3)
+            p.setBrush(QBrush(C(IVORY)))
+            p.drawEllipse(QPointF(track.left() + track.width() * frac, track.center().y()), 6, 6)
+            seek_label = f"{format_clock(position)} / {format_clock(duration)}"
+            seek_color = IVORY
+        else:
+            seek_label = str(seek_row.get("reason") or "SEEK UNAVAILABLE").upper()
+            seek_color = MUTED
+        self._text(
+            p, QRectF(track.right() + 10, inner.top(), inner.right() - track.right() - 10, seek_h),
+            seek_label, self._font(max(8, h * 0.016), bold=True), seek_color,
+            align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+        )
+        rows = [
+            ["play_pause", "start_over", "rewind", "forward", "prev_episode", "next_episode"],
+            ["prev_channel", "next_channel", "stop_watching", "back", "home", "exit_fullscreen"],
+            ["mute", "volume_track", "volume_down", "volume_up", "subtitles", "audio_track", "info", "cast"],
+        ]
+        weights = {
+            "volume_track": 2.2, "back": 1.35, "exit_fullscreen": 1.35,
+            "stop_watching": 1.2, "audio_track": 1.25, "info": 1.25, "subtitles": 1.08,
+        }
+        gap = 8
+        rows_top = inner.top() + seek_h + 8
+        available_h = max(24, inner.bottom() - rows_top)
+        row_h = min(46.0, max(24.0, (available_h - gap * 2) / 3))
+        total_h = row_h * 3 + gap * 2
+        y = rows_top + max(0.0, (available_h - total_h) / 2)
+        focused_id = ""
+        if state.focus_region == "playback_controls" and keys:
+            focused_id = keys[clamp(int(state.playback_control_index), 0, len(keys) - 1)]
+        elif state.focus_region == "playback":
+            focused_id = "play_pause"
+        hover_map = {"cast": "cast_control"}
+        for row_ids in rows:
+            total_weight = sum(float(weights.get(control_id, 1.0)) for control_id in row_ids)
+            usable_w = inner.width() - gap * (len(row_ids) - 1)
+            x = inner.left()
+            for control_id in row_ids:
+                row = by_id.get(control_id, {"id": control_id, "label": control_id, "enabled": False, "reason": "Unavailable"})
+                weight = float(weights.get(control_id, 1.0))
+                bw = usable_w * weight / max(0.01, total_weight)
+                button = QRectF(x, y, bw, row_h)
+                x += bw + gap
+                hit_kind = {"cast": "cast_control"}.get(control_id, control_id)
+                if record:
+                    self._add_hit(hit_kind, button)
+                    self._playback_controls[control_id] = button
+                enabled = bool(row.get("enabled"))
+                hovered = self._is_hover(hit_kind) or (control_id == "cast" and self._is_hover("cast_control"))
+                fill = "#1B160C" if hovered and enabled else ("#171717" if enabled else "#0E0E0E")
+                border = AMBER if hovered and enabled else (BORDER if enabled else "#1D1D1D")
+                if control_id == "play_pause" and not pb.get("paused"):
+                    label = "PAUSE"
+                else:
+                    label = str(row.get("label") or control_id)
+                if control_id == "volume_track":
+                    self._panel(p, button, fill=fill, border=border, radius=7, width=1.0)
+                    volume = int(pb.get("volume", 70))
+                    muted = bool(pb.get("muted", False))
+                    self._text(
+                        p, QRectF(button.left() + 8, button.top(), button.width() * 0.42, button.height()),
+                        f"VOL {volume}%" if not muted else "MUTED",
+                        self._font(max(8, min(12, row_h * 0.30)), bold=True), IVORY,
+                    )
+                    vt = QRectF(button.left() + button.width() * 0.45, button.center().y() - 2, button.width() * 0.46, 4)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QBrush(C("#262626")))
+                    p.drawRoundedRect(vt, 2, 2)
+                    p.setBrush(QBrush(C(AMBER if not muted else DIM)))
+                    p.drawRoundedRect(QRectF(vt.left(), vt.top(), vt.width() * ((volume / 100.0) if not muted else 0.0), vt.height()), 2, 2)
+                else:
+                    self._panel(p, button, fill=fill, border=border, radius=7, width=1.0)
+                    font_px = max(8, min(12.5, row_h * 0.31))
+                    if enabled:
+                        self._text(
+                            p, button.adjusted(8, 0, -8, 0), label,
+                            self._font(font_px, bold=True), IVORY,
+                            align=int(Qt.AlignmentFlag.AlignCenter),
+                        )
+                    else:
+                        label_rect = QRectF(button.left() + 6, button.top() + 2, button.width() - 12, button.height() * 0.54)
+                        reason_rect = QRectF(button.left() + 6, button.top() + button.height() * 0.52, button.width() - 12, button.height() * 0.44)
+                        self._text(p, label_rect, label, self._font(font_px, bold=True), MUTED, align=int(Qt.AlignmentFlag.AlignCenter))
+                        self._text(
+                            p, reason_rect, str(row.get("reason") or "Unavailable").upper(),
+                            self._font(max(7, font_px * 0.72)), DIM, align=int(Qt.AlignmentFlag.AlignCenter),
+                        )
+                if row_h >= 34 and control_id != "volume_track":
+                    pass
+                if control_id == focused_id and (record or getattr(state, "playback_overlay_visible", False)):
+                    self._draw_focus_ring(p, button, f"playback:{control_id}", radius=7, record=record)
+            y += row_h + gap
+
     def _draw_playback(self, p: QPainter, rect: QRectF, t: float) -> None:
         state = self.state
         pb = state.playback
@@ -3570,6 +3870,8 @@ class PrototypeWindow(QWidget):
         else:
             stage_detail = f"{pb.get('subtitle', '')}  ·  {pb.get('meta', '')}"
         self._text(p, QRectF(stage.left() + 16, stage.bottom() - stage.height() * 0.12, stage.width() - 32, stage.height() * 0.07), stage_detail, self._font(max(9, h * 0.022), bold=True), AMBER)
+        self._paint_playback_controls(p, rect, record=True, scrim=False, include_header=True)
+        return
 
         # Integrated control bar below stage.
         bar = QRectF(margin, stage.bottom() + 14, w - margin * 2, max(54, h * 0.095))

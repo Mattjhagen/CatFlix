@@ -367,6 +367,7 @@ def _mpv_common_args(env: Mapping[str, str], *, ipc_socket: str = "", idle: bool
         "--no-input-terminal",
         "--input-terminal=no",
         "--input-default-bindings=no",
+        "--input-vo-keyboard=no",
         "--osd-level=1",
         "--osd-duration=3000",
         "--osd-font-size=34",

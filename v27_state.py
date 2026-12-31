@@ -289,6 +289,8 @@ class PrototypeState:
         # Overlays.
         self.overlay: Optional[str] = None  # playback|guide|keyboard|remotes|screensaver|control_menu|remote_map
         self.playback: Dict[str, Any] = {}
+        self.playback_overlay_visible = False
+        self._playback_browse_return: Dict[str, Any] = {}
         self.keyboard: Dict[str, Any] = {}
         self.guide_category = 0
         self._guide_settings_store: Any = None
@@ -1650,9 +1652,11 @@ class PrototypeState:
         self._notify(f"SECTION: {SECTION_LABELS[section]}")
 
     def home(self) -> None:
-        if self.playback.get("cast_active"):
-            self._save_cast_progress(finished=False)
-            self.playback = {}
+        if self.playback:
+            self._leave_playback_saving()
+        self.playback = {}
+        self._playback_browse_return = {}
+        self.playback_overlay_visible = False
         self.overlay = None
         self.digit_buffer = ""
         self.section = "live"
@@ -2163,11 +2167,11 @@ class PrototypeState:
         if self.overlay == "playback":
             if self.focus_region == "playback_controls":
                 self.focus_region = "playback"
+                self.hide_playback_overlay()
                 self._notify("PLAYBACK SHORTCUTS")
             else:
                 self.playback_control_index = 0
-                self.focus_region = "playback_controls"
-                self._notify("PLAYBACK CONTROLS")
+                self.show_playback_overlay()
             return
         regions = self.focus_regions()
         if len(regions) <= 1:
@@ -2593,6 +2597,8 @@ class PrototypeState:
                 self.overlay = None
             if self.overlay == "playback" and self.playback:
                 self.playback["controls_visible"] = False
+                self.playback_overlay_visible = False
+                self.focus_region = "playback"
             return
         if self.overlay == "remote_map":
             self.overlay = None
@@ -2619,20 +2625,19 @@ class PrototypeState:
             self._notify("BACK TO CATALOG")
             return
         if self.overlay == "playback":
+            self.playback_overlay_visible = False
             if self.playback.get("cast_active"):
                 self._save_cast_progress(finished=False)
                 had_detail = bool(self.detail)
                 self.playback = {}
-                self.overlay = "detail" if had_detail else None
-                self.focus_region = "detail" if had_detail else "content"
+                self._restore_browse_context(had_detail)
                 self._notify("CAST CONTINUES ON RECEIVER · BROWSING")
                 return
             if self.playback.get("ondemand_key"):
                 self._save_ondemand_progress(finished=False)
                 had_detail = bool(self.detail)
                 self.playback = {}
-                self.overlay = "detail" if had_detail else None
-                self.focus_region = "detail" if had_detail else "content"
+                self._restore_browse_context(had_detail)
                 self._notify("RESUME LATER FROM YOUR CATALOG" if had_detail else "RETURNED TO CATALOG")
                 return
             self.overlay = None
@@ -2858,7 +2863,63 @@ class PrototypeState:
         return False
 
     # ---------------------------------------------------------------- playback overlay
+    def _capture_browse_context(self) -> Dict[str, Any]:
+        return {
+            "section": self.section,
+            "focus": dict(self.focus),
+            "ondemand_filter": self.ondemand_filter,
+            "ondemand_genre": self.ondemand_genre,
+            "series_index": self.series_index,
+            "episode_index": self.episode_index,
+            "series_season_index": self.series_season_index,
+            "series_focus": self.series_focus,
+            "bar_focus_index": self.bar_focus_index,
+            "detail": dict(self.detail) if isinstance(self.detail, Mapping) else {},
+            "detail_action_index": self.detail_action_index,
+            "guide_category": self.guide_category,
+            "guide_filter_key": self.guide_filter_key,
+            "guide_focus_zone": self.guide_focus_zone,
+            "guide_index": self.guide_index,
+        }
+
+    def _restore_browse_context(self, had_detail: bool = False) -> None:
+        ctx = self._playback_browse_return if isinstance(self._playback_browse_return, dict) else {}
+        if ctx:
+            self.section = str(ctx.get("section") or self.section)
+            focus = ctx.get("focus")
+            if isinstance(focus, Mapping):
+                self.focus.update({key: int(value) for key, value in focus.items() if str(key) in self.focus})
+            self.ondemand_filter = str(ctx.get("ondemand_filter") or self.ondemand_filter)
+            self.ondemand_genre = str(ctx.get("ondemand_genre") or self.ondemand_genre)
+            self.series_index = int(ctx.get("series_index", self.series_index) or 0)
+            self.episode_index = int(ctx.get("episode_index", self.episode_index) or 0)
+            self.series_season_index = int(ctx.get("series_season_index", self.series_season_index) or 0)
+            self.series_focus = str(ctx.get("series_focus") or self.series_focus)
+            self.bar_focus_index = int(ctx.get("bar_focus_index", self.bar_focus_index) or 0)
+            detail = ctx.get("detail")
+            self.detail = dict(detail) if had_detail and isinstance(detail, Mapping) and detail else (dict(self.detail) if had_detail else {})
+            self.detail_action_index = int(ctx.get("detail_action_index", self.detail_action_index) or 0)
+            self.guide_category = int(ctx.get("guide_category", self.guide_category) or 0)
+            self.guide_filter_key = str(ctx.get("guide_filter_key") or self.guide_filter_key)
+            self.guide_focus_zone = str(ctx.get("guide_focus_zone") or self.guide_focus_zone)
+            self.guide_index = int(ctx.get("guide_index", self.guide_index) or 0)
+        elif not had_detail:
+            self.detail = {}
+        self.overlay = "detail" if had_detail else None
+        self.focus_region = "detail" if had_detail else "content"
+        self._playback_browse_return = {}
+
+    def _leave_playback_saving(self) -> None:
+        if not self.playback:
+            return
+        if self.playback.get("cast_active"):
+            self._save_cast_progress(finished=False)
+        elif self.playback.get("ondemand_key"):
+            self._save_ondemand_progress(finished=False)
+
     def _open_playback_item(self, item: UIItem) -> None:
+        if self.overlay != "playback":
+            self._playback_browse_return = self._capture_browse_context()
         kind = item.kind
         duration = 0.0
         raw = item.extra.get("raw")
@@ -2899,6 +2960,7 @@ class PrototypeState:
             self._ondemand_eof_handled = False
             self._last_ondemand_save = self.clock()
             self.overlay = "playback"
+            self.playback_overlay_visible = False
             self.focus_region = "playback"
             self.playback_control_index = 0
             self._notify((f"RESUMING {title.upper()} AT {format_clock(resume)}" if resume > 0 else f"PLAYING {title.upper()}")[:140])
@@ -2933,10 +2995,13 @@ class PrototypeState:
             self.playback["state"] = "READ-ONLY SLATE · NO SESSION STARTED"
             self.playback["note"] = "The prototype never starts the interactive VulnWatch remote dashboard."
         self.overlay = "playback"
+        self.playback_overlay_visible = False
         self.focus_region = "playback"
         self.playback_control_index = 0
 
     def _open_channel_playback(self, item: UIItem) -> None:
+        if self.overlay != "playback":
+            self._playback_browse_return = self._capture_browse_context()
         raw = item.extra.get("raw") if isinstance(item.extra, Mapping) else item
         if not isinstance(raw, Mapping):
             raw = self.current_channel_item()
@@ -2974,12 +3039,15 @@ class PrototypeState:
             "channel_number": number,
         }
         self.overlay = "playback"
+        self.playback_overlay_visible = False
         self.focus_region = "playback"
         self.playback_control_index = 0
         self._sync_program_metadata(refresh=True)
         self.show_info_overlay()
 
     def _open_youtube_item(self, item: UIItem) -> None:
+        if self.overlay != "playback":
+            self._playback_browse_return = self._capture_browse_context()
         if item.kind == "youtube_info":
             if not item.url:
                 self._notify("PRESS / TO SEARCH YOUTUBE")
@@ -3007,6 +3075,7 @@ class PrototypeState:
                 "note": "Guest mode opens the official YouTube search page in managed fullscreen Chromium and returns to MattFlix with selection preserved.",
             }
             self.overlay = "playback"
+            self.playback_overlay_visible = False
             self.focus_region = "playback"
             self.playback_control_index = 0
             return
@@ -3052,55 +3121,334 @@ class PrototypeState:
             "fixture": fixture,
         }
         self.overlay = "playback"
+        self.playback_overlay_visible = False
         self.focus_region = "playback"
         self.playback_control_index = 0
 
+    def _episode_neighbor(self, delta: int) -> Any:
+        """Return the previous/next episode record for the active episode."""
+        pb = self.playback
+        od = self.ondemand
+        if od is None or str(pb.get("kind")) != "episode":
+            return None
+        raw = od.find(str(pb.get("movie_id") or ""))
+        if raw is None or str(getattr(raw, "media_kind", "")) != "episode":
+            return None
+        if delta > 0:
+            return od.next_episode(raw)
+        series = str(getattr(raw, "series", "") or "").strip().lower()
+        current = (int(getattr(raw, "season", 0) or 0), int(getattr(raw, "episode", 0) or 0))
+        candidates: List[Any] = []
+        for item in od.episodes():
+            if str(getattr(item, "series", "") or "").strip().lower() != series:
+                continue
+            key = (int(getattr(item, "season", 0) or 0), int(getattr(item, "episode", 0) or 0))
+            if key < current:
+                candidates.append((key, item))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda pair: pair[0])
+        return candidates[-1][1]
+
+    def playback_controls(self) -> List[Dict[str, Any]]:
+        """One content-aware control model shared by keyboard, mouse and painting."""
+        pb = self.playback if isinstance(self.playback, dict) else {}
+        has = bool(pb)
+        kind = str(pb.get("kind") or "")
+        live = bool(pb.get("live"))
+        is_channel = kind == "channel" or bool(pb.get("channel_key"))
+        is_youtube = kind == "youtube"
+        is_episode = kind == "episode"
+        ondemand = bool(pb.get("ondemand_key"))
+        cast_active = bool(pb.get("cast_active"))
+        duration = float(pb.get("duration") or 0.0)
+        seekable = has and not live and not is_youtube and (cast_active or ondemand or kind in ("movie", "episode"))
+        if is_youtube:
+            youtube_reason = "Official YouTube player controls this action"
+        else:
+            youtube_reason = ""
+        rows: List[Dict[str, Any]] = []
+
+        def add(control_id: str, label: str, enabled: bool = True, reason: str = "") -> None:
+            rows.append({"id": control_id, "label": label, "enabled": bool(enabled and has), "reason": "" if (enabled and has) else (reason or ("No active playback" if not has else "Not supported for this content"))})
+
+        add("play_pause", "PLAY" if pb.get("paused") else "PAUSE", has and not is_youtube, youtube_reason)
+        add("volume_track", "VOLUME", has)
+        add("subtitles", "CAPTIONS ON" if pb.get("subtitles") else "CAPTIONS OFF", has and not is_youtube, youtube_reason)
+        add("cast", "CASTING" if cast_active else "CAST", has and not is_youtube, youtube_reason)
+        back_label = "BACK TO GUIDE" if is_channel else "BACK TO LIBRARY"
+        add("back", back_label, has)
+        add("home", "HOME", has)
+        if is_channel:
+            start_reason = "Live TV cannot start over"
+        elif live:
+            start_reason = "Live content cannot start over"
+        else:
+            start_reason = youtube_reason or "Start Over is not available for this content"
+        add("start_over", "START OVER", seekable, start_reason)
+        if is_channel or live:
+            seek_reason = "Live TV cannot seek"
+        else:
+            seek_reason = youtube_reason or "Seeking is not available for this content"
+        add("rewind", "REWIND 10S", seekable, seek_reason)
+        add("forward", "FORWARD 10S", seekable, seek_reason)
+        seekbar_reason = seek_reason if not seekable else ("Seek bar is available when duration is known" if duration <= 0 else seek_reason)
+        add("seek_bar", "SEEK", seekable and duration > 0, seekbar_reason)
+        episode_reason = "Episode navigation is for TV episodes" if not is_episode else "No episode in that direction"
+        has_prev = bool(is_episode and ondemand and self._episode_neighbor(-1) is not None)
+        has_next = bool(is_episode and ondemand and self._episode_neighbor(1) is not None)
+        add("prev_episode", "PREVIOUS EPISODE", has_prev, episode_reason if not is_episode else "Already at the first episode")
+        add("next_episode", "NEXT EPISODE", has_next, episode_reason if not is_episode else "Already at the last episode")
+        channel_reason = "Channel navigation is only for live channels" if not is_channel else youtube_reason
+        add("prev_channel", "PREVIOUS CHANNEL", is_channel and not is_youtube, channel_reason)
+        add("next_channel", "NEXT CHANNEL", is_channel and not is_youtube, channel_reason)
+        add("mute", "UNMUTE" if pb.get("muted") else "MUTE", has)
+        add("volume_down", "VOLUME -", has)
+        add("volume_up", "VOLUME +", has)
+        audio_reason = youtube_reason or ("No audio track selection is available" if not has else "Audio tracks are not available right now")
+        add("audio_track", "AUDIO TRACK", has and not is_youtube, audio_reason)
+        add("info", "PROGRAM INFO", has)
+        add("exit_fullscreen", "EXIT FULLSCREEN", has)
+        add("stop_watching", "STOP WATCHING", has)
+        return rows
+
     def playback_control_keys(self) -> List[str]:
-        return ["play_pause", "volume_track", "subtitles", "cast", "back"]
+        return [row["id"] for row in self.playback_controls()]
+
+    def show_playback_overlay(self) -> None:
+        if self.overlay != "playback" or not self.playback:
+            return
+        self.playback_overlay_visible = True
+        self.playback["controls_visible"] = True
+        self.focus_region = "playback_controls"
+        self._notify("PLAYBACK CONTROLS · ARROWS MOVE · ENTER SELECT · ESC CLOSE")
+
+    def hide_playback_overlay(self) -> None:
+        if self.overlay != "playback" or not self.playback:
+            return
+        self.playback_overlay_visible = False
+        self.playback["controls_visible"] = False
+        if self.focus_region == "playback_controls":
+            self.focus_region = "playback"
+
+    def toggle_playback_overlay(self) -> None:
+        if self.playback_overlay_visible:
+            self.hide_playback_overlay()
+        else:
+            self.show_playback_overlay()
+
+    def _control_model_row(self, control_id: str) -> Dict[str, Any]:
+        for row in self.playback_controls():
+            if row["id"] == control_id:
+                return row
+        return {"id": control_id, "label": control_id, "enabled": False, "reason": "Unknown control"}
 
     def _activate_playback_control(self) -> None:
         keys = self.playback_control_keys()
         if not keys:
             return
-        key = keys[_clamp(self.playback_control_index, 0, len(keys) - 1)]
-        if key == "play_pause":
+        control_id = keys[_clamp(self.playback_control_index, 0, len(keys) - 1)]
+        row = self._control_model_row(control_id)
+        if not row.get("enabled"):
+            self._notify(f"{row.get('label', control_id).upper()} UNAVAILABLE · {str(row.get('reason') or 'NOT SUPPORTED').upper()}"[:140])
+            return
+        if control_id == "play_pause":
             self._toggle_playback_pause()
-        elif key == "volume_track":
+        elif control_id == "volume_track":
             self.toggle_mute()
-        elif key == "subtitles":
+        elif control_id == "subtitles":
             self.toggle_subtitles()
-        elif key == "cast":
+        elif control_id == "cast":
             self.open_cast_dialog()
-        elif key == "back":
+        elif control_id == "back":
+            self.playback_back_to_previous()
+        elif control_id == "home":
+            self.home()
+        elif control_id == "start_over":
+            self.start_over_playback()
+        elif control_id == "rewind":
+            self._seek_playback(-10)
+        elif control_id == "forward":
+            self._seek_playback(10)
+        elif control_id == "seek_bar":
+            self._notify("SEEK BAR · LEFT/RIGHT ADJUST · CLICK TO JUMP")
+        elif control_id == "prev_episode":
+            self._episode_step(-1)
+        elif control_id == "next_episode":
+            self._episode_step(1)
+        elif control_id == "prev_channel":
+            was_visible = bool(self.playback_overlay_visible)
+            self._channel_step(-1)
+            if was_visible and self.overlay == "playback" and self.playback:
+                self.playback_overlay_visible = True
+                self.playback["controls_visible"] = True
+                self.focus_region = "playback_controls"
+        elif control_id == "next_channel":
+            was_visible = bool(self.playback_overlay_visible)
+            self._channel_step(1)
+            if was_visible and self.overlay == "playback" and self.playback:
+                self.playback_overlay_visible = True
+                self.playback["controls_visible"] = True
+                self.focus_region = "playback_controls"
+        elif control_id == "mute":
+            self.toggle_mute()
+        elif control_id == "volume_down":
+            self.adjust_volume(-5)
+        elif control_id == "volume_up":
+            self.adjust_volume(5)
+        elif control_id == "audio_track":
+            self.cycle_audio_track()
+        elif control_id == "info":
+            self.toggle_info_overlay()
+        elif control_id == "exit_fullscreen":
+            self.playback["fullscreen_toggle_request"] = True
+            self._notify("FULLSCREEN TOGGLE · F11")
+        elif control_id == "stop_watching":
+            self.stop_watching()
+
+    def playback_back_to_previous(self) -> None:
+        """Back control: live returns to Guide; VOD returns to the library."""
+        if not self.playback:
+            return
+        self.playback_overlay_visible = False
+        if self.playback.get("cast_active"):
             self.back()
+            return
+        if self.playback.get("ondemand_key"):
+            self._save_ondemand_progress(finished=False)
+            self.playback = {}
+            self._restore_browse_context(False)
+            self.overlay = None
+            self.focus_region = "content"
+            self._notify("BACK TO LIBRARY")
+            return
+        if self.playback.get("kind") == "channel" or self.playback.get("channel_key"):
+            self.playback["controls_visible"] = False
+            self.open_guide()
+            return
+        self.back()
+
+    def stop_watching(self) -> None:
+        if not self.playback:
+            self._notify("NO ACTIVE PLAYBACK")
+            return
+        self.playback_overlay_visible = False
+        kind = self.playback.get("kind")
+        if self.playback.get("ondemand_key") or self.playback.get("cast_active"):
+            self.back()
+            self._notify("STOPPED WATCHING")
+            return
+        if kind == "channel":
+            self.playback["controls_visible"] = False
+            self._leave_playback_saving()
+            self.playback = {}
+            self.overlay = None
+            self.focus_region = "content"
+            self._sync_live_focus()
+            self._notify("STOPPED WATCHING")
+            return
+        self.back()
+        self._notify("STOPPED WATCHING")
+
+    def _episode_step(self, delta: int) -> None:
+        if not self.playback or str(self.playback.get("kind")) != "episode":
+            self._notify("EPISODE NAVIGATION UNAVAILABLE · NOT A TV EPISODE")
+            return
+        nxt = self._episode_neighbor(delta)
+        if nxt is None:
+            self._notify("NO PREVIOUS EPISODE" if delta < 0 else "NO NEXT EPISODE")
+            return
+        was_overlay_visible = bool(self.playback_overlay_visible)
+        self._save_ondemand_progress(finished=False)
+        item = self._media_ui_item(nxt, prefix="episode")
+        self._open_playback_item(item)
+        self.playback_overlay_visible = was_overlay_visible
+        self.playback["controls_visible"] = was_overlay_visible
+        if was_overlay_visible:
+            self.focus_region = "playback_controls"
+        if self.detail:
+            self.detail = {"item": item}
+            if self._playback_browse_return:
+                self._playback_browse_return["detail"] = dict(self.detail)
+        self._notify(("PREVIOUS EPISODE · " if delta < 0 else "NEXT EPISODE · ") + item.title.upper()[:120])
+
+    def cycle_audio_track(self) -> None:
+        if not self.playback:
+            self._notify("NO ACTIVE PLAYBACK")
+            return
+        if str(self.playback.get("kind")) == "youtube":
+            self._notify("AUDIO TRACK UNAVAILABLE · OFFICIAL YOUTUBE PLAYER CONTROLS THIS ACTION")
+            return
+        tracks = self.playback.get("audio_tracks")
+        count = len(tracks) if isinstance(tracks, (list, tuple)) and tracks else 0
+        current = int(self.playback.get("audio_track_index") or 0)
+        if count <= 0:
+            self.playback["audio_track_request"] = 0
+            self._notify("AUDIO TRACK REQUESTED · PLAYER WILL LIST AVAILABLE TRACKS")
+            return
+        target = (current + 1) % count
+        self.playback["audio_track_index"] = target
+        self.playback["audio_track_request"] = target
+        label = str(tracks[target]) if target < len(tracks) else f"TRACK {target + 1}"
+        self._notify(f"AUDIO TRACK · {label.upper()}"[:140])
 
     def _key_playback(self, key: str) -> None:
+        pb = self.playback
+        if not pb:
+            return
+        if key == "home":
+            self.home()
+            return
+        if key == "guide":
+            if pb.get("ondemand_key"):
+                self._save_ondemand_progress(finished=False)
+            self.playback_overlay_visible = False
+            pb["controls_visible"] = False
+            self.open_guide()
+            return
+        if key in ("start_over", "refresh"):
+            self.start_over_playback()
+            return
+        if key in ("back", "escape") and self.playback_overlay_visible:
+            self.hide_playback_overlay()
+            self._notify("CONTROLS CLOSED · ESC AGAIN TO LEAVE PLAYBACK")
+            return
         if self.focus_region == "playback_controls":
             keys = self.playback_control_keys()
             if key in ("back", "escape"):
-                self.back()
-            elif key in ("left", "right", "up", "down") and keys:
+                self.hide_playback_overlay()
+                self._notify("CONTROLS CLOSED · ESC AGAIN TO LEAVE PLAYBACK")
+                return
+            if key in ("left", "right", "up", "down") and keys:
+                current_id = keys[_clamp(self.playback_control_index, 0, len(keys) - 1)]
+                if current_id == "seek_bar" and key in ("left", "right"):
+                    self._seek_playback(-10 if key == "left" else 10)
+                    return
                 delta = -1 if key in ("left", "up") else 1
                 self.playback_control_index = _wrap_index(self.playback_control_index + delta, len(keys))
-                self._notify(f"PLAYBACK CONTROL · {keys[self.playback_control_index].replace('_', ' ').upper()}")
+                row = self._control_model_row(keys[self.playback_control_index])
+                detail = f" · UNAVAILABLE: {row.get('reason')}" if not row.get("enabled") else ""
+                self._notify((f"PLAYBACK CONTROL · {row.get('label', keys[self.playback_control_index])}{detail}")[:140])
             elif key in ("select", "enter"):
                 self._activate_playback_control()
-            elif key == "home":
-                self.home()
             elif key == "play_pause":
                 self._toggle_playback_pause()
             elif key == "subtitles":
                 self.toggle_subtitles()
             elif key == "mute":
                 self.toggle_mute()
+            elif key == "volume_up":
+                self.adjust_volume(5)
+            elif key == "volume_down":
+                self.adjust_volume(-5)
             return
         if key in ("back", "escape"):
             self.back()
-        elif key == "home":
-            self.home()
-        elif key == "guide":
-            self.open_guide()
-        elif key in ("select", "enter", "play_pause"):
+            return
+        if key in ("select", "enter"):
+            self.show_playback_overlay()
+            return
+        if key == "play_pause":
             self._toggle_playback_pause()
         elif key == "left":
             self._seek_playback(-10)
@@ -3160,6 +3508,10 @@ class PrototypeState:
     def start_over_playback(self) -> None:
         if not self.playback:
             self._notify("NO ACTIVE PLAYBACK")
+            return
+        if self.playback.get("live") or str(self.playback.get("kind")) == "youtube":
+            reason = "LIVE TV CANNOT START OVER" if self.playback.get("live") else "OFFICIAL YOUTUBE PLAYER CONTROLS PLAYBACK"
+            self._notify(f"START OVER UNAVAILABLE · {reason}")
             return
         self.playback["position"] = 0.0
         self.playback["paused"] = False
@@ -4053,8 +4405,26 @@ class PrototypeState:
         if self.playback.get("live"):
             self._notify("LIVE PLAYBACK · SEEK NOT AVAILABLE")
             return
+        if str(self.playback.get("kind")) == "youtube":
+            self._notify("SEEK UNAVAILABLE · OFFICIAL YOUTUBE PLAYER CONTROLS PLAYBACK")
+            return
         duration = float(self.playback.get("duration") or 0.0)
         position = float(self.playback.get("position") or 0.0) + delta
+        self.seek_playback_to(position)
+
+    def seek_playback_to(self, target: float) -> None:
+        """Seek to an absolute position (interactive seek bar and tests)."""
+        if not self.playback:
+            self._notify("NO ACTIVE PLAYBACK")
+            return
+        if self.playback.get("live"):
+            self._notify("LIVE PLAYBACK · SEEK NOT AVAILABLE")
+            return
+        if str(self.playback.get("kind")) == "youtube":
+            self._notify("SEEK UNAVAILABLE · OFFICIAL YOUTUBE PLAYER CONTROLS PLAYBACK")
+            return
+        duration = float(self.playback.get("duration") or 0.0)
+        position = float(target)
         if duration > 0:
             position = max(0.0, min(duration, position))
         else:
@@ -4444,6 +4814,11 @@ class PrototypeState:
     def open_guide(self) -> None:
         if self.overlay == "guide":
             return
+        if self.overlay == "playback" and self.playback:
+            if self.playback.get("ondemand_key"):
+                self._save_ondemand_progress(finished=False)
+            self.playback_overlay_visible = False
+            self.playback["controls_visible"] = False
         self._guide_return_overlay = self.overlay
         self.overlay = "guide"
         self.guide_focus_zone = "channels"

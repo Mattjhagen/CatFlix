@@ -29,6 +29,7 @@ class PreviewSurface(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._mode = "status"
         self._status = "Preview is tuning"
         self._channel: Any = None
@@ -122,6 +123,33 @@ class PreviewSurface(QWidget):
             self._status,
         )
         painter.end()
+
+
+class PlaybackOverlaySurface(QWidget):
+    """Native sibling painted above the embedded MPV surface.
+
+    The widget never takes keyboard focus and never intercepts pointer events;
+    PrototypeWindow keeps its hit regions and receives all mouse/keyboard input.
+    """
+
+    def __init__(self, parent: QWidget, window: Any) -> None:
+        super().__init__(parent)
+        self._window = window
+        self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAutoFillBackground(False)
+
+    def paintEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        rect = QRectF(0, 0, self.width(), self.height())
+        try:
+            self._window._paint_playback_overlay(painter, rect)
+        finally:
+            painter.end()
 
 
 class NativeGuidePreview:
@@ -591,6 +619,9 @@ class NativeGuidePreview:
     def _launch_player(self, key: str, media: Any) -> None:
         from playback import PlaybackSession, detect_player
 
+        # Never leave an older decoder alive if a completion raced a tune.
+        if self.session is not None:
+            self._stop_player()
         player = detect_player("mpv", env=os.environ)
         if not player.available:
             self._fail(key, player.reason or "Embedded MPV unavailable")
