@@ -135,6 +135,8 @@ class PrototypeWindow(QWidget):
         self._focus_rects: Dict[str, QRectF] = {}
         self._focus_rings: List[QRectF] = []
         self._hover: Optional[Tuple[str, Any]] = None
+        self._pointer_pos: Optional[QPointF] = None
+        self._pointer_inside = False
         self._last_pointer_activity = time.monotonic()
         self._cursor_hidden = False
         self._cursor_cache: Dict[bool, Any] = {}
@@ -235,9 +237,23 @@ class PrototypeWindow(QWidget):
     def _is_hover(self, kind: str, payload: Any = None) -> bool:
         return self._hover == (kind, payload)
 
+    def _sync_pointer_hover(self) -> None:
+        """Keep hover highlighting aligned with the real pointer position."""
+        if not self._pointer_inside or self._pointer_pos is None:
+            return
+        hit = self._hit_at(self._pointer_pos)
+        new_hover = (hit[0], hit[1]) if hit is not None else None
+        if new_hover == self._hover:
+            return
+        self._hover = new_hover
+        self.update()
+        if self.state.overlay == "playback":
+            self._sync_playback_overlay()
+
     def _tick(self) -> None:
         self._poll_spotlight()
         self._update_cursor_visibility()
+        self._sync_pointer_hover()
         self.state.tick()
         self._sync_native_controls()
         self._sync_ondemand_playback()
@@ -376,7 +392,8 @@ class PrototypeWindow(QWidget):
         signature = f"{button}_{'long' if long else 'short'}"
         now = time.monotonic()
         previous = self._remote_last.get(signature)
-        if previous is not None and previous[0] != source and 0.0 <= now - previous[1] <= self._remote_dedupe_seconds:
+        dedupe_window = 0.6 if previous is not None and previous[0] == "qt_click" else self._remote_dedupe_seconds
+        if previous is not None and previous[0] != source and 0.0 <= now - previous[1] <= dedupe_window:
             self._remote_dedupe_count += 1
             return False
         self._remote_last[signature] = (source, now)
@@ -396,7 +413,11 @@ class PrototypeWindow(QWidget):
         # the Spotlight Middle/Bottom as Left/Right keys.  Route those Qt
         # events through the same remote action; dispatch_remote suppresses
         # whichever copy arrives second.  Real keyboard arrows keep working.
-        if self._spotlight_passive and key in (Qt.Key.Key_Right, Qt.Key.Key_Left):
+        if (
+            self._spotlight_passive
+            and key in (Qt.Key.Key_Right, Qt.Key.Key_Left)
+            and state.overlay != "keyboard"
+        ):
             self.dispatch_remote("middle" if key == Qt.Key.Key_Right else "bottom", source="qt")
             return
 
@@ -413,6 +434,8 @@ class PrototypeWindow(QWidget):
             # Guide with the selected channel and preview preserved.
             if state.playback_overlay_visible:
                 state.key("back")
+            elif state.info_overlay_pinned:
+                state.close_info_overlay()
             else:
                 state.playback_overlay_visible = False
                 state.playback["controls_visible"] = False
@@ -801,9 +824,15 @@ class PrototypeWindow(QWidget):
             super().mousePressEvent(event)
             return
         pos = event.position()
+        self._pointer_pos = QPointF(pos)
+        self._pointer_inside = True
         hit = self._hit_at(pos)
         if hit is not None:
             self._mouse_press_handled = True
+            if self._spotlight_passive:
+                # A native Spotlight click also arrives as a HID Top press;
+                # suppress that duplicate after this control activation.
+                self._remote_last["top_short"] = ("qt_click", time.monotonic())
             self._activate_hit(*hit, pos)
             return
         if self._spotlight_passive:
@@ -880,6 +909,8 @@ class PrototypeWindow(QWidget):
 
     def mouseMoveEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
         self._note_pointer()
+        self._pointer_pos = QPointF(event.position())
+        self._pointer_inside = True
         hit = self._hit_at(event.position())
         new_hover = (hit[0], hit[1]) if hit is not None else None
         changed = new_hover != self._hover
@@ -954,6 +985,7 @@ class PrototypeWindow(QWidget):
             self._sync_preview()
 
     def leaveEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
+        self._pointer_inside = False
         if self._hover is not None:
             self._hover = None
             self.update()

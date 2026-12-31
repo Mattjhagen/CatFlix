@@ -1,5 +1,80 @@
 # MattFlix — Development Handoff (Latest)
 
+## Release blocker fix — Contextual input routing and Spotlight/mouse validation (2026-12-30)
+
+- Worktree `/home/matt/CatFlix-midnight-elite`, branch
+  `feature/mattflix-v2.7-midnight-elite`. Previous playback-overlay commit
+  `b2c88d5`, Chromecast `efddc7e`, spatial navigation `a43ed66` and mouse
+  integration `dcb1536` were preserved. No deploy, production change, USB
+  driver change or Bluetooth configuration change was made.
+- Owner-reported defect fixed: after tuning to a channel, Up/Down intended
+  for an active menu could fall through to channel surfing or the embedded
+  player. Input routing now follows the explicit priority order throughout
+  Midnight Elite:
+  1. Active dialogs and text entry.
+  2. On-screen keyboard.
+  3. Playback controls and menus.
+  4. Program information overlays.
+  5. Guide and content navigation.
+  6. Fullscreen channel surfing.
+- `v27_state.py`:
+  - `key()` now dispatches key events to the on-screen keyboard first (so
+    typing `I`, digits and arrows edits text and never opens info or changes
+    channels), then to active dialogs/menus (`cast`, `detail`, `remotes`,
+    `remote_map`, `control_menu`, `screensaver`) before any global shortcut,
+    guide handler or channel-surf handler. Digits, Tab and info shortcuts no
+    longer leak through active menus. Visible playback controls consume all
+    directional keys and Enter; Tab still cycles the focus region.
+  - Pinned Program Information overlay consumes directional keys and
+    PageUp/PageDown before guide/content navigation and channel surfing, and
+    Escape closes it first. Transient auto-info HUD remains non-blocking so
+    immediate hidden-controls channel surfing still works.
+  - Hidden fullscreen live controls: Up/ChannelUp and Down/ChannelDown change
+    channels; Enter/Select reveals the playback controls. Visible controls:
+    all four arrows navigate controls, Enter activates the focused control,
+    Escape closes the overlay only, and channels never change from arrow
+    navigation.
+  - `_default_remote_button()` now respects menu context: Spotlight
+    Middle/Bottom navigate visible playback controls instead of changing
+    channels; Top activates the focused control and Top long closes the
+    overlay. Hidden live playback keeps Middle/Bottom as next/previous
+    channel. Non-live hidden playback never jumps to a live channel. The
+    pinned info overlay and on-screen keyboard consume Spotlight buttons in
+    their priority order.
+- `v27_qt.py` / `playback.py`:
+  - Qt channel Escape handling closes a pinned info overlay before leaving
+    Guide, keeps overlay-first Escape for visible controls, and still returns
+    hidden live playback to Guide.
+  - Passive Spotlight Left/Right interception is skipped during on-screen
+    keyboard text entry so normal keyboard arrows remain normal text-entry
+    arrows. Mouse movement reveals controls; pointer hover is re-synchronised
+    from the actual pointer after paint/reveal; one native click activates the
+    intended control once. A handled Spotlight/native click records a short
+    dedupe marker so the duplicate HID Top event from the same click is
+    suppressed instead of firing a second action.
+  - Reviewed existing `dcb1536` mouse path: `PreviewSurface` and
+    `PlaybackOverlaySurface` are both `WA_TransparentForMouseEvents` and
+    `NoFocus`, MPV args already disable default bindings and VO keyboard and
+    now also include `--input-cursor=no`; Spotlight input remains passive with
+    no pointer grab. USB drivers and Bluetooth config untouched.
+- Tests: added `tests/test_v27_input_routing.py` (19 tests) covering hidden
+  live Up/Down channel surfing and Enter reveal, visible-control arrow/Enter/
+  Escape consumption, control-menu/guide/dialog directional isolation, `I`
+  and digit consumption in menus, keyboard text entry, pinned info overlay,
+  Spotlight Middle/Bottom menu context, non-live remote safety, MPV input
+  args, Qt hidden/visible routing, passive Spotlight arrows, mouse reveal/
+  hover/single-click/HID dedupe, info text entry and Qt control-menu routing.
+- Validation run (isolated private HOME/XDG/TMP/runtime and private Xvfb):
+  focused input/routing, playback-navigation, spatial-navigation, mouse-Qt,
+  remote state/Qt, program-metadata and native-playback suites **102 tests
+  OK**. Existing Spotlight, QuickLaunch and Spotlight-ownership suites **55
+  tests OK**.
+- Not validated physically: owner physical acceptance of the Spotlight air
+  mouse and the fullscreen playback workflows has **not** been performed by
+  this agent. Standard-mouse Qt tests cover pointer reveal, single click and
+  hover; real Spotlight hardware and real MPV/display behavior remain owner
+  checks. Do not deploy to production until owner acceptance.
+
 ## Release blocker fix — Unified fullscreen playback overlay and navigation (2026-12-30)
 
 - Worktree `/home/matt/CatFlix-midnight-elite`, branch

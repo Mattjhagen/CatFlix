@@ -1752,10 +1752,8 @@ class PrototypeState:
         }
         key = spotlight_map.get(key, key)
 
-        if key in ("info", "i"):
-            self.toggle_info_overlay()
-            return
-
+        # Input priority 2: the on-screen keyboard and text entry consume every
+        # key, including letters such as I, digits, arrows and Escape.
         if self.overlay == "keyboard":
             if len(key) == 1 and key.isprintable():
                 self.type_char(key)
@@ -1765,6 +1763,54 @@ class PrototypeState:
                 return
             self._key_keyboard(key)
             return
+
+        # Input priority 1: active dialogs and menus consume input before any
+        # global shortcut, guide navigation or fullscreen channel surfing.
+        if self.overlay == "cast":
+            self._key_cast(key)
+            return
+        if self.overlay == "detail":
+            self._key_detail(key)
+            return
+        if self.overlay == "remotes":
+            self._key_remotes(key)
+            return
+        if self.overlay == "remote_map":
+            self._key_remote_map(key)
+            return
+        if self.overlay == "control_menu":
+            self._key_control_menu(key)
+            return
+        if self.overlay == "screensaver":
+            self._key_screensaver(key)
+            return
+
+        # Input priority 3: visible fullscreen playback controls consume all
+        # directional keys and activation.  Information can still toggle.
+        if self.overlay == "playback" and self.playback_overlay_visible:
+            if key in ("info", "i"):
+                self.toggle_info_overlay()
+                return
+            if key in ("next_region", "prev_region", "focus_next", "focus_prev"):
+                self.cycle_focus_region(1 if key in ("next_region", "focus_next") else -1)
+                return
+            self._key_playback(key)
+            return
+
+        # Input priority 4: a pinned program information overlay consumes
+        # directional keys before guide/content navigation and channel surfing.
+        if key in ("info", "i"):
+            self.toggle_info_overlay()
+            return
+        if self.info_overlay_pinned:
+            if key in (
+                "up", "down", "left", "right",
+                "channel_up", "channel_down", "page_up", "page_down",
+            ):
+                return
+            if key in ("back", "escape") and self.overlay in (None, "guide", "playback"):
+                self.close_info_overlay()
+                return
 
         if key in ("next_region", "prev_region", "focus_next", "focus_prev"):
             self.cycle_focus_region(1 if key in ("next_region", "focus_next") else -1)
@@ -1802,29 +1848,11 @@ class PrototypeState:
             self._media_action(key)
             return
 
-        if self.overlay == "cast":
-            self._key_cast(key)
-            return
         if self.overlay == "guide":
             self._key_guide(key)
             return
-        if self.overlay == "remotes":
-            self._key_remotes(key)
-            return
-        if self.overlay == "screensaver":
-            self._key_screensaver(key)
-            return
         if self.overlay == "playback":
             self._key_playback(key)
-            return
-        if self.overlay == "control_menu":
-            self._key_control_menu(key)
-            return
-        if self.overlay == "remote_map":
-            self._key_remote_map(key)
-            return
-        if self.overlay == "detail":
-            self._key_detail(key)
             return
 
         handlers = {
@@ -1933,6 +1961,13 @@ class PrototypeState:
             elif button == "bottom":
                 self._move_keyboard_linear(-5 if long else -1)
             return
+        # Program information overlay consumes directional buttons before
+        # guide/content navigation and channel surfing, unless higher-priority
+        # playback controls are visible.
+        if self.info_overlay_pinned and not (self.overlay == "playback" and self.playback_overlay_visible):
+            if button == "top":
+                self.toggle_info_overlay()
+            return
         if self.overlay == "guide":
             if button == "top":
                 if long:
@@ -1949,16 +1984,37 @@ class PrototypeState:
             self.guide_index = _wrap_index(self.guide_index + delta, len(rows))
             return
         if self.overlay == "playback":
+            is_live = self.playback.get("kind") == "channel" or bool(self.playback.get("channel_key"))
+            if self.playback_overlay_visible:
+                # Visible playback controls are a menu: Middle/Bottom navigate
+                # controls and Top activates or closes them.  Never surf here.
+                if button == "top":
+                    if long:
+                        self.key("back")
+                    else:
+                        self.key("select")
+                elif button == "middle":
+                    self.key("down")
+                elif button == "bottom":
+                    self.key("up")
+                return
             if button == "top":
                 if long:
                     self.key("guide")
                 else:
                     self._playback_top_short()
                 return
+            if is_live:
+                if button == "middle":
+                    self._channel_step(1)
+                elif button == "bottom":
+                    self._channel_step(-1)
+                return
+            # Non-live hidden playback never jumps to a live channel.
             if button == "middle":
-                self._channel_step(1)
+                self.adjust_volume(5)
             elif button == "bottom":
-                self._channel_step(-1)
+                self.adjust_volume(-5)
             return
         # Menus, overlays and sections: move between visible controls.
         if button == "top":
@@ -3413,7 +3469,26 @@ class PrototypeState:
             self.hide_playback_overlay()
             self._notify("CONTROLS CLOSED · ESC AGAIN TO LEAVE PLAYBACK")
             return
-        if self.focus_region == "playback_controls":
+        if key in ("info", "i"):
+            self.toggle_info_overlay()
+            return
+        is_live_channel = pb.get("kind") == "channel" or bool(pb.get("channel_key"))
+        if is_live_channel and not self.playback_overlay_visible:
+            # Hidden fullscreen live controls: Up/Down surf channels and Enter
+            # reveals controls.  Visible menus never reach this branch.
+            if key in ("select", "enter"):
+                self.show_playback_overlay()
+                return
+            if key in ("up", "channel_up"):
+                self._channel_step(1)
+                return
+            if key in ("down", "channel_down"):
+                self._channel_step(-1)
+                return
+        controls_active = (
+            self.playback_overlay_visible or self.focus_region == "playback_controls"
+        ) and not (is_live_channel and not self.playback_overlay_visible)
+        if controls_active:
             keys = self.playback_control_keys()
             if key in ("back", "escape"):
                 self.hide_playback_overlay()
