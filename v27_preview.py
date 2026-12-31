@@ -178,6 +178,7 @@ class NativeGuidePreview:
         self._ondemand_mount: Any = None
         self._media_connection: Any = None
         self._media_connection_key = ""
+        self._media_connection_owned = True
         self._mount_error = ""
         self._health_check_pending = False
         self._health_check_at = 0.0
@@ -331,10 +332,14 @@ class NativeGuidePreview:
 
     def _close_ondemand_mount(self) -> None:
         connection = self._media_connection
+        owned = self._media_connection_owned
         self._media_connection = None
         self._media_connection_key = ""
+        self._media_connection_owned = True
         self._ondemand_mount = None
-        if connection is not None:
+        # A connection owned by PrototypeState stays open for Settings and
+        # other media sections until the application closes.
+        if connection is not None and owned:
             try:
                 connection.close()
             except Exception:
@@ -348,20 +353,40 @@ class NativeGuidePreview:
             return None
         connection = self._media_connection
         if connection is None or self._media_connection_key != mount_key:
-            if connection is not None:
+            previous = connection
+            previous_owned = self._media_connection_owned
+            connection = None
+            shared_factory = getattr(self.state, "media_connection", None)
+            if callable(shared_factory):
                 try:
-                    connection.close()
+                    connection = shared_factory(host, root)
                 except Exception:
-                    pass
-            from playback import PersistentMediaMount
+                    connection = None
+            if connection is not None:
+                if previous is not None and previous_owned and previous is not connection:
+                    try:
+                        previous.close()
+                    except Exception:
+                        pass
+                self._media_connection = connection
+                self._media_connection_key = mount_key
+                self._media_connection_owned = False
+            else:
+                if previous is not None and previous_owned:
+                    try:
+                        previous.close()
+                    except Exception:
+                        pass
+                from playback import PersistentMediaMount
 
-            try:
-                timeout = max(1.0, float(os.environ.get("CATFLIX_PREVIEW_MOUNT_TIMEOUT", "8") or 8.0))
-            except (TypeError, ValueError):
-                timeout = 8.0
-            connection = PersistentMediaMount(host, root, timeout=timeout)
-            self._media_connection = connection
-            self._media_connection_key = mount_key
+                try:
+                    timeout = max(1.0, float(os.environ.get("CATFLIX_PREVIEW_MOUNT_TIMEOUT", "8") or 8.0))
+                except (TypeError, ValueError):
+                    timeout = 8.0
+                connection = PersistentMediaMount(host, root, timeout=timeout)
+                self._media_connection = connection
+                self._media_connection_key = mount_key
+                self._media_connection_owned = True
         mount = connection.acquire()
         self._ondemand_mount = connection.mount
         if mount is None:

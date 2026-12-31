@@ -76,6 +76,10 @@ SSHFS_BIN_ENV = "CATFLIX_SSHFS_BIN"
 SSHFS_MOUNT_ENV = "CATFLIX_SSHFS_MOUNT_DIR"
 R510_LAN_HOST_ENV = "CATFLIX_R510_LAN_HOST"
 R510_LAN_DISCOVERY_ENV = "CATFLIX_R510_LAN_DISCOVERY"
+R510_MEDIA_KEY_ENV = "CATFLIX_R510_MEDIA_KEY"
+DEFAULT_R510_MEDIA_KEY = "~/.ssh/id_ed25519_mattflix_media"
+R510_MEDIA_USER_ENV = "CATFLIX_R510_MEDIA_USER"
+DEFAULT_R510_MEDIA_USER = "mattflix-media"
 DRI_DIR_ENV = "CATFLIX_DRI_DIR"
 POLL_SECONDS = 0.05
 
@@ -201,6 +205,30 @@ class PlaybackResult:
 
 def _env_value(env: Mapping[str, str], name: str) -> str:
     return str(env.get(name) or "").strip()
+
+
+def _env_expanduser(path: str, env: Mapping[str, str]) -> str:
+    """Expand ``~`` against the supplied environment, not only os.environ."""
+    value = str(path or "").strip()
+    if not value:
+        return ""
+    if value == "~" or value.startswith("~/"):
+        home = _env_value(env, "HOME") or os.path.expanduser("~")
+        return os.path.abspath(os.path.join(home, value[2:] if value.startswith("~/") else ""))
+    return os.path.abspath(os.path.expanduser(value))
+
+
+def r510_media_key_path(env: Optional[Mapping[str, str]] = None) -> str:
+    """Return the dedicated media identity path (never a Borg backup key)."""
+    env_map = os.environ if env is None else env
+    override = _env_value(env_map, R510_MEDIA_KEY_ENV)
+    return _env_expanduser(override or DEFAULT_R510_MEDIA_KEY, env_map)
+
+
+def r510_media_user(env: Optional[Mapping[str, str]] = None) -> str:
+    """Return the dedicated SFTP-only remote user for media access."""
+    env_map = os.environ if env is None else env
+    return _env_value(env_map, R510_MEDIA_USER_ENV) or DEFAULT_R510_MEDIA_USER
 
 
 def _find_executable(mode: str, env: Mapping[str, str]) -> str:
@@ -1763,10 +1791,16 @@ class SshfsMount:
         mount_root: str = "",
         sshfs_bin: Optional[str] = None,
         timeout: float = 12.0,
+        identity_file: Optional[str] = None,
+        remote_user: Optional[str] = None,
     ) -> None:
         self.host = str(ssh_host or "").strip()
         self.remote_root = str(remote_root or "").strip() or "/"
         self.env = dict(os.environ if env is None else env)
+        self.identity_file = (
+            _env_expanduser(identity_file, self.env) if identity_file else r510_media_key_path(self.env)
+        )
+        self.remote_user = str(remote_user if remote_user is not None else r510_media_user(self.env)).strip()
         self.timeout = max(1.0, float(timeout))
         self.mount_root = (
             mount_root
@@ -1841,16 +1875,27 @@ class SshfsMount:
         if self.is_mounted():
             self.mounted = True
             return self.mountpoint
+        if not self.identity_file or not os.path.isfile(self.identity_file):
+            # Never fall back to another identity, especially Borg backup keys.
+            self.error = "DEDICATED MEDIA KEY NOT FOUND"
+            return ""
         try:
             os.makedirs(self.mountpoint, mode=0o700, exist_ok=True)
         except OSError as exc:
             self.error = f"SSHFS MOUNT DIR FAILED: {type(exc).__name__}"
             return ""
-        options = (
-            "BatchMode=yes,ConnectTimeout=8,ro,reconnect,ServerAliveInterval=15,"
-            "ServerAliveCountMax=3,StrictHostKeyChecking=yes,kernel_cache"
-        )
-        cmd = [self.sshfs_bin, f"{self.host}:{self.remote_root}", self.mountpoint, "-o", options]
+        options_parts = [
+            "BatchMode=yes", "ConnectTimeout=8", "ro", "reconnect",
+            "ServerAliveInterval=15", "ServerAliveCountMax=3",
+            "StrictHostKeyChecking=yes",
+            f"IdentityFile={self.identity_file}", "IdentitiesOnly=yes",
+            "kernel_cache",
+        ]
+        options = ",".join(options_parts)
+        target = self.host
+        if self.remote_user and "@" not in target:
+            target = f"{self.remote_user}@{target}"
+        cmd = [self.sshfs_bin, f"{target}:{self.remote_root}", self.mountpoint, "-o", options]
         child_env = dict(self.env)
         try:
             proc = subprocess.run(
@@ -2042,10 +2087,16 @@ class PersistentMediaMount:
         mount_root: str = "",
         sshfs_bin: Optional[str] = None,
         timeout: float = 8.0,
+        identity_file: Optional[str] = None,
+        remote_user: Optional[str] = None,
     ) -> None:
         self.env = dict(os.environ if env is None else env)
         self.configured_host = str(configured_host or "r510").strip() or "r510"
         self.remote_root = str(remote_root or "").strip() or "/"
+        self.identity_file = (
+            _env_expanduser(identity_file, self.env) if identity_file else r510_media_key_path(self.env)
+        )
+        self.remote_user = str(remote_user if remote_user is not None else r510_media_user(self.env)).strip()
         self.hosts = [str(h).strip() for h in (hosts or r510_host_candidates(self.configured_host, self.env)) if str(h).strip()]
         if not self.hosts:
             self.hosts = [self.configured_host]
@@ -2055,6 +2106,7 @@ class PersistentMediaMount:
         self._lock = threading.RLock()
         self.mount: Any = None
         self.host = ""
+        self.transport = ""
         self.state = "disconnected"
         self.error = ""
         self.failures = 0
@@ -2066,10 +2118,26 @@ class PersistentMediaMount:
             "env": self.env,
             "mount_root": self.mount_root,
             "timeout": self.timeout,
+            "identity_file": self.identity_file,
+            "remote_user": self.remote_user,
         }
         if self.sshfs_bin:
             kwargs["sshfs_bin"] = self.sshfs_bin
         return SshfsMount(host, self.remote_root, **kwargs)
+
+    def _transport_for_host(self, host: str) -> str:
+        value = str(host or "").strip()
+        try:
+            address = ipaddress.ip_address(value)
+        except ValueError:
+            return "TAILSCALE" if value == self.configured_host else "SSH"
+        if address.version == 4:
+            if address in ipaddress.ip_network("100.64.0.0/10"):
+                return "TAILSCALE"
+            if address.is_private:
+                return "LAN"
+        return "SSH"
+
 
     @staticmethod
     def _adopt(candidate: Any) -> bool:
@@ -2100,6 +2168,7 @@ class PersistentMediaMount:
     def _set_connected(self, candidate: Any, host: str) -> Any:
         self.mount = candidate
         self.host = host
+        self.transport = self._transport_for_host(host)
         self.state = "connected"
         self.error = ""
         self.failures = 0
@@ -2135,11 +2204,13 @@ class PersistentMediaMount:
                 old = self.mount
                 self.mount = None
                 self.host = ""
+                self.transport = ""
                 self.state = "recovering"
                 self.error = "R510 connection lost"
                 self._release(old, force=True)
             if now < self.retry_after:
                 return None
+            self.state = "connecting"
             candidates = [(host, self._new_mount(host)) for host in self.hosts]
             # Adopt an existing healthy mount first: no new SSH authentication.
             for host, candidate in candidates:
@@ -2174,16 +2245,68 @@ class PersistentMediaMount:
             old = self.mount
             self.mount = None
             self.host = ""
+            self.transport = ""
             self.state = "recovering"
             self.error = "R510 connection lost"
             self._release(old, force=True)
             return False
+
+    def retry_now(self) -> Any:
+        """Explicit user retry from Settings; bypasses the current backoff."""
+        with self._lock:
+            self.retry_after = 0.0
+            self.failures = 0
+            if self.mount is not None:
+                if _mount_is_healthy(self.mount, True):
+                    return self._set_connected(self.mount, self.host)
+                old = self.mount
+                self.mount = None
+                self.host = ""
+                self.transport = ""
+                self._release(old, force=True)
+            self.state = "disconnected"
+            self.error = ""
+            return self.acquire()
+
+    def status(self) -> Dict[str, Any]:
+        """Non-blocking snapshot for Settings and diagnostics."""
+        with self._lock:
+            now = time.monotonic()
+            state = self.state
+            connected = bool(self.mount is not None and state == "connected")
+            retry_in = max(0.0, float(self.retry_after) - now)
+            if state == "unavailable" and retry_in > 0.0:
+                label = f"UNAVAILABLE · RETRY {int(max(1, round(retry_in)))}S"
+            elif state == "unavailable":
+                label = "UNAVAILABLE · RETRY READY"
+            elif state == "connected":
+                label = f"CONNECTED · {self.transport or 'READY'}"
+            elif state == "connecting":
+                label = "CONNECTING"
+            elif state == "recovering":
+                label = "RECONNECTING"
+            else:
+                label = "NOT CONNECTED"
+            return {
+                "state": state,
+                "connected": connected,
+                "host": self.host if connected else "",
+                "transport": self.transport if connected else "",
+                "label": label,
+                "error": self.error,
+                "failures": int(self.failures),
+                "retry_in": round(retry_in, 1),
+                "read_only": True,
+                "dedicated_key": bool(self.identity_file),
+                "identity": "DEDICATED KEY" if self.identity_file else "",
+            }
 
     def close(self) -> None:
         with self._lock:
             old = self.mount
             self.mount = None
             self.host = ""
+            self.transport = ""
             self.state = "disconnected"
             if old is not None:
                 # Only release mounts this process created; adopted mounts stay.
@@ -2374,11 +2497,17 @@ __all__ = [
     "PersistentMediaMount",
     "PlaybackSession",
     "PlayerAvailability",
+    "DEFAULT_R510_MEDIA_KEY",
+    "DEFAULT_R510_MEDIA_USER",
     "R510_LAN_DISCOVERY_ENV",
     "R510_LAN_HOST_ENV",
+    "R510_MEDIA_KEY_ENV",
+    "R510_MEDIA_USER_ENV",
     "SshfsMount",
     "discover_r510_lan_host",
     "r510_host_candidates",
+    "r510_media_key_path",
+    "r510_media_user",
     "browser_uri",
     "build_command",
     "detect_all_players",

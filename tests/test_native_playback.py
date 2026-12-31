@@ -438,20 +438,81 @@ class NativeConfigurationTests(unittest.TestCase):
             fusermount = Path(td) / "fusermount3"
             fusermount.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             fusermount.chmod(0o755)
-            env = {"PATH": td, "CATFLIX_SSHFS_BIN": str(sshfs), "CATFLIX_SSHFS_MOUNT_DIR": str(mount_dir)}
+            identity = Path(td) / "id_ed25519_mattflix_media"
+            identity.write_text("test-dedicated-key", encoding="utf-8")
+            identity.chmod(0o600)
+            env = {
+                "PATH": td, "CATFLIX_SSHFS_BIN": str(sshfs),
+                "CATFLIX_SSHFS_MOUNT_DIR": str(mount_dir),
+                "CATFLIX_R510_MEDIA_KEY": str(identity),
+            }
             mount = playback.SshfsMount("r510", "/srv/movies", env=env)
             with mock.patch.object(playback.shutil, "which", side_effect=lambda name, *a, **k: str(fusermount) if name == "fusermount3" else None):
                 self.assertTrue(mount.mount())
                 args = log.read_text(encoding="utf-8")
-                self.assertIn("r510:/srv/movies", args)
+                self.assertIn("mattflix-media@r510:/srv/movies", args)
                 self.assertIn("BatchMode=yes", args)
                 self.assertIn(",ro,", args)
                 self.assertIn("StrictHostKeyChecking=yes", args)
+                self.assertIn(f"IdentityFile={identity}", args)
+                self.assertIn("IdentitiesOnly=yes", args)
+                self.assertNotIn("borg", args)
                 self.assertTrue(mount.local_path("/srv/movies/A.mkv").endswith("A.mkv"))
                 with self.assertRaises(ValueError):
                     mount.local_path("/etc/passwd")
                 mount.unmount()
                 self.assertFalse(mount.mounted)
+
+    def test_sshfs_refuses_missing_dedicated_key_without_trying_other_keys(self):
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "sshfs.log"
+            sshfs = Path(td) / "fake-sshfs"
+            sshfs.write_text(
+                "#!/bin/sh\n"
+                f"echo \"$@\" > {log}\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            sshfs.chmod(0o755)
+            missing = Path(td) / "missing-mattflix-media-key"
+            env = {
+                "PATH": td, "CATFLIX_SSHFS_BIN": str(sshfs),
+                "CATFLIX_SSHFS_MOUNT_DIR": str(Path(td) / "mounts"),
+                "CATFLIX_R510_MEDIA_KEY": str(missing),
+            }
+            mount = playback.SshfsMount("r510", "/srv/movies", env=env)
+            self.assertEqual(mount.mount(), "")
+            self.assertIn("DEDICATED MEDIA KEY NOT FOUND", mount.error)
+            self.assertFalse(log.exists())
+
+    def test_persistent_mount_status_reports_read_only_lan_connection(self):
+        with tempfile.TemporaryDirectory() as td:
+            sshfs = Path(td) / "fake-sshfs"
+            sshfs.write_text("#!/bin/sh\nmkdir -p \"$2\"\nexit 0\n", encoding="utf-8")
+            sshfs.chmod(0o755)
+            identity = Path(td) / "id_ed25519_mattflix_media"
+            identity.write_text("test-dedicated-key", encoding="utf-8")
+            identity.chmod(0o600)
+            env = {
+                "PATH": td, "CATFLIX_SSHFS_BIN": str(sshfs),
+                "CATFLIX_SSHFS_MOUNT_DIR": str(Path(td) / "mounts"),
+                "CATFLIX_R510_MEDIA_KEY": str(identity),
+            }
+            connection = playback.PersistentMediaMount(
+                "r510", "/srv/movies", hosts=["192.168.0.169", "r510"], env=env,
+            )
+            with mock.patch.object(playback.SshfsMount, "is_mounted", return_value=True), mock.patch.object(
+                playback.SshfsMount, "health_check", return_value=True,
+            ):
+                self.assertIsNotNone(connection.acquire())
+            status = connection.status()
+            self.assertTrue(status["connected"])
+            self.assertEqual(status["label"], "CONNECTED · LAN")
+            self.assertEqual(status["transport"], "LAN")
+            self.assertEqual(status["host"], "192.168.0.169")
+            self.assertTrue(status["read_only"])
+            self.assertTrue(status["dedicated_key"])
+            connection.close()
 
 
 class NativeTelevisionLoopTests(unittest.TestCase):

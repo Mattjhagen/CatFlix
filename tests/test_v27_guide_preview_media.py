@@ -295,6 +295,54 @@ class GuidePreviewMediaTests(unittest.TestCase):
         self.assertEqual(len(FakeMount.instances), 2)
         self.assertIsNot(connection.mount, first_mount)
 
+    def test_retry_now_reports_connection_and_recovers_after_loss(self):
+        actual = self.tmp / "movie.mp4"
+        actual.write_bytes(b"authorized media test placeholder")
+        remote = "/srv/storage/MBMovies/MBDownload/The Good Dinosaur_2068_360p.mp4"
+        FakeMount.mapping = {remote: str(actual)}
+        movie = self._movie(remote)
+        self.state._cinema = self._service(movie)
+        with mock.patch("playback.SshfsMount", FakeMount):
+            result = self.preview._resolve("cinema_family", False)
+            self.assertNotIn("status", result)
+            connection = self.preview._media_connection
+            connected = connection.status()
+            self.assertTrue(connected["connected"])
+            self.assertEqual(connected["label"], "CONNECTED · TAILSCALE")
+            self.assertTrue(connected["read_only"])
+            self.assertTrue(connected["dedicated_key"])
+            first_mount = connection.mount
+            first_mount.healthy = False
+            self.assertFalse(connection.check_health())
+            recovering = connection.status()
+            self.assertFalse(recovering["connected"])
+            self.assertEqual(recovering["label"], "RECONNECTING")
+            recovered = connection.retry_now()
+            self.assertIsNotNone(recovered)
+            self.assertIsNot(connection.mount, first_mount)
+            self.assertTrue(connection.status()["connected"])
+            self.assertEqual(len(FakeMount.instances), 2)
+            self.assertEqual(connection.failures, 0)
+
+    def test_state_owned_connection_stays_open_when_preview_closes(self):
+        actual = self.tmp / "movie.mp4"
+        actual.write_bytes(b"authorized media test placeholder")
+        remote = "/srv/storage/MBMovies/MBDownload/The Good Dinosaur_2068_360p.mp4"
+        FakeMount.mapping = {remote: str(actual)}
+        self.state._cinema = self._service(self._movie(remote))
+        connection = playback.PersistentMediaMount("r510", "/srv/storage/MBMovies/MBDownload")
+        self.state.media_connection = lambda host, root: connection
+        with mock.patch("playback.SshfsMount", FakeMount):
+            result = self.preview._resolve("cinema_family", False)
+            self.assertNotIn("status", result)
+            self.assertIs(self.preview._media_connection, connection)
+            self.assertFalse(self.preview._media_connection_owned)
+            first_mount = connection.mount
+            self.preview.close()
+            self.assertIs(connection.mount, first_mount)
+            self.assertEqual(first_mount.unmount_calls, 0)
+        connection.close()
+
     def test_stale_request_cancelled_debounce_preserved_and_backoff_bounded(self):
         now = time.time()
         rect = QRect(0, 0, 300, 160)

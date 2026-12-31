@@ -330,6 +330,10 @@ class PrototypeState:
         self._guide_settings_store: Any = None
         self.guide_filter_key = "all"
         self.remote_mappings: Dict[str, str] = dict(DEFAULT_REMOTE_BUTTON_MAPPINGS)
+        self._media_connection: Any = None
+        self._media_connection_key = ""
+        self._media_connection_lock = threading.RLock()
+        self._media_reconnect_thread: Any = None
         try:
             from app_settings import AppSettingsStore
 
@@ -1925,17 +1929,118 @@ class PrototypeState:
             ))
         return rows
 
+    def _media_connection_target(self) -> Tuple[str, str]:
+        library = getattr(getattr(self, "_cinema", None), "library", None)
+        host = str(getattr(getattr(library, "ssh_client", None), "host", "") or "r510").strip() or "r510"
+        root = str(getattr(library, "remote_root", "") or "/srv/storage/MBMovies/MBDownload").strip()
+        return host, root or "/srv/storage/MBMovies/MBDownload"
+
+    def media_connection(self, host: str = "", root: str = "") -> Any:
+        """Return one shared read-only media connection for previews and Settings."""
+        default_host, default_root = self._media_connection_target()
+        host = str(host or default_host or "r510").strip() or "r510"
+        root = str(root or default_root or "/srv/storage/MBMovies/MBDownload").strip() or "/srv/storage/MBMovies/MBDownload"
+        key = f"{host}:{root}"
+        with self._media_connection_lock:
+            if self._media_connection is not None and self._media_connection_key == key:
+                return self._media_connection
+            if self._media_connection is not None:
+                try:
+                    self._media_connection.close()
+                except Exception:
+                    pass
+            from playback import PersistentMediaMount
+
+            try:
+                timeout = max(1.0, float(self.env.get("CATFLIX_PREVIEW_MOUNT_TIMEOUT", "8") or 8.0))
+            except (TypeError, ValueError):
+                timeout = 8.0
+            self._media_connection = PersistentMediaMount(host, root, env=self.env, timeout=timeout)
+            self._media_connection_key = key
+            return self._media_connection
+
+    def media_connection_status(self) -> Dict[str, Any]:
+        with self._media_connection_lock:
+            connection = self._media_connection
+            if connection is None:
+                return {
+                    "state": "disconnected", "connected": False, "host": "", "transport": "",
+                    "label": "NOT CONNECTED", "error": "", "failures": 0, "retry_in": 0.0,
+                    "read_only": True, "dedicated_key": True, "identity": "DEDICATED KEY",
+                }
+            try:
+                return dict(connection.status())
+            except Exception as exc:
+                return {
+                    "state": "unavailable", "connected": False, "host": "", "transport": "",
+                    "label": "STATUS UNAVAILABLE", "error": type(exc).__name__,
+                    "failures": 0, "retry_in": 0.0, "read_only": True,
+                    "dedicated_key": True, "identity": "DEDICATED KEY",
+                }
+
+    def _media_reconnect_worker(self) -> None:
+        try:
+            connection = self._media_connection
+            if connection is None:
+                connection = self.media_connection()
+            connection.retry_now()
+        except Exception:
+            pass
+
+    def reconnect_media_connection(self, background: bool = True) -> Dict[str, Any]:
+        """Check or reconnect the shared R510 connection from Settings."""
+        with self._media_connection_lock:
+            connection = self._media_connection
+        if connection is None:
+            connection = self.media_connection()
+        if not background:
+            try:
+                connection.retry_now()
+            except Exception:
+                pass
+            return self.media_connection_status()
+        thread = self._media_reconnect_thread
+        if thread is None or not thread.is_alive():
+            worker = threading.Thread(
+                target=self._media_reconnect_worker, name="mattflix-media-reconnect", daemon=True,
+            )
+            self._media_reconnect_thread = worker
+            worker.start()
+        return self.media_connection_status()
+
+    def close_media_connection(self) -> None:
+        with self._media_connection_lock:
+            connection = self._media_connection
+            self._media_connection = None
+            self._media_connection_key = ""
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:
+                pass
+
     def settings_rows(self) -> List[Dict[str, str]]:
         youtube_service = self.youtube
         account = getattr(youtube_service, "account_label", "GUEST MODE") if youtube_service is not None else "UNAVAILABLE"
         if youtube_service is not None and getattr(youtube_service, "fixture", False):
             account = "FIXTURE GUEST"
         player_status = self._player_status("mpv")
+        media = self.media_connection_status()
+        media_description = (
+            "Shared read-only SFTP over SSH for Guide previews, Cinema, Virtual TV and On Demand. "
+            "LAN is preferred with Tailscale fallback. The dedicated MattFlix key keeps strict host-key verification. "
+            "ENTER checks and reconnects now."
+        )
+        media_error = str(media.get("error") or "").strip()
+        if media_error and not media.get("connected"):
+            media_description += f" Last error: {media_error[:80]}."
         return [
             {"id": "eco", "label": "ECO MODE", "value": "ON" if self.eco_mode else "OFF", "kind": "cycle",
              "description": "Eco limits preview and screensaver painting to a slow, lightweight cadence. Video decoding is never continuous."},
             {"id": "engine", "label": "PLAYBACK ENGINE", "value": self.playback_engine.upper(), "kind": "cycle",
              "description": f"Native mpv or managed Chromium window. Existing player check: {player_status}."},
+            {"id": "media_status", "label": "R510 MEDIA CONNECTION", "value": str(media.get("label") or "NOT CONNECTED"), "kind": "action",
+             "description": media_description},
             {"id": "youtube", "label": "YOUTUBE ACCOUNT", "value": account, "kind": "action",
              "description": "Guest mode, optional API config and official Google OAuth live in the existing YouTube service. No password is requested in MattFlix."},
             {"id": "remotes", "label": "REMOTES & BLUETOOTH", "value": f"{sum(1 for v in self.remote_enabled.values() if v)} ENABLED", "kind": "action",
@@ -6354,6 +6459,9 @@ class PrototypeState:
         rid = row["id"]
         if rid in ("eco", "engine", "screensaver", "pointer_autohide", "pointer_large"):
             self.cycle_setting(rid, 1)
+        elif rid == "media_status":
+            self.reconnect_media_connection(background=True)
+            self._notify("R510 MEDIA CONNECTION · CHECKING NOW")
         elif rid == "remotes":
             self.open_remotes()
         elif rid == "remote_map":

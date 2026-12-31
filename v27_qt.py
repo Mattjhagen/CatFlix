@@ -1483,6 +1483,10 @@ class PrototypeWindow(QWidget):
         self._playback_overlay.hide()
         self._preview.close()
         try:
+            self.state.close_media_connection()
+        except Exception:
+            pass
+        try:
             self.state.close_chromecast()
         except Exception:
             pass
@@ -3251,7 +3255,7 @@ class PrototypeWindow(QWidget):
         p.drawLine(int(left.left() + 12), int(left.top() + header_h), int(left.right() - 12), int(left.top() + header_h))
         rows_top = left.top() + header_h + 8
         if rows:
-            row_h = max(40, int((left.height() - header_h - 18) / len(rows)))
+            row_h = max(28, int((left.height() - header_h - 18) / len(rows)))
             for index, row in enumerate(rows):
                 selected = index == focus
                 cell = QRectF(left.left() + 8, rows_top + index * row_h, left.width() - 16, row_h - 4)
@@ -3281,12 +3285,13 @@ class PrototypeWindow(QWidget):
         box = QRectF(right.left() + 14, right.bottom() - max(150, right.height() * 0.34), right.width() - 28, max(130, right.height() * 0.31))
         self._panel(p, box, fill="#0A0A0A", border=BORDER, radius=10)
         self._text(p, QRectF(box.left() + 12, box.top() + 8, box.width() - 24, 22), "ENGINE STATUS · READ-ONLY", self._font(max(8, right.height() * 0.024), bold=True), AMBER)
+        media_status = state.media_connection_status()
         lines = [
             "FRONTEND: PYQT6 FULLSCREEN · VECTOR PAINTED",
             "ENGINE: EXISTING PYTHON CHANNELS + CINEMA",
             "PLAYERS: " + " · ".join(f"{mode.upper()} {state._player_status(mode)}" for mode in ("mpv", "chromium", "vlc")),
             "REMOTES: SPOTLIGHT · G60S PRO · CARDPUTER",
-            "STORAGE: R510 READ-ONLY · KALI CLIENT",
+            "MEDIA: " + str(media_status.get("label") or "NOT CONNECTED") + " · READ-ONLY SFTP · DEDICATED KEY",
         ]
         ly = box.top() + 32
         for line in lines:

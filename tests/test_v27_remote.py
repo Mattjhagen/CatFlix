@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -212,6 +213,49 @@ class MidnightRemoteStateTests(unittest.TestCase):
         restored.open_guide()
         restored.apply_remote_button("middle")
         self.assertIsNone(restored.overlay)
+
+    def test_settings_media_connection_status_and_manual_reconnect(self):
+        state = self.state
+        rows = state.settings_rows()
+        row = next(item for item in rows if item["id"] == "media_status")
+        self.assertEqual(row["label"], "R510 MEDIA CONNECTION")
+        self.assertEqual(row["value"], "NOT CONNECTED")
+        self.assertIn("read-only", row["description"].lower())
+
+        class FakeConnection:
+            def __init__(self):
+                self.retry_calls = 0
+                self.closed = False
+
+            def status(self):
+                return {
+                    "state": "connected", "connected": True, "host": "192.168.0.169",
+                    "transport": "LAN", "label": "CONNECTED · LAN", "error": "",
+                    "failures": 0, "retry_in": 0.0, "read_only": True,
+                    "dedicated_key": True, "identity": "DEDICATED KEY",
+                }
+
+            def retry_now(self):
+                self.retry_calls += 1
+                return self
+
+            def close(self):
+                self.closed = True
+
+        fake = FakeConnection()
+        state._media_connection = fake
+        rows = state.settings_rows()
+        row = next(item for item in rows if item["id"] == "media_status")
+        self.assertEqual(row["value"], "CONNECTED · LAN")
+        state.setting_index = [item["id"] for item in rows].index("media_status")
+        state._activate_setting()
+        deadline = time.monotonic() + 2.0
+        while fake.retry_calls == 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertGreaterEqual(fake.retry_calls, 1)
+        self.assertIn("CHECKING NOW", state.notice)
+        state.close_media_connection()
+        self.assertTrue(fake.closed)
 
     def test_remote_mapping_override_can_open_control_menu(self):
         state = self.state

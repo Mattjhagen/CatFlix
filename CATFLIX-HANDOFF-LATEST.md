@@ -1,5 +1,138 @@
 # MattFlix — Development Handoff (Latest)
 
+## R510 dedicated read-only media credential and Settings connection status (2026-12-31)
+
+- Starting commit `a7aba02` on `feature/mattflix-v2.7-midnight-elite`.
+- **Local dedicated key prepared (R510 not changed):** created
+  `~/.ssh/id_ed25519_mattflix_media` (ed25519, no passphrase, private mode 0600,
+  public mode 0644, comment `mattflix-media-readonly-2026-12-31`, fingerprint
+  `SHA256:qc8DTBt+TC4qTinsJmtU7a0ONHl9ptgJF8caj5Rf9u0`). Public key:
+  `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINfZpz6Rgc6OtIdi954OH8NRnAvuOqVJV0IMiRAigsnv mattflix-media-readonly-2026-12-31`.
+  Existing `id_ed25519_borg` and `id_ed25519_borg_auto` files and mtimes were
+  not changed; `~/.ssh/config` was not changed. No R510 user, key, ACL, mount,
+  sshd config, firewall or service was changed: the exact R510 changes below
+  are **pending owner approval** before they are applied.
+- Client changes:
+  - `playback.py`: `SshfsMount` and `PersistentMediaMount` now connect as the
+    dedicated remote user `mattflix-media` (`CATFLIX_R510_MEDIA_USER`, default
+    `mattflix-media`) with the dedicated key
+    `~/.ssh/id_ed25519_mattflix_media` (`CATFLIX_R510_MEDIA_KEY`) using
+    `IdentityFile=...` and `IdentitiesOnly=yes`. A missing dedicated key fails
+    the mount honestly; it never falls back to another identity or a Borg key.
+    Strict host-key checking, `BatchMode=yes`, `ro`, reconnect and server-alive
+    options are unchanged.
+  - `PersistentMediaMount.status()` returns a non-blocking status snapshot
+    (connected/connecting/recovering/unavailable, `CONNECTED · LAN` or
+    `CONNECTED · TAILSCALE`, read-only and dedicated-key flags, last error,
+    failure count and retry delay). `retry_now()` bypasses the backoff for an
+    explicit Settings check.
+  - `PrototypeState` now owns one shared read-only connection
+    (`media_connection()`, `media_connection_status()`,
+    `reconnect_media_connection()`, `close_media_connection()`).
+    `NativeGuidePreview` reuses that connection for Guide, Cinema, Virtual TV,
+    On Demand and fullscreen playback. Closing a preview no longer closes the
+    state-owned connection; the window closes it when the app exits. Adopted
+    production mounts still stay mounted.
+  - Settings has a new `R510 MEDIA CONNECTION` row showing the current status,
+    and the Settings status box shows the media status. Enter checks and
+    reconnects in a background thread. Selection/highlighting behavior is
+    unchanged, so highlighting channels still does not repeatedly authenticate.
+  - Configuration overrides: `CATFLIX_R510_MEDIA_KEY` and
+    `CATFLIX_R510_MEDIA_USER`.
+- **Exact R510 configuration changes proposed for owner approval (not yet
+  applied).** Run as root on R510 after a read-only preflight confirming
+  OpenSSH supports `internal-sftp -R`, `/etc/ssh/sshd_config` has the expected
+  layout, `setfacl` is installed, `/srv/storage` is mounted, and `/srv` plus
+  the chroot root are root-owned and not group/world writable:
+
+  ```sh
+  # 1. Dedicated no-login SFTP user and chroot root.
+  useradd --system --user-group --home-dir /srv/mattflix-media \
+      --no-create-home --shell /usr/sbin/nologin mattflix-media
+  passwd -l mattflix-media
+  install -d -o root -g root -m 0755 /srv/mattflix-media
+  install -d -o root -g root -m 0755 \
+      /srv/mattflix-media/srv/storage/MBMovies/MBDownload
+
+  # 2. Read/traverse ACL only for the new media user; existing ownership/modes
+  #    stay, and new files inherit the read-only ACL on directories.
+  setfacl -R -m u:mattflix-media:rX /srv/storage/MBMovies/MBDownload
+  find /srv/storage/MBMovies/MBDownload -type d \
+      -exec setfacl -m d:u:mattflix-media:rX {} +
+
+  # 3. Read-only bind mount inside the chroot at the SAME relative path as the
+  #    existing catalog, so catalog remote paths stay valid.
+  mount --bind /srv/storage/MBMovies/MBDownload \
+      /srv/mattflix-media/srv/storage/MBMovies/MBDownload
+  mount -o remount,bind,ro \
+      /srv/mattflix-media/srv/storage/MBMovies/MBDownload
+  printf '%s\n' \
+      '/srv/storage/MBMovies/MBDownload /srv/mattflix-media/srv/storage/MBMovies/MBDownload none bind,ro,nofail,x-systemd.requires-mounts-for=/srv/storage 0 0' \
+      >> /etc/fstab
+
+  # 4. Dedicated authorized key with restricted options (root-owned file outside
+  #    the chroot; not in any existing user's authorized_keys).
+  printf '%s\n' \
+      'restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINfZpz6Rgc6OtIdi954OH8NRnAvuOqVJV0IMiRAigsnv mattflix-media-readonly-2026-12-31' \
+      > /etc/ssh/mattflix-media_authorized_keys
+  chown root:root /etc/ssh/mattflix-media_authorized_keys
+  chmod 0644 /etc/ssh/mattflix-media_authorized_keys
+
+  # 5. Append one Match block at the end of the existing sshd config;
+  #    existing authentication and services are preserved. Validate before reload.
+  cp -a /etc/ssh/sshd_config /etc/ssh/sshd_config.pre-mattflix-media-20261231
+  printf '%s\n' \
+      '' \
+      '# MattFlix read-only SFTP media access (dedicated key/user)' \
+      'Match User mattflix-media' \
+      '    ChrootDirectory /srv/mattflix-media' \
+      '    ForceCommand internal-sftp -R -d /srv/storage/MBMovies/MBDownload' \
+      '    AuthorizedKeysFile /etc/ssh/mattflix-media_authorized_keys' \
+      '    PubkeyAuthentication yes' \
+      '    PasswordAuthentication no' \
+      '    KbdInteractiveAuthentication no' \
+      '    AuthenticationMethods publickey' \
+      '    DisableForwarding yes' \
+      '    PermitTTY no' \
+      '    PermitTunnel no' \
+      '    PermitUserRC no' \
+      >> /etc/ssh/sshd_config
+  sshd -t
+  sshd -T -C user=mattflix-media | grep -E 'chrootdirectory|forcecommand|authorizedkeysfile|disableforwarding|passwordauthentication|permittty'
+  sshd -T -C user=matt | grep -E 'chrootdirectory|forcecommand' || true
+  systemctl reload ssh
+  ```
+
+  Server-enforced controls: dedicated key and user; chroot limits access to the
+  media directory only; read-only bind mount; `internal-sftp -R` rejects write
+  and state-changing SFTP requests; no shell, TTY, forwarding or tunnel; strict
+  host-key verification remains on the Kali client. The client connects to
+  `mattflix-media@192.168.0.169:/srv/storage/MBMovies/MBDownload` (LAN first)
+  and falls back to the existing configured alias `r510` with the same dedicated
+  user/key and strict host-key checking. No existing R510 sshd setting, key,
+  Borg credential or service is replaced; rollback is restoring the
+  `sshd_config` backup, removing the Match block and reloading sshd, then
+  removing the fstab line, unmounting, removing the user/key and optional ACL.
+- Tests/regression:
+  - Focused suites (`test_native_playback`, `test_v27_guide_preview_media`,
+    `test_v27_remote`): **52 tests OK**.
+  - Related Midnight Elite regression (15 modules: Guide preview, native
+    playback, remote state/Qt, mouse/Qt, spatial navigation, universal search,
+    Smart Downloads, On Demand, Discover/acquisition, input routing, playback
+    navigation, Midnight Guide, preview Qt, program metadata): **183 tests OK**,
+    zero failures/errors.
+  - New tests cover dedicated-key-only SSHFS options and missing-key refusal,
+    LAN status/read-only/dedicated-key flags, manual `retry_now()` recovery
+    after mount loss, state-owned connection reuse after preview close, Settings
+    status row/manual reconnect, and old Borg keys not being referenced.
+- **Not verified against real R510 yet:** the R510 changes are not applied, so
+  real LAN SFTP access, server-enforced read-only/chroot enforcement, automatic
+  reconnection after a real R510 connection loss, and Guide/Cinema/Virtual
+  TV/On Demand real media previews through the new dedicated credential remain
+  pending owner approval. The Settings UI change was verified through Qt/state
+  tests only and was not visually inspected on the physical display. No
+  production deployment and no merge into `main`.
+
 ## Persistent R510 media connection, real channel previews and Universal Search / Smart Downloads integration (2026-12-31)
 
 - Starting commit `26916fd` on `feature/mattflix-v2.7-midnight-elite`.
