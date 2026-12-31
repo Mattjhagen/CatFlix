@@ -137,6 +137,7 @@ class CastRegistry:
         self.paired: List[Dict[str, Any]] = []
         self.discovered: Dict[str, Dict[str, Any]] = {}
         self.default_destination = "auto"
+        self.preferred_device_id = ""
         self.last_discovery = 0.0
         self.dlna_server = ""
         self._load()
@@ -173,6 +174,7 @@ class CastRegistry:
                     "adapter_available": bool(item.get("adapter_available", False)),
                 })
         self.default_destination = str(raw.get("default_destination") or "auto").strip()[:80] or "auto"
+        self.preferred_device_id = str(raw.get("preferred_device_id") or "").strip()[:200]
         self.dlna_server = str(raw.get("dlna_server") or "").strip()[:200]
         tm = raw.get("last_discovery")
         try:
@@ -191,6 +193,7 @@ class CastRegistry:
                     "version": 1,
                     "paired_devices": self.paired,
                     "default_destination": self.default_destination,
+                    "preferred_device_id": self.preferred_device_id,
                     "dlna_server": self.dlna_server,
                     "last_discovery": self.last_discovery,
                 }, handle, indent=2, sort_keys=True)
@@ -211,11 +214,56 @@ class CastRegistry:
         self.discovered.pop(needle, None)
         if self.default_destination == needle:
             self.default_destination = "auto"
+        if self.preferred_device_id == needle:
+            self.preferred_device_id = ""
         if len(self.paired) != before or needle in self.discovered:
             self.save()
             return True
         self.save()
         return len(self.paired) != before
+
+    def set_preferred(self, device_id: str) -> str:
+        needle = str(device_id or "").strip()
+        if not needle:
+            self.preferred_device_id = ""
+        elif any(str(item.get("device_id")) == needle for item in self.paired) or needle in self.discovered:
+            self.preferred_device_id = needle
+        else:
+            return ""
+        self.save()
+        return self.preferred_device_id
+
+    def preferred(self) -> str:
+        return str(self.preferred_device_id or "")
+
+    def add_manual(self, address: str, *, name: str = "", device_id: str = "") -> Optional[Dict[str, Any]]:
+        """Add an owner-supplied Chromecast IP/host as a verified manual device."""
+        addr = str(address or "").strip()[:200]
+        if not addr or any(ch in addr for ch in " \t/\\'\"<>\r\n"):
+            return None
+        if addr.startswith("[") and "]" in addr:
+            host = addr[1:addr.index("]")]
+        elif addr.count(":") == 1:
+            host = addr.split(":", 1)[0]
+        else:
+            host = addr
+        try:
+            import ipaddress
+            ipaddress.ip_address(host)
+        except ValueError:
+            if not all(part and len(part) <= 63 and all(ch.isalnum() or ch in "-." for ch in part) for part in host.split(".")) or "." not in host:
+                return None
+        did = str(device_id or f"manual:{addr}").strip()[:120]
+        label = str(name or "").strip()[:120] or f"Chromecast ({addr})"
+        item = {
+            "device_id": did, "name": label, "kind": "google_cast", "verified": True,
+            "address": addr, "paired": True, "notes": "Manually configured Chromecast address",
+            "adapter_available": True,
+        }
+        self.paired = [entry for entry in self.paired if entry.get("device_id") != did and entry.get("address") != addr]
+        self.paired.append(item)
+        self.save()
+        return dict(item)
 
     def add_discovered(self, devices: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
         added: List[Dict[str, Any]] = []
@@ -392,6 +440,8 @@ class CastManager:
                 "kind": kind, "capability": capability, "label": label,
                 "source": "configured", "verified": bool(raw.get("verified") is True),
                 "paired": True, "adapter_available": adapter,
+                "address": str(raw.get("address") or ""),
+                "preferred": str(raw.get("device_id")) == str(self.registry.preferred_device_id or ""),
                 "notes": str(raw.get("notes") or ""),
             })
         if self.registry.dlna_server:
@@ -417,7 +467,9 @@ class CastManager:
                 "kind": kind, "capability": capability, "label": label,
                 "source": "discovered", "verified": True, "paired": False,
                 "adapter_available": adapter,
-                "notes": "Discovered on the local network",
+                "address": str(raw.get("address") or ""),
+                "preferred": str(raw.get("device_id")) == str(self.registry.preferred_device_id or ""),
+                "notes": str(raw.get("notes") or "Discovered on the local network"),
             })
         return rows
 

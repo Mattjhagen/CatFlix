@@ -1,0 +1,4 @@
+# Chromecast discovery and control for Python 3.14 (Midnight Elite)
+# Installed in the project .venv; keep versions pinned for compatibility.
+pychromecast==14.1.1
+zeroconf==0.154.1

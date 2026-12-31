@@ -11,6 +11,7 @@ import json
 import math
 import os
 import re
+import threading
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -197,6 +198,12 @@ def _clamp(value: int, low: int, high: int) -> int:
     return max(low, min(high, value))
 
 
+def _result_get(result: Any, key: str, default: Any = None) -> Any:
+    if isinstance(result, Mapping):
+        return result.get(key, default)
+    return getattr(result, key, default)
+
+
 class PrototypeState:
     """Remote-first television state for the MattFlix 2.7 prototype."""
 
@@ -212,6 +219,7 @@ class PrototypeState:
         allow_service_writes: bool = False,
         program_metadata_service: Any = None,
         downloads: Any = None,
+        chromecast_service: Any = None,
     ) -> None:
         self.env = dict(os.environ if env is None else env)
         self.clock = clock or time.monotonic
@@ -321,7 +329,21 @@ class PrototypeState:
         self.remote_map_index = 0
         self.bluetooth_audio = False
         self.chromecast_enabled = False
-        self.chromecast_status = "NO VERIFIED DEVICE"
+        self.chromecast_status = "NOT CONNECTED"
+        self._chromecast_service = chromecast_service
+        self.cast_devices: List[Dict[str, Any]] = []
+        self.cast_device_index = 0
+        self.cast_session: Dict[str, Any] = {}
+        self.cast_dialog_return_overlay: Optional[str] = None
+        self._cast_selected_id = ""
+        self._cast_active_request: Any = None
+        self._cast_pending_request: Any = None
+        self._cast_pending_error = ""
+        self._cast_last_poll = 0.0
+        self._cast_last_state = ""
+        self._cast_last_save = 0.0
+        self._cast_finished_key = ""
+        self._keyboard_return_overlay: Optional[str] = None
 
         # Favorites (prototype-local, in memory).
         self.favorites: set[str] = set()
@@ -477,6 +499,34 @@ class PrototypeState:
             if meta is not None:
                 self._ondemand.metadata_service = meta
         return self._ondemand
+
+    @property
+    def chromecast(self) -> Any:
+        """Lazy Chromecast service; shares the existing CastRegistry store."""
+        if self._chromecast_service is None:
+            from casting import CastRegistry, default_cast_config_path
+            from chromecast_cast import ChromecastService
+
+            path = self.env.get("CATFLIX_CAST_CONFIG") or self.env.get("MATTFLIX_CAST_CONFIG") or default_cast_config_path()
+            self._chromecast_service = ChromecastService(
+                registry=CastRegistry(path), env=self.env,
+            )
+        return self._chromecast_service
+
+    @property
+    def cast_active(self) -> bool:
+        return bool(self.cast_session.get("active")) or bool(self.playback.get("cast_active"))
+
+    def cast_button_label(self) -> str:
+        if self.cast_active:
+            name = str(self.cast_session.get("device_name") or self.playback.get("cast_device") or "CHROMECAST")
+            return f"CASTING · {name.upper()}"[:26]
+        if self.cast_session.get("state") == "connected":
+            name = str(self.cast_session.get("device_name") or "CHROMECAST")
+            return f"CAST READY · {name.upper()}"[:26]
+        if self._chromecast_service is not None and self._chromecast_service.discovery_active():
+            return "CAST · SEARCHING"
+        return "CAST"
 
     def _init_program_metadata(self) -> None:
         cinema_service = self._cinema
@@ -1546,6 +1596,8 @@ class PrototypeState:
         if self.overlay == "playback" and self.playback.get("ondemand_key") and not self.playback.get("paused"):
             if current - self._last_ondemand_save >= 5.0:
                 self._save_ondemand_progress(finished=False)
+        if self._chromecast_service is not None or self.cast_session.get("active") or self.overlay == "cast":
+            self.poll_cast()
 
     # ---------------------------------------------------------------- navigation
     def next_section(self) -> None:
@@ -1583,6 +1635,8 @@ class PrototypeState:
             previous = self.overlay
             self.overlay = None
             if previous == "playback":
+                if self.playback.get("cast_active"):
+                    self._save_cast_progress(finished=False)
                 self.playback = {}
             elif previous == "screensaver":
                 self.screensaver = {}
@@ -1596,6 +1650,9 @@ class PrototypeState:
         self._notify(f"SECTION: {SECTION_LABELS[section]}")
 
     def home(self) -> None:
+        if self.playback.get("cast_active"):
+            self._save_cast_progress(finished=False)
+            self.playback = {}
         self.overlay = None
         self.digit_buffer = ""
         self.section = "live"
@@ -1615,6 +1672,8 @@ class PrototypeState:
             return "ARROWS CHOOSE ACTION · ENTER CONFIRM · F FAVORITE · ESC BACK"
         if self.overlay == "keyboard":
             return "MIDDLE NEXT · BOTTOM PREVIOUS · TOP SELECT · TOP LONG CANCEL · TYPE OR ARROWS"
+        if self.overlay == "cast":
+            return "ARROWS CHOOSE · ENTER CONNECT OR ACTION · ESC CLOSE · MOUSE CLICK"
         if self.overlay == "guide":
             return "MIDDLE NEXT CHANNEL · BOTTOM PREVIOUS CHANNEL · TOP WATCH · TOP LONG BACK"
         if self.overlay == "remotes":
@@ -1739,6 +1798,9 @@ class PrototypeState:
             self._media_action(key)
             return
 
+        if self.overlay == "cast":
+            self._key_cast(key)
+            return
         if self.overlay == "guide":
             self._key_guide(key)
             return
@@ -1983,6 +2045,10 @@ class PrototypeState:
         keys = [key for key, _label in SECTIONS]
         if not keys:
             return
+        if int(self.nav_index) >= len(keys):
+            self.nav_index = len(keys)
+            self.open_cast_dialog()
+            return
         self.nav_index = _clamp(self.nav_index, 0, len(keys) - 1)
         self.go_section(keys[self.nav_index])
 
@@ -2060,9 +2126,14 @@ class PrototypeState:
             self.playback_control_index = 0
             self.focus_region = "playback_controls"
             return
+        if region == "cast" and self.overlay == "cast":
+            self.focus_region = "cast"
+            return
         self.focus_region = "settings" if self.section == "settings" and region == "content" else "content"
 
     def focus_regions(self) -> List[str]:
+        if self.overlay == "cast":
+            return ["cast"]
         if self.overlay == "detail":
             return ["detail"]
         if self.overlay == "playback":
@@ -2128,8 +2199,11 @@ class PrototypeState:
             keys = [key for key, _label in SECTIONS]
             if direction in ("left", "right") and keys:
                 delta = -1 if direction == "left" else 1
-                self.nav_index = _clamp(self.nav_index + delta, 0, len(keys) - 1)
-                self._notify(f"SECTION · {SECTION_LABELS[keys[self.nav_index]]}")
+                self.nav_index = _clamp(self.nav_index + delta, 0, len(keys))
+                if self.nav_index >= len(keys):
+                    self._notify("CAST · OPEN CAST DEVICES")
+                else:
+                    self._notify(f"SECTION · {SECTION_LABELS[keys[self.nav_index]]}")
             elif direction == "down":
                 if section in ("movies", "ondemand"):
                     self._enter_focus_region("filters")
@@ -2380,6 +2454,9 @@ class PrototypeState:
         if self.overlay == "keyboard":
             self._activate_keyboard_key()
             return
+        if self.overlay == "cast":
+            self._activate_cast_row()
+            return
         if self.overlay == "guide":
             self._select_guide_channel()
             return
@@ -2493,9 +2570,20 @@ class PrototypeState:
                 self._notify("BACK TO DOWNLOAD LIST")
                 return
         if self.overlay == "keyboard":
-            self.overlay = None
+            return_to_cast = self._keyboard_return_overlay == "cast"
             self.keyboard = {}
-            self._notify("SEARCH CANCELLED")
+            self._keyboard_return_overlay = None
+            if return_to_cast:
+                self.overlay = "cast"
+                self.focus_region = "cast"
+                self.refresh_cast_devices()
+                self._notify("CAST DEVICE SETUP")
+            else:
+                self.overlay = None
+                self._notify("SEARCH CANCELLED")
+            return
+        if self.overlay == "cast":
+            self.close_cast_dialog()
             return
         if self.overlay == "control_menu":
             previous = self._control_menu_return_overlay
@@ -2531,6 +2619,14 @@ class PrototypeState:
             self._notify("BACK TO CATALOG")
             return
         if self.overlay == "playback":
+            if self.playback.get("cast_active"):
+                self._save_cast_progress(finished=False)
+                had_detail = bool(self.detail)
+                self.playback = {}
+                self.overlay = "detail" if had_detail else None
+                self.focus_region = "detail" if had_detail else "content"
+                self._notify("CAST CONTINUES ON RECEIVER · BROWSING")
+                return
             if self.playback.get("ondemand_key"):
                 self._save_ondemand_progress(finished=False)
                 had_detail = bool(self.detail)
@@ -2960,7 +3056,7 @@ class PrototypeState:
         self.playback_control_index = 0
 
     def playback_control_keys(self) -> List[str]:
-        return ["play_pause", "volume_track", "subtitles", "back"]
+        return ["play_pause", "volume_track", "subtitles", "cast", "back"]
 
     def _activate_playback_control(self) -> None:
         keys = self.playback_control_keys()
@@ -2973,6 +3069,8 @@ class PrototypeState:
             self.toggle_mute()
         elif key == "subtitles":
             self.toggle_subtitles()
+        elif key == "cast":
+            self.open_cast_dialog()
         elif key == "back":
             self.back()
 
@@ -3083,13 +3181,854 @@ class PrototypeState:
         self._notify("BLUETOOTH AUDIO ON" if self.bluetooth_audio else "BLUETOOTH AUDIO OFF")
 
     def toggle_chromecast(self) -> None:
+        if self.overlay != "cast":
+            self.open_cast_dialog()
+        else:
+            self.close_cast_dialog()
+
+    # ---------------------------------------------------------------- Chromecast
+    def cast_dialog_rows(self) -> List[Dict[str, Any]]:
+        rows: List[Dict[str, Any]] = []
+        for device in self.cast_devices:
+            device_id = str(device.get("device_id") or device.get("uuid") or device.get("id") or device.get("address") or "")
+            if not device_id:
+                continue
+            name = str(device.get("name") or "Chromecast")
+            address = str(device.get("address") or "")
+            if device.get("casting"):
+                availability = "CASTING"
+            elif device.get("connected"):
+                availability = "CONNECTED"
+            elif device.get("available") is False:
+                availability = "OFFLINE"
+            else:
+                availability = "AVAILABLE"
+            parts = [availability]
+            if device.get("preferred"):
+                parts.append("PREFERRED")
+            if device.get("manual"):
+                parts.append("MANUAL IP")
+            if address:
+                parts.append(address)
+            rows.append({
+                "id": f"device:{device_id}", "kind": "device", "label": name,
+                "detail": " · ".join(parts), "device_id": device_id, "device": device,
+                "action": "",
+            })
+        session = self.cast_session or {}
+        if session.get("active"):
+            paused = bool(session.get("paused") or (self.playback.get("cast_active") and self.playback.get("paused")))
+            vol = int(session.get("volume", 70) or 0)
+            muted = bool(session.get("muted"))
+            rows.extend([
+                {"id": "action:pause", "kind": "action", "label": "RESUME" if paused else "PAUSE",
+                 "detail": "Resume receiver playback" if paused else "Pause receiver playback", "action": "resume" if paused else "pause"},
+                {"id": "action:volume_up", "kind": "action", "label": "VOLUME +10",
+                 "detail": f"Receiver volume {vol}%", "action": "volume_up"},
+                {"id": "action:volume_down", "kind": "action", "label": "VOLUME -10",
+                 "detail": f"Receiver volume {vol}%", "action": "volume_down"},
+                {"id": "action:mute", "kind": "action", "label": "UNMUTE" if muted else "MUTE",
+                 "detail": "Receiver audio", "action": "mute"},
+                {"id": "action:kali", "kind": "action", "label": "RETURN PLAYBACK TO KALI",
+                 "detail": "Stop receiver and resume locally", "action": "return_to_kali"},
+                {"id": "action:stop", "kind": "action", "label": "STOP CASTING",
+                 "detail": "Stop receiver and end cast playback", "action": "stop"},
+            ])
+        discovering = self._chromecast_service is not None and self._chromecast_service.discovery_active()
+        rows.extend([
+            {"id": "action:discover", "kind": "action", "label": "SEARCH FOR DEVICES",
+             "detail": "Searching the trusted LAN..." if discovering else "Async Chromecast discovery", "action": "discover"},
+            {"id": "action:manual", "kind": "action", "label": "ADD DEVICE BY IP",
+             "detail": "Manual Chromecast IP address", "action": "manual"},
+            {"id": "action:back", "kind": "action", "label": "BACK",
+             "detail": "Close Cast devices", "action": "back"},
+        ])
+        return rows
+
+    def cast_dialog_status(self) -> str:
+        service = self._chromecast_service
+        parts: List[str] = []
+        if service is not None:
+            parts.append(str(getattr(service, "discovery_state", "idle")).upper())
+        else:
+            parts.append("IDLE")
+        if self.cast_session.get("active"):
+            parts.append(str(self.cast_session.get("status") or "CASTING"))
+        elif self.cast_session.get("state") == "connected":
+            parts.append("CONNECTED")
+        else:
+            parts.append("NOT CONNECTED")
+        parts.append(f"{len([d for d in self.cast_devices if d.get('available', True) is not False])} FOUND")
+        return " · ".join(parts)
+
+    def refresh_cast_devices(self) -> None:
+        service = self._chromecast_service
+        if service is None:
+            return
+        try:
+            self.cast_devices = list(service.devices())
+        except Exception:
+            self.cast_devices = []
+        rows = self.cast_dialog_rows()
+        target = self._cast_selected_id
+        if not target:
+            target = str(self.cast_session.get("device_id") or "")
+        if not target:
+            pref = next((str(d.get("device_id") or d.get("uuid") or d.get("id") or "") for d in self.cast_devices if d.get("preferred")), "")
+            target = pref
+        index = 0
+        for i, row in enumerate(rows):
+            if row.get("device_id") == target or row.get("id") == target:
+                index = i
+                break
+        self.cast_device_index = _clamp(index, 0, max(0, len(rows) - 1))
+        if rows and self.cast_device_index < len(rows):
+            row = rows[self.cast_device_index]
+            self._cast_selected_id = str(row.get("device_id") or row.get("id") or "")
+
+    def open_cast_dialog(self, request: Any = None) -> None:
+        if self.overlay == "cast":
+            return
+        pending = request
+        error = ""
+        if pending is None and self.overlay == "guide":
+            pending, error = self._cast_request_for_selected_guide()
+        elif pending is None:
+            pending, error = self._cast_request_for_context()
+        self._cast_pending_request = pending
+        self._cast_pending_error = error
+        self.cast_dialog_return_overlay = self.overlay if self.overlay in ("playback", "guide", "detail") else None
+        self.overlay = "cast"
+        self.focus_region = "cast"
+        service = self.chromecast
+        self.refresh_cast_devices()
+        try:
+            state = str(service.discovery_state or "idle")
+        except Exception:
+            state = "idle"
+        if state in ("idle", "error") and not self.cast_devices:
+            try:
+                service.start_discovery(4.0)
+            except Exception:
+                pass
+        self.refresh_cast_devices()
+        if not self.cast_devices and not self.cast_active:
+            self.chromecast_status = "NO VERIFIED DEVICE · SEARCH OR ADD BY IP"
+        self._notify("CAST · CHOOSE A DEVICE OR ADD ONE BY IP")
+
+    def close_cast_dialog(self) -> None:
+        if self.overlay != "cast":
+            return
+        self._cast_pending_request = None
+        self._cast_pending_error = ""
+        return_to = self.cast_dialog_return_overlay
+        self.cast_dialog_return_overlay = None
+        if return_to == "playback" and self.playback:
+            self.overlay = "playback"
+            self.focus_region = "playback"
+        elif return_to == "guide":
+            self.overlay = "guide"
+            self.focus_region = "content"
+        elif return_to == "detail" and self.detail:
+            self.overlay = "detail"
+            self.focus_region = "detail"
+        else:
+            self.overlay = None
+            self._sync_section_focus()
+        self._notify("CAST DEVICES CLOSED")
+
+    def _key_cast(self, key: str) -> None:
+        rows = self.cast_dialog_rows()
+        if key in ("up", "down", "left", "right"):
+            if not rows:
+                return
+            if key in ("up", "left"):
+                delta = -1
+            else:
+                delta = 1
+            self.cast_device_index = _clamp(self.cast_device_index + delta, 0, len(rows) - 1)
+            row = rows[self.cast_device_index]
+            self._cast_selected_id = str(row.get("device_id") or row.get("id") or "")
+            return
+        if key in ("select", "enter"):
+            self._activate_cast_row()
+            return
+        if key in ("back", "escape", "home"):
+            self.close_cast_dialog()
+            return
+        if key == "play_pause" and self.cast_session.get("active"):
+            self._cast_action("resume" if self.cast_session.get("paused") else "pause")
+
+    def _activate_cast_row(self) -> None:
+        rows = self.cast_dialog_rows()
+        if not rows:
+            return
+        index = _clamp(self.cast_device_index, 0, len(rows) - 1)
+        row = rows[index]
+        if row.get("kind") == "device":
+            self._cast_selected_id = str(row.get("device_id") or "")
+            request = self._cast_pending_request
+            error = self._cast_pending_error
+            if request is None and not error:
+                request, error = self._cast_request_for_context()
+            self.start_cast_to(str(row.get("device_id") or ""), request)
+            if request is None and error:
+                self._notify(error[:140])
+            return
+        self._cast_action(str(row.get("action") or ""))
+
+    def _cast_action(self, action: str) -> None:
+        if action == "back":
+            self.close_cast_dialog()
+            return
+        if action == "discover":
+            service = self.chromecast
+            try:
+                service.start_discovery(5.0)
+            except Exception:
+                self._notify("CAST DISCOVERY UNAVAILABLE")
+                return
+            self.refresh_cast_devices()
+            self._notify("CAST · SEARCHING FOR DEVICES")
+            return
+        if action == "manual":
+            self.open_keyboard("cast_manual")
+            return
+        if action in ("pause", "resume"):
+            service = self._chromecast_service
+            if service is None or not self.cast_session.get("active"):
+                self._notify("NO ACTIVE CAST SESSION")
+                return
+            result = service.pause() if action == "pause" else service.resume()
+            if _result_get(result, "ok", False):
+                self._apply_cast_session(service.snapshot())
+                if self.playback.get("cast_active"):
+                    self.playback["paused"] = action == "pause"
+                    self.playback["state"] = "PAUSED" if action == "pause" else "CASTING"
+                self._notify("CAST PAUSED" if action == "pause" else "CAST RESUMED")
+            else:
+                self._notify(str(_result_get(result, "reason", "") or _result_get(result, "message", "CAST CONTROL FAILED"))[:140])
+            return
+        if action in ("volume_up", "volume_down", "mute"):
+            service = self._chromecast_service
+            if service is None or not self.cast_session.get("active"):
+                self._notify("NO ACTIVE CAST SESSION")
+                return
+            if action == "mute":
+                new_muted = not bool(self.cast_session.get("muted"))
+                result = service.set_muted(new_muted)
+                label = "CAST MUTED" if new_muted else "CAST UNMUTED"
+            else:
+                delta = 10 if action == "volume_up" else -10
+                new_volume = _clamp(int(self.cast_session.get("volume", 70) or 0) + delta, 0, 100)
+                result = service.set_volume(new_volume)
+                label = f"CAST VOLUME {new_volume}%"
+            if _result_get(result, "ok", False):
+                self._apply_cast_session(service.snapshot())
+                self._notify(label)
+            else:
+                self._notify(str(_result_get(result, "reason", "") or _result_get(result, "message", "CAST CONTROL FAILED"))[:140])
+            return
+        if action == "stop":
+            self.stop_cast()
+            return
+        if action == "return_to_kali":
+            self.return_playback_to_kali()
+
+    def add_manual_cast_device(self, address: str) -> bool:
+        try:
+            device = self.chromecast.add_manual(address)
+        except Exception as exc:
+            self._notify(str(exc).upper()[:140] or "INVALID CHROMECAST IP ADDRESS")
+            return False
+        if device is None:
+            self._notify("INVALID CHROMECAST IP ADDRESS")
+            return False
+        self.refresh_cast_devices()
+        device_id = str(device.get("device_id") or device.get("uuid") or device.get("id") or device.get("address") or "")
+        self._cast_selected_id = f"device:{device_id}" if device_id else self._cast_selected_id
+        rows = self.cast_dialog_rows()
+        for i, row in enumerate(rows):
+            if row.get("device_id") == device_id:
+                self.cast_device_index = i
+                break
+        self._notify(f"MANUAL CAST DEVICE ADDED · {address}")
+        return True
+
+    def _bounded_cast_materialize(self, movie: Any) -> str:
+        service = self._cinema
+        if service is None:
+            raise ValueError("PERSONAL LIBRARY UNAVAILABLE")
+        materialize = getattr(service, "materialize_movie", None)
+        if not callable(materialize):
+            raise ValueError("PERSONAL LIBRARY UNAVAILABLE")
+        result: Dict[str, Any] = {}
+        done = threading.Event()
+
+        def worker() -> None:
+            try:
+                result["path"] = materialize(movie)
+            except Exception as exc:  # pragma: no cover - defensive boundary
+                result["error"] = str(exc) or "MATERIALIZE FAILED"
+            finally:
+                done.set()
+
+        thread = threading.Thread(target=worker, name="cast-library-materialize", daemon=True)
+        thread.start()
+        try:
+            timeout = float(self.env.get("CATFLIX_CAST_LIBRARY_TIMEOUT", "8") or "8")
+        except ValueError:
+            timeout = 8.0
+        if not done.wait(timeout):
+            stop = getattr(service, "stop_active_transfers", None)
+            if callable(stop):
+                try:
+                    stop()
+                except Exception:
+                    pass
+            raise ValueError("READ-ONLY LIBRARY DID NOT RESPOND")
+        if result.get("error"):
+            raise ValueError(str(result["error"]).upper()[:140])
+        path = str(result.get("path") or "")
+        if not path or not os.path.isfile(path):
+            raise ValueError("AUTHORIZED MEDIA FILE UNAVAILABLE")
+        return path
+
+    def _materialize_cast_media(self, movie: Any) -> str:
+        source = str(getattr(movie, "source", "") or "")
+        raw_path = str(getattr(movie, "path", "") or "")
+        if source == "local":
+            if raw_path and os.path.isfile(raw_path):
+                return raw_path
+            raise ValueError("MEDIA FILE UNAVAILABLE")
+        if source == "synthetic":
+            raise ValueError("SYNTHETIC TEST MEDIA CANNOT CAST")
+        if source == "ssh":
+            service = self._cinema
+            library = getattr(service, "library", None) if service is not None else None
+            validator = getattr(library, "validate_remote_path", None)
+            if callable(validator):
+                try:
+                    validator(raw_path)
+                except Exception:
+                    raise ValueError("REMOTE MEDIA PATH IS NOT AUTHORIZED")
+            return self._bounded_cast_materialize(movie)
+        raise ValueError("MEDIA SOURCE NOT AUTHORIZED FOR CAST")
+
+    def _cast_artwork(self, poster: str, backdrop: str = "") -> Tuple[str, str]:
+        remote = ""
+        local = ""
+        for candidate in (backdrop, poster):
+            text = str(candidate or "").strip()
+            if not text:
+                continue
+            if text.lower().startswith(("http://", "https://")):
+                if not remote:
+                    remote = text
+            elif os.path.isfile(text):
+                if not local:
+                    local = text
+        return remote, local
+
+    def _build_cast_request_for_item(self, item: UIItem, *, position: Optional[float] = None) -> Any:
+        from chromecast_cast import CastMediaRequest
+
+        raw = item.extra.get("raw") if isinstance(item.extra, Mapping) else None
+        if item.kind == "channel" and isinstance(raw, Mapping):
+            return self._build_cast_request_for_channel(raw)
+        if raw is None:
+            raise ValueError("THIS ITEM HAS NO AUTHORIZED CAST MEDIA")
+        source = str(getattr(raw, "source", "") or "")
+        if source not in ("ssh", "local"):
+            raise ValueError("ONLY AUTHORIZED R510 AND LOCAL MEDIA CAN CAST")
+        path = self._materialize_cast_media(raw)
+        od = self.ondemand
+        info = od.info(raw) if od is not None else {}
+        movie_id = str(getattr(raw, "movie_id", "") or item.id.split(":", 1)[-1])
+        duration = float(getattr(raw, "effective_duration", getattr(raw, "duration", 0.0)) or 0.0)
+        resume = float(od.resume_position(raw)) if od is not None else 0.0
+        start_position = resume if position is None else max(0.0, float(position))
+        artwork, artwork_path = self._cast_artwork(str(info.get("poster") or item.extra.get("poster") or ""), str(info.get("backdrop") or item.extra.get("backdrop") or ""))
+        description = str(item.description or info.get("overview") or "").strip()
+        return CastMediaRequest(
+            title=item.title, description=description, artwork=artwork, artwork_path=artwork_path,
+            path=path, position=start_position, duration=duration, movie_id=movie_id,
+            kind=item.kind, profile_key=f"ondemand:{movie_id}",
+        )
+
+    def _build_cast_request_for_channel(self, raw: Mapping[str, Any]) -> Any:
+        from chromecast_cast import CastMediaRequest
+
+        key = str(raw.get("key") or self.tuned_channel or "")
+        number = str(raw.get("number") or "0")
+        name = str(raw.get("name") or key)
+        import channels
+
+        if key in channels.CINEMA_KEYS or str(raw.get("category") or "") == "cinema":
+            service = self._cinema
+            if service is None:
+                raise ValueError("CINEMA LIBRARY UNAVAILABLE")
+            now_ts = time.time()
+            slot = service.slot_at(now_ts, key)
+            if slot is None:
+                status_fn = getattr(service, "virtual_channel_status", None)
+                status = str(status_fn(key, now_ts) or "") if callable(status_fn) else ""
+                raise ValueError((status or "NO SCHEDULED PROGRAM").upper()[:140])
+            movie = getattr(slot, "movie", None)
+            if movie is None:
+                raise ValueError("NO SCHEDULED PROGRAM")
+            if getattr(slot, "in_intermission", False):
+                raise ValueError("CURRENT PROGRAM IS IN INTERMISSION · CAST NOT AVAILABLE")
+            path = self._materialize_cast_media(movie)
+            od = self.ondemand
+            info = od.info(movie) if od is not None else {}
+            movie_id = str(getattr(movie, "movie_id", "") or "")
+            title = str(info.get("title") or clean_title(getattr(movie, "title", "")) or name)
+            description = str(info.get("overview") or raw.get("tagline") or "").strip()
+            artwork, artwork_path = self._cast_artwork(str(info.get("poster") or ""), str(info.get("backdrop") or ""))
+            duration = float(getattr(movie, "effective_duration", getattr(movie, "duration", 0.0)) or 0.0)
+            return CastMediaRequest(
+                title=title, description=description, artwork=artwork, artwork_path=artwork_path,
+                path=path, position=max(0.0, float(getattr(slot, "offset", 0.0) or 0.0)),
+                duration=duration, movie_id=movie_id, kind="channel",
+                profile_key=f"cinema:{key}:{movie_id}", channel_key=key,
+            )
+        from live_sources import resolve_channel_sources
+
+        resolution = resolve_channel_sources(key)
+        sources = list(getattr(resolution, "sources", []) or [])
+        if not sources:
+            status = str(getattr(resolution, "status", "") or "").strip()
+            if not status:
+                status = "THIS CHANNEL HAS NO CAST-COMPATIBLE LIVE STREAM"
+            raise ValueError(status.upper()[:140])
+        chosen = None
+        for source in sources:
+            url = str(getattr(source, "url", "") or "")
+            headers = tuple(getattr(source, "headers", ()) or ())
+            if url.lower().startswith(("http://", "https://")) and not headers and not getattr(source, "synthetic", False):
+                chosen = source
+                break
+        if chosen is None:
+            raise ValueError("LIVE SOURCE REQUIRES CUSTOM HEADERS · CAST NOT SUPPORTED")
+        url = str(getattr(chosen, "url", "") or "")
+        lower = url.lower().split("?", 1)[0]
+        if lower.endswith(".m3u8"):
+            content_type = "application/vnd.apple.mpegurl"
+        elif lower.endswith(".mpd"):
+            content_type = "application/dash+xml"
+        elif lower.endswith(".webm"):
+            content_type = "video/webm"
+        else:
+            content_type = "video/mp4"
+        program_title, program_desc = self._channel_program(dict(raw))
+        fallback = str(raw.get("tagline") or "").strip()
+        title = name if not program_title or program_title == "Program information unavailable" else f"{name} · {program_title}"
+        return CastMediaRequest(
+            title=title, description=str(program_desc or fallback), artwork="backdrop",
+            url=url, content_type=content_type, live=True, kind="channel",
+            profile_key=f"channel:{key}", channel_key=key,
+        )
+
+    def _cast_request_for_selected_guide(self) -> Tuple[Optional[Any], str]:
+        try:
+            rows = self.guide_rows()
+            if not rows:
+                return None, "NO CHANNEL SELECTED"
+            item = rows[_wrap_index(self.guide_index, len(rows))]
+            raw = item.extra.get("raw") if isinstance(item.extra, Mapping) else None
+            raw_map = dict(raw) if isinstance(raw, Mapping) else {}
+            raw_map.setdefault("key", str(item.extra.get("key") or ""))
+            raw_map.setdefault("name", item.title)
+            if not raw_map.get("key"):
+                return None, "NO CHANNEL SELECTED"
+            return self._build_cast_request_for_channel(raw_map), ""
+        except ValueError as exc:
+            return None, str(exc)
+        except Exception:
+            return None, "CAST NOT AVAILABLE FOR THIS CHANNEL"
+
+    def _cast_request_for_context(self) -> Tuple[Optional[Any], str]:
+        _replace_request = replace
+
+        try:
+            pb = self.playback or {}
+            if pb:
+                channel_key = str(pb.get("channel_key") or "")
+                if channel_key:
+                    raw = self._channel_by_key.get(channel_key)
+                    if raw is not None:
+                        return self._build_cast_request_for_channel(raw), ""
+                movie_id = str(pb.get("movie_id") or "")
+                raw = self.ondemand.find(movie_id) if self.ondemand is not None and movie_id else None
+                if raw is not None:
+                    item = self._media_ui_item(raw)
+                    position = float(pb.get("position") or 0.0)
+                    return self._build_cast_request_for_item(item, position=position), ""
+                if self._cast_active_request is not None and self.cast_active:
+                    pos = float(self.cast_session.get("position") or 0.0)
+                    return _replace_request(self._cast_active_request, position=pos), ""
+            if self.overlay == "detail" and self.detail:
+                return self._build_cast_request_for_item(self.detail), ""
+            if self.overlay == "cast" and self._cast_active_request is not None and self.cast_active:
+                pos = float(self.cast_session.get("position") or 0.0)
+                return _replace_request(self._cast_active_request, position=pos), ""
+            items = self.items_for_section()
+            try:
+                index = int(self.focus_index(self.section))
+            except Exception:
+                index = 0
+            if items:
+                item = items[_clamp(index, 0, len(items) - 1)]
+                if item.kind == "channel" or item.kind in ("movie", "episode"):
+                    return self._build_cast_request_for_item(item), ""
+            return None, "NO CASTABLE ITEM SELECTED"
+        except ValueError as exc:
+            return None, str(exc)
+        except Exception:
+            return None, "CAST NOT AVAILABLE FOR THIS ITEM"
+
+    def start_cast_to(self, device_id: str, request: Any = None) -> Any:
+        from chromecast_cast import CastMediaRequest  # noqa: F401 - type availability
+
+        service = self.chromecast
+        if not device_id:
+            self._notify("CAST · NO DEVICE SELECTED")
+            return None
+        if request is None:
+            request, error = self._cast_request_for_context()
+            if request is None:
+                result = service.connect(device_id)
+                self._apply_cast_session(service.snapshot())
+                if _result_get(result, "ok", False):
+                    device = _result_get(result, "device", {})
+                    name = str(device.get("name", "Chromecast")) if isinstance(device, Mapping) else str(self.cast_session.get("device_name") or "Chromecast")
+                    self._notify(f"CAST READY · {name.upper()}" if not error else f"CAST READY · {error}"[:140])
+                    self.refresh_cast_devices()
+                else:
+                    message = str(_result_get(result, "reason", "") or error or "CAST CONNECTION FAILED")
+                    self._notify(message[:140])
+                    self.refresh_cast_devices()
+                return result
+        result = service.cast_to(device_id, request)
+        self._cast_selected_id = f"device:{device_id}"
+        self._apply_cast_session(service.snapshot())
+        if not _result_get(result, "ok", False):
+            message = str(_result_get(result, "reason", "") or "CAST UNAVAILABLE FOR THIS MEDIA")
+            self._notify(f"CAST UNAVAILABLE · {message}"[:140])
+            self.refresh_cast_devices()
+            return result
+        session = service.snapshot()
+        self._cast_active_request = request
+        self._cast_pending_request = None
+        self._cast_pending_error = ""
+        self._cast_finished_key = ""
+        self._cast_last_state = "casting"
+        self._cast_last_save = self.clock()
+        device_name = str(session.get("device_name") or "Chromecast")
+        mode = str(_result_get(result, "mode", "direct") or "direct")
+        if request.channel_key:
+            raw = self._channel_by_key.get(str(request.channel_key))
+            if raw is not None:
+                if str(raw.get("category") or "") == "cinema":
+                    self.previous_channel = self.tuned_channel
+                self.tuned_channel = str(request.channel_key)
+        self.playback = {
+            "kind": request.kind or ("channel" if request.channel_key else "movie"),
+            "item_id": f"cast:{request.movie_id or request.channel_key or request.title}",
+            "movie_id": request.movie_id,
+            "ondemand_key": f"ondemand:{request.movie_id}" if request.movie_id and not request.channel_key else "",
+            "channel_key": request.channel_key,
+            "title": request.title,
+            "subtitle": f"CHROMECAST · {device_name.upper()}",
+            "meta": f"{mode.upper()} · {device_name.upper()}",
+            "description": request.description,
+            "badge": "LIVE TV" if request.live else "CHROMECAST",
+            "artwork": request.artwork or "backdrop",
+            "url": "",
+            "embed_url": "",
+            "live": bool(request.live),
+            "duration": float(session.get("duration") or request.duration or 0.0),
+            "position": float(session.get("position") or request.position or 0.0),
+            "volume": int(session.get("volume", 70) or 70),
+            "muted": bool(session.get("muted")),
+            "subtitles": False,
+            "paused": bool(session.get("paused")),
+            "controls_visible": False,
+            "seek_request": None,
+            "state": "CASTING",
+            "note": f"CASTING TO {device_name.upper()} · {mode.upper()} · ESC BROWSES WHILE CASTING",
+            "cast_active": True,
+            "cast_device": device_name,
+            "cast_device_id": device_id,
+            "cast_mode": mode,
+            "cast_profile_key": request.profile_key,
+            "cast_artwork_path": request.artwork_path,
+            "cast_endpoint": str(session.get("url") or ""),
+        }
+        self.overlay = "playback"
+        self.focus_region = "playback"
+        self.playback_control_index = 0
+        self.cast_dialog_return_overlay = None
+        self.refresh_cast_devices()
+        self._notify(f"CASTING TO {device_name.upper()} · {mode.upper()}"[:140])
+        return result
+
+    def stop_cast(self) -> None:
+        self._save_cast_progress(finished=False)
+        service = self._chromecast_service
+        if service is not None:
+            try:
+                service.stop(disconnect=True)
+            except Exception:
+                pass
+            self._apply_cast_session(service.snapshot())
+        self._cast_active_request = None
+        self._cast_finished_key = ""
+        self._cast_last_state = "stopped"
         self.chromecast_enabled = False
-        self.chromecast_status = "NO VERIFIED DEVICE"
-        self._notify("CHROMECAST · NO VERIFIED DESTINATION CONFIGURED")
+        self.chromecast_status = "CAST STOPPED"
+        self.cast_session = {}
+        self.playback = {}
+        if self.overlay == "cast":
+            self.close_cast_dialog()
+        elif self.detail and self.overlay == "playback":
+            self.overlay = "detail"
+            self.focus_region = "detail"
+        else:
+            if self.overlay == "playback":
+                self.overlay = None
+            self._sync_section_focus()
+        self.refresh_cast_devices()
+        self._notify("CAST STOPPED")
+
+    def return_playback_to_kali(self) -> None:
+        self._save_cast_progress(finished=False)
+        service = self._chromecast_service
+        session = self.cast_session or {}
+        position = max(float(session.get("position") or 0.0), float(self.playback.get("position") or 0.0))
+        request = self._cast_active_request
+        if service is not None:
+            try:
+                service.stop(disconnect=True)
+            except Exception:
+                pass
+            self._apply_cast_session(service.snapshot())
+        self._cast_active_request = None
+        self._cast_finished_key = ""
+        self._cast_last_state = "stopped"
+        self.chromecast_enabled = False
+        self.chromecast_status = "RETURNED TO KALI"
+        self.cast_session = {}
+        returned = False
+        if request is not None:
+            if request.channel_key and not request.movie_id:
+                raw = self._channel_by_key.get(str(request.channel_key))
+                if raw is not None:
+                    self._open_channel_playback(self._channel_item(raw))
+                    returned = True
+            else:
+                movie_id = str(request.movie_id or "")
+                raw = self.ondemand.find(movie_id) if self.ondemand is not None and movie_id else None
+                if raw is not None:
+                    item = self._media_ui_item(raw)
+                    self._open_playback_item(item)
+                    if self.playback:
+                        self.playback["position"] = position
+                        if not self.playback.get("live"):
+                            self.playback["seek_request"] = position
+                        self.playback["state"] = "RESUMING ON KALI"
+                        self.playback["note"] = f"RETURNED TO KALI · RESUMING AT {format_clock(position)}"
+                    returned = True
+        if not returned:
+            self.playback = {}
+            if self.overlay == "cast":
+                self.close_cast_dialog()
+            elif self.overlay == "playback":
+                self.overlay = None
+                self._sync_section_focus()
+        elif self.overlay == "cast":
+            self.close_cast_dialog()
+        self.refresh_cast_devices()
+        self._notify(f"RETURNED TO KALI · RESUMED AT {format_clock(position)}"[:140])
+
+    def _save_cast_progress(self, *, finished: bool = False) -> None:
+        od = self.ondemand
+        if od is None:
+            return
+        session = self.cast_session or {}
+        pb = self.playback or {}
+        movie_id = str(session.get("movie_id") or pb.get("movie_id") or "")
+        if not movie_id:
+            return
+        raw = od.find(movie_id)
+        if raw is None:
+            return
+        position = max(float(session.get("position") or 0.0), float(pb.get("position") or 0.0))
+        duration = float(session.get("duration") or pb.get("duration") or getattr(raw, "effective_duration", 0.0) or 0.0)
+        if duration > 0:
+            position = min(position, duration)
+        try:
+            od.record_progress(raw, max(0.0, position), duration or None, finished=finished)
+        except Exception:
+            pass
+        self._cast_last_save = self.clock()
+
+    def _finish_cast_playback(self, session: Mapping[str, Any]) -> None:
+        self._save_cast_progress(finished=True)
+        od = self.ondemand
+        movie_id = str(session.get("movie_id") or self.playback.get("movie_id") or "")
+        raw = od.find(movie_id) if od is not None and movie_id else None
+        next_raw = od.next_episode(raw) if od is not None and raw is not None else None
+        if next_raw is not None:
+            try:
+                item = self._media_ui_item(next_raw)
+                request = self._build_cast_request_for_item(item, position=0.0)
+                device_id = str(session.get("device_id") or self.cast_session.get("device_id") or "")
+                if device_id and request is not None:
+                    result = self.start_cast_to(device_id, request)
+                    if _result_get(result, "ok", False):
+                        self._notify(f"NEXT EPISODE · {item.title.upper()}"[:140])
+                        return
+            except Exception:
+                pass
+        service = self._chromecast_service
+        if service is not None:
+            try:
+                service.stop(disconnect=True)
+            except Exception:
+                pass
+            self._apply_cast_session(service.snapshot())
+        self._cast_active_request = None
+        self._cast_finished_key = ""
+        self._cast_last_state = "finished"
+        self.chromecast_enabled = False
+        self.chromecast_status = "CAST FINISHED"
+        self.cast_session = {}
+        self.playback = {}
+        if self.detail:
+            self.overlay = "detail"
+            self.focus_region = "detail"
+        else:
+            self.overlay = None
+            self._sync_section_focus()
+        self.refresh_cast_devices()
+        self._notify("CAST PLAYBACK FINISHED")
+
+    def _apply_cast_session(self, session: Mapping[str, Any]) -> None:
+        session = dict(session or {})
+        self.cast_session = session
+        state = str(session.get("state") or "idle")
+        status = str(session.get("status") or "")
+        if session.get("active"):
+            self.chromecast_enabled = True
+            self.chromecast_status = status or "CASTING"
+            pb = self.playback
+            if pb and pb.get("cast_active"):
+                pb["position"] = float(session.get("position") or pb.get("position") or 0.0)
+                pb["duration"] = float(session.get("duration") or pb.get("duration") or 0.0)
+                pb["paused"] = bool(session.get("paused"))
+                pb["volume"] = int(session.get("volume", pb.get("volume", 70)) or 0)
+                pb["muted"] = bool(session.get("muted"))
+                pb["state"] = status.upper() if status else "CASTING"
+                if state == "reconnecting":
+                    pb["note"] = "CHROMECAST DISCONNECTED · RECONNECTING..."
+                elif state == "casting":
+                    mode = str(pb.get("cast_mode") or "direct").upper()
+                    device_name = str(pb.get("cast_device") or session.get("device_name") or "CHROMECAST").upper()
+                    pb["note"] = f"CASTING TO {device_name} · {mode} · ESC BROWSES WHILE CASTING"
+            if session.get("movie_id") and not session.get("live"):
+                if self.clock() - self._cast_last_save >= 5.0:
+                    self._save_cast_progress(finished=False)
+            finished = bool(session.get("finished"))
+            if not finished and not session.get("live") and not session.get("paused"):
+                duration = float(session.get("duration") or 0.0)
+                position = float(session.get("position") or 0.0)
+                if duration > 0 and position >= max(0.0, duration - 1.0) and state in ("casting", "paused"):
+                    finished = True
+                    session["finished"] = True
+                    self.cast_session = session
+            if finished and state == "finished" or finished:
+                key = str(session.get("profile_key") or session.get("movie_id") or "")
+                if key and key != self._cast_finished_key:
+                    self._cast_finished_key = key
+                    self._finish_cast_playback(session)
+                    self._cast_last_state = state
+                    return
+            if state != self._cast_last_state:
+                if state == "reconnecting":
+                    self._notify("CHROMECAST · RECONNECTING")
+                elif state == "disconnected":
+                    self._notify("CHROMECAST · DISCONNECTED")
+                elif state == "casting" and self._cast_last_state == "reconnecting":
+                    self._notify("CHROMECAST · RECONNECTED")
+                self._cast_last_state = state
+        else:
+            if state in ("stopped", "idle", "disconnected", "error", "unsupported") and self._cast_last_state in ("casting", "paused", "reconnecting"):
+                self.chromecast_enabled = False
+                self.chromecast_status = status or "NOT CONNECTED"
+                if self.playback.get("cast_active"):
+                    self.playback["state"] = (status or state).upper()
+                    if state == "disconnected":
+                        self.playback["note"] = "CHROMECAST DISCONNECTED · OPEN CAST TO RECONNECT"
+                if state != self._cast_last_state:
+                    self._notify((f"CHROMECAST · {status}" if status else "CHROMECAST · NOT CONNECTED")[:140])
+            self._cast_last_state = state
+
+    def close_chromecast(self) -> None:
+        """Save cast progress and release owned server, FFmpeg and receiver workers."""
+        if self.cast_session.get("active"):
+            self._save_cast_progress(finished=False)
+        service = self._chromecast_service
+        if service is not None:
+            try:
+                service.close()
+            except Exception:
+                pass
+        self._chromecast_service = None
+        self._cast_active_request = None
+        self._cast_pending_request = None
+        self.cast_session = {}
+        self.chromecast_enabled = False
+
+    def poll_cast(self, force: bool = False) -> Dict[str, Any]:
+        service = self._chromecast_service
+        if service is None:
+            return self.cast_session
+        now = time.monotonic()
+        if not force and self._cast_last_poll and now - self._cast_last_poll < 0.8:
+            return self.cast_session
+        self._cast_last_poll = now
+        try:
+            if self.overlay == "cast" or getattr(service, "discovery_active", lambda: False)():
+                self.refresh_cast_devices()
+            active = bool(self.cast_session.get("active")) or bool(getattr(service, "snapshot", lambda: {})().get("active"))
+            session = service.refresh_status() if active else service.snapshot()
+        except Exception:
+            return self.cast_session
+        self._apply_cast_session(session)
+        if self.overlay == "cast":
+            self.refresh_cast_devices()
+        return self.cast_session
 
     def _toggle_playback_pause(self) -> None:
         if not self.playback:
             self._notify("NO ACTIVE PLAYBACK")
+            return
+        if self.playback.get("cast_active"):
+            service = self._chromecast_service
+            if service is None or not self.cast_session.get("active"):
+                self._notify("NO ACTIVE CAST SESSION")
+                return
+            want_pause = not bool(self.playback.get("paused", False))
+            result = service.pause() if want_pause else service.resume()
+            if _result_get(result, "ok", False):
+                self._apply_cast_session(service.snapshot())
+                self.playback["paused"] = want_pause
+                self.playback["state"] = "PAUSED" if want_pause else "CASTING"
+                self._notify("CAST PAUSED" if want_pause else "CAST RESUMED")
+            else:
+                self._notify(str(_result_get(result, "reason", "CAST CONTROL FAILED"))[:140])
             return
         self.playback["paused"] = not bool(self.playback.get("paused", False))
         if self.playback.get("paused"):
@@ -3120,6 +4059,19 @@ class PrototypeState:
             position = max(0.0, min(duration, position))
         else:
             position = max(0.0, position)
+        if self.playback.get("cast_active"):
+            service = self._chromecast_service
+            if service is None or not self.cast_session.get("active"):
+                self._notify("NO ACTIVE CAST SESSION")
+                return
+            result = service.seek(position)
+            if _result_get(result, "ok", False):
+                self._apply_cast_session(service.snapshot())
+                self.playback["position"] = float(self.cast_session.get("position") or position)
+                self._notify(f"CAST SEEK {format_clock(position)}" + (f" / {format_clock(duration)}" if duration else ""))
+            else:
+                self._notify(str(_result_get(result, "reason", "CAST SEEK FAILED"))[:140])
+            return
         self.playback["position"] = position
         if self.playback.get("ondemand_key"):
             self.playback["seek_request"] = position
@@ -3130,12 +4082,29 @@ class PrototypeState:
         current = int(self.playback.get("volume", fallback)) if self.playback else fallback
         current = _clamp(current + int(delta), 0, 100)
         self._prototype_volume = current
+        if self.playback.get("cast_active") and self._chromecast_service is not None and self.cast_session.get("active"):
+            result = self._chromecast_service.set_volume(current)
+            if _result_get(result, "ok", False):
+                self._apply_cast_session(self._chromecast_service.snapshot())
+                self._notify(f"CAST VOLUME {current}%")
+            else:
+                self._notify(str(_result_get(result, "reason", "CAST VOLUME FAILED"))[:140])
+            return
         if self.playback:
             self.playback["volume"] = current
             self.playback["muted"] = False
         self._notify(f"VOLUME {current}%")
 
     def toggle_mute(self) -> None:
+        if self.playback and self.playback.get("cast_active") and self._chromecast_service is not None and self.cast_session.get("active"):
+            muted = not bool(self.cast_session.get("muted"))
+            result = self._chromecast_service.set_muted(muted)
+            if _result_get(result, "ok", False):
+                self._apply_cast_session(self._chromecast_service.snapshot())
+                self._notify("CAST MUTED" if muted else "CAST UNMUTED")
+            else:
+                self._notify(str(_result_get(result, "reason", "CAST MUTE FAILED"))[:140])
+            return
         if self.playback:
             self.playback["muted"] = not bool(self.playback.get("muted", False))
             muted = self.playback["muted"]
@@ -3265,6 +4234,25 @@ class PrototypeState:
         item = self._channel_by_key.get(key)
         if item is None:
             return
+        if self.cast_active:
+            device_id = str(self.cast_session.get("device_id") or self.playback.get("cast_device_id") or "")
+            if device_id:
+                try:
+                    request = self._build_cast_request_for_channel(item)
+                except ValueError as exc:
+                    self._notify(f"CAST UNAVAILABLE · {str(exc).upper()}"[:140])
+                    return
+                result = self.start_cast_to(device_id, request)
+                if _result_get(result, "ok", False):
+                    self.recent_channels = [key] + [value for value in self.recent_channels if value != key]
+                    self.recent_channels = self.recent_channels[:32]
+                    self.previous_channel = self.tuned_channel if self.tuned_channel != key else self.previous_channel
+                    self.tuned_channel = key
+                    self.digit_buffer = ""
+                    self.section = "live"
+                    self._sync_live_focus()
+                    self._notify(f"CAST TUNED TO {str(item.get('name') or key).upper()}"[:140])
+                return
         self.recent_channels = [key] + [value for value in self.recent_channels if value != key]
         self.recent_channels = self.recent_channels[:32]
         self.previous_channel = self.tuned_channel if self.tuned_channel != key else self.previous_channel
@@ -3306,6 +4294,7 @@ class PrototypeState:
             "movies": "SEARCH MOVIES",
             "series": "SEARCH TV SERIES",
             "ondemand": "SEARCH ON DEMAND",
+            "cast_manual": "ADD CHROMECAST IP",
         }.get(target, "SEARCH")
         existing = {
             "youtube": self.yt_query,
@@ -3313,7 +4302,9 @@ class PrototypeState:
             "movies": self.library_query,
             "series": self.series_query,
             "ondemand": self.library_query,
+            "cast_manual": "",
         }.get(target, "")
+        self._keyboard_return_overlay = self.overlay if self.overlay == "cast" else None
         self.keyboard = {
             "target": target,
             "title": title,
@@ -3323,6 +4314,19 @@ class PrototypeState:
         }
         self.overlay = "keyboard"
         self._notify(f"{title} · MIDDLE NEXT · BOTTOM PREVIOUS · TOP SELECT")
+
+    def cancel_keyboard(self) -> None:
+        return_to_cast = self._keyboard_return_overlay == "cast"
+        self.keyboard = {}
+        self._keyboard_return_overlay = None
+        if return_to_cast:
+            self.overlay = "cast"
+            self.focus_region = "cast"
+            self.refresh_cast_devices()
+            self._notify("CAST DEVICE SETUP")
+        else:
+            self.overlay = None
+            self._notify("SEARCH CANCELLED")
 
     def keyboard_grid(self) -> Tuple[Tuple[str, ...], ...]:
         return KEYBOARD_ROWS
@@ -3358,9 +4362,7 @@ class PrototypeState:
 
     def _key_keyboard(self, key: str) -> None:
         if key in ("back", "escape"):
-            self.overlay = None
-            self.keyboard = {}
-            self._notify("SEARCH CANCELLED")
+            self.cancel_keyboard()
         elif key == "up":
             self._move_keyboard(-1, 0)
         elif key == "down":
@@ -3391,9 +4393,7 @@ class PrototypeState:
         elif label == "CLEAR":
             self.keyboard["text"] = ""
         elif label == "CANCEL":
-            self.overlay = None
-            self.keyboard = {}
-            self._notify("SEARCH CANCELLED")
+            self.cancel_keyboard()
         elif label == "SEARCH":
             self._submit_keyboard(text)
         else:
@@ -3402,8 +4402,15 @@ class PrototypeState:
     def _submit_keyboard(self, text: str) -> None:
         target = str(self.keyboard.get("target") or "youtube")
         query = _SPACES.sub(" ", str(text or "")).strip()[:64]
-        self.overlay = None
+        return_to_cast = self._keyboard_return_overlay == "cast"
         self.keyboard = {}
+        self._keyboard_return_overlay = None
+        if target == "cast_manual":
+            self.overlay = "cast"
+            self.focus_region = "cast"
+            self.add_manual_cast_device(query)
+            return
+        self.overlay = None
         if target == "youtube":
             self.yt_query = query
             self.yt_tab = 0
@@ -3671,24 +4678,24 @@ class PrototypeState:
             pass
 
     def guide_action_count(self) -> int:
-        """Return the actions supported by the currently selected movie."""
+        """Return the actions supported by the currently selected channel plus Cast."""
         rows = self.guide_rows()
         if not rows:
-            return 4
+            return 5
         item = rows[_wrap_index(self.guide_index, len(rows))]
         if str(item.extra.get("raw", {}).get("category") or "") != "cinema":
-            return 4
+            return 5
         service = self._service("cinema", self._make_cinema)
         if service is None:
-            return 4
+            return 5
         try:
             candidate = self.guide_selected_program(item)
             title = clean_title(getattr(candidate, "title", "")) if candidate is not None else ""
             if title and any(clean_title(getattr(movie, "title", "")) == title for movie in service.movies()):
-                return 5
+                return 6
         except Exception:
             pass
-        return 4
+        return 5
 
     def guide_selected_program(self, item: Optional[UIItem] = None) -> Any:
         rows = self.guide_rows()
@@ -3797,7 +4804,13 @@ class PrototypeState:
                     self._notify("ADDED TO FAVORITES")
                 self._guide_schedule_cache.clear()
         elif key in ("select", "enter"):
-            if self.guide_focus_zone == "actions" and self.guide_action_index == 2:
+            if self.guide_focus_zone == "actions" and self.guide_action_index == self.guide_action_count() - 1:
+                request, error = self._cast_request_for_selected_guide()
+                if request is None:
+                    self._notify((error or "CAST NOT AVAILABLE FOR THIS CHANNEL")[:140])
+                else:
+                    self.open_cast_dialog(request)
+            elif self.guide_focus_zone == "actions" and self.guide_action_index == 2:
                 self.guide_preview_audio = not self.guide_preview_audio
                 self._notify("PREVIEW AUDIO ON" if self.guide_preview_audio else "PREVIEW AUDIO MUTED")
             elif self.guide_focus_zone == "actions" and self.guide_action_index == 3:

@@ -1,5 +1,87 @@
 # MattFlix — Development Handoff (Latest)
 
+## Feature — Google Chromecast integration (2026-12-30)
+
+- Worktree `/home/matt/CatFlix-midnight-elite`, branch
+  `feature/mattflix-v2.7-midnight-elite`. Spatial keyboard navigation fix
+  from the previous commit (`a43ed66`) was preserved; this change adds
+  Chromecast on top. No deploy, `main` merge, R510 write/service change,
+  network reconfiguration or Cloudflare/public exposure was done.
+- Dependencies: `requirements-cast.txt` pins
+  `pychromecast==14.1.1` and `zeroconf==0.154.1` (installed in `.venv`,
+  verified imports and signatures on Python 3.14.7). `casting.py`
+  `CastRegistry` was extended, not replaced: manual device IPs, persisted
+  `preferred_device_id`, `preferred()`, `forget()` clearing preferred, and
+  address/preferred metadata on rows.
+- New `chromecast_cast.py` reuses the existing cast registry and Jellyfin/R510
+  read-only paths:
+  - Async discovery thread over PyChromecast/Zeroconf with manual IP hosts,
+    names, availability, saved discovered/preferred devices, failure status,
+    and reconnect handling. Optional backend injection keeps tests offline.
+  - `plan_media()` prefers direct stream for compatible files; remuxes via
+    FFmpeg when needed; offers FFmpeg transcode only when required (can be
+    disabled); returns honest `unsupported` for missing/DRM/unknown formats and
+    invalid live URLs. Live HLS/DASH URLs are passed directly to the receiver.
+  - Restricted `CastMediaServer`: binds only one concrete private LAN/loopback
+    IP (`validate_bind_host` rejects wildcard/public), random unguessable
+    opaque `/media/<token>` URLs, expiring grants, GET/HEAD/206/416, byte
+    ranges, MIME types, `no-store`, no directory listing, no path or credential
+    disclosure, and method rejection.
+  - `ChromecastService`: connect/preferred persistence, cast with metadata/
+    artwork/resume position, play/pause/seek/volume/mute/stop, status polling,
+    one-shot reconnect preserving session metadata, cleanup of owned HTTP
+    server, tokens, temp files/processes and FFmpeg workers.
+- Midnight Elite state/UI wiring (`v27_state.py`, `v27_qt.py`):
+  - Global Cast button/tab after section tabs (own `cast_button` hit so nav
+    section payload ordering is unchanged), section Cast actions for Live TV,
+    Movies, TV Series and On Demand, Guide Cast action, and playback Cast
+    control. Device dialog (`cast` overlay) lists devices/actions with
+    directional-key focus, mouse click/hover, manual IP keyboard entry, search,
+    pause/resume, volume/mute, return to Kali and stop.
+  - Cast requests reuse authorized catalog media, live channel sources and
+    current Virtual TV/cinema slots (read-only library path validation and
+    bounded materialization). Missing, synthetic or header-bound sources are
+    refused honestly instead of bypassing access controls.
+  - Live channel surfing while casting re-tunes the receiver; next episode
+    auto-advances on receiver completion; progress/Continue Watching is saved;
+    playback can return to Kali at the preserved position; browsing/Back keeps
+    receiver playing. Local MPV preview is hidden/not decoded while a cast is
+    active.
+- Tests: added `tests/test_chromecast_cast.py` (13 tests): async discovery,
+  manual IP/preferred persistence, endpoint token/path/range/expiry/method
+  security, planner direct/remux/transcode/unsupported, receiver controls and
+  cleanup, disconnect/reconnect recovery, state keyboard/mouse dialog +
+  controls + return-to-Kali, channel surfing, next episode/progress sync,
+  guide/playback Cast reachability, and Qt Cast rendering/local preview
+  cleanup. Focused Chromecast + affected v27 suites: **93 tests OK**.
+- Configuration (optional): `CATFLIX_CAST_CONFIG` (private cast registry path),
+  `CATFLIX_CAST_BIND_HOST` (concrete trusted LAN/loopback IP),
+  `CATFLIX_CAST_LAN_IP`, `CATFLIX_CAST_URL_TTL` (default 21600 s),
+  `CATFLIX_CAST_LIBRARY_TIMEOUT` (default 8 s).
+- Not validated physically: no physical Chromecast playback was claimed or
+  performed in this environment. Owner confirmation with a real receiver on
+  the trusted LAN is required. Original ASCII animated channels are not
+  transcoded to video; casting them returns an honest unavailable status
+  (future optional encoded-output extension deferred to protect native
+  playback stability).
+- Full regression (isolated private HOME/XDG/TMP/locks and private Xvfb,
+  without forcing the global synthetic live-source hook): **817 tests run**;
+  all 13 new Chromecast tests and all affected v27/spatial/mouse/guide/remote/
+  ondemand/cast suites passed. The only 4 failures were in untouched baseline
+  `test_black_background_pty` cold-frame timing subcases under full-suite load
+  (`wildlife_live`, `cinema_documentary`, `cinema_thriller`, and the cinema
+  slate case); the slate case passed in isolation. One existing network-bound
+  channel sweep (`test_every_registered_channel_tunes_by_number_and_in_guide`)
+  was excluded from that run because external live-source resolution stalled
+  in this environment; it passed separately with the project's built-in
+  `CATFLIX_LIVE_TEST_SOURCE=1` hook (**2 tests OK** together with the isolated
+  slate check). The same PTY cold-frame test remains timing-flaky in isolation
+  (`cinema_shorts`, `cinema_family`), matching the baseline load-sensitive
+  behavior noted above; no Chromecast, navigation or v27 regression appeared
+  in any full run. A full 818-test run with `CATFLIX_LIVE_TEST_SOURCE=1` global
+  showed only 3 aviation expectations broken by that global hook and 3 PTY
+  timing subcases.
+
 ## Release-blocking fix — Unified spatial focus navigation (2026-12-30)
 
 - Worktree `/home/matt/CatFlix-midnight-elite`, branch

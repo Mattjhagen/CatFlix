@@ -550,6 +550,7 @@ class PrototypeWindow(QWidget):
         session = preview.session
         if (
             session is None
+            or state.cast_active
             or state.overlay not in ("playback", "control_menu")
             or not state.playback
         ):
@@ -629,7 +630,7 @@ class PrototypeWindow(QWidget):
         """Sync embedded movie/episode position, seeks and natural end."""
         state = self.state
         pb = state.playback
-        if state.overlay != "playback" or not pb or not pb.get("ondemand_key"):
+        if state.overlay != "playback" or not pb or not pb.get("ondemand_key") or pb.get("cast_active"):
             return
         session = self._preview.session
         if session is None:
@@ -666,6 +667,10 @@ class PrototypeWindow(QWidget):
     def _sync_preview(self) -> None:
         """Drive the native preview even when it covers the parent window."""
         state = self.state
+        if state.cast_active:
+            self._playback_controls_visible = False
+            self._preview.update(visible=False)
+            return
         if state.overlay is None and state.section == "live":
             items = state.channel_items()
             if not items or self._live_preview_rect.isEmpty():
@@ -892,6 +897,14 @@ class PrototypeWindow(QWidget):
             elif kind == "control_menu_row" and state.control_menu_index != payload:
                 state.control_menu_index = payload
                 changed = True
+            elif kind == "cast_row":
+                if state.cast_device_index != int(payload):
+                    state.cast_device_index = int(payload)
+                    rows = state.cast_dialog_rows()
+                    if rows:
+                        row = rows[wrap_index(int(payload), len(rows))]
+                        state._cast_selected_id = str(row.get("device_id") or row.get("id") or "")
+                    changed = True
             elif kind == "keyboard_key":
                 row_index, col_index, _key = payload
                 if state.keyboard.get("row") != row_index or state.keyboard.get("col") != col_index:
@@ -931,6 +944,24 @@ class PrototypeWindow(QWidget):
         state = self.state
         if kind == "nav":
             state.go_section(str(payload))
+        elif kind == "cast_button":
+            state.toggle_chromecast()
+        elif kind == "cast_section":
+            state.open_cast_dialog()
+        elif kind == "cast_control":
+            if state.overlay == "playback":
+                state.focus_region = "playback_controls"
+                keys = state.playback_control_keys()
+                if "cast" in keys:
+                    state.playback_control_index = keys.index("cast")
+            state.open_cast_dialog()
+        elif kind == "cast_row":
+            state.cast_device_index = int(payload)
+            rows = state.cast_dialog_rows()
+            if rows:
+                row = rows[wrap_index(int(payload), len(rows))]
+                state._cast_selected_id = str(row.get("device_id") or row.get("id") or "")
+            state._activate_cast_row()
         elif kind == "back":
             if state.overlay == "playback" and self._preview.engaged and state.playback.get("kind") == "channel":
                 self._playback_controls_visible = False
@@ -1028,7 +1059,12 @@ class PrototypeWindow(QWidget):
                 state.focus_region = "playback_controls"
                 state.playback_control_index = 1
                 fraction = clamp((pos.x() - rect.left()) / max(1.0, rect.width()), 0.0, 1.0)
-                state.playback["volume"] = int(round(fraction * 100))
+                target = int(round(fraction * 100))
+                if state.playback.get("cast_active"):
+                    current = int(state.playback.get("volume", 70) or 0)
+                    state.adjust_volume(target - current)
+                else:
+                    state.playback["volume"] = target
         elif kind == "subtitles":
             if state.overlay == "playback":
                 state.focus_region = "playback_controls"
@@ -1151,11 +1187,15 @@ class PrototypeWindow(QWidget):
         drawer = dispatch.get(state.section, self._draw_live)
         if state.overlay != "detail":
             drawer(painter, content, t)
+        if state.overlay is None:
+            self._draw_section_cast_chip(painter, content)
 
         if state.overlay == "guide":
             self._draw_guide(painter, content)
         elif state.overlay == "keyboard":
             self._draw_keyboard(painter, content)
+        elif state.overlay == "cast":
+            self._draw_cast_dialog(painter, content)
         elif state.overlay == "remotes":
             self._draw_remotes(painter, content)
         elif state.overlay == "control_menu":
@@ -1177,6 +1217,10 @@ class PrototypeWindow(QWidget):
     def closeEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
         self.stop_spotlight()
         self._preview.close()
+        try:
+            self.state.close_chromecast()
+        except Exception:
+            pass
         super().closeEvent(event)
 
     # ------------------------------------------------------------------ helpers
@@ -1405,17 +1449,19 @@ class PrototypeWindow(QWidget):
         p.setPen(QPen(C("#222222"), 1))
         p.drawLine(int(rect.left()), int(rect.bottom()), int(rect.right()), int(rect.bottom()))
         labels = SECTIONS
+        cast_label = self.state.cast_button_label()
+        all_labels = list(labels) + [("__cast__", cast_label)]
         gap = max(4, int(w * 0.006))
-        usable = rect.width() - gap * (len(labels) - 1)
+        usable = rect.width() - gap * (len(all_labels) - 1)
         # Proportional widths by label length, with safe minimums.
-        weights = [max(4, len(label) * 0.82 + 1.3) for _key, label in labels]
+        weights = [max(4, len(label) * 0.82 + 1.3) for _key, label in all_labels]
         total_weight = sum(weights)
         widths = [usable * weight / total_weight for weight in weights]
         font = self._font(max(9, min(h * 0.0185, w * 0.0125)), bold=True)
         x = rect.left()
         self._nav_rects = []
         nav_region = self.state.focus_region == "nav"
-        for index, ((section, label), cell_w) in enumerate(zip(labels, widths)):
+        for index, ((section, label), cell_w) in enumerate(zip(labels, widths[:-1])):
             cell = QRectF(x, rect.top() + nav_h * 0.16, cell_w, nav_h * 0.64)
             tab_rect = QRectF(x, rect.top(), cell_w, nav_h)
             self._nav_rects.append((section, tab_rect))
@@ -1437,6 +1483,46 @@ class PrototypeWindow(QWidget):
             if focused:
                 self._draw_focus_ring(p, cell, f"nav:{section}", radius=cell.height() / 2)
             x += cell_w + gap
+        # Global Cast slot after the section tabs; kept as its own hit kind so
+        # section payload ordering stays unchanged.
+        cast_w = widths[-1]
+        cast_cell = QRectF(x, rect.top() + nav_h * 0.16, cast_w, nav_h * 0.64)
+        cast_tab = QRectF(x, rect.top(), cast_w, nav_h)
+        self._add_hit("cast_button", cast_tab)
+        self._register_focus("nav:cast", cast_cell)
+        cast_ring_index = len(SECTIONS)
+        cast_focused = nav_region and int(self.state.nav_index) >= cast_ring_index
+        cast_hovered = self._is_hover("cast_button")
+        if self.state.cast_active:
+            self._panel(p, cast_cell, fill=AMBER, border="", radius=cast_cell.height() / 2, width=0)
+            self._text(p, cast_cell, cast_label, font, BLACK, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
+        elif cast_focused or cast_hovered or self.state.overlay == "cast":
+            self._panel(p, cast_cell, fill=AMBER_SOFT, border=AMBER, radius=cast_cell.height() / 2, width=1.5)
+            self._text(p, cast_cell, cast_label, font, AMBER, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
+        else:
+            self._panel(p, cast_cell, fill="#171717", border=BORDER, radius=cast_cell.height() / 2, width=1.0)
+            self._text(p, cast_cell, cast_label, font, IVORY, align=int(Qt.AlignmentFlag.AlignCenter), elide=True)
+        if cast_focused or self.state.overlay == "cast":
+            self._draw_focus_ring(p, cast_cell, "nav:cast", radius=cast_cell.height() / 2)
+
+    def _draw_section_cast_chip(self, p: QPainter, content: QRectF) -> None:
+        state = self.state
+        if state.overlay is not None or state.section not in ("live", "movies", "series", "ondemand"):
+            return
+        pill_w = min(240.0, max(170.0, content.width() * 0.20))
+        pill_h = 30.0
+        rect = QRectF(content.right() - pill_w - 6, content.bottom() - pill_h - 6, pill_w, pill_h)
+        self._add_hit("cast_section", rect)
+        label = "CASTING · " + str(state.cast_session.get("device_name") or state.playback.get("cast_device") or "RECEIVER").upper() if state.cast_active else "CAST FROM THIS SCREEN"
+        hovered = self._is_hover("cast_section")
+        self._pill(
+            p, rect, label, self._font(max(8.5, min(15.0, content.height() * 0.024)), bold=True),
+            fill=AMBER if state.cast_active or hovered else "#171717",
+            fg=BLACK if state.cast_active or hovered else AMBER,
+            border=AMBER if state.cast_active else BORDER,
+        )
+        if state.focus_region == "cast_chip":
+            self._draw_focus_ring(p, rect, "nav:cast_section", radius=rect.height() / 2)
 
     def _draw_footer(self, p: QPainter, w: int, h: int) -> None:
         footer_h = int(h * 0.062)
@@ -3190,6 +3276,7 @@ class PrototypeWindow(QWidget):
         action_labels = ["Watch Live", "Start Over", "Audio On" if self._preview.mode == "live_audio" else "Audio Muted", "Preview Off" if self._preview.mode != "off" else "Preview Live"]
         if media_entry is not None:
             action_labels.append("Watch Later")
+        action_labels.append("Cast")
         action_cols = 3 if len(action_labels) > 4 else 2
         buttons_y = info.bottom() - (104 if action_cols == 3 else 78)
         button_gap_x, button_gap_y = 8, 7
@@ -3207,6 +3294,52 @@ class PrototypeWindow(QWidget):
             self._pill(p, button, label, self._font(max(8, info.height() * 0.018), bold=True), fill=fill, fg=fg, border="")
             if selected_action:
                 self._draw_focus_ring(p, button, f"guide:action:{action_index}", radius=button.height() / 2)
+
+    def _draw_cast_dialog(self, p: QPainter, content: QRectF) -> None:
+        state = self.state
+        rows = state.cast_dialog_rows()
+        panel_w = min(content.width() * 0.92, 880.0)
+        panel_h = min(content.height() * 0.92, 620.0)
+        panel = QRectF(content.center().x() - panel_w / 2, content.center().y() - panel_h / 2, panel_w, panel_h)
+        self._panel(p, panel, fill="#070707", border=AMBER, radius=16, width=1.5)
+        self._text(p, QRectF(panel.left() + 22, panel.top() + 12, panel.width() - 44, 36), "CHROMECAST", self._font(max(14, panel_h * 0.060), bold=True), AMBER)
+        self._text(p, QRectF(panel.left() + 22, panel.top() + 46, panel.width() - 44, 24), state.cast_dialog_status(), self._font(max(9, panel_h * 0.030), bold=True), IVORY)
+        self._text(p, QRectF(panel.left() + 22, panel.top() + 70, panel.width() - 44, 22), str(state.chromecast_status or "NOT CONNECTED"), self._font(max(8.5, panel_h * 0.027)), MUTED)
+        list_top = panel.top() + 102
+        footer_h = 34
+        row_gap = 7.0
+        available = max(120.0, panel.bottom() - footer_h - list_top - 8)
+        row_h = min(66.0, max(36.0, (available - row_gap * max(0, len(rows) - 1)) / max(1, len(rows))))
+        row_h = min(row_h, 66.0)
+        if len(rows) * (row_h + row_gap) > available:
+            row_h = max(30.0, (available - row_gap * max(0, len(rows) - 1)) / max(1, len(rows)))
+        selected = int(state.cast_device_index)
+        if rows:
+            selected = wrap_index(selected, len(rows))
+        for index, row in enumerate(rows):
+            if index >= 12:
+                break
+            y = list_top + index * (row_h + row_gap)
+            if y + row_h > panel.bottom() - footer_h:
+                break
+            rect = QRectF(panel.left() + 18, y, panel.width() - 36, row_h)
+            self._add_hit("cast_row", rect, index)
+            is_selected = state.focus_region == "cast" and index == selected
+            hovered = self._is_hover("cast_row", index)
+            kind = str(row.get("kind") or "action")
+            is_device = kind == "device"
+            fill = "#26221A" if is_selected else ("#202024" if hovered else "#141416")
+            border = AMBER if is_selected or hovered else ("#3A3020" if is_device else BORDER)
+            self._panel(p, rect, fill=fill, border=border, radius=10, width=1.5 if is_selected else 1.0)
+            label_font = self._font(max(9, row_h * 0.34), bold=True)
+            detail_font = self._font(max(8, row_h * 0.25))
+            self._text(p, QRectF(rect.left() + 14, rect.top() + 3, rect.width() - 28, row_h * 0.54), str(row.get("label") or ""), label_font, AMBER if is_selected else WHITE)
+            detail = str(row.get("detail") or "")
+            if row_h >= 42:
+                self._text(p, QRectF(rect.left() + 14, rect.top() + row_h * 0.50, rect.width() - 28, row_h * 0.40), detail, detail_font, MUTED if not is_selected else IVORY)
+            if is_selected:
+                self._draw_focus_ring(p, rect, f"cast:row:{index}", radius=10)
+        self._text(p, QRectF(panel.left() + 22, panel.bottom() - 30, panel.width() - 44, 24), "ARROWS SELECT · ENTER CONNECT OR ACT · ESC BACK · MOUSE CLICK", self._font(max(8, panel_h * 0.025), bold=True), MUTED, align=int(Qt.AlignmentFlag.AlignCenter))
 
     def _draw_keyboard(self, p: QPainter, content: QRectF) -> None:
         state = self.state
@@ -3363,7 +3496,9 @@ class PrototypeWindow(QWidget):
         self._add_hit("back", back_rect)
         self._pill(p, back_rect, "ESC BACK", back_font, fill=AMBER if self._is_hover("back") else "#171717", fg=BLACK if self._is_hover("back") else IVORY, border=BORDER)
         self._register_focus("playback:back", back_rect)
-        if state.focus_region == "playback_controls" and int(state.playback_control_index) == 3:
+        control_keys = state.playback_control_keys()
+        back_key_index = control_keys.index("back") if "back" in control_keys else 99
+        if state.focus_region == "playback_controls" and int(state.playback_control_index) == back_key_index:
             self._draw_focus_ring(p, back_rect, "playback:back", radius=back_rect.height() / 2)
         note = str(pb.get("note") or "")
         if note:
@@ -3496,6 +3631,14 @@ class PrototypeWindow(QWidget):
         self._register_focus("playback:subtitles", cc_rect)
         if state.focus_region == "playback_controls" and int(state.playback_control_index) == 2:
             self._draw_focus_ring(p, cc_rect, "playback:subtitles", radius=6)
+        cast_key_index = control_keys.index("cast") if "cast" in control_keys else 99
+        cast_rect = QRectF(cc_rect.left() - 96, controls.top() + 2, 88, controls.height() - 4)
+        self._add_hit("cast_control", cast_rect)
+        cast_label = "CASTING" if pb.get("cast_active") else "CAST"
+        self._pill(p, cast_rect, cast_label, bar_font, fill=AMBER if pb.get("cast_active") or self._is_hover("cast_control") else "#171717", fg=BLACK if pb.get("cast_active") or self._is_hover("cast_control") else AMBER, border="" if pb.get("cast_active") else BORDER)
+        self._register_focus("playback:cast", cast_rect)
+        if state.focus_region == "playback_controls" and int(state.playback_control_index) == cast_key_index:
+            self._draw_focus_ring(p, cast_rect, "playback:cast", radius=6)
         remote_hint = "TOP MENU · LONG GUIDE" if pb.get("controls_visible") else "NOTE: PHASE 4 / 5"
         self._pill(p, QRectF(controls.right() - 148, controls.top() + 2, 148, controls.height() - 4), remote_hint, self._font(max(7, h * 0.014), bold=True), fill="#171717", fg=AMBER if pb.get("controls_visible") else MUTED, border=BORDER)
 
