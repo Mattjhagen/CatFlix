@@ -500,8 +500,8 @@ class PrototypeWindow(QWidget):
             Qt.Key.Key_C: "control_menu",
             getattr(Qt.Key, "Key_Menu", Qt.Key.Key_C): "control_menu",
             Qt.Key.Key_Slash: "search",
-            Qt.Key.Key_S: "search",
-            Qt.Key.Key_F5: "search",
+            Qt.Key.Key_S: "universal_search",
+            Qt.Key.Key_F5: "universal_search",
             Qt.Key.Key_M: "movies",
             Qt.Key.Key_T: "series",
             Qt.Key.Key_O: "ondemand",
@@ -893,6 +893,11 @@ class PrototypeWindow(QWidget):
             state.play_selected_directly()
         elif kind in ("playback_stage", "play_pause"):
             self._toggle_fullscreen()
+        elif kind == "search_row":
+            if state.section == "search":
+                state.focus_region = "content"
+                state.focus["search"] = int(payload)
+                state.select()
         elif kind == "youtube_row":
             state.focus_region = "content"
             state.focus["youtube"] = int(payload)
@@ -948,6 +953,9 @@ class PrototypeWindow(QWidget):
                 changed = True
             elif kind == "episode_row" and state.episode_index != payload:
                 state.episode_index = payload
+                changed = True
+            elif kind == "search_row" and state.section == "search" and state.focus_index("search") != int(payload):
+                state.focus["search"] = int(payload)
                 changed = True
             elif kind == "youtube_row" and state.focus_index("youtube") != payload:
                 state.focus["youtube"] = int(payload)
@@ -1026,6 +1034,16 @@ class PrototypeWindow(QWidget):
         state = self.state
         if kind == "nav":
             state.go_section(str(payload))
+        elif kind == "search_source":
+            if state.section != "search":
+                state.go_section("search")
+            state.focus_region = "search_tabs"
+            state.set_search_source(str(payload))
+        elif kind == "search_row":
+            if state.section == "search":
+                state.focus_region = "content"
+                state.focus["search"] = int(payload)
+                state.select()
         elif kind == "cast_button":
             state.toggle_chromecast()
         elif kind == "cast_section":
@@ -1284,6 +1302,7 @@ class PrototypeWindow(QWidget):
             "series": self._draw_series,
             "ondemand": self._draw_ondemand,
             "downloads": self._draw_downloads,
+            "search": self._draw_search,
             "youtube": self._draw_youtube,
             "stories": self._draw_stories,
             "news": self._draw_news,
@@ -2193,6 +2212,106 @@ class PrototypeWindow(QWidget):
         self._wrapped(p, QRectF(detail.left() + 18, detail.top() + 8 + detail_h * 0.50, detail.width() - 36, detail_h * 0.42), current.description, self._font(max(8.5, detail_h * 0.115)), MUTED)
         self._pill(p, QRectF(detail.right() - 190, detail.top() + 12, 172, 26), "ENTER · DETAILS", chip_font, fill=AMBER, fg=BLACK)
 
+    def _draw_search(self, p: QPainter, content: QRectF, t: float) -> None:
+        state = self.state
+        header_h = max(26, content.height() * 0.055)
+        tabs_h = max(32, content.height() * 0.066)
+        query = state.search_query.strip()
+        title = f"UNIVERSAL SEARCH · {query.upper()}" if query else "UNIVERSAL SEARCH · PRESS S TO SEARCH"
+        self._text(p, QRectF(content.left(), content.top(), content.width() * 0.58, header_h), title, self._font(content.height() * 0.029, bold=True), AMBER)
+        self._text(p, QRectF(content.left() + content.width() * 0.58, content.top(), content.width() * 0.42, header_h), state.search_status_text(), self._font(max(7.5, content.height() * 0.019), bold=True), MUTED, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
+        chip_font = self._font(max(8, content.height() * 0.020), bold=True)
+        cx = content.left()
+        chip_y = content.top() + header_h + 2
+        chip_h = tabs_h - 8
+        for key, label in state.search_source_options():
+            width = QFontMetrics(chip_font).horizontalAdvance(label) + 20
+            rect = QRectF(cx, chip_y, width, chip_h)
+            active = key == state.search_source
+            focused = active and state.focus_region == "search_tabs"
+            self._add_hit("search_source", rect, key)
+            self._register_focus(f"search_source:{key}", rect)
+            self._register_focus(f"search_tab:{key}", rect)
+            self._pill(p, rect, label, chip_font,
+                       fill=AMBER if active else (CARD_HOVER if self._is_hover("search_source", key) else "#171717"),
+                       fg=BLACK if active else IVORY, border="" if active else BORDER)
+            if focused:
+                self._draw_focus_ring(p, rect, f"search_source:{key}", radius=rect.height() / 2)
+            cx += width + 6
+            if cx > content.right() - 30:
+                break
+        top = content.top() + header_h + tabs_h + 6
+        gap = max(14, content.width() * 0.014)
+        left_w = content.width() * 0.52
+        left = QRectF(content.left(), top, left_w, content.bottom() - top)
+        right = QRectF(left.right() + gap, top, content.width() - left_w - gap, content.bottom() - top)
+        self._panel(p, left, fill=PANEL, border=BORDER, radius=14)
+        self._panel(p, right, fill=PANEL, border=BORDER, radius=14)
+        items = state.search_items()
+        focus = state.focus_index("search") if items else 0
+        rows_top = left.top() + 8
+        if not items:
+            message = "NO RESULTS YET.\nPRESS S TO SEARCH ALL SOURCES."
+            if query:
+                message = "NO RESULTS MATCH THIS SEARCH.\nPRESS S TO SEARCH AGAIN · LEFT/RIGHT SOURCE."
+            if state.search_service is not None and state.search_service.loading:
+                message = "LOCAL RESULTS READY.\nONLINE PROVIDERS ARE STILL SEARCHING..."
+            self._wrapped(p, left.adjusted(20, 16, -20, -16), message, self._font(max(10, content.height() * 0.027), bold=True), MUTED, align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignVCenter))
+        else:
+            row_h = max(52.0, min(78.0, (left.height() - 16) / 5.4))
+            visible = max(1, int((left.height() - 16) // row_h))
+            start = max(0, min(focus - visible // 2, max(0, len(items) - visible)))
+            for slot in range(visible):
+                index = start + slot
+                if index >= len(items):
+                    break
+                item = items[index]
+                selected = index == focus
+                row = QRectF(left.left() + 8, rows_top + slot * row_h, left.width() - 16, row_h - 5)
+                self._add_hit("search_row", row, index)
+                self._register_focus(f"content:search:{index}", row)
+                self._register_focus(f"search_row:{index}", row)
+                if selected:
+                    self._panel(p, row, fill="#241B0D", border=AMBER, radius=8, width=1.5)
+                elif self._is_hover("search_row", index):
+                    self._panel(p, row, fill=CARD_HOVER, border=AMBER, radius=8, width=1)
+                if selected and state.focus_region == "content":
+                    self._draw_focus_ring(p, row, f"content:search:{index}", radius=8)
+                thumb_w = row_h * 0.66
+                thumb = QRectF(row.left() + 8, row.top() + 5, thumb_w, row.height() - 10)
+                self._image(p, thumb, "poster", radius=5, path=str(item.extra.get("poster") or ""))
+                self._panel(p, thumb, fill="transparent", border=BORDER, radius=5, width=1)
+                text_left = thumb.right() + 10
+                text_w = row.right() - text_left - 8
+                self._pill(p, QRectF(row.right() - 64, row.top() + 5, 56, 17), item.badge, self._font(max(6.5, row_h * 0.15), bold=True), fill=AMBER if selected else "#171717", fg=BLACK if selected else AMBER, border="" if selected else BORDER)
+                self._text(p, QRectF(text_left, row.top() + row.height() * 0.10, text_w - 66, row.height() * 0.34), item.title, self._font(max(10, row_h * 0.27), bold=True), AMBER if selected else WHITE)
+                self._text(p, QRectF(text_left, row.top() + row.height() * 0.43, text_w, row.height() * 0.24), item.subtitle, self._font(max(8, row_h * 0.20)), IVORY if selected else MUTED)
+                meta = item.meta
+                if item.extra.get("downloaded"):
+                    meta = "DOWNLOADED · " + meta
+                self._text(p, QRectF(text_left, row.top() + row.height() * 0.69, text_w, row.height() * 0.22), meta, self._font(max(7, row_h * 0.17), bold=True), AMBER if selected else DIM)
+        if not items:
+            return
+        current = items[focus]
+        pad = 16
+        inner = right.adjusted(pad, pad, -pad, -pad)
+        result = current.extra.get("result")
+        poster_w = min(inner.width() * 0.30, (right.height() - pad * 2) * 0.62)
+        poster_h = min(poster_w * 1.5, right.height() * 0.46)
+        poster_w = poster_h / 1.5 if poster_h > 0 else 80
+        poster = QRectF(inner.left(), inner.top(), poster_w, poster_h)
+        self._image(p, poster, "poster", radius=8, path=str(current.extra.get("poster") or ""))
+        self._panel(p, poster, fill="transparent", border=AMBER, radius=8, width=1.2)
+        text_left = poster.right() + 14
+        text_w = max(80.0, inner.right() - text_left)
+        self._text(p, QRectF(text_left, inner.top(), text_w, max(26, right.height() * 0.06)), current.title, self._font(max(14, right.height() * 0.052), bold=True), WHITE)
+        self._text(p, QRectF(text_left, inner.top() + max(28, right.height() * 0.065), text_w, 22), current.subtitle, self._font(max(9, right.height() * 0.025), bold=True), AMBER)
+        self._text(p, QRectF(text_left, inner.top() + max(52, right.height() * 0.105), text_w, 22), current.meta, self._font(max(8, right.height() * 0.021), bold=True), MUTED)
+        desc_top = max(poster.bottom(), inner.top() + max(78, right.height() * 0.145)) + 10
+        self._wrapped(p, QRectF(inner.left(), desc_top, inner.width(), max(40, inner.bottom() - desc_top - 30)), current.description, self._font(max(9, right.height() * 0.026)), IVORY)
+        hint = f"SOURCE: {state.search_source_label()} · ENTER ACTIONS · ESC BACK"
+        self._text(p, QRectF(inner.left(), inner.bottom() - 20, inner.width(), 18), hint, self._font(max(7.5, right.height() * 0.019), bold=True), DIM)
+
     def _draw_downloads(self, p: QPainter, content: QRectF, t: float) -> None:
         state = self.state
         manager = state.downloads
@@ -2443,23 +2562,27 @@ class PrototypeWindow(QWidget):
         self._wrapped(p, overview_rect, item.description, self._font(max(10, content.height() * 0.028)), IVORY, align_h=int(Qt.AlignmentFlag.AlignLeft), align_v=int(Qt.AlignmentFlag.AlignTop))
         actions = state.detail_actions()
         if actions:
-            action_h = max(38, content.height() * 0.085)
-            action_w = min(240.0, (text_w - 12 * (len(actions) - 1)) / max(1, len(actions)))
-            ay = content.bottom() - action_h - 34
-            ax = right_left
+            two_rows = len(actions) > 4
+            per_row = (len(actions) + 1) // 2 if two_rows else max(1, len(actions))
+            action_h = max(32, content.height() * (0.062 if two_rows else 0.085))
+            gap = 8 if two_rows else 12
+            action_w = min(240.0, (text_w - gap * (per_row - 1)) / max(1, per_row))
+            rows_total = 2 if two_rows else 1
+            ay = content.bottom() - 34 - action_h * rows_total - (gap if two_rows else 0)
             focus = int(state.detail_action_index)
             for index, action in enumerate(actions):
-                rect = QRectF(ax, ay, action_w, action_h)
+                row_index, col_index = divmod(index, per_row)
+                ax = right_left + col_index * (action_w + gap)
+                rect = QRectF(ax, ay + row_index * (action_h + gap), action_w, action_h)
                 self._add_hit("detail_action", rect, index)
                 active = index == focus
                 hover = self._is_hover("detail_action", index)
-                self._pill(p, rect, action.get("label", ""), self._font(max(8, action_h * 0.27), bold=True),
+                self._pill(p, rect, action.get("label", ""), self._font(max(7.5, action_h * (0.34 if two_rows else 0.27)), bold=True),
                            fill=AMBER if active else (CARD_HOVER if hover else "#171717"),
                            fg=BLACK if active else IVORY, border="" if active else BORDER)
                 self._register_focus(f"detail:{index}", rect)
                 if active and state.focus_region == "detail":
                     self._draw_focus_ring(p, rect, f"detail:{index}", radius=rect.height() / 2)
-                ax += action_w + 12
         self._text(p, QRectF(right_left, content.bottom() - 26, text_w, 18), "ARROWS CHOOSE ACTION  ·  ENTER CONFIRM  ·  F FAVORITE  ·  ESC BACK", self._font(max(8, content.height() * 0.021), bold=True), MUTED)
         source_line = "READ-ONLY R510 LIBRARY" if str(info.get("metadata_status") or "") else "PERSONAL CINEMA"
         self._text(p, QRectF(poster.left(), poster.bottom() + 10, poster.width(), max(18.0, content.bottom() - poster.bottom() - 18)), source_line, self._font(max(8, content.height() * 0.020), bold=True), MUTED, align=int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop), elide=False)

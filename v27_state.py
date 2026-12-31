@@ -24,11 +24,19 @@ from app_settings import (
     REMOTE_MAPPING_OPTIONS,
 )
 from smart_downloads import (
+    QUALITY_OPTIONS,
     SMART_DOWNLOAD_TABS,
     SMART_DOWNLOAD_TAB_KEYS,
     SmartDownloadsManager,
     format_bytes,
     format_eta,
+)
+from universal_search import (
+    SOURCE_LABELS,
+    SOURCE_TABS,
+    SearchResult,
+    UniversalSearchService,
+    detect_quality,
 )
 
 VERSION = "2.7.0-prototype"
@@ -38,6 +46,7 @@ BACKDROP_PATH = ROOT / "assets" / "midnight" / "sample-backdrop.png"
 
 SECTIONS: Tuple[Tuple[str, str], ...] = (
     ("live", "LIVE TV"),
+    ("search", "SEARCH"),
     ("movies", "MOVIES"),
     ("series", "TV SERIES"),
     ("ondemand", "ON DEMAND"),
@@ -204,6 +213,14 @@ def _result_get(result: Any, key: str, default: Any = None) -> Any:
     return getattr(result, key, default)
 
 
+def _norm_search(value: Any) -> str:
+    return " ".join(str(value or "").lower().replace("-", " ").split())
+
+
+def _token_search(value: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").lower())
+
+
 class PrototypeState:
     """Remote-first television state for the MattFlix 2.7 prototype."""
 
@@ -235,6 +252,15 @@ class PrototypeState:
         self.detail_action_index = 0
         self._last_ondemand_save = 0.0
         self._downloads = downloads
+        self._search_service: Optional[UniversalSearchService] = None
+        self.search_query = ""
+        self.search_source = "all"
+        self.search_index = 0
+        self.search_quality = "1080p"
+        self.search_my_list: set[str] = set()
+        self.search_votes: Dict[str, int] = {}
+        self._search_revision_seen = 0
+        self._search_status_notice_at = 0.0
         self.downloads_tab = "discover"
         self._downloads_auto_confirm = False
         self.youtube = youtube
@@ -451,6 +477,26 @@ class PrototypeState:
         import cinema
 
         return cinema.CinemaService()
+
+    @property
+    def search_service(self) -> Optional[UniversalSearchService]:
+        """Lazy unified search service over the existing local/online providers."""
+        if self._search_service is None:
+            try:
+                meta = getattr(self._cinema, "metadata_service", None) if self._cinema is not None else None
+                if meta is None and self.ondemand is not None:
+                    meta = getattr(self.ondemand, "metadata_service", None)
+                self._search_service = UniversalSearchService(
+                    ondemand=self.ondemand,
+                    downloads=self.downloads,
+                    youtube=self.youtube,
+                    metadata_service=meta,
+                    env=self.env,
+                )
+            except Exception as exc:
+                self.catalog_error = f"{type(exc).__name__}: {exc}"
+                return None
+        return self._search_service
 
     @property
     def downloads(self) -> Any:
@@ -966,6 +1012,406 @@ class PrototypeState:
     def ondemand_items(self) -> List[UIItem]:
         """On-demand catalog rows: movies and episodes from the shared catalog."""
         return self._browse_media_items("ondemand")
+
+    # ------------------------------------------------------------ universal search
+    def search_source_options(self) -> List[Tuple[str, str]]:
+        return list(SOURCE_TABS)
+
+    def search_source_label(self) -> str:
+        return SOURCE_LABELS.get(self.search_source, "ALL SOURCES")
+
+    def set_search_source(self, source: str) -> None:
+        key = str(source or "all")
+        if key not in SOURCE_LABELS:
+            return
+        self.search_source = key
+        self.focus["search"] = 0
+        self._notify(f"SEARCH SOURCE · {self.search_source_label()}")
+
+    def cycle_search_source(self, delta: int = 1) -> None:
+        keys = [key for key, _label in SOURCE_TABS]
+        if not keys:
+            return
+        current = self.search_source if self.search_source in keys else "all"
+        self.search_source = keys[_wrap_index(keys.index(current) + delta, len(keys))]
+        self.focus["search"] = 0
+        self._notify(f"SEARCH SOURCE · {self.search_source_label()}")
+
+    def open_universal_search(self) -> None:
+        """Open the universal search page (or the existing scoped search)."""
+        if self.section in ("movies", "ondemand", "series", "youtube"):
+            # Preserve the existing section-scoped search shortcut there.
+            self.open_keyboard_for_section()
+            return
+        self.go_section("search")
+        self.open_keyboard("universal")
+
+    def universal_search(self, query: str) -> List[SearchResult]:
+        clean = _SPACES.sub(" ", str(query or "")).strip()[:64]
+        self.search_query = clean
+        self.focus["search"] = 0
+        service = self.search_service
+        if service is None:
+            self._notify("SEARCH SERVICE UNAVAILABLE")
+            return []
+        meta = getattr(self._cinema, "metadata_service", None) if self._cinema is not None else None
+        if meta is None and self.ondemand is not None:
+            meta = getattr(self.ondemand, "metadata_service", None)
+        service.set_context(
+            ondemand=self.ondemand, downloads=self.downloads, youtube=self.youtube,
+            metadata_service=meta, env=self.env,
+        )
+        results = service.search(clean)
+        self._search_revision_seen = service.revision
+        return results
+
+    def search_results(self, source: Optional[str] = None) -> List[SearchResult]:
+        service = self._search_service
+        if service is None:
+            return []
+        return service.results(self.search_source if source is None else source)
+
+    def search_status_text(self) -> str:
+        service = self._search_service
+        return service.provider_summary() if service is not None else "SEARCH UNAVAILABLE"
+
+    def _search_task_for(self, result: Any) -> Dict[str, Any]:
+        manager = self._downloads
+        if manager is None:
+            return {}
+        title_key = _norm_search(_result_get(result, "title", ""))
+        try:
+            for task in getattr(getattr(manager, "queue", None), "tasks", {}).values():
+                if _norm_search(getattr(task, "title", "")) != title_key:
+                    continue
+                try:
+                    progress = dict(manager.progress_info(task) or {})
+                except Exception:
+                    progress = {}
+                return {
+                    "task_id": str(getattr(task, "task_id", "") or ""),
+                    "status": str(getattr(task, "status", "") or ""),
+                    "progress": progress,
+                }
+        except Exception:
+            return {}
+        return {}
+
+    def search_items(self) -> List[UIItem]:
+        """Map grouped results to shared UI rows (poster, metadata, providers)."""
+        rows: List[UIItem] = []
+        for result in self.search_results():
+            raw_key = str(_result_get(result, "key", "") or "")
+            if not raw_key:
+                grouped_fn = _result_get(result, "grouped_id", None)
+                raw_key = str(grouped_fn() if callable(grouped_fn) else "")
+            key = raw_key
+            kind = str(_result_get(result, "kind", "movie") or "movie")
+            title = str(_result_get(result, "title", "Untitled") or "Untitled")
+            year = int(_result_get(result, "year", 0) or 0)
+            rating = float(_result_get(result, "rating", 0.0) or 0.0)
+            runtime = str(_result_get(result, "runtime", "") or "")
+            synopsis = str(_result_get(result, "synopsis", "") or "")
+            poster = str(_result_get(result, "poster", "") or "")
+            providers = tuple(_result_get(result, "providers", ()) or ())
+            qualities = tuple(_result_get(result, "qualities", ()) or ())
+            downloaded = bool(_result_get(result, "downloaded", False))
+            resume = float(_result_get(result, "resume", 0.0) or 0.0)
+            progress = float(_result_get(result, "progress", 0.0) or 0.0)
+            series = str(_result_get(result, "series", "") or "")
+            season = int(_result_get(result, "season", 0) or 0)
+            episode = int(_result_get(result, "episode", 0) or 0)
+            genres = tuple(_result_get(result, "genres", ()) or ())
+            task = self._search_task_for(result)
+            download_status = str(_result_get(result, "download_status", "") or task.get("status") or "")
+            download_progress = float(_result_get(result, "download_progress", 0.0) or 0.0)
+            task_progress = task.get("progress") or {}
+            if isinstance(task_progress, Mapping):
+                download_progress = max(download_progress, float(task_progress.get("progress") or 0.0))
+            info = {
+                "title": title, "year": year, "rating": rating,
+                "overview": synopsis, "series": series,
+                "season": season, "episode": episode,
+                "genres": genres, "runtime": runtime,
+                "resolution": ", ".join(q.upper() for q in qualities),
+                "poster": poster,
+            }
+            subtitle_bits = [kind.upper()]
+            if series and kind in ("episode", "series"):
+                subtitle_bits.append(series)
+            if kind == "episode" and (season or episode):
+                subtitle_bits.append(f"S{season:02d}E{episode:02d}")
+            if year:
+                subtitle_bits.append(str(year))
+            if rating > 0:
+                subtitle_bits.append(f"★ {rating:.1f}")
+            if runtime:
+                subtitle_bits.append(runtime)
+            provider_names = [SOURCE_LABELS.get(pid, pid.upper()) for pid in providers]
+            meta_bits = [" · ".join(provider_names) or "SOURCE"]
+            meta_bits.append("DOWNLOADED" if downloaded else ("DOWNLOADING" if download_status in ("downloading", "paused", "approved", "awaiting_approval") else "NOT DOWNLOADED"))
+            if qualities:
+                meta_bits.append("QUALITY " + ", ".join(q.upper() for q in qualities))
+            if download_status:
+                meta_bits.append(f"{download_status.replace('_', ' ').upper()} {int(round(download_progress * 100))}%")
+            extra = {
+                "search_result": True,
+                "result": result,
+                "result_key": key,
+                "poster": poster,
+                "info": info,
+                "mylist": key in self.search_my_list,
+                "favorite": self.search_votes.get(key, 0) > 0,
+                "vote": self.search_votes.get(key, 0),
+                "progress": max(progress, download_progress),
+                "resume": resume,
+                "download": task,
+                "providers": providers,
+                "downloaded": downloaded,
+            }
+            rows.append(UIItem(
+                id=f"search:{key or len(rows)}",
+                title=title, subtitle=" · ".join(bit for bit in subtitle_bits if bit),
+                meta=" · ".join(bit for bit in meta_bits if bit),
+                description=synopsis or "No description is available for this title.",
+                badge=kind.upper(), artwork="poster", kind="search_result",
+                duration=runtime, url=str(_result_get(result, "watch_url", "") or _result_get(result, "url", "") or ""),
+                extra=extra,
+            ))
+        return rows
+
+    def build_search_ui_items(self) -> List[UIItem]:
+        return self.search_items()
+
+    def search_result_actions(self, result: Any) -> List[Dict[str, str]]:
+        key = str(_result_get(result, "key", "") or "")
+        kind = str(_result_get(result, "kind", "movie") or "movie")
+        downloaded = bool(_result_get(result, "downloaded", False))
+        local_ids = tuple(_result_get(result, "local_movie_ids", ()) or ())
+        resume = float(_result_get(result, "resume", 0.0) or 0.0)
+        providers = tuple(_result_get(result, "providers", ()) or ())
+        watch_url = str(_result_get(result, "watch_url", "") or _result_get(result, "url", "") or "")
+        vote = int(self.search_votes.get(key, 0) or 0)
+        in_list = key in self.search_my_list
+        task = self._search_task_for(result)
+        status = str(_result_get(result, "download_status", "") or task.get("status") or "")
+        progress = float(_result_get(result, "download_progress", 0.0) or 0.0)
+        if isinstance(task.get("progress"), Mapping):
+            progress = max(progress, float(task["progress"].get("progress") or 0.0))
+        if downloaded or local_ids:
+            download_label = "ALREADY DOWNLOADED"
+        elif status in ("downloading", "paused", "approved", "awaiting_approval"):
+            download_label = f"DOWNLOAD {status.replace('_', ' ').upper()} {int(round(progress * 100))}%"
+        else:
+            download_label = "REQUEST DOWNLOAD"
+        watch_local_label = f"RESUME {format_clock(resume)}" if resume > 0 else "WATCH LOCALLY"
+        if "youtube" in providers:
+            provider_label = "WATCH ON YOUTUBE"
+        elif any(pid not in ("local_r510", "local_downloads", "tmdb", "smart_downloads") for pid in providers):
+            provider_label = "WATCH THROUGH PROVIDER"
+        else:
+            provider_label = "WATCH THROUGH PROVIDER"
+        return [
+            {"id": "watch_local", "label": watch_local_label},
+            {"id": "watch_provider", "label": provider_label},
+            {"id": "request_download", "label": download_label},
+            {"id": "download_quality", "label": f"QUALITY · {self.search_quality.upper()}"},
+            {"id": "mylist", "label": "REMOVE FROM MY LIST" if in_list else "ADD TO MY LIST"},
+            {"id": "like", "label": "LIKED" if vote > 0 else "LIKE"},
+            {"id": "dislike", "label": "DISLIKED" if vote < 0 else "DISLIKE"},
+            {"id": "cast", "label": "CAST"},
+            {"id": "episodes", "label": "VIEW EPISODES" if kind in ("series", "episode") else "SEASONS & EPISODES"},
+            {"id": "back", "label": "BACK"},
+        ]
+
+    def _find_local_raw(self, result: Any) -> Optional[Any]:
+        od = self.ondemand
+        if od is None:
+            return None
+        for movie_id in tuple(_result_get(result, "local_movie_ids", ()) or ()):
+            raw = od.find(str(movie_id))
+            if raw is not None:
+                return raw
+        title_key = _token_search(_result_get(result, "title", ""))
+        series_key = _token_search(_result_get(result, "series", ""))
+        for movie in od.all_media():
+            info = od.info(movie)
+            candidates = {
+                _token_search(getattr(movie, "title", "")),
+                _token_search(info.get("title", "")),
+                _token_search(info.get("series", "")),
+                _token_search(getattr(movie, "series", "")),
+            }
+            if (title_key and title_key in candidates) or (series_key and series_key in candidates):
+                return movie
+        return None
+
+    def _activate_search_result_action(self, action_id: str, result: Any) -> None:
+        key = str(_result_get(result, "key", "") or "")
+        if action_id == "watch_local":
+            raw = self._find_local_raw(result)
+            if raw is None:
+                self._notify("LOCAL FILE NOT FOUND IN CATALOG")
+                return
+            kind = "episode" if str(getattr(raw, "media_kind", "")) == "episode" else "movie"
+            self._open_playback_item(self._media_ui_item(raw, prefix=kind))
+            return
+        if action_id == "watch_provider":
+            providers = tuple(_result_get(result, "providers", ()) or ())
+            url = str(_result_get(result, "watch_url", "") or _result_get(result, "url", "") or "")
+            if url and ("youtube" in providers or str(_result_get(result, "kind", "")) == "youtube"):
+                video_id = str(_result_get(result, "youtube_video_id", "") or "")
+                item = UIItem(
+                    id=f"youtube:{video_id or url}",
+                    title=str(_result_get(result, "title", "YouTube")),
+                    subtitle=str(_result_get(result, "series", "YouTube")),
+                    meta=str(_result_get(result, "runtime", "")),
+                    description=str(_result_get(result, "synopsis", "")),
+                    badge="YOUTUBE", artwork="thumb", kind="youtube", url=url,
+                    duration=str(_result_get(result, "runtime", "")),
+                    extra={"video_id": video_id, "fixture": False},
+                )
+                self._open_youtube_item(item)
+                return
+            self._notify("NO AUTHORIZED PLAYBACK SOURCE FOR THIS RESULT")
+            return
+        if action_id == "request_download":
+            manager = self.downloads
+            if manager is None:
+                self._notify("SMART DOWNLOADS UNAVAILABLE")
+                return
+            if bool(_result_get(result, "downloaded", False)) or tuple(_result_get(result, "local_movie_ids", ()) or ()):
+                self._notify("ALREADY AVAILABLE LOCALLY")
+                return
+            entry = _result_get(result, "download_entry", {}) or {}
+            if not isinstance(entry, Mapping) or not entry:
+                kind = str(_result_get(result, "kind", "movie") or "movie")
+                entry = {
+                    "title": str(_result_get(result, "title", "") or ""),
+                    "media_type": "tv" if kind in ("series", "episode") else "movie",
+                    "series": str(_result_get(result, "series", "") or ""),
+                    "season": int(_result_get(result, "season", 0) or 0),
+                    "episode": int(_result_get(result, "episode", 0) or 0),
+                }
+            try:
+                task = manager.request_download(dict(entry), quality=self.search_quality)
+            except ValueError as exc:
+                self._notify(str(exc).upper()[:140])
+                return
+            if manager.automatic_enabled:
+                manager.start_task(task.task_id)
+                self._notify("AUTOMATIC ACQUISITION STARTED · APPROVED LOCAL SOURCE")
+            else:
+                self._notify(f"DOWNLOAD QUEUED · QUALITY {self.search_quality.upper()} · APPROVAL REQUIRED")
+            self._refresh_search_detail_item(key)
+            return
+        if action_id == "download_quality":
+            options = list(QUALITY_OPTIONS)
+            current = self.search_quality if self.search_quality in options else options[1]
+            self.search_quality = options[(options.index(current) + 1) % len(options)]
+            self._notify(f"DOWNLOAD QUALITY · {self.search_quality.upper()}")
+            self._refresh_search_detail_item(key)
+            return
+        if action_id == "mylist":
+            raw = self._find_local_raw(result)
+            if raw is not None and self.ondemand is not None:
+                active = bool(self.ondemand.toggle_my_list(raw))
+                if active:
+                    self.search_my_list.add(key)
+                else:
+                    self.search_my_list.discard(key)
+                self._notify("ADDED TO MY LIST" if active else "REMOVED FROM MY LIST")
+            else:
+                if key in self.search_my_list:
+                    self.search_my_list.discard(key)
+                    self._notify("REMOVED FROM MY LIST")
+                else:
+                    self.search_my_list.add(key)
+                    self._notify("ADDED TO MY LIST")
+            self._refresh_search_detail_item(key)
+            return
+        if action_id in ("like", "dislike"):
+            target = 1 if action_id == "like" else -1
+            current = int(self.search_votes.get(key, 0) or 0)
+            self.search_votes[key] = 0 if current == target else target
+            self._notify("LIKED" if self.search_votes[key] > 0 else ("DISLIKED" if self.search_votes[key] < 0 else "RATING CLEARED"))
+            self._refresh_search_detail_item(key)
+            return
+        if action_id == "cast":
+            raw = self._find_local_raw(result)
+            if raw is None:
+                self._notify("CAST UNAVAILABLE · NO LOCAL AUTHORIZED SOURCE")
+                return
+            kind = "episode" if str(getattr(raw, "media_kind", "")) == "episode" else "movie"
+            media_item = self._media_ui_item(raw, prefix=kind)
+            self.detail = {"item": media_item}
+            self.detail_action_index = 0
+            self.open_cast_dialog()
+            return
+        if action_id == "episodes":
+            self._search_view_episodes(result)
+            return
+        if action_id == "back":
+            self.back()
+            return
+
+    def _refresh_search_detail_item(self, key: str) -> None:
+        item = self.detail.get("item") if isinstance(self.detail, Mapping) else None
+        if item is None or item.kind != "search_result":
+            return
+        current_key = str((item.extra.get("result_key") if isinstance(item.extra, Mapping) else "") or "")
+        if current_key != key:
+            return
+        for candidate in self.search_items():
+            if str(candidate.extra.get("result_key") or "") == key:
+                self.detail["item"] = candidate
+                break
+
+    def _search_view_episodes(self, result: Any) -> None:
+        od = self.ondemand
+        series = str(_result_get(result, "series", "") or "")
+        if not series and str(_result_get(result, "kind", "")) in ("series", "episode"):
+            series = str(_result_get(result, "title", "") or "")
+        episodes = []
+        if od is not None and series:
+            try:
+                episodes = list(od.episodes_for(series) or [])
+            except Exception:
+                episodes = []
+        raw = self._find_local_raw(result)
+        if not episodes and raw is not None and str(getattr(raw, "media_kind", "")) == "episode":
+            series = str(getattr(raw, "series", "") or series)
+            episodes = list(od.episodes_for(series) or []) if od is not None else []
+        if not episodes:
+            self._notify("NO LOCAL EPISODES AVAILABLE FOR THIS TITLE")
+            return
+        self.detail = {}
+        self.overlay = None
+        self.go_section("series")
+        self.series_query = series
+        rows = self.series_items()
+        self.series_index = 0
+        target = _token_search(series)
+        for index, row in enumerate(rows):
+            if target and target in _token_search(row.title):
+                self.series_index = index
+                break
+        self.series_focus = "episodes"
+        self.episode_index = 0
+        if raw is not None and str(getattr(raw, "media_kind", "")) == "episode":
+            raw_series = str(getattr(raw, "series", "") or series)
+            self.series_query = raw_series
+            rows = self.series_items()
+            for index, row in enumerate(rows):
+                if _token_search(raw_series) in _token_search(row.title) or _token_search(row.title) in _token_search(raw_series):
+                    self.series_index = index
+                    break
+            for index, ep in enumerate(self.series_episode_items()):
+                if str(ep.extra.get("raw").movie_id if hasattr(ep.extra.get("raw"), "movie_id") else "") == str(getattr(raw, "movie_id", "")):
+                    self.episode_index = index
+                    break
+        self.focus_region = "content"
+        self._notify(f"SEASONS & EPISODES · {series.upper()}"[:140])
 
     def downloads_tab_label(self) -> str:
         return dict(SMART_DOWNLOAD_TABS).get(self.downloads_tab, self.downloads_tab.upper())
@@ -1506,6 +1952,7 @@ class PrototypeState:
             "series": self.series_items,
             "ondemand": self.ondemand_items,
             "downloads": self.downloads_items,
+            "search": self.search_items,
             "youtube": self.youtube_items,
             "stories": self.story_items,
             "news": self.news_items,
@@ -1600,6 +2047,13 @@ class PrototypeState:
                 self._save_ondemand_progress(finished=False)
         if self._chromecast_service is not None or self.cast_session.get("active") or self.overlay == "cast":
             self.poll_cast()
+        if self._search_service is not None and self._search_service.revision != self._search_revision_seen:
+            self._search_revision_seen = self._search_service.revision
+            if self.section == "search" and self.overlay is None and self.search_query.strip():
+                count = len(self.search_results())
+                loading = self._search_service.loading
+                self._notify(f"SEARCH · {count} RESULT(S)" + (" · ONLINE SEARCH CONTINUES" if loading else ""))
+                self.build_search_ui_items()
 
     # ---------------------------------------------------------------- navigation
     def next_section(self) -> None:
@@ -1674,6 +2128,12 @@ class PrototypeState:
     def help_hints(self) -> str:
         if self.overlay == "detail":
             return "ARROWS CHOOSE ACTION · ENTER CONFIRM · F FAVORITE · ESC BACK"
+        if self.section == "search":
+            if self.focus_region == "search_tabs":
+                return "LEFT/RIGHT SOURCE FILTER · ENTER APPLY · DOWN RESULTS · UP NAVIGATION"
+            if self.focus_region == "nav":
+                return "LEFT/RIGHT CHOOSE SECTION · ENTER OPEN · DOWN SOURCE FILTERS · TAB REGION"
+            return "UP/DOWN RESULT · ENTER ACTIONS · S SEARCH · LEFT/RIGHT SOURCE · TAB REGION"
         if self.overlay == "keyboard":
             return "MIDDLE NEXT · BOTTOM PREVIOUS · TOP SELECT · TOP LONG CANCEL · TYPE OR ARROWS"
         if self.overlay == "cast":
@@ -1816,6 +2276,11 @@ class PrototypeState:
             self.cycle_focus_region(1 if key in ("next_region", "focus_next") else -1)
             return
 
+        if self.section == "search" and self.overlay is None and (
+            key.startswith("digit:") or (len(key) == 1 and key.isdigit())
+        ):
+            # Search entry and the universal search page never tune channels.
+            return
         if key.startswith("digit:") or (len(key) == 1 and key.isdigit()):
             digit = key.split(":", 1)[-1]
             self._press_digit(digit)
@@ -1877,6 +2342,7 @@ class PrototypeState:
             "prev_section": self.prev_section,
             "backtab": self.prev_section,
             "search": self.open_keyboard_for_section,
+            "universal_search": self.open_universal_search,
             "slash": self.open_keyboard_for_section,
             "channel_up": lambda: self._channel_step(1),
             "channel_down": lambda: self._channel_step(-1),
@@ -2165,6 +2631,9 @@ class PrototypeState:
             if self.section == "downloads":
                 self.focus_region = "downloads_tabs"
                 return
+        if region == "search_tabs" and self.section == "search":
+            self.focus_region = "search_tabs"
+            return
         if region == "search" and self.section in ("movies", "ondemand"):
             self.bar_focus_index = self.catalog_bar_index("search")
             self.focus_region = "search"
@@ -2204,6 +2673,8 @@ class PrototypeState:
             return ["content"]
         if self.section in ("movies", "ondemand"):
             return ["nav", "filters", "search", "content"]
+        if self.section == "search":
+            return ["nav", "search_tabs", "content"]
         if self.section == "youtube":
             return ["nav", "filters", "content"]
         if self.section == "downloads":
@@ -2248,6 +2719,8 @@ class PrototypeState:
             return self.setting_index <= 0
         if self.section == "downloads":
             return self.focus.get("downloads", 0) <= 0
+        if self.section == "search":
+            return self.focus_index("search") <= 0
         return self.focus_index() <= 0
 
     def move_focus(self, direction: str) -> None:
@@ -2255,6 +2728,39 @@ class PrototypeState:
         if self.overlay is not None or direction not in ("up", "down", "left", "right"):
             return
         section = self.section
+        if section == "search":
+            if self.focus_region == "search_tabs":
+                if direction in ("left", "right"):
+                    self.cycle_search_source(-1 if direction == "left" else 1)
+                elif direction == "up":
+                    self._enter_focus_region("nav")
+                elif direction == "down":
+                    self.focus_region = "content"
+                return
+            if self.focus_region == "nav":
+                keys = [key for key, _label in SECTIONS]
+                if direction in ("left", "right") and keys:
+                    delta = -1 if direction == "left" else 1
+                    self.nav_index = _clamp(self.nav_index + delta, 0, len(keys))
+                    if self.nav_index >= len(keys):
+                        self._notify("CAST · OPEN CAST DEVICES")
+                    else:
+                        self._notify(f"SECTION · {SECTION_LABELS[keys[self.nav_index]]}")
+                elif direction == "down":
+                    self._enter_focus_region("search_tabs")
+                return
+            items = self.search_items()
+            if direction in ("left", "right"):
+                self.cycle_search_source(-1 if direction == "left" else 1)
+            elif direction == "up":
+                if not items or self.focus_index("search") <= 0:
+                    self.focus_region = "search_tabs"
+                else:
+                    self.focus["search"] = self.focus_index("search") - 1
+            elif direction == "down":
+                if items and self.focus_index("search") < len(items) - 1:
+                    self.focus["search"] = self.focus_index("search") + 1
+            return
         if self.focus_region == "nav":
             keys = [key for key, _label in SECTIONS]
             if direction in ("left", "right") and keys:
@@ -2271,6 +2777,8 @@ class PrototypeState:
                     self._enter_focus_region("filters")
                 elif section == "downloads":
                     self._enter_focus_region("downloads_tabs")
+                elif section == "search":
+                    self._enter_focus_region("search_tabs")
                 elif section == "settings":
                     self._enter_focus_region("settings")
                 else:
@@ -2354,6 +2862,8 @@ class PrototypeState:
                 self._enter_focus_region("filters")
             elif section == "youtube":
                 self._enter_focus_region("filters")
+            elif section == "search":
+                self._enter_focus_region("search_tabs")
             else:
                 self._enter_focus_region("nav")
             return
@@ -2546,6 +3056,16 @@ class PrototypeState:
         if self.focus_region == "nav":
             self._activate_nav()
             return
+        if self.section == "search":
+            if self.focus_region == "search_tabs":
+                self._notify(f"SOURCE · {self.search_source_label()}")
+                return
+            items = self.search_items()
+            if items:
+                self.open_detail(items[self.focus_index("search")])
+            else:
+                self._notify("NO SEARCH RESULTS · PRESS S TO SEARCH")
+            return
         if self.section in ("movies", "ondemand") and self.focus_region in ("filters", "search"):
             self._activate_filter_bar()
             return
@@ -2628,6 +3148,10 @@ class PrototypeState:
             if self.section == "downloads" and self.focus_region in ("downloads_tabs", "downloads_actions"):
                 self.focus_region = "downloads_rows"
                 self._notify("BACK TO DOWNLOAD LIST")
+                return
+            if self.section == "search" and self.focus_region == "search_tabs":
+                self.focus_region = "content"
+                self._notify("BACK TO SEARCH RESULTS")
                 return
         if self.overlay == "keyboard":
             return_to_cast = self._keyboard_return_overlay == "cast"
@@ -2769,6 +3293,10 @@ class PrototypeState:
         item = self.detail.get("item") if isinstance(self.detail, Mapping) else None
         if item is None:
             return []
+        if item.kind == "search_result" or (isinstance(item.extra, Mapping) and item.extra.get("search_result")):
+            result = item.extra.get("result") if isinstance(item.extra, Mapping) else None
+            if result is not None:
+                return self.search_result_actions(result)
         raw = item.extra.get("raw") if isinstance(item.extra, Mapping) else None
         od = self.ondemand
         resume = float(od.resume_position(raw)) if raw is not None and od is not None else 0.0
@@ -2794,6 +3322,11 @@ class PrototypeState:
         if item is None or not actions:
             return
         action = actions[_clamp(self.detail_action_index, 0, len(actions) - 1)]
+        if item.kind == "search_result" or (isinstance(item.extra, Mapping) and item.extra.get("search_result")):
+            result = item.extra.get("result") if isinstance(item.extra, Mapping) else None
+            if result is not None:
+                self._activate_search_result_action(str(action.get("id") or ""), result)
+                return
         raw = item.extra.get("raw") if isinstance(item.extra, Mapping) else None
         od = self.ondemand
         action_id = action.get("id")
@@ -2829,8 +3362,8 @@ class PrototypeState:
             self._activate_detail_action()
         elif key == "favorite":
             self.toggle_favorite()
-        elif key == "search":
-            self.open_keyboard_for_section()
+        elif key in ("search", "universal_search"):
+            self.open_universal_search()
         elif key == "home":
             self.home()
         elif key == "guide":
@@ -2936,6 +3469,10 @@ class PrototypeState:
             "guide_filter_key": self.guide_filter_key,
             "guide_focus_zone": self.guide_focus_zone,
             "guide_index": self.guide_index,
+            "search_query": self.search_query,
+            "search_source": self.search_source,
+            "search_index": int(self.focus.get("search", 0)),
+            "search_quality": self.search_quality,
         }
 
     def _restore_browse_context(self, had_detail: bool = False) -> None:
@@ -2959,6 +3496,10 @@ class PrototypeState:
             self.guide_filter_key = str(ctx.get("guide_filter_key") or self.guide_filter_key)
             self.guide_focus_zone = str(ctx.get("guide_focus_zone") or self.guide_focus_zone)
             self.guide_index = int(ctx.get("guide_index", self.guide_index) or 0)
+            self.search_query = str(ctx.get("search_query", self.search_query) or "")
+            self.search_source = str(ctx.get("search_source", self.search_source) or "all")
+            self.search_quality = str(ctx.get("search_quality", self.search_quality) or "1080p")
+            self.focus["search"] = int(ctx.get("search_index", self.focus.get("search", 0)) or 0)
         elif not had_detail:
             self.detail = {}
         self.overlay = "detail" if had_detail else None
@@ -4729,6 +5270,7 @@ class PrototypeState:
             "movies": "movies",
             "series": "series",
             "ondemand": "ondemand",
+            "search": "universal",
         }.get(self.section, "youtube")
         self.open_keyboard(target)
 
@@ -4739,6 +5281,7 @@ class PrototypeState:
             "movies": "SEARCH MOVIES",
             "series": "SEARCH TV SERIES",
             "ondemand": "SEARCH ON DEMAND",
+            "universal": "SEARCH EVERYTHING",
             "cast_manual": "ADD CHROMECAST IP",
         }.get(target, "SEARCH")
         existing = {
@@ -4747,6 +5290,7 @@ class PrototypeState:
             "movies": self.library_query,
             "series": self.series_query,
             "ondemand": self.library_query,
+            "universal": self.search_query,
             "cast_manual": "",
         }.get(target, "")
         self._keyboard_return_overlay = self.overlay if self.overlay == "cast" else None
@@ -4856,6 +5400,13 @@ class PrototypeState:
             self.add_manual_cast_device(query)
             return
         self.overlay = None
+        if target == "universal":
+            self.section = "search"
+            self._sync_section_focus()
+            self.focus_region = "content"
+            self.universal_search(query)
+            self._notify(f"SEARCHING ALL SOURCES: {query or 'EMPTY'}"[:140])
+            return
         if target == "youtube":
             self.yt_query = query
             self.yt_tab = 0

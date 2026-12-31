@@ -1,5 +1,83 @@
 # MattFlix — Development Handoff (Latest)
 
+## Feature — Universal media search (2026-12-30)
+
+- Worktree `/home/matt/CatFlix-midnight-elite`, branch
+  `feature/mattflix-v2.7-midnight-elite`. Previous input-routing commit
+  `08255d4` and all earlier navigation/playback/Chromecast/Smart Downloads work
+  were preserved. No deploy, `main` merge, R510 write, USB driver or Bluetooth
+  change was made.
+- New `universal_search.py` provides one multi-provider search service:
+  - Providers: existing read-only R510 media catalog (`local_r510`), locally
+    downloaded files (`local_downloads`), YouTube (`youtube`, using the existing
+    `YouTubeService`), TMDB discovery (`tmdb`, using the existing private
+    TMDB credentials/cache), Smart Downloads catalog and queue
+    (`smart_downloads`), and a guarded MovieBox adapter (`moviebox`).
+  - Local providers run synchronously and return immediately; online providers
+    run in daemon threads and merge into the same result list as they finish.
+    Provider failures are reported honestly in status text and never crash.
+  - Duplicate groups merge by provider identifier (TMDB/video id) or normalized
+    title and year; kinds stay distinct: movie, series, episode and YouTube
+    video. Results carry poster, synopsis, rating, year, runtime, available
+    qualities, provider list, downloaded badge, resume position and
+    local/remote identifiers.
+  - Local playback is preferred whenever a matching local catalog item exists.
+    No media file is executed; downloaded filenames are validated as safe,
+    complete, regular, non-symlink media files only.
+- MovieBox finding: public review found no documented MovieBox API and found
+  that the MovieBox name refers to multiple/ambiguous services, with public
+  reports describing it as an unlicensed streaming network. No undocumented
+  endpoint, scraping or access-control bypass was added. The adapter returns an
+  honest unavailable status unless the owner supplies the exact authorized
+  service URL/API configuration (`CATFLIX_MOVIEBOX_API_URL` plus
+  `CATFLIX_MOVIEBOX_AUTHORIZED=1`); even then it reports that no documented
+  adapter schema was supplied instead of guessing.
+- State/UI integration (`v27_state.py`, `v27_qt.py`):
+  - Added a `SEARCH` section to the always-visible global navigation and a
+    universal search page. `S` from Live/other non-scoped screens opens the
+    page with the shared on-screen keyboard; existing section-scoped search in
+    Movies/On Demand/Series/YouTube keeps its old shortcut behavior.
+  - Source filter tabs (`ALL SOURCES`, `R510 LIBRARY`, `DOWNLOADED`, `YOUTUBE`,
+    `MOVIEBOX`, `TMDB`, `SMART DOWNLOADS`) are keyboard, mouse and Spotlight
+    reachable with the existing spatial focus system. Results and source
+    selection and scroll position are restored after playback.
+  - Result action menu (existing detail overlay, wrapped for ten actions):
+    Watch Locally/Resume, Watch Through Provider, Request Download, Download
+    Quality (`720p`/`1080p`/`4k`), My List, Like, Dislike, Cast, Seasons &
+    Episodes and Back.
+  - Smart Downloads integration sends unavailable titles to the existing
+    approval queue with the selected quality, blocks duplicates/already-local
+    titles through the existing manager, shows queue status/progress, preserves
+    approval mode, storage/bandwidth/schedule restrictions, and refreshes the
+    catalog through the existing verified-import callback. No DRM or provider
+    restriction is bypassed.
+  - Search page and text entry consume keys and digits so search never triggers
+    channel tuning. Physical keyboard, mouse clicks/hover, on-screen keyboard
+    and passive Spotlight routing use the existing focus/input pipeline.
+- Tests: added `tests/test_v27_universal_search.py` (8 tests) covering filename
+  validation/grouping, immediate local + downloaded results, YouTube/TMDB/Smart
+  Downloads grouping and kinds, MovieBox unavailable status, approval-only
+  download request/quality/duplicates/My List/ratings/honest actions, watch
+  local resume/episodes/restore after playback, source tabs/no channel tuning,
+  and Qt S/physical typing/mouse source/result/action clicks.
+- Focused suites (`test_v27_universal_search`, input routing, playback
+  navigation, spatial navigation, mouse Qt, remote state/Qt, program metadata,
+  ondemand, smart downloads, native playback): **134 tests OK**.
+- Full isolated regression (private HOME/XDG/TMP/runtime and private Xvfb,
+  without forcing the global live-source hook): **853 tests ran**; all 8 new
+  universal-search tests and all affected v27/spatial/mouse/guide/remote/
+  ondemand/Smart Downloads/Chromecast/native-playback suites passed. The only
+  4 failures were the known load-sensitive untouched baseline PTY cold-frame
+  subcases in `test_black_background_pty` (`cinema`, `cinema_classics`,
+  `cinema_documentary`, `cinema_shorts`), matching the previously recorded
+  timing-flaky list; no search or navigation regression appeared. The existing
+  network-bound channel sweep
+  (`test_navigation_v24.CircularNavigationTests.test_every_registered_channel_tunes_by_number_and_in_guide`)
+  was excluded from the full run per baseline practice and passed separately
+  with `CATFLIX_LIVE_TEST_SOURCE=1` (**1 test OK**).
+- Not validated physically: no production display/real Spotlight/real MPV
+  physical acceptance was performed for this feature; no production deploy.
+
 ## Release blocker fix — Contextual input routing and Spotlight/mouse validation (2026-12-30)
 
 - Worktree `/home/matt/CatFlix-midnight-elite`, branch
