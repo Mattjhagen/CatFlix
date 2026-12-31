@@ -210,18 +210,34 @@ _DISPLAY_TITLE_ID_RE = re.compile(r"(?<!\d)\d{4,}(?!\d)")
 
 def _clean_title(value: str) -> str:
     text = _CONTROL_RE.sub("", str(value or ""))
+    # Original filenames use private-use glyphs for punctuation such as colons.
+    text = re.sub(r"[\uf020-\uf0ff]", "'", text)
     # Remove a trailing file extension before separator normalization.
     text = re.sub(r"\.[A-Za-z0-9]{2,4}$", "", text.strip())
+    # Drop common release-site tags before dots become separators.
+    text = re.sub(r"(?i)\s*[-_.]?\s*(?:yts(?:\.mx)?|yify|rarbg|eztv|ettv|tgx)\b.*$", " ", text)
     text = text.replace(".", " ").replace("_", " ")
     # Drop technical filename/release clutter from fallback titles while keeping
     # the original media path intact elsewhere.
     # Keep a parenthetical year such as "(2021)" before stripping numeric ids.
     text = re.sub(r"[\[\(](?!\s*(?:19|20)\d{2}\s*[\]\)]).*?[\]\)]", " ", text)
+    had_release_tag = bool(_DISPLAY_TITLE_JUNK_RE.search(text))
     text = _DISPLAY_TITLE_JUNK_RE.sub(" ", text)
-    # Four-digit years are not media ids; only longer numeric ids are stripped.
+    # Remove a dangling release-group suffix left after a codec tag.
+    text = re.sub(r"(?<=\s)-\s*[A-Za-z0-9]{2,20}\s*$", " ", text)
+    # Four-digit years are title text; longer numeric ids are media identifiers.
     text = re.sub(r"(?<![\d.])\d{5,}(?![\d.])", " ", text)
+    # Remove a provider id between the title and an episode marker.
+    text = re.sub(r"\s+\d{1,6}(?=\s+S\d+E\d+)\b", " ", text)
+    # R510 filenames also carry a short numeric id such as "_2924_".
+    provider_id = re.search(r"\s+(\d{3,7})\s*$", text)
+    if provider_id:
+        number = provider_id.group(1)
+        looks_like_year = len(number) == 4 and 1900 <= int(number) <= 2030
+        if len(number) >= 5 or int(number) > 2100 or (had_release_tag and not looks_like_year):
+            text = text[:provider_id.start()]
     text = " ".join(text.replace("\r", " ").replace("\n", " ").split())
-    text = re.sub(r"\s*-\s*$", "", text).strip()
+    text = re.sub(r"\s*[-|]\s*$", "", text).strip()
     text = re.sub(r"\s{2,}", " ", text)
     return text[:120]
 
@@ -2545,15 +2561,18 @@ class CinemaScheduleProvider:
         from schedule import Program
 
         movie = slot.movie
+        clean_movie_title = _clean_title(str(getattr(movie, "title", "") or "")) or "Untitled"
         next_text = ""
         if upcoming:
             nxt = upcoming[0]
-            next_text = f" Upcoming: {nxt.movie.title} at {_clock(nxt.start_ts)}."
+            next_title = _clean_title(str(getattr(nxt.movie, "title", "") or "")) or "Untitled"
+            next_text = f" Upcoming: {next_title} at {_clock(nxt.start_ts)}."
         prefix = "Program" if linear else "Movie"
         kind_text = ""
         if getattr(movie, "media_kind", "") == "episode" and getattr(movie, "series", ""):
+            clean_series = _clean_title(str(getattr(movie, "series", "") or "")) or "Series"
             kind_text = (
-                f" Series: {movie.series} S{int(movie.season or 0):02d}"
+                f" Series: {clean_series} S{int(movie.season or 0):02d}"
                 f"E{int(movie.episode or 0):02d}."
             )
         genres = [
@@ -2562,14 +2581,14 @@ class CinemaScheduleProvider:
         ]
         genre_text = f" Verified genres: {', '.join(genres[:4])}." if linear and genres else ""
         description = (
-            f"{prefix}: {movie.title}.{kind_text} Airing {_clock(slot.start_ts)} - {_clock(slot.feature_end_ts)} "
+            f"{prefix}: {clean_movie_title}.{kind_text} Airing {_clock(slot.start_ts)} - {_clock(slot.feature_end_ts)} "
             f"({_duration_minutes(slot.feature_end_ts - slot.start_ts)} min).{genre_text} "
             "A 30-second original station ident, upcoming-program introduction and intermission follow."
             f"{next_text}"
         )
         return Program(
             channel_key=key,
-            title=movie.title,
+            title=clean_movie_title,
             description=description,
             duration_minutes=_duration_minutes(slot.end_ts - slot.start_ts),
             actual=True,

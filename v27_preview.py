@@ -178,6 +178,12 @@ class NativeGuidePreview:
         self._ondemand_mount: Any = None
         self._ondemand_mount_key = ""
         self._ondemand_mount_lock = threading.Lock()
+        self._mount_attempt_lock = threading.Lock()
+        self._mount_failures = 0
+        self._mount_retry_after = 0.0
+        self._mount_retry_key = ""
+        self._mount_error = ""
+        self._failure_counts: Dict[str, int] = {}
         self._resolve_thread: Optional[threading.Thread] = None
         self._settings_store: Any = None
         self.settings: Any = None
@@ -198,6 +204,10 @@ class NativeGuidePreview:
     @property
     def mode(self) -> str:
         return str(getattr(self.settings, "guide_preview_mode", "live_muted") or "live_muted")
+
+    @property
+    def status_text(self) -> str:
+        return str(self.surface._status or self._last_status or "")
 
     def _save_mode(self, value: str) -> None:
         if self.settings is not None:
@@ -283,6 +293,22 @@ class NativeGuidePreview:
             self.session.set_muted(self.mode != "live_audio")
         self._set_status({"off": "Preview off", "live_muted": "Preview muted", "live_audio": "Preview audio on"}[self.mode])
 
+    def toggle_enabled(self) -> bool:
+        """Switch live preview off or back on (muted) for the Guide action."""
+        if self.mode == "off":
+            self._save_mode("live_muted")
+            self.state.guide_preview_enabled = True
+            self.state.guide_preview_audio = False
+            self._set_status("Live preview on")
+            return True
+        self._save_mode("off")
+        self.state.guide_preview_enabled = False
+        self.state.guide_preview_audio = False
+        self._stop_player()
+        self.surface.set_status("Live preview is off")
+        self._set_status("Preview off")
+        return False
+
     def _set_status(self, value: str) -> None:
         self._last_status = str(value)
         if self.surface.isVisible() and self.session is None and self.surface._mode != "ascii":
@@ -315,56 +341,139 @@ class NativeGuidePreview:
             except Exception:
                 pass
 
-    def _ondemand_local_path(self, movie: Any, service: Any) -> str:
-        source = str(getattr(movie, "source", "") or "")
-        path = str(getattr(movie, "path", "") or "")
-        if source == "local":
-            return path if path and os.path.isfile(path) else ""
-        if source != "ssh":
-            return ""
-        cinema = getattr(self.state, "_cinema", None)
-        library = getattr(cinema, "library", None) if cinema is not None else None
-        if library is None:
-            return ""
-        try:
-            library.validate_remote_path(path)
-        except Exception:
-            return ""
+    def _preview_mount(self, library: Any, generation: int = 0) -> Any:
         host = str(getattr(getattr(library, "ssh_client", None), "host", "") or "r510")
         root = str(getattr(library, "remote_root", "") or "/srv/storage/MBMovies/MBDownload")
         mount_key = f"{host}:{root}"
         with self._ondemand_mount_lock:
             mount = self._ondemand_mount
-            if mount is None or self._ondemand_mount_key != mount_key:
-                old = mount
-                mount = None
-            else:
-                old = None
-        if old is not None:
-            try:
-                old.unmount()
-            except Exception:
-                pass
-        if mount is None:
+            if mount is not None and self._ondemand_mount_key == mount_key:
+                try:
+                    if mount.is_mounted():
+                        self._mount_error = ""
+                        return mount
+                except Exception:
+                    pass
+        with self._mount_attempt_lock:
+            if generation and generation != self.generation:
+                return None
+            now = time.monotonic()
+            with self._ondemand_mount_lock:
+                mount = self._ondemand_mount
+                if mount is not None and self._ondemand_mount_key == mount_key:
+                    try:
+                        if mount.is_mounted():
+                            self._mount_error = ""
+                            return mount
+                    except Exception:
+                        pass
+                    old = mount
+                    self._ondemand_mount = None
+                    self._ondemand_mount_key = ""
+                else:
+                    old = mount if mount is not None else None
+                    if old is not None:
+                        self._ondemand_mount = None
+                        self._ondemand_mount_key = ""
+            if old is not None:
+                try:
+                    old.unmount()
+                except Exception:
+                    pass
+            if self._mount_retry_key == mount_key and now < self._mount_retry_after:
+                self._mount_error = "R510 library unavailable"
+                return None
             from playback import SshfsMount
 
-            candidate = SshfsMount(host, root)
+            try:
+                timeout = max(1.0, float(os.environ.get("CATFLIX_PREVIEW_MOUNT_TIMEOUT", "8") or 8.0))
+            except (TypeError, ValueError):
+                timeout = 8.0
+            candidate = SshfsMount(host, root, timeout=timeout)
             mounted = candidate.mount()
             if not mounted:
-                return ""
+                delay = (2.0, 4.0, 8.0, 15.0)[min(self._mount_failures, 3)]
+                self._mount_failures += 1
+                self._mount_retry_key = mount_key
+                self._mount_retry_after = time.monotonic() + delay
+                self._mount_error = str(getattr(candidate, "error", "") or "R510 library unavailable")
+                return None
             with self._ondemand_mount_lock:
                 self._ondemand_mount = candidate
                 self._ondemand_mount_key = mount_key
-            mount = candidate
+            self._mount_failures = 0
+            self._mount_retry_after = 0.0
+            self._mount_retry_key = ""
+            self._mount_error = ""
+            return candidate
+
+    @staticmethod
+    def _bounded_isfile(path: str, timeout: float = 2.0) -> bool:
+        if not path:
+            return False
+        try:
+            if os.path.isfile(path):
+                return True
+        except OSError:
+            return False
+        # A stale FUSE path can block in the kernel.  Probe it in a daemon
+        # thread so the guide selection remains cancellable and responsive.
+        result: Dict[str, bool] = {}
+        done = threading.Event()
+
+        def probe() -> None:
+            try:
+                result["ok"] = bool(os.path.isfile(path))
+            except Exception:
+                result["ok"] = False
+            finally:
+                done.set()
+
+        threading.Thread(target=probe, name="mattflix-preview-stat", daemon=True).start()
+        done.wait(max(0.2, float(timeout)))
+        return bool(result.get("ok", False))
+
+    def _preview_local_path(self, movie: Any, service: Any, generation: int = 0) -> Tuple[str, str]:
+        """Resolve actual media through the same read-only mount as On Demand."""
+        source = str(getattr(movie, "source", "") or "")
+        path = str(getattr(movie, "path", "") or "")
+        if source == "local":
+            if path and os.path.isfile(path):
+                return path, ""
+            return "", "Title file is unavailable right now"
+        if source != "ssh":
+            return "", "Title file is unavailable right now"
+        cinema = getattr(self.state, "_cinema", None)
+        library = getattr(cinema, "library", None) if cinema is not None else None
+        if library is None:
+            return "", "R510 library unavailable"
+        try:
+            library.validate_remote_path(path)
+        except Exception:
+            return "", "Remote path rejected"
+        mount = self._preview_mount(library, generation)
+        if mount is None:
+            reason = self._mount_error or "R510 library unavailable"
+            if "SSHFS" in reason.upper() or "MOUNT" in reason.upper() or "R510" in reason.upper():
+                reason = "R510 library unavailable"
+            return "", reason
         resolve = getattr(service, "resolve_local_path", None)
         try:
             if callable(resolve):
-                return str(resolve(movie, mount) or "")
-            return str(mount.local_path(path) or "")
+                resolved = str(resolve(movie, mount) or "")
+            else:
+                resolved = str(mount.local_path(path) or "")
         except Exception:
-            return ""
+            return "", "Remote path rejected"
+        if not resolved or not self._bounded_isfile(resolved):
+            return "", "Title file is unavailable right now"
+        return resolved, ""
 
-    def _resolve_ondemand(self, key: str, start_over: bool) -> Dict[str, Any]:
+    def _ondemand_local_path(self, movie: Any, service: Any) -> str:
+        path, _reason = self._preview_local_path(movie, service, 0)
+        return path
+
+    def _resolve_ondemand(self, key: str, start_over: bool, generation: int = 0) -> Dict[str, Any]:
         movie_id = key.split(":", 1)[1]
         service = getattr(self.state, "ondemand", None)
         if service is None:
@@ -372,9 +481,9 @@ class NativeGuidePreview:
         movie = service.find(movie_id)
         if movie is None:
             return {"status": "Title is not in the catalog"}
-        path = self._ondemand_local_path(movie, service)
-        if not path or not os.path.isfile(path):
-            return {"status": "Title file is unavailable right now"}
+        path, reason = self._preview_local_path(movie, service, generation)
+        if not path:
+            return {"status": "Title file unavailable · " + (reason or "please retry")}
         from playback import PlaybackMedia
 
         info = service.info(movie)
@@ -392,11 +501,15 @@ class NativeGuidePreview:
         force: bool = False,
     ) -> None:
         if not visible or (self.mode == "off" and not force):
-            self.engaged = False if not visible else self.engaged
+            self.engaged = False
             self.surface.hide()
-            if not visible:
-                self._stop_player()
-                self.target_key = ""
+            self._stop_player()
+            self.surface.set_channel(None)
+            self.generation += 1
+            self.pending = False
+            self.pending_key = ""
+            self.target_key = ""
+            self.surface.set_status("Live preview is off" if self.mode == "off" else "Preview hidden")
             return
         self.engaged = True
         if rect is not None:
@@ -404,23 +517,39 @@ class NativeGuidePreview:
         self.surface.show()
         self._drain_results()
 
-        if key and (key != self.target_key or round(float(program_start)) != round(self.target_program_start)):
-            previous_key = self.target_key
-            if previous_key and key != previous_key:
-                # A new selection is obsolete work for the old decoder. Close
-                # it and repaint a clean status immediately, then wait the
-                # 800 ms dwell before starting the new player.
+        key_changed = bool(key and key != self.target_key)
+        start_changed = bool(
+            key and program_start and self.target_program_start
+            and round(float(program_start)) != round(self.target_program_start)
+        )
+        if key_changed or start_changed:
+            if self.target_key:
+                # A new selection is obsolete work for the old decoder. Cancel
+                # its pending request, close the decoder, and wait the 800 ms
+                # dwell before starting the new player.
+                self.generation += 1
+                self.pending = False
+                self.pending_key = ""
                 self._stop_player()
                 self.surface.set_channel(None)
-                self.surface.set_status("Tuning selected channel…")
+                self.surface.set_status("Loading preview…")
                 self.surface.repaint()
+            if key_changed:
+                self._failure_counts.pop(key, None)
+                self.failed_key = ""
             self.target_key = key
             self.target_program_start = float(program_start or 0.0)
             self.target_program_end = float(program_end or 0.0)
             self.changed_at = time.monotonic()
-            self.failed_key = ""
             self._start_over = bool(getattr(self.state, "guide_start_over", False))
             self.state.guide_start_over = False
+        elif key and self.target_key == key:
+            # Entering fullscreen passes 0/0; keep the existing guide program
+            # window so preview -> fullscreen reuses the same decoder.
+            if not self.target_program_start and program_start:
+                self.target_program_start = float(program_start)
+            if not self.target_program_end and program_end:
+                self.target_program_end = float(program_end)
 
         if key and bool(getattr(self.state, "guide_start_over", False)):
             self._start_over = True
@@ -434,15 +563,17 @@ class NativeGuidePreview:
         is_future = bool(program_start and float(program_start) > time.time() + 1.0)
         if is_future and time.monotonic() - self.changed_at >= 0.8:
             self._stop_player()
-            start_label = time.strftime("%I:%M %p", time.localtime(float(program_start))).lstrip("0")
-            self._fail(key, f"Upcoming program · starts at {start_label}")
-            self.retry_after = float(program_start)
+            if self.failed_key != key or self.surface._status == "Loading preview…":
+                start_label = time.strftime("%I:%M %p", time.localtime(float(program_start))).lstrip("0")
+                self._fail(key, f"Upcoming program · starts at {start_label}")
+            self.retry_after = time.monotonic() + max(1.0, min(30.0, float(program_start) - time.time() + 0.5))
             return
         if program_end and float(program_end) < time.time() - 1.0 and not self._start_over:
             if time.monotonic() - self.changed_at >= 0.8:
                 self._stop_player()
-                self._fail(key, "Program has ended")
-                self.retry_after = time.time() + 30.0
+                if self.failed_key != key or self.surface._status == "Loading preview…":
+                    self._fail(key, "Program has ended")
+                self.retry_after = time.monotonic() + 30.0
             return
 
         if self.session is not None:
@@ -475,10 +606,11 @@ class NativeGuidePreview:
                 generation, key, result = self.results.get_nowait()
             except queue.Empty:
                 return
+            if generation != self.generation or key != self.target_key:
+                # A stale request must not clear the newer target's pending state.
+                continue
             self.pending = False
             self.pending_key = ""
-            if generation != self.generation or key != self.target_key:
-                continue
             if result.get("kind") == "ascii":
                 self._stop_player()
                 self.surface.set_channel(result.get("channel"))
@@ -494,8 +626,11 @@ class NativeGuidePreview:
             self._launch_player(key, media)
 
     def _fail(self, key: str, message: str) -> None:
+        count = self._failure_counts.get(key, 0) + 1
+        self._failure_counts[key] = count
+        delay = (2.0, 4.0, 8.0, 15.0)[min(count - 1, 3)]
         self.failed_key = key
-        self.retry_after = time.monotonic() + 15.0
+        self.retry_after = time.monotonic() + delay
         self.surface.set_status(message)
 
     def _start_target(self, key: str, start_over: bool) -> None:
@@ -503,7 +638,7 @@ class NativeGuidePreview:
             return
         self._stop_player()
         self.surface.set_channel(None)
-        self.surface.set_status("Tuning selected channel…")
+        self.surface.set_status("Loading preview…")
         self.pending = True
         self.pending_key = key
         self.generation += 1
@@ -519,7 +654,7 @@ class NativeGuidePreview:
 
     def _resolve_worker(self, generation: int, key: str, start_over: bool) -> None:
         try:
-            result = self._resolve(key, start_over)
+            result = self._resolve(key, start_over, generation)
         except Exception:
             result = {"status": "Preview unavailable"}
         self.results.put((generation, key, result))
@@ -560,11 +695,11 @@ class NativeGuidePreview:
             raise RuntimeError(result["error"])
         return result.get("path")
 
-    def _resolve(self, key: str, start_over: bool) -> Dict[str, Any]:
+    def _resolve(self, key: str, start_over: bool, generation: int = 0) -> Dict[str, Any]:
         import channels
 
         if str(key).startswith("ondemand:"):
-            return self._resolve_ondemand(key, start_over)
+            return self._resolve_ondemand(key, start_over, generation)
         from channels import CINEMA_KEYS, LIVE_KEYS
         if key in LIVE_KEYS:
             from live_sources import resolve_channel_sources
@@ -595,17 +730,23 @@ class NativeGuidePreview:
             duration = float(getattr(movie, "effective_duration", 0.0) or 0.0)
             if not start_over and duration > 0 and position >= duration:
                 return {"status": "Scheduled intermission"}
-            try:
-                path = self._bounded_materialize(service, movie)
-            except Exception as exc:
-                reason = str(exc or type(exc).__name__).replace("\n", " ").strip()
+            path, reason = self._preview_local_path(movie, service, generation)
+            if not path:
+                reason = reason or "please retry"
                 return {"status": f"Scheduled program unavailable · {reason}"[:110]}
-            if not path or not os.path.isfile(path):
-                return {"status": "Scheduled program unavailable"}
             from playback import PlaybackMedia
 
+            title = str(getattr(movie, "title", "Program"))
+            try:
+                from cinema import clean_display_title
+
+                cleaned = clean_display_title(title)
+                if cleaned:
+                    title = cleaned
+            except Exception:
+                pass
             return {"media": PlaybackMedia(
-                kind="movie", title=str(getattr(movie, "title", "Program")),
+                kind="movie", title=title,
                 source=str(path), start_position=position, duration=duration,
                 movie_id=str(getattr(movie, "movie_id", "")),
                 channel_key=key, schedule_key=key,
@@ -643,5 +784,6 @@ class NativeGuidePreview:
         self.session = session
         self.session_key = key
         self.failed_key = ""
+        self._failure_counts.pop(key, None)
         self.surface.set_video()
 

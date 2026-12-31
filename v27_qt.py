@@ -107,6 +107,112 @@ def guide_layout_metrics(row_count: int, body_height: float, view_height: float)
     return target_row_h, visible, row_h
 
 
+def guide_progress_timing(
+    start_ts: float, end_ts: float, now: float, *, enabled: bool = True,
+) -> Tuple[float, int, int]:
+    """Return progress fraction, remaining whole minutes, and total minutes.
+
+    Progress and the remaining-time label come from the same program window so
+    they always agree.  Remaining minutes round up until the boundary.
+    """
+    start = float(start_ts or 0.0)
+    end = float(end_ts or 0.0)
+    now_ts = float(now or 0.0)
+    if end <= start:
+        return 0.0, 0, 1
+    duration_min = max(1, int(round((end - start) / 60.0)))
+    if not enabled or now_ts >= end:
+        return (1.0 if now_ts >= end else 0.0), 0, duration_min
+    remaining = max(0, int(math.ceil(max(0.0, end - now_ts) / 60.0)))
+    if now_ts <= start:
+        return 0.0, remaining, duration_min
+    fraction = max(0.0, min(1.0, (now_ts - start) / max(1.0, end - start)))
+    return fraction, remaining, duration_min
+
+
+def guide_info_layout(
+    info: QRectF,
+    action_count: int,
+    *,
+    has_details: bool = False,
+    has_source: bool = False,
+) -> Dict[str, Any]:
+    """Lay out the guide details column without overlapping rectangles.
+
+    Optional metadata lines are hidden first on short windows.  The synopsis
+    and title are clipped to their own rectangles, and the action buttons keep
+    a reserved footer area below all program text.
+    """
+    cols = 3 if int(action_count) > 4 else 2
+    rows = max(1, (max(1, int(action_count)) + cols - 1) // cols)
+    button_h = 34.0
+    button_gap_y = 7.0
+    buttons_y = info.bottom() - 10.0 - (rows * button_h + (rows - 1) * button_gap_y)
+    left = info.left() + 14.0
+    width = max(40.0, info.width() - 28.0)
+    top = info.top() + 12.0
+    bottom = max(top + 80.0, buttons_y - 10.0)
+    available = max(80.0, bottom - top)
+    content_w = max(40.0, info.width() - 24.0)
+    title_h = max(26.0, min(44.0, info.height() * 0.09))
+    timing_h, progress_h, line_h, extra_unit = 22.0, 5.0, 18.0, 18.0
+    base_lower = timing_h + 4.0 + progress_h + 6.0 + line_h + 4.0 + line_h + 4.0 + line_h + 4.0
+    desired_art = min(content_w * 0.56, info.height() * 0.29, available * 0.34)
+    candidates = [(bool(has_details), bool(has_source))]
+    if has_details and has_source:
+        candidates.extend([(True, False), (False, False)])
+    elif has_details or has_source:
+        candidates.append((False, False))
+    show_details = False
+    show_source = False
+    lower_h = base_lower
+    max_art = 0.0
+    for candidate_details, candidate_source in candidates:
+        extras = (extra_unit if candidate_details else 0.0) + (2.0 * extra_unit if candidate_source else 0.0)
+        candidate_lower = base_lower + extras
+        candidate_art = available - title_h - 8.0 - 5.0 - 6.0 - candidate_lower - 16.0
+        if candidate_art >= 0.0:
+            show_details = candidate_details
+            show_source = candidate_source
+            lower_h = candidate_lower
+            max_art = candidate_art
+            break
+    art_h = max(1.0, min(desired_art, max_art))
+    art = QRectF(info.left() + 12.0, info.top() + 12.0, content_w, art_h)
+    title_top = art.bottom() + 8.0
+    title = QRectF(left, title_top, width, title_h)
+    body_top = title.bottom() + 5.0
+    lower_top = bottom - lower_h
+    synopsis_h = max(0.0, min(116.0, lower_top - body_top - 6.0))
+    synopsis = QRectF(left, body_top, width, synopsis_h)
+    y = lower_top
+    timing = QRectF(left, y, width, timing_h)
+    y += timing_h + 4.0
+    progress = QRectF(left, y, width, progress_h)
+    y += progress_h + 6.0
+    now_rect = QRectF(left, y, width, line_h)
+    y += line_h + 4.0
+    next_rect = QRectF(left, y, width, line_h)
+    y += line_h + 4.0
+    meta_rect = QRectF(left, y, width, line_h)
+    y += line_h + 4.0
+    details_rect = QRectF(left, y, width, extra_unit) if show_details else QRectF()
+    if show_details:
+        y += extra_unit
+    source_rect = QRectF(left, y, width, extra_unit) if show_source else QRectF()
+    if show_source:
+        y += extra_unit
+    fresh_rect = QRectF(left, y, width, extra_unit) if show_source else QRectF()
+    return {
+        "art": art, "title": title, "synopsis": synopsis, "timing": timing,
+        "progress": progress, "now": now_rect, "next": next_rect, "meta": meta_rect,
+        "details": details_rect, "source": source_rect, "fresh": fresh_rect,
+        "buttons_y": buttons_y, "button_cols": cols, "button_h": button_h,
+        "button_gap_y": button_gap_y, "show_details": show_details,
+        "show_source": show_source,
+    }
+
+
 class PrototypeWindow(QWidget):
     """One fullscreen MattFlix television surface."""
 
@@ -417,6 +523,7 @@ class PrototypeWindow(QWidget):
             self._spotlight_passive
             and key in (Qt.Key.Key_Right, Qt.Key.Key_Left)
             and state.overlay != "keyboard"
+            and not (state.overlay == "guide" and state.guide_focus_zone == "actions")
         ):
             self.dispatch_remote("middle" if key == Qt.Key.Key_Right else "bottom", source="qt")
             return
@@ -450,14 +557,7 @@ class PrototypeWindow(QWidget):
             self._after_key()
             return
         if state.overlay == "guide" and key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and state.guide_focus_zone == "actions":
-            action = state.guide_action_index
-            if action == 2:
-                self._preview.toggle_audio()
-                state.guide_preview_audio = self._preview.mode == "live_audio"
-            elif action == 3:
-                self._preview.cycle_mode()
-            else:
-                state.key("select")
+            self._activate_guide_action(int(state.guide_action_index))
             self._after_key()
             return
 
@@ -718,9 +818,33 @@ class PrototypeWindow(QWidget):
         if eof and not pb.get("paused"):
             state.finish_ondemand_playback()
 
+    def _activate_guide_action(self, index: int) -> None:
+        """Activate one Guide action identically for Enter and mouse click."""
+        state = self.state
+        actions = state.guide_actions()
+        if not actions:
+            state.key("select")
+            return
+        index = wrap_index(int(index), len(actions))
+        state.guide_focus_zone = "actions"
+        state.guide_action_index = index
+        action = actions[index]["id"]
+        if action == "preview_audio":
+            self._preview.toggle_audio()
+            state.guide_preview_audio = self._preview.mode == "live_audio"
+            state.guide_preview_enabled = self._preview.mode != "off"
+        elif action == "preview_toggle":
+            self._preview.toggle_enabled()
+            state.guide_preview_audio = self._preview.mode == "live_audio"
+            state.guide_preview_enabled = self._preview.mode != "off"
+        else:
+            state.key("select")
+
     def _sync_preview(self) -> None:
         """Drive the native preview even when it covers the parent window."""
         state = self.state
+        state.guide_preview_audio = self._preview.mode == "live_audio"
+        state.guide_preview_enabled = self._preview.mode != "off"
         if state.cast_active:
             self._playback_controls_visible = False
             self._preview.update(visible=False)
@@ -1090,16 +1214,7 @@ class PrototypeWindow(QWidget):
                 state.guide_index = 0
                 state._persist_guide_filter()
         elif kind == "guide_action":
-            index = int(payload)
-            state.guide_focus_zone = "actions"
-            state.guide_action_index = index
-            if index == 2:
-                self._preview.toggle_audio()
-                state.guide_preview_audio = self._preview.mode == "live_audio"
-            elif index == 3:
-                self._preview.cycle_mode()
-            else:
-                state.key("select")
+            self._activate_guide_action(int(payload))
         elif kind == "live_row":
             state.focus_region = "content"
             state.set_focus(payload, "live")
@@ -3279,7 +3394,7 @@ class PrototypeWindow(QWidget):
         for tick in range(timeline_hours * 2 + 1):
             x = time_left + time_w * tick / (timeline_hours * 2)
             stamp = time.strftime("%I:%M", time.localtime(timeline_start + tick * 1800)).lstrip("0")
-            self._text(p, QRectF(x - 30, header_y, 60, head_h), stamp, self._font(max(8, head_h * 0.29)), "#A3A3A7", align=int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter))
+            self._text(p, QRectF(x - 34, header_y, 68, head_h), stamp, self._font(max(9, head_h * 0.31), bold=True), "#C7C7CC", align=int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter))
         body_top = header_y + head_h + 2
         body_height = grid.bottom() - body_top - 8
         # Keep a consistent row height.  A sparse category must never stretch
@@ -3352,8 +3467,8 @@ class PrototypeWindow(QWidget):
                 if is_focused:
                     self._draw_focus_ring(p, block, f"guide:program:{idx}:{segment_index}", radius=5)
                 text_rect = block.adjusted(8 if is_focused else 7, 0, -5, 0)
-                label = "Schedule unavailable" if str(getattr(program, "source", "")) in ("cinema-empty", "virtual-unavailable") else str(getattr(program, "title", "Program"))
-                self._text(p, text_rect, label, self._font(max(9, row_rect.height() * 0.27), bold=is_focused or (selected and segment_index == current_segment)), "#FFFFFF" if is_focused else "#EAEAEA", elide=True)
+                label = "Schedule unavailable" if str(getattr(program, "source", "")) in ("cinema-empty", "virtual-unavailable") else clean_title(getattr(program, "title", "Program"))
+                self._text(p, text_rect, label, self._font(max(10, row_rect.height() * 0.29), bold=is_focused or (selected and segment_index == current_segment)), "#FFFFFF" if is_focused else "#EAEAEA", elide=True)
             now_x = time_left + time_w * (now - timeline_start) / (timeline_end - timeline_start)
             if time_left <= now_x <= time_left + time_w:
                 p.setPen(QPen(C(GLACIER, 235), 1.8))
@@ -3396,7 +3511,8 @@ class PrototypeWindow(QWidget):
             meta_info = {}
         hard_unavailable = bool(program and str(getattr(program, "source", "")) in ("cinema-empty", "virtual-unavailable"))
         unavailable = hard_unavailable or str(meta_info.get("verified") or "") == "unavailable"
-        title = chosen.title if hard_unavailable else str(meta_info.get("title") or getattr(program, "title", "") or chosen.title)
+        raw_title = chosen.title if hard_unavailable else str(meta_info.get("title") or getattr(program, "title", "") or chosen.title)
+        title = raw_title if hard_unavailable else clean_title(raw_title)
         marquee_key = f"{key}|{title}"
         if marquee_key != self._guide_marquee_key:
             self._guide_marquee_key = marquee_key
@@ -3426,61 +3542,6 @@ class PrototypeWindow(QWidget):
                         break
             except Exception:
                 pass
-        art_rect = QRectF(info.left() + 12, info.top() + 12, info.width() - 24, min(info.height() * 0.39, (info.width() - 24) * 0.56))
-        self._guide_preview_rect = art_rect.toRect()
-        if not artwork.isNull():
-            scaled = artwork.scaled(int(art_rect.width()), int(art_rect.height()), Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
-            p.save(); p.setClipRect(art_rect); p.drawPixmap(art_rect.toRect(), scaled, QRect(0, 0, scaled.width(), scaled.height())); p.restore()
-        else:
-            # Original channel identity card is used while cached artwork is unavailable.
-            self._panel(p, art_rect, fill="#111113", border="", radius=9, width=0)
-            identity = str(chosen.extra.get("raw", {}).get("station") or "MATTFLIX").upper()
-            self._text(p, QRectF(art_rect.left() + 14, art_rect.top() + 8, art_rect.width() - 28, art_rect.height() * 0.56), identity, self._font(max(16, art_rect.height() * 0.18), bold=True), "#E4B35B")
-            self._text(p, QRectF(art_rect.left() + 14, art_rect.bottom() - 34, art_rect.width() - 28, 25), "ORIGINAL CHANNEL", self._font(max(8, art_rect.height() * 0.07), bold=True), "#A3A3A7")
-        title_rect = QRectF(info.left() + 14, art_rect.bottom() + 10, info.width() - 28, max(30, info.height() * 0.09))
-        title_font = self._font(max(14, info.height() * 0.042), bold=True)
-        metrics = QFontMetrics(title_font)
-        title_width = metrics.horizontalAdvance(title)
-        p.save(); p.setClipRect(title_rect)
-        p.setPen(C("#F4F4F5")); p.setFont(title_font)
-        if title_width > title_rect.width() and state.guide_focus_zone == "programs":
-            delay = max(0.0, time.monotonic() - self._guide_marquee_since - 1.5)
-            offset = (delay * 34) % (title_width + 36)
-            p.drawText(QPointF(title_rect.left() - offset, title_rect.center().y() + metrics.ascent() * 0.35), title)
-            p.drawText(QPointF(title_rect.left() - offset + title_width + 36, title_rect.center().y() + metrics.ascent() * 0.35), title)
-        else:
-            p.drawText(title_rect, int(Qt.AlignmentFlag.AlignVCenter), metrics.elidedText(title, Qt.TextElideMode.ElideRight, int(title_rect.width())))
-        p.restore()
-        body_top = title_rect.bottom() + 4
-        synopsis = QRectF(info.left() + 14, body_top, info.width() - 28, max(66, min(112, info.height() * 0.16)))
-        self._wrapped(p, synopsis, desc, self._font(max(9, info.height() * 0.022)), "#A3A3A7")
-        start_ts = float(program_start)
-        end_ts = float(program_end)
-        timing = f"{time.strftime('%I:%M %p', time.localtime(start_ts)).lstrip('0')} – {time.strftime('%I:%M %p', time.localtime(end_ts)).lstrip('0')}"
-        remaining = max(0, int((end_ts - now) / 60)) if program and not unavailable else 0
-        self._guide_preview_program_start = start_ts
-        self._guide_preview_program_end = end_ts
-        info_y = synopsis.bottom() + 4
-        timing_text = "Program schedule unavailable" if unavailable else f"{timing}   ·   {remaining} min left"
-        self._text(p, QRectF(info.left() + 14, info_y, info.width() - 28, 24), timing_text, self._font(max(9, info.height() * 0.022), bold=True), "#E4B35B")
-        duration_min = max(1, int((end_ts - start_ts) / 60))
-        elapsed = max(0.0, min(1.0, (now - start_ts) / max(1.0, end_ts - start_ts))) if start_ts <= now < end_ts and not unavailable else 0.0
-        progress_rect = QRectF(info.left() + 14, info_y + 26, info.width() - 28, 5)
-        self._panel(p, progress_rect, fill="#38383B", border="", radius=3, width=0)
-        if elapsed > 0:
-            self._panel(p, QRectF(progress_rect.left(), progress_rect.top(), progress_rect.width() * elapsed, progress_rect.height()), fill="#E4B35B", border="", radius=3, width=0)
-        now_entry = next((entry for entry in entries if entry[0] <= now < entry[1]), None)
-        upcoming_entry = next((entry for entry in entries if entry[0] >= (now_entry[1] if now_entry else now) and str(getattr(entry[2], "source", "")) not in ("cinema-empty", "virtual-unavailable")), None)
-        now_title = (chosen.title if unavailable else str(getattr(now_entry[2], "title", "") or chosen.title)) if now_entry else "Schedule unavailable"
-        next_program = upcoming_entry[2] if upcoming_entry else None
-        next_text = "Next · " + str(getattr(next_program, "title", "")) if next_program else "Next · Schedule unavailable"
-        self._text(p, QRectF(info.left() + 14, info_y + 36, info.width() - 28, 19), "Now · " + now_title, self._font(max(8, info.height() * 0.018), bold=True), "#F4F4F5", elide=True)
-        self._text(p, QRectF(info.left() + 14, info_y + 55, info.width() - 28, 19), next_text, self._font(max(8, info.height() * 0.018)), "#A3A3A7", elide=True)
-        if meta_info.get("verified_label"):
-            verified = str(meta_info.get("verified_label"))
-        else:
-            verified = "Verified schedule" if bool(getattr(program, "actual", False)) else "Estimated schedule"
-        self._text(p, QRectF(info.left() + 14, info_y + 74, info.width() - 28, 18), "Unavailable" if unavailable else f"{duration_min} min  ·  {verified}  ·  {meta_info.get('live_status', 'UNKNOWN')}", self._font(max(8, info.height() * 0.017)), "#A3A3A7", elide=True)
         details = []
         if meta_info.get("rating"):
             details.append("Rated " + str(meta_info["rating"]))
@@ -3496,28 +3557,101 @@ class PrototypeWindow(QWidget):
                 media_entry = None
         if media_entry is not None:
             if getattr(media_entry, "series", "") and getattr(media_entry, "season", 0) and getattr(media_entry, "episode", 0):
-                details.append(f"S{int(media_entry.season):02d} E{int(media_entry.episode):02d}")
-            details.extend(str(genre).title() for genre in getattr(media_entry, "genres", ())[:2])
+                episode_label = f"S{int(media_entry.season):02d} E{int(media_entry.episode):02d}"
+                if episode_label not in details:
+                    details.append(episode_label)
+            if not meta_info.get("genre"):
+                existing = {str(item).lower() for item in details}
+                for genre in getattr(media_entry, "genres", ())[:2]:
+                    label = str(genre).title()
+                    if label.lower() not in existing:
+                        existing.add(label.lower())
+                        details.append(label)
             if getattr(media_entry, "subtitle_tracks", ()):
                 details.append("Captions")
-        if details:
-            self._text(p, QRectF(info.left() + 14, info_y + 94, info.width() - 28, 18), "  ·  ".join(details), self._font(max(8, info.height() * 0.017)), "#A3A3A7", elide=True)
-        if meta_info and info_y + 132 < info.bottom() - 84:
+        action_labels = [str(action.get("label") or "") for action in state.guide_actions()]
+        layout = guide_info_layout(
+            info, len(action_labels), has_details=bool(details), has_source=bool(meta_info),
+        )
+        art_rect = layout["art"]
+        self._guide_preview_rect = art_rect.toRect()
+        if not artwork.isNull():
+            scaled = artwork.scaled(int(art_rect.width()), int(art_rect.height()), Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+            p.save(); p.setClipRect(art_rect); p.drawPixmap(art_rect.toRect(), scaled, QRect(0, 0, scaled.width(), scaled.height())); p.restore()
+        else:
+            # Original channel identity card is used while cached artwork is unavailable.
+            self._panel(p, art_rect, fill="#111113", border="", radius=9, width=0)
+            identity = str(chosen.extra.get("raw", {}).get("station") or "MATTFLIX").upper()
+            self._text(p, QRectF(art_rect.left() + 14, art_rect.top() + 8, art_rect.width() - 28, art_rect.height() * 0.56), identity, self._font(max(16, art_rect.height() * 0.18), bold=True), "#E4B35B")
+            self._text(p, QRectF(art_rect.left() + 14, art_rect.bottom() - 34, art_rect.width() - 28, 25), "ORIGINAL CHANNEL", self._font(max(8, art_rect.height() * 0.07), bold=True), "#A3A3A7")
+        if self._preview.mode == "off":
+            badge_w = min(art_rect.width() - 20, 176.0)
+            self._pill(p, QRectF(art_rect.left() + 10, art_rect.bottom() - 34, badge_w, 25), "LIVE PREVIEW OFF", self._font(max(8, art_rect.height() * 0.07), bold=True), fill="#0D0D0F", fg=AMBER, border=BORDER)
+        title_rect = layout["title"]
+        title_font = self._font(max(15, info.height() * 0.045), bold=True)
+        metrics = QFontMetrics(title_font)
+        title_width = metrics.horizontalAdvance(title)
+        p.save(); p.setClipRect(title_rect)
+        p.setPen(C("#F4F4F5")); p.setFont(title_font)
+        if title_width > title_rect.width() and state.guide_focus_zone == "programs":
+            delay = max(0.0, time.monotonic() - self._guide_marquee_since - 1.5)
+            offset = (delay * 34) % (title_width + 36)
+            p.drawText(QPointF(title_rect.left() - offset, title_rect.center().y() + metrics.ascent() * 0.35), title)
+            p.drawText(QPointF(title_rect.left() - offset + title_width + 36, title_rect.center().y() + metrics.ascent() * 0.35), title)
+        else:
+            p.drawText(title_rect, int(Qt.AlignmentFlag.AlignVCenter), metrics.elidedText(title, Qt.TextElideMode.ElideRight, int(title_rect.width())))
+        p.restore()
+        synopsis = layout["synopsis"]
+        p.save(); p.setClipRect(synopsis)
+        self._wrapped(p, synopsis, desc, self._font(max(9, info.height() * 0.022)), "#A3A3A7")
+        p.restore()
+        start_ts = float(program_start)
+        end_ts = float(program_end)
+        self._guide_preview_program_start = start_ts
+        self._guide_preview_program_end = end_ts
+        timing = f"{time.strftime('%I:%M %p', time.localtime(start_ts)).lstrip('0')} – {time.strftime('%I:%M %p', time.localtime(end_ts)).lstrip('0')}"
+        is_current = bool(program and not unavailable and start_ts <= now < end_ts)
+        elapsed, remaining, duration_min = guide_progress_timing(start_ts, end_ts, now, enabled=is_current)
+        if unavailable or not program:
+            timing_text = "Program schedule unavailable"
+        elif is_current:
+            timing_text = f"{timing}   ·   {remaining} min left"
+        elif now < start_ts:
+            starts_in = max(1, int(math.ceil((start_ts - now) / 60.0)))
+            timing_text = f"{timing}   ·   starts in {starts_in} min"
+        else:
+            timing_text = f"{timing}   ·   ended"
+        self._text(p, layout["timing"], timing_text, self._font(max(9, info.height() * 0.022), bold=True), "#E4B35B")
+        progress_rect = layout["progress"]
+        self._panel(p, progress_rect, fill="#38383B", border="", radius=3, width=0)
+        if elapsed > 0:
+            self._panel(p, QRectF(progress_rect.left(), progress_rect.top(), progress_rect.width() * elapsed, progress_rect.height()), fill="#E4B35B", border="", radius=3, width=0)
+        now_entry = next((entry for entry in entries if entry[0] <= now < entry[1]), None)
+        upcoming_entry = next((entry for entry in entries if entry[0] >= (now_entry[1] if now_entry else now) and str(getattr(entry[2], "source", "")) not in ("cinema-empty", "virtual-unavailable")), None)
+        now_title = (chosen.title if unavailable else clean_title(str(getattr(now_entry[2], "title", "") or chosen.title))) if now_entry else "Schedule unavailable"
+        next_program = upcoming_entry[2] if upcoming_entry else None
+        next_text = "Next · " + (clean_title(str(getattr(next_program, "title", ""))) if next_program else "Schedule unavailable")
+        self._text(p, layout["now"], "Now · " + now_title, self._font(max(8, info.height() * 0.018), bold=True), "#F4F4F5", elide=True)
+        self._text(p, layout["next"], next_text, self._font(max(8, info.height() * 0.018)), "#A3A3A7", elide=True)
+        if meta_info.get("verified_label"):
+            verified = str(meta_info.get("verified_label"))
+        else:
+            verified = "Verified schedule" if bool(getattr(program, "actual", False)) else "Estimated schedule"
+        self._text(p, layout["meta"], "Unavailable" if unavailable else f"{duration_min} min  ·  {verified}  ·  {meta_info.get('live_status', 'UNKNOWN')}", self._font(max(8, info.height() * 0.017)), "#A3A3A7", elide=True)
+        if layout["show_details"] and details:
+            self._text(p, layout["details"], "  ·  ".join(details), self._font(max(8, info.height() * 0.017)), "#A3A3A7", elide=True)
+        if layout["show_source"] and meta_info:
             source_text = "Source: " + str(meta_info.get("source") or "Unavailable")
             fresh_text = str(meta_info.get("freshness_label") or "Freshness unavailable")
             if meta_info.get("time_range"):
                 fresh_text += " · " + str(meta_info.get("elapsed_label") or "") + " · " + str(meta_info.get("remaining_label") or "")
-            self._text(p, QRectF(info.left() + 14, info_y + 113, info.width() - 28, 17), source_text, self._font(max(7.5, info.height() * 0.0155)), "#8B8B90", elide=True)
-            self._text(p, QRectF(info.left() + 14, info_y + 130, info.width() - 28, 17), fresh_text, self._font(max(7.5, info.height() * 0.0155)), "#8B8B90", elide=True)
-        action_labels = ["Watch Live", "Start Over", "Audio On" if self._preview.mode == "live_audio" else "Audio Muted", "Preview Off" if self._preview.mode != "off" else "Preview Live"]
-        if media_entry is not None:
-            action_labels.append("Watch Later")
-        action_labels.append("Cast")
-        action_cols = 3 if len(action_labels) > 4 else 2
-        buttons_y = info.bottom() - (104 if action_cols == 3 else 78)
-        button_gap_x, button_gap_y = 8, 7
+            self._text(p, layout["source"], source_text, self._font(max(7.5, info.height() * 0.0155)), "#8B8B90", elide=True)
+            self._text(p, layout["fresh"], fresh_text, self._font(max(7.5, info.height() * 0.0155)), "#8B8B90", elide=True)
+        action_cols = int(layout["button_cols"])
+        buttons_y = float(layout["buttons_y"])
+        button_gap_x, button_gap_y = 8, float(layout["button_gap_y"])
         button_w = (info.width() - 24 - button_gap_x * (action_cols - 1)) / action_cols
-        button_h = 34
+        button_h = float(layout["button_h"])
         for action_index, label in enumerate(action_labels):
             col, row = action_index % action_cols, action_index // action_cols
             button = QRectF(info.left() + 12 + col * (button_w + button_gap_x), buttons_y + row * (button_h + button_gap_y), button_w, button_h)

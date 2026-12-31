@@ -238,11 +238,19 @@ class AnsiScreen:
                 if nxt == "]":
                     j = i + 2
                     while j < n and data[j] != "\x07":
-                        if data[j] == "\x1b" and j + 1 < n and data[j + 1] == "\\":
-                            j += 1
+                        if data[j] == "\x1b":
+                            if j + 1 < n and data[j + 1] == "\\":
+                                j += 1
+                                break
+                            # A bare ESC starts the next escape sequence and
+                            # aborts an unterminated OSC.  Linux console
+                            # initialization emits ESC ] R without BEL/ST;
+                            # do not swallow the following frame update.
                             break
                         j += 1
-                    i = j + 1
+                    i = j if j < n and data[j] == "\x1b" and not (
+                        j + 1 < n and data[j + 1] == "\\"
+                    ) else j + 1
                     continue
                 if nxt == "7":
                     self._saved = (self.row, self.col, self.fg_cur, self.bg_cur)
@@ -727,6 +735,14 @@ curses.wrapper(main)
                     session.assert_playback_black(self, f"CH 97 segment {title}")
                 finally:
                     session.close()
+
+    def test_ansi_screen_keeps_frame_after_linux_console_color_reset(self) -> None:
+        # Linux terminfo oc/rs1 emits ESC ] R without BEL/ST.  A read chunk
+        # that also contains the frame must not let the parser swallow it.
+        scr = AnsiScreen(6, 40)
+        scr.feed("\x1b[1;6r\x1b[m\x1b]R\x1b[m\x1b[2;3HMATTFLIX CINEMA\x1b[3;1HCH 38")
+        self.assertIn("MATTFLIX CINEMA", scr.text())
+        self.assertIn("CH 38", scr.text())
 
     def test_palette_contract_has_no_blue_base_background_styles(self) -> None:
         for style, spec in STYLE_SPECS.items():

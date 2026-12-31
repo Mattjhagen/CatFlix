@@ -130,10 +130,17 @@ _SPACES = re.compile(r"\s+")
 def clean_title(title: Any) -> str:
     """Turn a CinemaService file title into readable television text."""
     text = _HIDDEN_TITLE_CHARS.sub("'", str(title or "Untitled"))
-    text = _QUALITY_SUFFIX.sub("", text)
     text = _EPISODE_ID.sub("", text)
-    if _ARCHIVE_SUFFIX.search(text) and _ARCHIVE_SUFFIX.sub("", text).strip():
-        text = _ARCHIVE_SUFFIX.sub("", text)
+    text = _QUALITY_SUFFIX.sub("", text)
+    try:
+        from cinema import clean_display_title
+
+        cleaned = clean_display_title(text)
+        if cleaned:
+            text = cleaned
+    except Exception:
+        if _ARCHIVE_SUFFIX.search(text) and _ARCHIVE_SUFFIX.sub("", text).strip():
+            text = _ARCHIVE_SUFFIX.sub("", text)
     text = _SPACES.sub(" ", text).strip()
     return text or "Untitled"
 
@@ -5678,25 +5685,42 @@ class PrototypeState:
         except Exception:
             pass
 
-    def guide_action_count(self) -> int:
-        """Return the actions supported by the currently selected channel plus Cast."""
+    def _guide_selected_movie(self) -> Any:
         rows = self.guide_rows()
         if not rows:
-            return 5
+            return None
         item = rows[_wrap_index(self.guide_index, len(rows))]
-        if str(item.extra.get("raw", {}).get("category") or "") != "cinema":
-            return 5
         service = self._service("cinema", self._make_cinema)
         if service is None:
-            return 5
+            return None
         try:
             candidate = self.guide_selected_program(item)
             title = clean_title(getattr(candidate, "title", "")) if candidate is not None else ""
-            if title and any(clean_title(getattr(movie, "title", "")) == title for movie in service.movies()):
-                return 6
+            if not title:
+                return None
+            for movie in service.movies():
+                if clean_title(getattr(movie, "title", "")) == title:
+                    return movie
         except Exception:
             pass
-        return 5
+        return None
+
+    def guide_actions(self) -> List[Dict[str, str]]:
+        """Single source of truth for Guide action labels, keys and activation."""
+        actions = [
+            {"id": "watch_live", "label": "Watch Live"},
+            {"id": "start_over", "label": "Start Over"},
+            {"id": "preview_audio", "label": "Audio On" if self.guide_preview_audio else "Audio Muted"},
+            {"id": "preview_toggle", "label": "Preview Live" if not self.guide_preview_enabled else "Preview Off"},
+        ]
+        if self._guide_selected_movie() is not None:
+            actions.append({"id": "watch_later", "label": "Watch Later"})
+        actions.append({"id": "cast", "label": "Cast"})
+        return actions
+
+    def guide_action_count(self) -> int:
+        """Return the actions supported by the currently selected channel plus Cast."""
+        return len(self.guide_actions())
 
     def guide_selected_program(self, item: Optional[UIItem] = None) -> Any:
         rows = self.guide_rows()
@@ -5733,9 +5757,7 @@ class PrototypeState:
         if service is None:
             return False
         try:
-            candidate = self.guide_selected_program(item)
-            title = clean_title(getattr(candidate, "title", "")) if candidate is not None else ""
-            movie = next((value for value in service.movies() if clean_title(getattr(value, "title", "")) == title), None)
+            movie = self._guide_selected_movie()
             if movie is not None:
                 active = bool(service.toggle_watchlist(movie))
                 self._notify("ADDED TO WATCH LATER" if active else "REMOVED FROM WATCH LATER")
@@ -5805,22 +5827,24 @@ class PrototypeState:
                     self._notify("ADDED TO FAVORITES")
                 self._guide_schedule_cache.clear()
         elif key in ("select", "enter"):
-            if self.guide_focus_zone == "actions" and self.guide_action_index == self.guide_action_count() - 1:
+            actions = self.guide_actions()
+            action = actions[_wrap_index(self.guide_action_index, len(actions))]["id"] if actions else "watch_live"
+            if self.guide_focus_zone == "actions" and action == "cast":
                 request, error = self._cast_request_for_selected_guide()
                 if request is None:
                     self._notify((error or "CAST NOT AVAILABLE FOR THIS CHANNEL")[:140])
                 else:
                     self.open_cast_dialog(request)
-            elif self.guide_focus_zone == "actions" and self.guide_action_index == 2:
+            elif self.guide_focus_zone == "actions" and action == "preview_audio":
                 self.guide_preview_audio = not self.guide_preview_audio
                 self._notify("PREVIEW AUDIO ON" if self.guide_preview_audio else "PREVIEW AUDIO MUTED")
-            elif self.guide_focus_zone == "actions" and self.guide_action_index == 3:
+            elif self.guide_focus_zone == "actions" and action == "preview_toggle":
                 self.guide_preview_enabled = not self.guide_preview_enabled
                 self._notify("LIVE PREVIEW ON" if self.guide_preview_enabled else "LIVE PREVIEW OFF")
-            elif self.guide_focus_zone == "actions" and self.guide_action_index == 4:
+            elif self.guide_focus_zone == "actions" and action == "watch_later":
                 self.guide_toggle_watch_later()
             else:
-                self._select_guide_channel(start_over=self.guide_focus_zone == "actions" and self.guide_action_index == 1)
+                self._select_guide_channel(start_over=self.guide_focus_zone == "actions" and action == "start_over")
         elif key == "home":
             self.home()
 

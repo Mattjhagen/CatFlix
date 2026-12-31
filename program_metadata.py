@@ -391,6 +391,14 @@ def _clean_media_title(value: Any) -> str:
     text = str(value or "Untitled").replace("\uf020", "'")
     text = re.sub(r"\s+\d{2,6}\s+\d{3,4}p\s*$", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\s+\d{2,6}(?=\s+S\d+E\d+)", "", text, flags=re.IGNORECASE)
+    try:
+        from cinema import clean_display_title
+
+        cleaned = clean_display_title(text)
+        if cleaned:
+            text = cleaned
+    except Exception:
+        pass
     text = _SPACE_RE.sub(" ", text).strip()
     return text or "Untitled"
 

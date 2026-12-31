@@ -48,7 +48,7 @@ class QtGuidePreviewTests(unittest.TestCase):
             media_path.write_bytes(b"synthetic test media container")
             movie = SimpleNamespace(
                 title="Synthetic Scheduled Feature", movie_id="synthetic-feature",
-                effective_duration=180.0,
+                effective_duration=180.0, source="local", path=str(media_path),
             )
             slot = SimpleNamespace(movie=movie, offset=37.5)
             service = SimpleNamespace(

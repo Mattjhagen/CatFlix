@@ -1,5 +1,147 @@
 # MattFlix — Development Handoff (Latest)
 
+## Regression fix — Guide live preview and Guide details layout (2026-12-30)
+
+- Root cause: scheduled Cinema/Virtual TV Guide preview called the legacy
+  `materialize_movie()` copy path with `CATFLIX_PREVIEW_LIBRARY_TIMEOUT=6`.
+  A large R510 title cannot be copied into the private cache in six seconds, so
+  the preview reported `Scheduled program unavailable - read-only library did
+  not respond in 6s` even though On Demand playback worked through the shared
+  read-only SSHFS mount. The old transfer timeout was not a mount/decoder
+  failure and no R510 change was required.
+- Fix in `v27_preview.py`:
+  - Scheduled Cinema/Virtual TV and On Demand now use the same read-only
+    `SshfsMount` infrastructure and `resolve_local_path()` mapping. The old
+    six-second copy timeout is no longer on the scheduled preview path (the
+    legacy `_bounded_materialize` helper remains only for its existing test
+    API).
+  - Mounts are cached and reused across highlights and between scheduled and
+    On Demand previews. Obsolete preview requests increment the generation,
+    clear pending state, stop the old decoder, and are dropped when their
+    result arrives. The 800 ms selection debounce and single active decoder are
+    preserved.
+  - Mount attempts are bounded (`CATFLIX_PREVIEW_MOUNT_TIMEOUT`, default 8s),
+    failures back off 2/4/8/15s, and preview failures back off 2/4/8/15s.
+    Expired backoff automatically retries and recovers when the R510 mount
+    returns. A stale FUSE file check uses a bounded daemon probe so the guide
+    stays responsive.
+  - Preview states are explicit: loading (`Loading preview…`), disabled
+    (`Live preview is off` plus a Guide `LIVE PREVIEW OFF` badge), buffering,
+    unavailable (honest reason), and video. Disabled state does not stop
+    fullscreen playback. Entering fullscreen from Guide preserves the existing
+    program window/session; returning to Guide reuses it; a real scheduled
+    boundary cancels the old program and debounces the replacement.
+- Guide layout/title fixes in `v27_qt.py`, `v27_state.py`, `cinema.py`,
+  `program_metadata.py`:
+  - Added a non-overlapping Guide details layout helper: action footer is
+    reserved first; artwork, title, and clipped synopsis are sized to the
+    remaining area; metadata lines drop cleanly on short windows. This removes
+    description/timestamp/action overlap at 720p and smaller sizes.
+  - Program titles and descriptions now reuse improved filename cleaning:
+    resolution/codec/release tags, release-site suffixes, private-use glyphs,
+    and short/long R510 numeric file identifiers are removed while title years
+    and numeric titles (for example `1917`, `Blade Runner 2049`) are preserved.
+    This applies to Guide rows, details, schedule provider titles/descriptions
+    and preview media titles.
+  - Remaining-time labels and progress use one timing helper (progress fraction
+    and remaining minutes from the same window, remaining rounded up until the
+    boundary). Timeline labels and program block titles are more readable and
+    duplicate genre metadata is removed.
+- Guide action-panel keyboard/mouse fix:
+  - Root cause: with passive Spotlight input active, Qt converted every
+    Left/Right key into the Spotlight middle/bottom remote action before the
+    Guide action zone could move its focus ring. Tab reached the actions, but
+    arrows left the panel and the highlighting stayed on Watch Live.
+  - Left/Right now go to Guide action navigation while the action zone is
+    focused; Spotlight arrows still work in the rest of the app. Added one
+    shared `guide_actions()` model used by state keys, painting, Enter and
+    mouse clicks so labels and action indexes always agree.
+  - Preview Off now directly switches preview off and Preview Live restores
+    muted live preview (`toggle_enabled`); previously the action cycled to
+    audio-on instead of off. `_sync_preview` keeps the state labels aligned.
+    Keyboard Enter and mouse clicks both use `_activate_guide_action`.
+  - New tests cover Tab then Right/Left across all six actions with passive
+    Spotlight attached, and both keyboard and mouse activation of Watch Live,
+    Start Over, Audio Muted/On, Preview Off/Live, Watch Later and Cast.
+- PTY regression investigation (not dismissed):
+  - Captured raw PTY output from a failing cold start. The application emitted
+    the complete frame (`MATTFLIX CINEMA`, border and content); the failure was
+    in the test screen emulator. Linux console terminfo `oc`/`rs1` emits
+    `ESC ] R` without BEL/ST. `AnsiScreen` treated it as an unterminated OSC
+    and swallowed the rest of that read chunk, which could drop the full
+    frame depending on how PTY chunks split.
+  - Fixed the test emulator to abort an unterminated OSC at a bare ESC and
+    process that ESC as the next sequence. Added a parser regression test.
+    The full 40+ channel cold-start PTY test now passes.
+  - Fixed the stale `test_v27_preview_qt` fixture that still used the removed
+    six-second `materialize_movie` copy path; it now uses local read-only
+    media attributes and still verifies wall-clock offset and Start Over.
+- Regression tests: added `tests/test_v27_guide_preview_media.py` (12 tests)
+  for shared mount reuse between scheduled and On Demand preview, mount
+  failure/backoff/recovery, request cancellation/800ms debounce/backoff,
+  disabled/fullscreen session reuse and boundary restart, filename cleaning,
+  timing agreement, non-overlapping layout, passive-Spotlight action-panel
+  arrows, and all six actions by keyboard and mouse.
+- Focused regression: **201 tests OK** (cinema/virtual TV/guide preview/new
+  preview media tests/remote Qt/mouse Qt/input routing/playback navigation/On
+  Demand/program metadata/native playback/media catalog/universal
+  search/Chromecast plus the PTY parser test). The full PTY cold-start test
+  also passes separately.
+- Actual read-only R510 validation under private Xvfb and private state/cache
+  (R510 unchanged; production mount untouched). This run completed before the
+  final action-panel/PTY fixes; the preview resolution path was not changed by
+  those fixes. A fresh rerun after those fixes was attempted but R510 now
+  requires an external Tailscale SSH re-authentication check
+  (`Tailscale SSH requires an additional check`), so no new R510 mount could
+  complete. The earlier successful log is preserved at
+  `/tmp/catflix-guide-preview-validation/validation.log`; the blocked rerun is
+  at `/tmp/catflix-guide-preview-validation/validation-r510-reauth-blocked.log`.
+  No R510 service or file was changed.
+  - Channel 51 (`cinema_family`) resolved its current scheduled authorized R510
+    title through a fresh private read-only SSHFS mount and played actual MP4
+    video in the embedded Guide preview. MPV position advanced by **2.25s**
+    during a 2.2s check; the preview media title was cleaned (no resolution or
+    numeric file id). Guide screenshot showed real video, not poster/simulated
+    content.
+  - Channels 48–52 (`cinema_action_live`, `cinema_drama`,
+    `cinema_thriller`, `cinema_family`, `cinema_animation`) all resolved
+    existing actual R510 media files with scheduled offsets.
+  - Original animated channels (`mice`, `dinosaur`) stayed in real ASCII
+    channel preview mode. NASA (`earth_from_space`) live preview opened a real
+    decoder session and advanced from 3.50s to 5.37s.
+  - Preview -> fullscreen -> Guide reused the same decoder session; fullscreen
+    surface was full-window `(0,0,1279,719)`, Guide preview restored to
+    `(797,73,403,165)`, and MPV position kept advancing.
+  - Controlled real-media scheduled boundary between two different R510 titles
+    stopped the old decoder, started the next actual title after the 800ms
+    debounce, and advanced position by 1.82s.
+  - Actual private read-only SSHFS mount teardown and automatic remount:
+    recovery session started on the same channel, used a new mount, and
+    advanced position by 0.77s. No R510 service/file was modified.
+  - Screenshots and validation log saved locally at
+    `/tmp/catflix-guide-preview-validation/` (`shots/guide-preview-ch51.png`,
+    `shots/fullscreen-ch51.png`, `shots/guide-return-ch51.png`,
+    `validation.log`) and visually reviewed: actual video in preview, clean
+    title/description/metadata, no overlap, consistent progress and remaining
+    time.
+- Full isolated regression result: **863 tests OK** (0 failures, 0 errors),
+  including the full 40+ channel PTY cold-start/guide/black-background test,
+  all Guide preview/action tests, title/layout tests, and the existing
+  regression estate. Log: `/tmp/midnight-guide-full2/full.log`.
+- Owner acceptance command on the physical display (after completing the
+  Tailscale SSH check for `r510`; no R510 service change):
+  `cd /home/matt/CatFlix-midnight-elite && DISPLAY=:0 .venv/bin/python v27_qt.py --overlay guide --guide-channel cinema_family --guide-focus channels --width 1280 --height 720 --windowed`
+  Then check: Guide preview shows real video on CH 51; Tab twice reaches the
+  action panel; Right/Left moves through all six actions with a visible ring;
+  Enter and mouse click activate each action; Watch Live/Start Over enter
+  playback; Audio Muted toggles audio; Preview Off/Live switches preview off
+  and on; Watch Later toggles the title; Cast opens the device dialog. Also
+  verify preview -> fullscreen -> back reuses the same stream and that the
+  program description/metadata do not overlap.
+- No production deploy, no R510 service change, no R510 write, and no `main`
+  merge. Physical owner acceptance of Spotlight/air mouse/MPV on the real
+  display remains pending.
+
 ## Feature — Universal media search (2026-12-30)
 
 - Worktree `/home/matt/CatFlix-midnight-elite`, branch
