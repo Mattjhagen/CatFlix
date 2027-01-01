@@ -112,11 +112,20 @@ def _check_venv(python: str, is_project_venv: bool) -> Dict[str, Any]:
 
 
 def _check_pyqt6(python: str) -> Tuple[Dict[str, Any], bool]:
+    env = dict(os.environ)
+    native_libs = ROOT / ".venv" / "native-libs"
+    if native_libs.is_dir():
+        lib_dir = native_libs / "usr" / "lib" / "x86_64-linux-gnu"
+        current = env.get("LD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = str(lib_dir) + (":" + current if current else "")
+        fonts_conf = native_libs / "etc" / "fonts" / "fonts.conf"
+        if fonts_conf.is_file():
+            env["FONTCONFIG_FILE"] = str(fonts_conf)
     result = _run([
         python,
         "-c",
         "from PyQt6.QtCore import PYQT_VERSION_STR, QT_VERSION_STR; print(PYQT_VERSION_STR); print(QT_VERSION_STR)",
-    ])
+    ], env=env)
     if result.returncode == 0 and result.stdout.strip():
         lines = result.stdout.strip().splitlines()
         pyqt_version = lines[0] if lines else ""
@@ -439,6 +448,17 @@ def build_environment(sandbox: Sandbox) -> Dict[str, str]:
         "CATFLIX_DISABLE_BATTERY": "1",
         "CATFLIX_PLAYBACK_MODE": "mpv",
     })
+    # The cloud validation environment keeps Qt's runtime libraries and fonts
+    # inside the ignored project venv. Register those paths for the real app
+    # and its screenshots without changing host packages or global config.
+    native_libs = ROOT / ".venv" / "native-libs"
+    if native_libs.is_dir():
+        lib_dir = native_libs / "usr" / "lib" / "x86_64-linux-gnu"
+        current = env.get("LD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = str(lib_dir) + (":" + current if current else "")
+        fonts_conf = native_libs / "etc" / "fonts" / "fonts.conf"
+        if fonts_conf.is_file():
+            env["FONTCONFIG_FILE"] = str(fonts_conf)
     return env
 
 
@@ -616,6 +636,11 @@ def print_environment(sandbox: Sandbox, env: Dict[str, str], command: Sequence[s
 
 
 def _resolve_display(args: argparse.Namespace, env: Dict[str, str]) -> Tuple[Optional[XvfbDisplay], Dict[str, str]]:
+    if args.display == "offscreen":
+        launch_env = dict(env)
+        launch_env.pop("DISPLAY", None)
+        launch_env["QT_QPA_PLATFORM"] = "offscreen"
+        return None, launch_env
     mode = str(args.display or "xvfb").strip()
     if mode == "xvfb":
         xvfb = XvfbDisplay(args.width, args.height, env)
@@ -669,7 +694,7 @@ def launch(args: argparse.Namespace) -> int:
             target.parent.mkdir(parents=True, exist_ok=True)
         print(f"Midnight Elite sandbox: {sandbox.path}")
         print(f"worktree: {ROOT}")
-        print(f"display: {launch_env['DISPLAY']} ({args.display})")
+        print(f"display: {launch_env.get('DISPLAY', 'Qt offscreen')} ({args.display})")
         print("state and runtime locks are isolated under the sandbox")
         print("running: " + " ".join(command))
         sys.stdout.flush()
@@ -722,7 +747,7 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--print-env", action="store_true", help="Print the isolated environment and command; no launch")
     parser.add_argument("--json", action="store_true", help="Use JSON output for --check or --print-env")
     parser.add_argument("--screenshot", metavar="PATH", help="Render one PNG with the app's built-in capture and exit")
-    parser.add_argument("--display", default="xvfb", help="xvfb (safe default) or an existing X display such as :0")
+    parser.add_argument("--display", default="xvfb", help="xvfb (safe default), offscreen Qt capture, or an existing X display such as :0")
     parser.add_argument("--section", default="live")
     parser.add_argument("--overlay", default="", choices=("", "guide", "keyboard", "remotes", "screensaver", "playback"))
     parser.add_argument("--query", default="")

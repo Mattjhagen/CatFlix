@@ -495,6 +495,12 @@ class SpatialQtTests(unittest.TestCase):
         self._press(Qt.Key.Key_Space)
         self._paint()
         self._assert_ring_on("playback:play_pause")
+        seek_index = state.playback_control_keys().index("seek_bar")
+        state.focus_region = "playback_controls"
+        state.playback_control_index = seek_index
+        self._paint()
+        self._assert_ring_on("playback:seek_bar")
+        state.focus_region = "playback"
         self._press(Qt.Key.Key_Escape)
         self._paint()
         self.assertEqual(state.overlay, "detail")

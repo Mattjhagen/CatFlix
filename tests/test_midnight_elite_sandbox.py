@@ -77,7 +77,7 @@ class MidnightEliteSandboxTests(unittest.TestCase):
                 "CATFLIX_STATE_FILE": "/home/matt/.config/catflix/state.json",
                 "MATTFLIX_REMOTES_CONFIG": "/home/matt/.config/catflix/remotes.json",
             })
-            result = run_launcher(["--print-env", "--json", "--sandbox-dir", str(sandbox)], env=env)
+            result = run_launcher(["--print-env", "--json", "--display", "offscreen", "--sandbox-dir", str(sandbox)], env=env)
             self.assertEqual(result.returncode, 0, result.stderr)
             payload = json.loads(result.stdout)
             isolated = payload["env"]
@@ -91,17 +91,11 @@ class MidnightEliteSandboxTests(unittest.TestCase):
             self.assertEqual(isolated["CATFLIX_DISABLE_SPOTLIGHT"], "1")
             self.assertEqual(isolated["CATFLIX_CINEMA_TEST_SOURCE"], "1")
             self.assertEqual(isolated["CATFLIX_NEWS_OFFLINE"], "1")
-            self.assertEqual(payload["display_mode"], "xvfb")
+            self.assertEqual(payload["display_mode"], "offscreen")
             self.assertTrue((sandbox / "runtime" / "launcher.lock").is_file())
             self.assertTrue((sandbox / ".midnight-elite-sandbox").is_file())
 
     def test_screenshot_uses_private_xvfb_and_isolated_state(self):
-        try:
-            import PyQt6  # noqa: F401
-        except Exception as exc:
-            self.skipTest(f"PyQt6 unavailable: {exc}")
-        if not (Path("/usr/bin/Xvfb").exists() or os.environ.get("PATH", "").find("Xvfb") >= 0):
-            self.skipTest("Xvfb unavailable")
         with tempfile.TemporaryDirectory(prefix="midnight-sandbox-shot-") as tmp:
             target = Path(tmp) / "live.png"
             sandbox = Path(tmp) / "sandbox"
@@ -110,6 +104,7 @@ class MidnightEliteSandboxTests(unittest.TestCase):
             result = run_launcher(
                 [
                     "--screenshot", str(target),
+                    "--display", "offscreen",
                     "--section", "live",
                     "--sandbox-dir", str(sandbox),
                     "--width", "1024",

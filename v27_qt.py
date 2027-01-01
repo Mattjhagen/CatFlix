@@ -2144,7 +2144,7 @@ class PrototypeWindow(QWidget):
         self._text(p, QRectF(content.left() + 4, content.top(), content.width() - 8, title_h),
                    "Good evening" if 17 <= time.localtime().tm_hour < 23 else "Welcome to MattFlix",
                    self._font(max(20, content.height() * 0.047), bold=True), WHITE)
-        self._text(p, QRectF(content.left() + 5, content.top() + title_h * 0.72, content.width() - 10, 22),
+        self._text(p, QRectF(content.left() + 5, content.top() + title_h + 2, content.width() - 10, 22),
                    "Your cinema, channels and saved favorites", self._font(max(9, content.height() * 0.020)), MUTED)
         if not shelves:
             self._wrapped(p, content.adjusted(24, title_h + 30, -24, -20),
@@ -2152,7 +2152,7 @@ class PrototypeWindow(QWidget):
                           self._font(max(13, content.height() * 0.030)), MUTED,
                           align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignVCenter))
             return
-        body_top = content.top() + title_h + 25
+        body_top = content.top() + title_h + 34
         row_gap = max(5.0, content.height() * 0.009)
         row_h = max(68.0, (content.bottom() - body_top - row_gap * (len(shelves) - 1)) / len(shelves))
         flat_index = 0
@@ -2189,9 +2189,10 @@ class PrototypeWindow(QWidget):
                                align=int(Qt.AlignmentFlag.AlignCenter), elide=False)
                 text_x = art_rect.right() + 8
                 text_w = max(24.0, card.right() - text_x - 8)
-                self._text(p, QRectF(text_x, card.top() + 6, text_w, card_h * 0.48), item.title,
-                           self._font(max(9, card_h * 0.23), bold=True), WHITE)
-                self._text(p, QRectF(text_x, card.top() + card_h * 0.49, text_w, card_h * 0.34),
+                title_area = QRectF(text_x, card.top() + 6, text_w, card_h * 0.54)
+                self._wrapped(p, title_area, item.title,
+                              self._font(max(9, card_h * 0.20), bold=True), WHITE)
+                self._text(p, QRectF(text_x, card.top() + card_h * 0.58, text_w, card_h * 0.30),
                            item.subtitle or item.meta, self._font(max(7.5, card_h * 0.16)), MUTED)
                 flat_index += 1
             for _item in items[visible:]:
@@ -2528,10 +2529,11 @@ class PrototypeWindow(QWidget):
         self._panel(p, poster, fill="transparent", border=AMBER, radius=8, width=1.2)
         text_left = poster.right() + 14
         text_w = max(80.0, inner.right() - text_left)
-        self._text(p, QRectF(text_left, inner.top(), text_w, max(26, right.height() * 0.06)), current.title, self._font(max(14, right.height() * 0.052), bold=True), WHITE)
-        self._text(p, QRectF(text_left, inner.top() + max(28, right.height() * 0.065), text_w, 22), current.subtitle, self._font(max(9, right.height() * 0.025), bold=True), AMBER)
-        self._text(p, QRectF(text_left, inner.top() + max(52, right.height() * 0.105), text_w, 22), current.meta, self._font(max(8, right.height() * 0.021), bold=True), MUTED)
-        desc_top = max(poster.bottom(), inner.top() + max(78, right.height() * 0.145)) + 10
+        title_rect = QRectF(text_left, inner.top(), text_w, max(48, right.height() * 0.13))
+        self._wrapped(p, title_rect, current.title, self._font(max(14, right.height() * 0.043), bold=True), WHITE)
+        self._text(p, QRectF(text_left, title_rect.bottom() + 2, text_w, 22), current.subtitle, self._font(max(9, right.height() * 0.025), bold=True), AMBER)
+        self._text(p, QRectF(text_left, title_rect.bottom() + 24, text_w, 22), current.meta, self._font(max(8, right.height() * 0.021), bold=True), MUTED)
+        desc_top = max(poster.bottom(), title_rect.bottom() + 50) + 10
         self._wrapped(p, QRectF(inner.left(), desc_top, inner.width(), max(40, inner.bottom() - desc_top - 30)), current.description, self._font(max(9, right.height() * 0.026)), IVORY)
         hint = f"SOURCE: {state.search_source_label()} · ENTER ACTIONS · ESC BACK"
         self._text(p, QRectF(inner.left(), inner.bottom() - 20, inner.width(), 18), hint, self._font(max(7.5, right.height() * 0.019), bold=True), DIM)
@@ -2759,7 +2761,8 @@ class PrototypeWindow(QWidget):
         self._panel(p, poster, fill="transparent", border=AMBER, radius=10, width=1.5)
         right_left = poster.right() + 26
         text_w = max(100.0, content.right() - right_left - 20)
-        self._text(p, QRectF(right_left, content.top() + 18, text_w, 44), item.title, self._font(max(18, content.height() * 0.058), bold=True), WHITE)
+        title_rect = QRectF(right_left, content.top() + 16, text_w, max(52.0, content.height() * 0.125))
+        self._wrapped(p, title_rect, item.title, self._font(max(17, content.height() * 0.045), bold=True), WHITE)
         series_line = str(info.get("series") or "")
         if series_line and item.kind == "episode":
             series_line = f"{series_line}  ·  S{int(info.get('season') or 0):02d}E{int(info.get('episode') or 0):02d}"
@@ -2771,10 +2774,10 @@ class PrototypeWindow(QWidget):
             (", ".join(str(g).title() for g in (info.get("genres") or ()))) or "",
             str(info.get("resolution") or ""),
         ) if part]
-        self._text(p, QRectF(right_left, content.top() + 64, text_w, 26), "  ·  ".join(meta_bits), self._font(max(9, content.height() * 0.025), bold=True), AMBER)
+        self._text(p, QRectF(right_left, title_rect.bottom() + 4, text_w, 26), "  ·  ".join(meta_bits), self._font(max(9, content.height() * 0.023), bold=True), AMBER)
         progress = float(item.extra.get("progress") or 0.0)
         resume = float(item.extra.get("resume") or 0.0)
-        desc_top = content.top() + 102
+        desc_top = title_rect.bottom() + 38
         if progress > 0.0:
             track = QRectF(right_left, desc_top, min(text_w, 520), 6)
             p.fillRect(track, C("#262626"))
@@ -3486,7 +3489,9 @@ class PrototypeWindow(QWidget):
         # additional schedule without shrinking typography.
         now = time.time()
         timeline_start = math.floor(now / 1800.0) * 1800.0 + float(state.guide_time_offset) * 3600.0
-        timeline_hours = 2 if self.width() < 1600 else (3 if self.width() < 1900 else 4)
+        # Reserve enough width per program block for a readable title. A
+        # fourth hour at 1080p class widths made every block look abbreviated.
+        timeline_hours = 2 if self.width() < 1600 else 3
         timeline_end = timeline_start + timeline_hours * 3600.0
         channel_w = max(176, min(276, grid.width() * 0.36))
         time_left = grid.left() + channel_w
@@ -4111,6 +4116,8 @@ class PrototypeWindow(QWidget):
             focused_id = keys[clamp(int(state.playback_control_index), 0, len(keys) - 1)]
         elif state.focus_region == "playback":
             focused_id = "play_pause"
+        if focused_id == "seek_bar" and (record or getattr(state, "playback_overlay_visible", False)):
+            self._draw_focus_ring(p, seek_hit, "playback:seek_bar", radius=5, record=record)
         hover_map = {"cast": "cast_control"}
         for row_ids in rows:
             total_weight = sum(float(weights.get(control_id, 1.0)) for control_id in row_ids)

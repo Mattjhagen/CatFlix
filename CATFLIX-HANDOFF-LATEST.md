@@ -1,5 +1,43 @@
 # MattFlix — Development Handoff (Latest)
 
+## MattFlix 2.7 Release Candidate visual polish continuation (2027-01-01)
+
+- Continued from `5398f10` on `feature/mattflix-v2.7-midnight-elite`.
+- Kept the existing Qt guide, schedule engine, media catalog, playback and
+  navigation controllers. The guide keeps its two-hour view at 1280×720 and
+  now uses a three-hour view at 1920-class widths so each duration-scaled
+  program block has more title space. Full program names remain available in
+  the detail pane and its highlighted title marquee.
+- Long Home, Search and media-detail titles now use bounded wrapped title
+  regions. Home's welcome title and subtitle no longer overlap at 1920×1200.
+  The fullscreen seek bar receives the same visible champagne focus ring as
+  the other remote-operable playback controls.
+- The isolated graphical launcher now registers the existing venv-local Qt
+  libraries and bundled DejaVu fonts with the app process. Added an explicit
+  `--display offscreen` mode so the real Qt application can render in cloud
+  workspaces without Xvfb or touching a desktop session. Host packages and
+  global font settings were not changed.
+- Actual application screenshots are in `artifacts/rc-visual-polish-pass/`:
+  Home and Guide at 1280×720, 1920×1080 and 1920×1200; Movies, Series, Search
+  and Smart Downloads at 1280×720, plus the movie detail page at 1280×720.
+  These use the app's synthetic fixture and
+  isolated state. No authorized real movie catalog, MPV executable, Chromecast
+  receiver or live media source is available in this cloud VM, so video and
+  receiver connection were not validated. This is not physical Kali/display
+  acceptance.
+- Focused regression: **44 tests passed** across the sandbox launcher, native
+  preview, Qt remote navigation, spatial focus and mouse suites.
+- Full regression: **884 tests ran; 883 passed, 1 failed, 1 skipped**. The
+  remaining failure is `test_shell_lifecycle_handoff_restart_and_partial_buffer`
+  in QuickLaunch's zsh PTY integration. The stripped cloud zsh setup failed at
+  listener startup in the full suite; with its runtime functions exposed, an
+  isolated rerun advanced to the foreground launch trigger and still failed.
+  No MattFlix
+  Qt or sandbox test failed. The `.venv` contains extracted test-only zsh
+  packages; host packages were not installed.
+- `git diff --check` passed. No merge to `main`, deployment or production/R510
+  changes were made.
+
 ## MattFlix 2.7 Release Candidate visual polish (2027-01-01)
 
 - Started from `de2222d` on `feature/mattflix-v2.7-midnight-elite`; the remote
