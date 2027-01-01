@@ -1,0 +1,195 @@
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+/workspace/chats/910de8399f5f1d243cffc649/tests/test_rebrand.py:94: ResourceWarning: unclosed file <_io.TextIOWrapper name='/workspace/chats/910de8399f5f1d243cffc649/home.py' mode='r' encoding='utf-8'>
+  text = open(os.path.join(ROOT, rel), encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/workspace/chats/910de8399f5f1d243cffc649/tests/test_rebrand.py:94: ResourceWarning: unclosed file <_io.TextIOWrapper name='/workspace/chats/910de8399f5f1d243cffc649/catflix.py' mode='r' encoding='utf-8'>
+  text = open(os.path.join(ROOT, rel), encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/workspace/chats/910de8399f5f1d243cffc649/tests/test_rebrand.py:94: ResourceWarning: unclosed file <_io.TextIOWrapper name='/workspace/chats/910de8399f5f1d243cffc649/README.md' mode='r' encoding='utf-8'>
+  text = open(os.path.join(ROOT, rel), encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/workspace/chats/910de8399f5f1d243cffc649/tests/test_rebrand.py:96: ResourceWarning: unclosed file <_io.TextIOWrapper name='/workspace/chats/910de8399f5f1d243cffc649/README.md' mode='r' encoding='utf-8'>
+  readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+<frozen importlib._bootstrap>:530: DeprecationWarning: the load_module() method is deprecated and slated for removal in Python 3.12; use exec_module() instead
+QWidget::repaint: Recursive repaint detected
+QWidget::repaint: Recursive repaint detected
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+QWidget::repaint: Recursive repaint detected
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+This plugin does not support raise()
+======================================================================
+FAIL: test_print_env_isolates_state_and_runtime_locks (test_midnight_elite_sandbox.MidnightEliteSandboxTests.test_print_env_isolates_state_and_runtime_locks)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/chats/910de8399f5f1d243cffc649/tests/test_midnight_elite_sandbox.py", line 81, in test_print_env_isolates_state_and_runtime_locks
+    self.assertEqual(result.returncode, 0, result.stderr)
+AssertionError: 2 != 0 : Midnight Elite sandbox: Xvfb is not installed; use --display :0 or install xvfb after approval.
+
+
+======================================================================
+FAIL: test_shell_lifecycle_handoff_restart_and_partial_buffer (test_quicklaunch.ZshIntegrationTests.test_shell_lifecycle_handoff_restart_and_partial_buffer)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/chats/910de8399f5f1d243cffc649/tests/test_quicklaunch.py", line 709, in test_shell_lifecycle_handoff_restart_and_partial_buffer
+    pid1 = _wait_listener_pid(pidfile)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/chats/910de8399f5f1d243cffc649/tests/test_quicklaunch.py", line 669, in _wait_listener_pid
+    _wait_until(ready, timeout=timeout, message="QuickLaunch listener pid file")
+  File "/workspace/chats/910de8399f5f1d243cffc649/tests/test_quicklaunch.py", line 51, in _wait_until
+    raise AssertionError(f"timed out waiting for {message}")
+AssertionError: timed out waiting for QuickLaunch listener pid file
+
+======================================================================
+FAIL: test_keyboard_shortcuts_navigate_sections_and_overlays (test_v27_remote_qt.MidnightRemoteQtTests.test_keyboard_shortcuts_navigate_sections_and_overlays)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/chats/910de8399f5f1d243cffc649/tests/test_v27_remote_qt.py", line 268, in test_keyboard_shortcuts_navigate_sections_and_overlays
+    self.assertEqual(state.section, "live")
+AssertionError: 'home' != 'live'
+- home
++ live
+
+
+----------------------------------------------------------------------
+Ran 884 tests in 171.968s
+
+FAILED (failures=3, skipped=2)

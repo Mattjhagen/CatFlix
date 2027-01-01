@@ -124,7 +124,7 @@ class MidnightMouseQtTests(unittest.TestCase):
         self._paint()
         home_rect, _ = self._find("home")
         self._click(home_rect)
-        self.assertEqual(self.state.section, "live")
+        self.assertEqual(self.state.section, "home")
         self.assertIsNone(self.state.overlay)
         # Back from a non-live section returns to Live TV.
         self.state.go_section("movies")

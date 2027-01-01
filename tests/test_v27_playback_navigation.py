@@ -333,7 +333,7 @@ class PlaybackNavigationStateTests(PlaybackFixtureMixin, unittest.TestCase):
 
         state.key("home")  # H opens Home and ends playback
         self.assertIsNone(state.overlay)
-        self.assertEqual(state.section, "live")
+        self.assertEqual(state.section, "home")
         self.assertEqual(state.playback, {})
 
     def test_home_saves_movie_progress_before_leaving(self):
@@ -343,7 +343,7 @@ class PlaybackNavigationStateTests(PlaybackFixtureMixin, unittest.TestCase):
         state.key("home")
         self.assertIsNone(state.overlay)
         self.assertEqual(state.playback, {})
-        self.assertEqual(state.section, "live")
+        self.assertEqual(state.section, "home")
         self.assertEqual(state.ondemand.resume_position(self.cinema.find_movie("m-alpha")), 73.0)
 
 

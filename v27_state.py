@@ -60,7 +60,7 @@ SECTIONS: Tuple[Tuple[str, str], ...] = (
     ("settings", "SETTINGS"),
     ("screensavers", "SCREENSAVERS"),
 )
-SECTION_LABELS = dict(SECTIONS)
+SECTION_LABELS = {"home": "HOME", **dict(SECTIONS)}
 
 YT_TABS: Tuple[Tuple[str, str], ...] = (
     ("search", "SEARCH"),
@@ -387,6 +387,8 @@ class PrototypeState:
 
         # Favorites (prototype-local, in memory).
         self.favorites: set[str] = set()
+        self.home_shelf_index = 0
+        self.home_card_index = 0
 
         # Settings values.
         self._prototype_volume = 70
@@ -2167,6 +2169,7 @@ class PrototypeState:
     def items_for_section(self, section: Optional[str] = None) -> List[UIItem]:
         name = section or self.section
         return {
+            "home": lambda: [item for _label, items in self.home_shelves() for item in items],
             "live": self.channel_items,
             "movies": self.movie_items,
             "series": self.series_items,
@@ -2184,13 +2187,77 @@ class PrototypeState:
 
     def focus_index(self, section: Optional[str] = None) -> int:
         name = section or self.section
+        if name == "home":
+            shelves = [(label, items) for label, items in self.home_shelves() if items]
+            if not shelves:
+                return 0
+            shelf_index = _clamp(int(self.home_shelf_index), 0, len(shelves) - 1)
+            base = sum(len(items) for _label, items in shelves[:shelf_index])
+            return base + _clamp(int(self.home_card_index), 0, len(shelves[shelf_index][1]) - 1)
         count = len(self.items_for_section(name))
         return _wrap_index(self.focus.get(name, 0), count) if count else 0
 
     def set_focus(self, index: int, section: Optional[str] = None) -> None:
         name = section or self.section
+        if name == "home":
+            shelves = [(label, items) for label, items in self.home_shelves() if items]
+            remaining = max(0, int(index))
+            for shelf_index, (_label, items) in enumerate(shelves):
+                if remaining < len(items):
+                    self.home_shelf_index = shelf_index
+                    self.home_card_index = remaining
+                    return
+                remaining -= len(items)
+            if shelves:
+                self.home_shelf_index = len(shelves) - 1
+                self.home_card_index = len(shelves[-1][1]) - 1
+            return
         count = len(self.items_for_section(name))
         self.focus[name] = _wrap_index(index, count) if count else 0
+
+    def home_shelves(self) -> List[Tuple[str, List[UIItem]]]:
+        """Build Home shelves only from real catalog and viewing data."""
+        movies = self.movie_items()
+        series = self.series_items()
+        catalog = movies + series
+        continue_watching = [item for item in catalog if float(item.extra.get("resume") or 0) > 0 and float(item.extra.get("progress") or 0) < 0.98]
+        favorites = [item for item in catalog if item.id in self.favorites or bool(item.extra.get("favorite"))]
+        added: List[Tuple[float, UIItem]] = []
+        for item in catalog:
+            info = item.extra.get("info") if isinstance(item.extra, dict) else {}
+            raw = item.extra.get("raw") if isinstance(item.extra, dict) else None
+            stamp = (info.get("added_at") or info.get("date_added") or info.get("created_at")) if isinstance(info, Mapping) else None
+            if not stamp:
+                stamp = (getattr(raw, "added_at", None) or getattr(raw, "date_added", None)
+                         or getattr(raw, "mtime", None))
+            try:
+                numeric_stamp = float(stamp)
+            except (TypeError, ValueError):
+                numeric_stamp = 0.0
+            if numeric_stamp > 0:
+                added.append((numeric_stamp, item))
+        recently_added = [item for _stamp, item in sorted(added, key=lambda pair: pair[0], reverse=True)]
+        recommended: List[UIItem] = []
+        manager = self.downloads
+        if manager is not None:
+            try:
+                entries = manager.recommended_entries(limit=12)
+            except Exception:
+                entries = []
+            by_title = {item.title.casefold(): item for item in catalog}
+            for entry in entries:
+                title = str(entry.get("title") or "").casefold() if isinstance(entry, Mapping) else ""
+                item = by_title.get(title)
+                if item is not None and item not in recommended:
+                    recommended.append(item)
+        live = self.channel_items()
+        return [
+            ("Continue Watching", continue_watching[:6]),
+            ("For You", recommended[:6]),
+            ("Recently Added", recently_added[:6]),
+            ("Favorites", favorites[:6]),
+            ("Live Now", live[:6]),
+        ]
 
     def current_item(self) -> Optional[UIItem]:
         if self.overlay == "playback":
@@ -2279,7 +2346,8 @@ class PrototypeState:
     def next_section(self) -> None:
         if self.overlay is not None:
             return
-        index = [key for key, _ in SECTIONS].index(self.section)
+        keys = [key for key, _ in SECTIONS]
+        index = keys.index(self.section) if self.section in keys else -1
         self.section = SECTIONS[_wrap_index(index + 1, len(SECTIONS))][0]
         self._sync_section_focus()
         self.digit_buffer = ""
@@ -2288,7 +2356,8 @@ class PrototypeState:
     def prev_section(self) -> None:
         if self.overlay is not None:
             return
-        index = [key for key, _ in SECTIONS].index(self.section)
+        keys = [key for key, _ in SECTIONS]
+        index = keys.index(self.section) if self.section in keys else 0
         self.section = SECTIONS[_wrap_index(index - 1, len(SECTIONS))][0]
         self._sync_section_focus()
         self.digit_buffer = ""
@@ -2333,10 +2402,15 @@ class PrototypeState:
         self.playback_overlay_visible = False
         self.overlay = None
         self.digit_buffer = ""
-        self.section = "live"
+        self.section = "home"
         self._sync_section_focus()
-        self._sync_live_focus()
-        self._notify("HOME · LIVE TV")
+        self.home_shelf_index = 0
+        self.home_card_index = 0
+        self._notify("HOME")
+
+    def open_home(self) -> None:
+        """Open the graphical Home screen from its visible navigation button."""
+        self.home()
 
     def _sync_live_focus(self) -> None:
         items = self.channel_items()
@@ -3070,6 +3144,12 @@ class PrototypeState:
                 if items and self.focus_index("search") < len(items) - 1:
                     self.focus["search"] = self.focus_index("search") + 1
             return
+        if section == "home":
+            if direction in ("left", "right"):
+                self._move_horizontal(-1 if direction == "left" else 1)
+            else:
+                self._move_vertical(-1 if direction == "up" else 1)
+            return
         if self.focus_region == "nav":
             keys = [key for key, _label in SECTIONS]
             if direction in ("left", "right") and keys:
@@ -3261,6 +3341,13 @@ class PrototypeState:
 
     # -------------------------------------------------------------- focus movement
     def _move_vertical(self, delta: int) -> None:
+        if self.section == "home":
+            shelves = [(label, items) for label, items in self.home_shelves() if items]
+            if not shelves:
+                return
+            self.home_shelf_index = _clamp(self.home_shelf_index + delta, 0, len(shelves) - 1)
+            self.home_card_index = min(self.home_card_index, len(shelves[self.home_shelf_index][1]) - 1)
+            return
         if self.section == "series":
             rows = self.series_items()
             if not rows:
@@ -3283,6 +3370,13 @@ class PrototypeState:
                 self.setting_index = _wrap_index(self.setting_index + delta, len(rows))
 
     def _move_horizontal(self, delta: int) -> None:
+        if self.section == "home":
+            shelves = [(label, items) for label, items in self.home_shelves() if items]
+            if not shelves:
+                return
+            self.home_shelf_index = _clamp(self.home_shelf_index, 0, len(shelves) - 1)
+            self.home_card_index = _clamp(self.home_card_index + delta, 0, len(shelves[self.home_shelf_index][1]) - 1)
+            return
         if self.section == "youtube":
             self.yt_tab = _wrap_index(self.yt_tab + delta, len(YT_TABS))
             self.yt_index = 0
@@ -3390,7 +3484,16 @@ class PrototypeState:
                 self._activate_download_action()
                 return
 
-        if self.section == "live":
+        if self.section == "home":
+            items = self.items_for_section("home")
+            item = items[self.focus_index("home")] if items else None
+            if item is None:
+                self._notify("HOME HAS NO AVAILABLE ITEMS")
+            elif item.kind == "channel":
+                self._open_channel_playback(item)
+            else:
+                self.open_detail(item)
+        elif self.section == "live":
             items = self.channel_items()
             if not items:
                 self._notify("NO CHANNELS AVAILABLE")
@@ -3442,6 +3545,9 @@ class PrototypeState:
 
     def back(self) -> None:
         if self.overlay is None:
+            if self.section == "home":
+                self.go_section("live")
+                return
             if self.focus_region == "nav":
                 self._sync_section_focus()
                 self._notify("BACK TO CONTENT")

@@ -265,7 +265,7 @@ class MidnightRemoteQtTests(unittest.TestCase):
         self._press(Qt.Key.Key_O)
         self.assertEqual(state.section, "ondemand")
         self._press(Qt.Key.Key_H)
-        self.assertEqual(state.section, "live")
+        self.assertEqual(state.section, "home")
         self.assertIsNone(state.overlay)
 
         self._press(Qt.Key.Key_G)

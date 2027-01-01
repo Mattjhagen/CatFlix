@@ -1,5 +1,41 @@
 # MattFlix — Development Handoff (Latest)
 
+## MattFlix 2.7 Release Candidate visual polish (2027-01-01)
+
+- Started from `de2222d` on `feature/mattflix-v2.7-midnight-elite`; the remote
+  branch was fetched and confirmed at the same commit before work.
+- Added a graphical Home screen with Continue Watching, For You, Recently
+  Added, Favorites and Live Now shelves. Shelves are populated only from the
+  existing catalog, watch progress, favorites, recommendation engine and
+  channel registry. Missing catalog data stays empty. The visible Home button
+  and Home keyboard/remote action open Home; Back returns to Live TV. Home
+  exits playback after saving progress, then opens Home.
+- Kept Midnight Elite's black, graphite, ivory and champagne palette across
+  the Qt prototype. Removed the blue current-time accent, removed the
+  prototype badge, and prevented the Guide's `Now` marker from colliding with
+  its first time tick.
+- Movie and On Demand cards now use portrait poster frames. The selected
+  title synopsis has a clipped, reserved column beside the Details action, so
+  long descriptions cannot paint over the action. Existing detail pages keep
+  metadata-backed poster/backdrop selection and controls.
+- Rendered actual Qt app screenshots at 1280×720, 1920×1080 and 1920×1200 in
+  `artifacts/rc-visual-polish/`; captures include Home and the Guide. Additional
+  1280×720 Search, Smart Downloads and playback captures are included. The
+  cloud captures use the app's built-in channel/schedule fixture and an empty
+  local media catalog; preview shows its loading state because no authorized
+  media stream is configured in this workspace. These are not physical Kali,
+  Chromecast or media-server acceptance results.
+- Focused regression run: **77 tests passed**, including Guide preview/actions,
+  spatial/remote navigation, playback, mouse and Home shelves.
+- Full regression run: **884 tests, 882 passed, 2 skipped, 2 failed**. Both
+  failures are cloud environment blockers: `test_print_env_isolates_state_and_runtime_locks`
+  requires Xvfb, which is absent, and QuickLaunch's PTY lifecycle test timed
+  out waiting for its listener PID. The Qt-focused suite passes. This does not
+  establish physical Kali, Chromecast, R510 or display acceptance.
+- PyQt6, Qt runtime libraries and DejaVu fonts were installed/extracted only
+  under the ignored project `.venv` for this cloud validation; host system
+  packages were not changed.
+
 ## R510 dedicated read-only media credential and Settings connection status (2026-12-31)
 
 - Starting commit `a7aba02` on `feature/mattflix-v2.7-midnight-elite`.

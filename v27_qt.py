@@ -75,7 +75,11 @@ CARD_HOVER = "#1D1D1D"
 BORDER = "#2E2E2E"
 ALERT = getattr(midnight_theme, "ALERT", "#E06C75")
 SAGE = getattr(midnight_theme, "SAGE", "#83C9A0")
-GLACIER = getattr(midnight_theme, "GLACIER", "#83B5DE")
+# Midnight Elite's graphical guide and playback use a restrained black, ivory
+# and champagne palette.  Older screens called this secondary accent Glacier;
+# keeping that name avoids churn in their drawing code while removing the
+# blue accent from the graphical experience.
+GLACIER = AMBER
 AMBER_SOFT = "#3A2A12"
 LIVE = "#D9534F"
 
@@ -1210,7 +1214,7 @@ class PrototypeWindow(QWidget):
             else:
                 state.key("back")
         elif kind == "home":
-            state.home()
+            state.open_home()
         elif kind == "exit_fullscreen":
             self._toggle_fullscreen()
         elif kind == "info":
@@ -1430,6 +1434,7 @@ class PrototypeWindow(QWidget):
             return
 
         dispatch = {
+            "home": self._draw_home,
             "live": self._draw_live,
             "movies": self._draw_movies,
             "series": self._draw_series,
@@ -1682,8 +1687,9 @@ class PrototypeWindow(QWidget):
         metrics = QFontMetrics(logo_font)
         brand_w = metrics.horizontalAdvance("MATTFLIX")
         sub_font = self._font(max(10, h * 0.018), bold=True)
-        proto_w = QFontMetrics(sub_font).horizontalAdvance("2.7 PROTOTYPE") + 24
-        self._pill(p, QRectF(margin + brand_w + 12, header_h * 0.28, proto_w, header_h * 0.32), "2.7 PROTOTYPE", sub_font, fill=AMBER, fg=BLACK)
+        proto_label = "MIDNIGHT ELITE"
+        proto_w = QFontMetrics(sub_font).horizontalAdvance(proto_label) + 24
+        self._pill(p, QRectF(margin + brand_w + 12, header_h * 0.28, proto_w, header_h * 0.32), proto_label, sub_font, fill=AMBER, fg=BLACK)
 
         # Right-hand status cluster (positions computed before the subtitle).
         right = w - margin
@@ -1705,7 +1711,7 @@ class PrototypeWindow(QWidget):
         sub_left = margin + brand_w + 12 + proto_w + 14
         sub_rect = QRectF(sub_left, 0, max(0, acc_rect.left() - 12 - sub_left), header_h)
         if sub_rect.width() > 210:
-            self._text(p, sub_rect, "UNIFIED TELEVISION · REMOTE FIRST", self._font(max(10, h * 0.0165)), MUTED, elide=True)
+            self._text(p, sub_rect, "Your entertainment, all in one place", self._font(max(10, h * 0.0165)), MUTED, elide=True)
         self._text(p, clock_rect, clock_text, clock_font, WHITE, align=int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), elide=False)
         self._pill(p, eco_rect, eco_text, self._font(max(9, h * 0.0155), bold=True), fill="#1B1B1B" if self.state.eco_mode else AMBER_SOFT, fg=SAGE if self.state.eco_mode else AMBER, border=BORDER)
         self._pill(p, acc_rect, account_text, self._font(max(9, h * 0.015), bold=True), fill="#171717", fg=IVORY, border=BORDER)
@@ -1717,7 +1723,15 @@ class PrototypeWindow(QWidget):
         rect = QRectF(margin, y, w - margin * 2, nav_h)
         p.setPen(QPen(C("#222222"), 1))
         p.drawLine(int(rect.left()), int(rect.bottom()), int(rect.right()), int(rect.bottom()))
-        labels = SECTIONS
+        display_names = {
+            "live": "Live TV", "search": "Search", "movies": "Movies",
+            "series": "Series", "ondemand": "On Demand",
+            "downloads": "Downloads", "youtube": "YouTube",
+            "stories": "Stories", "news": "News", "myday": "My Day",
+            "vulnwatch": "VulnWatch", "settings": "Settings",
+            "screensavers": "Screensavers",
+        }
+        labels = tuple((key, display_names.get(key, label.title())) for key, label in SECTIONS)
         cast_label = self.state.cast_button_label()
         all_labels = list(labels) + [("__cast__", cast_label)]
         gap = max(4, int(w * 0.006))
@@ -2123,6 +2137,66 @@ class PrototypeWindow(QWidget):
         return channel_key or "cinema"
 
     # ---------------------------------------------------------------------- live
+    def _draw_home(self, p: QPainter, content: QRectF, t: float) -> None:
+        """Paint real catalog and playback shelves from the shared state."""
+        shelves = self.state.home_shelves()
+        title_h = max(34.0, content.height() * 0.075)
+        self._text(p, QRectF(content.left() + 4, content.top(), content.width() - 8, title_h),
+                   "Good evening" if 17 <= time.localtime().tm_hour < 23 else "Welcome to MattFlix",
+                   self._font(max(20, content.height() * 0.047), bold=True), WHITE)
+        self._text(p, QRectF(content.left() + 5, content.top() + title_h * 0.72, content.width() - 10, 22),
+                   "Your cinema, channels and saved favorites", self._font(max(9, content.height() * 0.020)), MUTED)
+        if not shelves:
+            self._wrapped(p, content.adjusted(24, title_h + 30, -24, -20),
+                          "Your Home shelves will appear when the local catalog or channel registry has content.",
+                          self._font(max(13, content.height() * 0.030)), MUTED,
+                          align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignVCenter))
+            return
+        body_top = content.top() + title_h + 25
+        row_gap = max(5.0, content.height() * 0.009)
+        row_h = max(68.0, (content.bottom() - body_top - row_gap * (len(shelves) - 1)) / len(shelves))
+        flat_index = 0
+        selected_index = self.state.focus_index("home")
+        for shelf_index, (label, items) in enumerate(shelves):
+            y = body_top + shelf_index * (row_h + row_gap)
+            row = QRectF(content.left(), y, content.width(), row_h)
+            self._text(p, QRectF(row.left() + 6, row.top(), row.width() - 12, 21), label,
+                       self._font(max(10, row_h * 0.18), bold=True), AMBER)
+            card_top = row.top() + 24
+            card_h = row.height() - 27
+            visible = min(5, len(items))
+            if not items:
+                self._text(p, QRectF(row.left() + 8, card_top, row.width() - 16, card_h),
+                           "No titles yet", self._font(max(8, card_h * 0.19)), DIM)
+            card_gap = max(7.0, content.width() * 0.008)
+            card_w = (content.width() - card_gap * (visible - 1)) / max(1, visible)
+            for card_index, item in enumerate(items[:visible]):
+                card = QRectF(row.left() + card_index * (card_w + card_gap), card_top, card_w, card_h)
+                current = flat_index == selected_index
+                self._add_hit("poster", card, ("home", flat_index))
+                self._panel(p, card, fill="#28282B" if current else "#19191C",
+                            border=AMBER if current else "#29292C", radius=8, width=1.5 if current else 1.0)
+                if current:
+                    self._draw_focus_ring(p, card, f"content:home:{flat_index}", radius=8)
+                artwork = str(item.extra.get("poster") or item.extra.get("backdrop") or "")
+                art_w = min(card_h * 0.61, card.width() * 0.24)
+                art_rect = QRectF(card.left() + 5, card.top() + 4, art_w, max(1, card.height() - 8))
+                if artwork:
+                    self._image(p, art_rect, "poster", radius=5, path=artwork)
+                else:
+                    self._panel(p, art_rect, fill="#111113", border="#3A3020", radius=5)
+                    self._text(p, art_rect, item.title[:2].upper(), self._font(max(9, art_rect.height() * 0.28), bold=True), AMBER,
+                               align=int(Qt.AlignmentFlag.AlignCenter), elide=False)
+                text_x = art_rect.right() + 8
+                text_w = max(24.0, card.right() - text_x - 8)
+                self._text(p, QRectF(text_x, card.top() + 6, text_w, card_h * 0.48), item.title,
+                           self._font(max(9, card_h * 0.23), bold=True), WHITE)
+                self._text(p, QRectF(text_x, card.top() + card_h * 0.49, text_w, card_h * 0.34),
+                           item.subtitle or item.meta, self._font(max(7.5, card_h * 0.16)), MUTED)
+                flat_index += 1
+            for _item in items[visible:]:
+                flat_index += 1
+
     def _draw_live(self, p: QPainter, content: QRectF, t: float) -> None:
         state = self.state
         items = state.channel_items()
@@ -2284,7 +2358,10 @@ class PrototypeWindow(QWidget):
             self._panel(p, content.adjusted(0, header_h + chips_h + 6, 0, 0), fill=PANEL, border=BORDER, radius=14)
             self._wrapped(p, content.adjusted(40, header_h + chips_h + 50, -40, -50), f"NO {noun} MATCH THIS FILTER.\nPRESS B TO CHANGE FILTER · [ ] GENRE · S TO SEARCH.", self._font(content.height() * 0.045, bold=True), MUTED, align_h=int(Qt.AlignmentFlag.AlignHCenter), align_v=int(Qt.AlignmentFlag.AlignVCenter))
             return
-        detail_h = max(92, content.height() * 0.21)
+        # Reserve a real action column and keep the synopsis inside its own
+        # rectangle.  The old full-width paragraph could paint under the
+        # Details button on long descriptions at 720p.
+        detail_h = max(112, content.height() * 0.22)
         grid_top = content.top() + header_h + chips_h + 4
         grid_rect = QRectF(content.left(), grid_top, content.width(), content.height() - (header_h + chips_h) - detail_h - 16)
         cols = state.movie_columns()
@@ -2305,8 +2382,9 @@ class PrototypeWindow(QWidget):
             row = offset // cols
             cell = QRectF(grid_rect.left() + col * (cell_w + gap), grid_rect.top() + row * (cell_h + gap), cell_w, cell_h)
             selected = index == focus
-            poster_h = cell_h - max(42, cell_h * 0.25)
-            poster = QRectF(cell.left(), cell.top(), cell.width(), poster_h)
+            poster_h = max(72.0, cell_h - max(42, cell_h * 0.25))
+            poster_w = min(cell.width() * 0.76, poster_h * (2.0 / 3.0))
+            poster = QRectF(cell.center().x() - poster_w / 2, cell.top(), poster_w, poster_h)
             self._add_hit("poster", poster, (section, index))
             self._image(p, poster, "poster", radius=9, path=str(item.extra.get("poster") or ""))
             if selected:
@@ -2340,14 +2418,23 @@ class PrototypeWindow(QWidget):
         detail = QRectF(content.left(), content.bottom() - detail_h, content.width(), detail_h)
         self._add_hit("open_detail", detail)
         self._panel(p, detail, fill=PANEL, border=AMBER if self._is_hover("open_detail") else BORDER, radius=12)
-        self._text(p, QRectF(detail.left() + 18, detail.top() + 8, detail.width() - 220, detail_h * 0.30), current.title, self._font(max(13, detail_h * 0.19), bold=True), WHITE)
+        action_rect = QRectF(detail.right() - 188, detail.top() + 12, 170, 30)
+        self._text(p, QRectF(detail.left() + 18, detail.top() + 8, detail.width() - 224, detail_h * 0.30), current.title, self._font(max(13, detail_h * 0.19), bold=True), WHITE)
         meta_line = f"{current.meta}  ·  {current.subtitle}"
         resume = float(current.extra.get("resume") or 0.0)
         if resume > 0.0:
             meta_line += f"  ·  RESUME {format_clock(resume)}"
         self._text(p, QRectF(detail.left() + 18, detail.top() + 8 + detail_h * 0.28, detail.width() - 36, detail_h * 0.20), meta_line, self._font(max(9, detail_h * 0.115), bold=True), AMBER)
-        self._wrapped(p, QRectF(detail.left() + 18, detail.top() + 8 + detail_h * 0.50, detail.width() - 36, detail_h * 0.42), current.description, self._font(max(8.5, detail_h * 0.115)), MUTED)
-        self._pill(p, QRectF(detail.right() - 190, detail.top() + 12, 172, 26), "ENTER · DETAILS", chip_font, fill=AMBER, fg=BLACK)
+        synopsis_rect = QRectF(detail.left() + 18, detail.top() + 8 + detail_h * 0.50, detail.width() - 220, max(24, detail_h * 0.42))
+        p.save()
+        p.setClipRect(synopsis_rect)
+        self._wrapped(p, synopsis_rect, current.description, self._font(max(8.5, detail_h * 0.115)), MUTED)
+        p.restore()
+        self._add_hit("open_detail", action_rect)
+        self._register_focus("catalog:open_detail", action_rect)
+        self._pill(p, action_rect, "ENTER · DETAILS", chip_font, fill=AMBER, fg=BLACK)
+        if state.focus_region == "detail" and self._is_hover("open_detail"):
+            self._draw_focus_ring(p, action_rect, "catalog:open_detail", radius=action_rect.height() / 2)
 
     def _draw_search(self, p: QPainter, content: QRectF, t: float) -> None:
         state = self.state
@@ -3406,13 +3493,9 @@ class PrototypeWindow(QWidget):
         time_w = grid.right() - time_left - 10
         header_y = grid.top() + 7
         head_h = max(30, grid.height() * 0.07)
-        self._text(p, QRectF(grid.left() + 12, header_y, channel_w - 78, head_h), "CHANNEL", self._font(max(8, head_h * 0.31), bold=True), "#A3A3A7")
-        # Focus is amber; the current-time indicator is glacier blue and has
-        # a legend/triangle so the two cannot be confused.
-        legend_x = grid.left() + channel_w - 62
-        p.setPen(QPen(C(GLACIER, 235), 1.8))
-        p.drawLine(QPointF(legend_x, header_y + head_h / 2), QPointF(legend_x + 11, header_y + head_h / 2))
-        self._text(p, QRectF(legend_x + 15, header_y, 42, head_h), "NOW", self._font(max(7, head_h * 0.27), bold=True), GLACIER, elide=False)
+        # The current-time marker has its own vertical rule and top pointer.
+        # Keep the first tick label clear on compact and expanded timelines.
+        self._text(p, QRectF(grid.left() + 12, header_y, channel_w - 24, head_h), "CHANNEL", self._font(max(8, head_h * 0.31), bold=True), "#A3A3A7")
         schedule = state.guide_schedule(timeline_start, slot_count=timeline_hours * 2)
         for tick in range(timeline_hours * 2 + 1):
             x = time_left + time_w * tick / (timeline_hours * 2)
@@ -4262,7 +4345,7 @@ class PrototypeWindow(QWidget):
 # ---------------------------------------------------------------------- startup
 def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="MattFlix 2.7 interactive PyQt6 prototype")
-    parser.add_argument("--section", choices=[key for key, _label in SECTIONS], default="live")
+    parser.add_argument("--section", choices=["home", *[key for key, _label in SECTIONS]], default="live")
     parser.add_argument("--overlay", choices=("guide", "keyboard", "remotes", "screensaver", "playback", "control_menu", "remote_map"), default="")
     parser.add_argument("--query", default="", help="YouTube search query for the prototype")
     parser.add_argument("--focus", type=int, default=0, help="Initial focus index in the selected section")

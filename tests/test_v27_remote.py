@@ -145,7 +145,7 @@ class MidnightRemoteStateTests(unittest.TestCase):
         self.assertEqual(state.guide_focus_zone, "filter")
         activate("home")
         self.assertIsNone(state.overlay)
-        self.assertEqual(state.section, "live")
+        self.assertEqual(state.section, "home")
         activate("settings")
         self.assertEqual(state.section, "settings")
         self.assertIsNone(state.overlay)
